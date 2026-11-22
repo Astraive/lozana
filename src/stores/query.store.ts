@@ -114,7 +114,9 @@ export const useQueryStore = create<QueryStoreState>()(
 
       addTab: (query = "from events | limit 100", title) => {
         const nextId = "tab-" + Math.random().toString(36).substring(2, 9);
-        const tabCount = get().tabs.length + 1;
+        const existingTitles = new Set(get().tabs.map((tab) => tab.title));
+        let tabCount = get().tabs.length + 1;
+        while (existingTitles.has(`Query ${tabCount}`)) tabCount++;
         const newTab: QueryTab = {
           id: nextId,
           title: title || `Query ${tabCount}`,
