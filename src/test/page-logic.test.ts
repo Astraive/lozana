@@ -4,6 +4,7 @@ import {
   resolveQueryError,
   errorMessage,
   isSinkHealthy,
+  sinkStatus,
   formatHealthMetric,
   isLatestRequest,
 } from "@/lib/page-logic";
@@ -76,6 +77,13 @@ describe("Health consistency (LOZ-BUG-003)", () => {
     expect(isSinkHealthy({ status: "ok", errors: 0 })).toBe(true);
     expect(isSinkHealthy({ status: "OK", errors: 0 })).toBe(true);
     expect(isSinkHealthy({ status: "healthy", errors: 0 })).toBe(true);
+  });
+
+  it("normalizes sink status consistently for display and health styling", () => {
+    expect(sinkStatus({ status: " OFFLINE ", errors: 0 })).toBe("offline");
+    expect(isSinkHealthy({ status: " OFFLINE ", errors: 0 })).toBe(false);
+    expect(sinkStatus({ status: "ok", errors: 0 })).toBe("healthy");
+    expect(sinkStatus({ status: "ok", errors: 2 })).toBe("degraded");
   });
 
   it("treats any error count or degraded status as unhealthy", () => {

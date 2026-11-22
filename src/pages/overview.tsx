@@ -1,5 +1,5 @@
 import { useCollectorHealth, useTopServices, useTopErrors, useEventsOverTime } from "@/lib/hooks";
-import { errorMessage, isSinkHealthy } from "@/lib/page-logic";
+import { errorMessage, isSinkHealthy, sinkStatus } from "@/lib/page-logic";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
@@ -445,7 +445,9 @@ export default function OverviewPage() {
           <CardContent>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
               {health.data.sinks.map((sink) => {
+                const status = sinkStatus(sink);
                 const isHealthy = isSinkHealthy(sink);
+                const statusLabel = status.charAt(0).toUpperCase() + status.slice(1);
                 return (
                   <div
                     key={sink.name}
@@ -467,10 +469,11 @@ export default function OverviewPage() {
                       {sink.events_written.toLocaleString()}
                     </div>
                     <div className="text-[11px] text-muted-foreground">
-                      {sink.errors > 0 ? (
-                        <span className="text-destructive font-medium">{sink.errors} errors</span>
-                      ) : (
-                        <span className="text-primary">Healthy</span>
+                      <span className={isHealthy ? "text-primary" : "text-destructive font-medium"}>
+                        {statusLabel}
+                      </span>
+                      {sink.errors > 0 && (
+                        <span className="ml-2 text-destructive font-medium">{sink.errors} errors</span>
                       )}
                     </div>
                   </div>

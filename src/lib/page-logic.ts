@@ -65,12 +65,20 @@ export function errorMessage(error: unknown, fallback = "Unknown error"): string
 }
 
 /**
- * A sink is healthy only when it reports ok/healthy AND has no errors, so the
- * Overview and Collector pages agree on a single definition.
+ * Return the normalized status shown for a sink. Error counts degrade an
+ * otherwise healthy status, while reported non-healthy statuses remain intact.
  */
-export function isSinkHealthy(sink: { status?: string; errors?: number }): boolean {
+export function sinkStatus(sink: { status?: string; errors?: number }): string {
   const status = (sink.status ?? "").trim().toLowerCase();
-  return (status === "ok" || status === "healthy") && (sink.errors ?? 0) === 0;
+  if (status === "ok" || status === "healthy") {
+    return (sink.errors ?? 0) > 0 ? "degraded" : "healthy";
+  }
+  return status || "unknown";
+}
+
+/** Overview and Collector share one normalized sink-health definition. */
+export function isSinkHealthy(sink: { status?: string; errors?: number }): boolean {
+  return sinkStatus(sink) === "healthy";
 }
 
 /**
