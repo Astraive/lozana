@@ -85,24 +85,20 @@ export function IncidentWorkbench({
   }, []);
 
   const handleCopy = (text: string, id: string) => {
-    if (copyResetTimerRef.current !== null) {
-      clearTimeout(copyResetTimerRef.current);
-    }
-    const timer = setTimeout(() => {
-      copyResetTimerRef.current = null;
-      setCopiedId(null);
-    }, 1500);
-    copyResetTimerRef.current = timer;
-
     void copyTextToClipboard(text).then((copied) => {
       if (!copied) {
-        clearTimeout(timer);
-        if (copyResetTimerRef.current === timer) copyResetTimerRef.current = null;
         toast.error("Failed to copy command to clipboard");
         return;
       }
+
+      clearTimeout(copyResetTimerRef.current);
       setCopiedId(id);
       toast.success("Command copied to clipboard");
+      const timer = setTimeout(() => {
+        copyResetTimerRef.current = null;
+        setCopiedId(null);
+      }, 1500);
+      copyResetTimerRef.current = timer;
     });
   };
 

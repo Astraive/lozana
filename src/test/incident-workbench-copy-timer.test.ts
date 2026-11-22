@@ -124,7 +124,7 @@ function copyButtons() {
 describe("IncidentWorkbench copy-reset timer", () => {
   beforeEach(() => {
     harness.reset();
-    vi.stubGlobal("navigator", { clipboard: { writeText: vi.fn() } });
+    vi.stubGlobal("navigator", { clipboard: { writeText: vi.fn().mockResolvedValue(undefined) } });
   });
 
   afterEach(() => {
@@ -132,31 +132,57 @@ describe("IncidentWorkbench copy-reset timer", () => {
     vi.unstubAllGlobals();
   });
 
-  it("keeps a single pending reset timer across rapid successive copies", () => {
+  it("keeps a single pending reset timer across rapid successive copies", async () => {
     const buttons = copyButtons();
     expect(buttons).toHaveLength(2);
 
     vi.useFakeTimers();
     (buttons[0].props!.onClick as () => void)();
+    await Promise.resolve();
+    await Promise.resolve();
     expect(vi.getTimerCount()).toBe(1);
 
     vi.advanceTimersByTime(1000);
     (buttons[1].props!.onClick as () => void)();
-    // The stale timer from the first copy must have been cleared, otherwise a
-    // second timer is pending and the first one would clear the newer state.
+    await Promise.resolve();
+    await Promise.resolve();
     expect(vi.getTimerCount()).toBe(1);
   });
 
-  it("clears the pending reset timer on unmount", () => {
+  it("clears the pending reset timer on unmount", async () => {
     const buttons = copyButtons();
     expect(buttons).toHaveLength(2);
 
     vi.useFakeTimers();
     (buttons[0].props!.onClick as () => void)();
+    await Promise.resolve();
+    await Promise.resolve();
     expect(vi.getTimerCount()).toBe(1);
 
-    // Simulate unmount by running the effect cleanup registered by the component.
     harness.cleanups.forEach((cleanup) => cleanup());
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("starts the reset period after a delayed clipboard write succeeds", async () => {
+    const deferred = Promise.withResolvers<void>();
+    vi.stubGlobal("navigator", {
+      clipboard: { writeText: () => deferred.promise },
+    });
+    const buttons = copyButtons();
+    vi.useFakeTimers();
+
+    (buttons[0].props!.onClick as () => void)();
+    vi.advanceTimersByTime(2000);
+    expect(vi.getTimerCount()).toBe(0);
+
+    deferred.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(vi.getTimerCount()).toBe(1);
+    expect(harness.states[0].value).toBe("rem-1");
+
+    vi.advanceTimersByTime(1500);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(harness.states[0].value).toBeNull();
   });
 });
