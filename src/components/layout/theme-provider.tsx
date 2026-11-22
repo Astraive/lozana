@@ -53,6 +53,9 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   const resolvedTheme = theme === "system" ? systemTheme : theme
 
   const setTheme = useCallback((newTheme: Theme) => {
+    if (newTheme === "system") {
+      setSystemTheme(getSystemTheme())
+    }
     setThemeState(newTheme)
     writeStoredValue(STORAGE_KEY, newTheme)
   }, [])

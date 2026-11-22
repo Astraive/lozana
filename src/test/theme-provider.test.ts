@@ -63,6 +63,16 @@ function Probe() {
   return createElement("div", null, resolvedTheme);
 }
 
+function SystemSwitchProbe() {
+  const { resolvedTheme, setTheme } = useTheme();
+  return createElement(
+    "div",
+    null,
+    createElement("output", null, resolvedTheme),
+    createElement("button", { onClick: () => setTheme("system") }, "Use system"),
+  );
+}
+
 describe("ThemeProvider system theme changes", () => {
   let originalMatchMedia: typeof window.matchMedia;
 
@@ -123,6 +133,36 @@ describe("ThemeProvider system theme changes", () => {
 
       expect(container.textContent).toBe("light");
       expect(document.documentElement.classList.contains("light")).toBe(true);
+    } finally {
+      act(() => root.unmount());
+      container.remove();
+    }
+  });
+
+  it("reads the current OS preference when switching to system mode", () => {
+    localStorage.setItem("lozana-theme", "light");
+    const mql = installMatchMedia(false);
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    act(() => {
+      root.render(createElement(ThemeProvider, null, createElement(SystemSwitchProbe)));
+    });
+
+    try {
+      expect(container.querySelector("output")?.textContent).toBe("light");
+      act(() => {
+        mql.setMatches(true);
+        mql.emitChange();
+      });
+      act(() => {
+        container.querySelector("button")?.dispatchEvent(
+          new MouseEvent("click", { bubbles: true }),
+        );
+      });
+
+      expect(container.querySelector("output")?.textContent).toBe("dark");
+      expect(document.documentElement.classList.contains("dark")).toBe(true);
     } finally {
       act(() => root.unmount());
       container.remove();
