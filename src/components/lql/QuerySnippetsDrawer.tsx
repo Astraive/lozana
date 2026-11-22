@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { writeTextWithFeedback } from "@/lib/clipboard";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/components/ui/sheet";
 import { Input } from "@/components/ui/input";
@@ -20,7 +20,14 @@ export function QuerySnippetsDrawer({
 }: QuerySnippetsDrawerProps) {
   const [search, setSearch] = useState("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const resetTimeout = useRef<number | undefined>(undefined);
 
+  useEffect(
+    () => () => {
+      clearTimeout(resetTimeout.current);
+    },
+    [],
+  );
   const categories = Array.from(new Set(PRESET_SNIPPETS.map((s) => s.category)));
 
   const filteredSnippets = PRESET_SNIPPETS.filter((s) => {
@@ -39,7 +46,11 @@ export function QuerySnippetsDrawer({
       onSuccess: (copiedId) => {
         setCopiedId(copiedId);
         toast.success("Snippet copied to clipboard");
-        setTimeout(() => setCopiedId(null), 1500);
+        clearTimeout(resetTimeout.current);
+        resetTimeout.current = setTimeout(() => {
+          setCopiedId(null);
+          resetTimeout.current = null;
+        }, 1500);
       },
       onError: () => toast.error("Failed to copy snippet"),
     });
