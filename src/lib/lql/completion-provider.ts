@@ -103,9 +103,8 @@ export function registerLqlCompletionProvider(
   getCustomAttributes?: () => string[]
 ): void {
   if (isProviderRegistered) return;
-  isProviderRegistered = true;
 
-  monaco.languages.registerCompletionItemProvider(LQL_LANGUAGE_ID, {
+  const completionProvider = monaco.languages.registerCompletionItemProvider(LQL_LANGUAGE_ID, {
     provideCompletionItems: (model, position) => {
       const word = model.getWordUntilPosition(position);
       const range = {
@@ -210,7 +209,8 @@ export function registerLqlCompletionProvider(
   });
 
   // Hover Provider
-  monaco.languages.registerHoverProvider(LQL_LANGUAGE_ID, {
+  try {
+    monaco.languages.registerHoverProvider(LQL_LANGUAGE_ID, {
     provideHover: (model, position) => {
       const word = model.getWordAtPosition(position);
       if (!word) return null;
@@ -266,5 +266,10 @@ export function registerLqlCompletionProvider(
 
       return null;
     },
-  });
+    });
+  } catch (error) {
+    completionProvider.dispose();
+    throw error;
+  }
+  isProviderRegistered = true;
 }
