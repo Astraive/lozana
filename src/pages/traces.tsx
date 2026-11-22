@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import { useTraceEvents, useQueryEvents } from "@/lib/hooks";
 import { buildTraceTree, type TraceSpan } from "@/lib/traces/trace-builder";
@@ -61,6 +61,13 @@ export default function TracesPage() {
   const activeTraceId = searchParams.get("trace_id") || "";
   const [selectedSpan, setSelectedSpan] = useState<TraceSpan | null>(null);
   const [inspectorOpen, setInspectorOpen] = useState(false);
+  const selectedSpanForTrace =
+    selectedSpan?.trace_id === activeTraceId ? selectedSpan : null;
+
+  useEffect(() => {
+    setSelectedSpan(null);
+    setInspectorOpen(false);
+  }, [activeTraceId]);
 
   // TanStack query for trace events
   const traceQuery = useTraceEvents(activeTraceId);
@@ -182,7 +189,7 @@ export default function TracesPage() {
           /* Render Trace Waterfall */
           <TraceWaterfall
             traceTree={traceTree}
-            selectedSpanId={selectedSpan?.id}
+            selectedSpanId={selectedSpanForTrace?.id}
             onSelectSpan={(span) => {
               setSelectedSpan(span);
               setInspectorOpen(true);
@@ -193,8 +200,8 @@ export default function TracesPage() {
 
       {/* Slide-over Span & Lifecycle Inspector */}
       <SpanDetailPanel
-        span={selectedSpan}
-        open={inspectorOpen}
+        span={selectedSpanForTrace}
+        open={inspectorOpen && selectedSpanForTrace !== null}
         onOpenChange={setInspectorOpen}
         onReconstructCortex={(id) => navigate(`/incidents?incident_id=${encodeURIComponent(id)}`)}
       />
