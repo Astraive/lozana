@@ -46,7 +46,10 @@ function applyTheme(resolved: "dark" | "light") {
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [theme, setThemeState] = useState<Theme>(() => {
-    return (readStoredValue(STORAGE_KEY) as Theme) || "dark"
+    const storedTheme = readStoredValue(STORAGE_KEY)
+    return storedTheme === "dark" || storedTheme === "light" || storedTheme === "system"
+      ? storedTheme
+      : "dark"
   })
   const [systemTheme, setSystemTheme] = useState<"dark" | "light">(getSystemTheme)
 
