@@ -27,6 +27,7 @@ import {
   Eye,
 } from "lucide-react";
 import { toast } from "sonner";
+import { writeTextWithFeedback } from "@/lib/clipboard";
 import type { LozaEvent } from "@/types/event";
 
 interface EventDataGridProps {
@@ -138,10 +139,20 @@ export function EventDataGrid({
     index: number,
   ) => {
     e.stopPropagation();
-    navigator.clipboard.writeText(JSON.stringify(event, null, 2));
-    setCopiedId(getEventRowId(event, index));
-    toast.success("Event JSON copied to clipboard");
-    setTimeout(() => setCopiedId(null), 1500);
+    const key = getEventRowId(event, index);
+    void writeTextWithFeedback(
+      JSON.stringify(event, null, 2),
+      key,
+      navigator.clipboard,
+      {
+        onSuccess: (copiedId) => {
+          setCopiedId(copiedId);
+          toast.success("Event JSON copied to clipboard");
+          setTimeout(() => setCopiedId(null), 1500);
+        },
+        onError: () => toast.error("Failed to copy event JSON"),
+      },
+    );
   };
 
   const renderCellContent = (col: string, val: unknown) => {

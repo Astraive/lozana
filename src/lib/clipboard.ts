@@ -19,10 +19,11 @@ export interface CopyFeedback {
 export async function writeTextWithFeedback(
   text: string,
   key: string,
-  writer: ClipboardWriter,
+  writer: ClipboardWriter | undefined,
   feedback: CopyFeedback,
 ): Promise<void> {
   try {
+    if (!writer) throw new Error("Clipboard API is unavailable");
     await writer.writeText(text);
     feedback.onSuccess(key);
   } catch {
