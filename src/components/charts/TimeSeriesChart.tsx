@@ -2,7 +2,9 @@ import type { ComponentProps } from "react";
 import {
   ResponsiveContainer,
   LineChart as RechartsLineChart,
+  AreaChart as RechartsAreaChart,
   Line,
+  Area,
   XAxis,
   YAxis,
   CartesianGrid,
@@ -18,6 +20,7 @@ interface TimeSeriesChartProps {
   yField: string
   height?: number
   color?: string
+  chartType?: "line" | "area"
   className?: string
   /** Draw vertical CartesianGrid lines. Defaults to true. */
   gridVertical?: boolean
@@ -31,14 +34,16 @@ export function TimeSeriesChart({
   yField,
   height = 300,
   color = "var(--primary)",
+  chartType = "line",
   className,
   gridVertical = true,
   tooltipCursor,
 }: TimeSeriesChartProps) {
+  const ChartComponent = chartType === "area" ? RechartsAreaChart : RechartsLineChart
   return (
     <div className={cn("w-full", className)}>
       <ResponsiveContainer width="100%" height={height}>
-        <RechartsLineChart data={data} margin={{ top: 5, right: 10, left: 10, bottom: 5 }}>
+        <ChartComponent data={data} margin={{ top: 5, right: 10, left: 10, bottom: 5 }}>
           <CartesianGrid
             strokeDasharray="3 3"
             stroke="var(--border)"
@@ -68,15 +73,28 @@ export function TimeSeriesChart({
             itemStyle={{ color: "var(--muted-foreground)" }}
             cursor={tooltipCursor}
           />
-          <Line
-            type="monotone"
-            dataKey={yField}
-            stroke={color}
-            strokeWidth={2}
-            dot={false}
-            activeDot={{ r: 4, fill: color, stroke: "var(--background)", strokeWidth: 2 }}
-          />
-        </RechartsLineChart>
+          {chartType === "area" ? (
+            <Area
+              type="monotone"
+              dataKey={yField}
+              stroke={color}
+              strokeWidth={2}
+              fill={color}
+              fillOpacity={0.2}
+              dot={false}
+              activeDot={{ r: 4, fill: color, stroke: "var(--background)", strokeWidth: 2 }}
+            />
+          ) : (
+            <Line
+              type="monotone"
+              dataKey={yField}
+              stroke={color}
+              strokeWidth={2}
+              dot={false}
+              activeDot={{ r: 4, fill: color, stroke: "var(--background)", strokeWidth: 2 }}
+            />
+          )}
+        </ChartComponent>
       </ResponsiveContainer>
     </div>
   )
