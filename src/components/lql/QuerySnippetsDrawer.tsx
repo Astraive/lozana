@@ -29,7 +29,7 @@ export function QuerySnippetsDrawer({
     return () => {
       isMounted.current = false;
       copyRequest.current += 1;
-      clearTimeout(resetTimeout.current);
+      window.clearTimeout(resetTimeout.current);
     };
   }, []);
   const categories = Array.from(new Set(PRESET_SNIPPETS.map((s) => s.category)));
@@ -52,8 +52,8 @@ export function QuerySnippetsDrawer({
         if (!isMounted.current || request !== copyRequest.current) return;
         setCopiedId(copiedId);
         toast.success("Snippet copied to clipboard");
-        clearTimeout(resetTimeout.current);
-        resetTimeout.current = setTimeout(() => {
+        window.clearTimeout(resetTimeout.current);
+        resetTimeout.current = window.setTimeout(() => {
           setCopiedId(null);
           resetTimeout.current = undefined;
         }, 1500);
