@@ -46,3 +46,18 @@ describe("log stream pause stops the query", () => {
     expect(queryCall).toContain("enabled");
   });
 });
+
+describe("log stream auto-scroll", () => {
+  it("scrolls appended rows only while following the bottom and not paused", () => {
+    const panel = source("/LogStreamPanel.tsx");
+    expect(panel).toMatch(/const appendedRows = rows\.length > displayedRowCountRef\.current/);
+    expect(panel).toMatch(/appendedRows && !paused && followBottomRef\.current/);
+    expect(panel).toMatch(/element\.scrollTop = element\.scrollHeight/);
+  });
+
+  it("tracks whether the user is within 24px of the bottom", () => {
+    expect(source("/LogStreamPanel.tsx")).toMatch(
+      /element\.scrollHeight - element\.scrollTop - element\.clientHeight <= 24/,
+    );
+  });
+});
