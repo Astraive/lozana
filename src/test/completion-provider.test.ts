@@ -15,7 +15,7 @@ describe("LQL completion provider registration", () => {
       languages: {
         registerCompletionItemProvider: failedRegistration,
       },
-    } as unknown as MonacoType;
+      } as unknown as typeof MonacoType;
 
     expect(() => registerLqlCompletionProvider(monaco)).toThrow("not initialized");
 
