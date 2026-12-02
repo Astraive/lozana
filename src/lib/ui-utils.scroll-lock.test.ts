@@ -12,7 +12,7 @@ describe("createScrollLock", () => {
     expect(element.style.overflow).toBe("scroll")
   })
 
-  it("keeps a lock acquired during final restoration attached to the element", () => {
+  it("keeps a reacquired lock attached during final restoration", () => {
     let overflow = "scroll"
     let onRestore: (() => void) | undefined
     const element = {
@@ -32,6 +32,8 @@ describe("createScrollLock", () => {
     }
     let releaseReentrant!: () => void
     onRestore = () => {
+      const releaseTransient = createScrollLock(element)
+      releaseTransient()
       releaseReentrant = createScrollLock(element)
     }
 
@@ -39,10 +41,7 @@ describe("createScrollLock", () => {
     releaseOriginal()
     expect(element.style.overflow).toBe("hidden")
 
-    const releaseOverlapping = createScrollLock(element)
     releaseReentrant()
-    expect(element.style.overflow).toBe("hidden")
-    releaseOverlapping()
     expect(element.style.overflow).toBe("scroll")
   })
 
