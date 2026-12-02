@@ -13,17 +13,34 @@ export function chainEventHandlers<E>(
   }
 }
 
-/** Lock scrolling on an element, restoring its previous overflow on release. */
+/** Track overlapping locks without losing the original overflow value. */
+const scrollLocks = new WeakMap<object, { count: number; original: string }>()
+
+/** Lock scrolling on an element, restoring its previous overflow on final release. */
 export function createScrollLock(
   element: { style: { overflow: string } } = document.body
 ): () => void {
-  const previousOverflow = element.style.overflow
+  let state = scrollLocks.get(element)
+  if (!state) {
+    state = { count: 0, original: element.style.overflow }
+    scrollLocks.set(element, state)
+  }
+  state.count++
   element.style.overflow = "hidden"
   let released = false
   return () => {
     if (released) return
     released = true
-    element.style.overflow = previousOverflow
+    if (--state.count === 0) {
+      element.style.overflow = state.original
+      const currentState = scrollLocks.get(element)
+      if (currentState === state) {
+        if (state.count === 0) scrollLocks.delete(element)
+        else element.style.overflow = "hidden"
+      } else if (currentState) {
+        element.style.overflow = "hidden"
+      }
+    }
   }
 }
 
