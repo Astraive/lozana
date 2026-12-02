@@ -195,6 +195,43 @@ describe("Trace Tree Builder", () => {
     expect(emptyTree.total_duration_ms).toBe(0);
   });
 
+  it("keeps trace offsets finite when an event timestamp is invalid", () => {
+    const tree = buildTraceTree([
+      {
+        trace_id: "trace-invalid-timestamp",
+        span_id: "invalid",
+        timestamp: "not-a-date",
+        service: "api",
+        duration_ms: 10,
+      },
+      {
+        trace_id: "trace-invalid-timestamp",
+        span_id: "first-valid",
+        timestamp: "2026-01-01T00:00:05Z",
+        service: "api",
+        duration_ms: 10,
+      },
+      {
+        trace_id: "trace-invalid-timestamp",
+        span_id: "later-valid",
+        timestamp: "2026-01-01T00:00:08Z",
+        service: "api",
+        duration_ms: 10,
+      },
+    ]);
+
+    const offsets = new Map(
+      tree.all_spans.map((span) => [span.span_id, span.start_offset_ms])
+    );
+    expect(offsets.get("invalid")).toBe(0);
+    expect(offsets.get("first-valid")).toBe(0);
+    expect(offsets.get("later-valid")).toBe(3000);
+    expect(tree.total_duration_ms).toBe(3010);
+    expect(
+      tree.all_spans.every((span) => Number.isFinite(span.start_offset_ms))
+    ).toBe(true);
+  });
+
   it("assigns unique identities to duplicate supplied span IDs", () => {
     const tree = buildTraceTree([
       {
