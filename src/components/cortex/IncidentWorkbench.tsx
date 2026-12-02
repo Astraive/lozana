@@ -74,9 +74,11 @@ export function IncidentWorkbench({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [feedbackState, setFeedbackState] = useState<Record<string, FeedbackVote>>({});
   const copyResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const copyRequestRef = useRef(0);
 
   useEffect(() => {
     return () => {
+      copyRequestRef.current += 1;
       if (copyResetTimerRef.current !== null) {
         clearTimeout(copyResetTimerRef.current);
         copyResetTimerRef.current = null;
@@ -85,20 +87,23 @@ export function IncidentWorkbench({
   }, []);
 
   const handleCopy = (text: string, id: string) => {
+    const requestId = ++copyRequestRef.current;
     void copyTextToClipboard(text).then((copied) => {
+      if (requestId !== copyRequestRef.current) return;
       if (!copied) {
         toast.error("Failed to copy command to clipboard");
         return;
       }
 
-      clearTimeout(copyResetTimerRef.current);
+      if (copyResetTimerRef.current !== null) {
+        clearTimeout(copyResetTimerRef.current);
+      }
       setCopiedId(id);
       toast.success("Command copied to clipboard");
-      const timer = setTimeout(() => {
+      copyResetTimerRef.current = setTimeout(() => {
         copyResetTimerRef.current = null;
         setCopiedId(null);
       }, 1500);
-      copyResetTimerRef.current = timer;
     });
   };
 

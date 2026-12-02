@@ -163,7 +163,7 @@ describe("IncidentWorkbench copy-reset timer", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it("starts the reset period after a delayed clipboard write succeeds", async () => {
+  it("shows the indicator for a full interval when the write resolves after 1500 ms", async () => {
     const deferred = Promise.withResolvers<void>();
     vi.stubGlobal("navigator", {
       clipboard: { writeText: () => deferred.promise },
@@ -172,17 +172,52 @@ describe("IncidentWorkbench copy-reset timer", () => {
     vi.useFakeTimers();
 
     (buttons[0].props!.onClick as () => void)();
-    vi.advanceTimersByTime(2000);
-    expect(vi.getTimerCount()).toBe(0);
-
+    vi.advanceTimersByTime(1500);
     deferred.resolve();
     await Promise.resolve();
     await Promise.resolve();
-    expect(vi.getTimerCount()).toBe(1);
-    expect(harness.states[0].value).toBe("rem-1");
 
-    vi.advanceTimersByTime(1500);
-    expect(vi.getTimerCount()).toBe(0);
+    expect(harness.states[0].value).toBe("rem-1");
+    expect(vi.getTimerCount()).toBe(1);
+    vi.advanceTimersByTime(1499);
+    expect(harness.states[0].value).toBe("rem-1");
+    vi.advanceTimersByTime(1);
     expect(harness.states[0].value).toBeNull();
+  });
+
+  it("ignores an older clipboard write that resolves after a newer copy", async () => {
+    const older = Promise.withResolvers<void>();
+    const newer = Promise.withResolvers<void>();
+    const writeText = vi.fn().mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    const buttons = copyButtons();
+    vi.useFakeTimers();
+
+    (buttons[0].props!.onClick as () => void)();
+    (buttons[1].props!.onClick as () => void)();
+    newer.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(harness.states[0].value).toBe("rem-2");
+
+    older.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(harness.states[0].value).toBe("rem-2");
+    expect(vi.getTimerCount()).toBe(1);
+  });
+
+  it("does not show success when the clipboard write fails", async () => {
+    const writeText = vi.fn().mockRejectedValue(new Error("permission denied"));
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    const buttons = copyButtons();
+    vi.useFakeTimers();
+
+    (buttons[0].props!.onClick as () => void)();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(harness.states[0].value).toBeNull();
+    expect(vi.getTimerCount()).toBe(0);
   });
 });
