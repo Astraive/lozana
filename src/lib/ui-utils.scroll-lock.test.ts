@@ -12,6 +12,40 @@ describe("createScrollLock", () => {
     expect(element.style.overflow).toBe("scroll")
   })
 
+  it("keeps a lock acquired during final restoration attached to the element", () => {
+    let overflow = "scroll"
+    let onRestore: (() => void) | undefined
+    const element = {
+      style: {
+        get overflow() {
+          return overflow
+        },
+        set overflow(value: string) {
+          overflow = value
+          if (value === "scroll" && onRestore) {
+            const restore = onRestore
+            onRestore = undefined
+            restore()
+          }
+        },
+      },
+    }
+    let releaseReentrant!: () => void
+    onRestore = () => {
+      releaseReentrant = createScrollLock(element)
+    }
+
+    const releaseOriginal = createScrollLock(element)
+    releaseOriginal()
+    expect(element.style.overflow).toBe("hidden")
+
+    const releaseOverlapping = createScrollLock(element)
+    releaseReentrant()
+    expect(element.style.overflow).toBe("hidden")
+    releaseOverlapping()
+    expect(element.style.overflow).toBe("scroll")
+  })
+
   it("supports reverse release order and idempotent cleanup", () => {
     const element = { style: { overflow: "auto" } }
     const releaseA = createScrollLock(element)

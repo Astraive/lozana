@@ -33,7 +33,8 @@ export function createScrollLock(
     released = true
     if (--state.count === 0) {
       element.style.overflow = state.original
-      scrollLocks.delete(element)
+      if (state.count === 0) scrollLocks.delete(element)
+      else element.style.overflow = "hidden"
     }
   }
 }
