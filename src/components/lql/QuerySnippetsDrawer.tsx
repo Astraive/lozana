@@ -21,13 +21,17 @@ export function QuerySnippetsDrawer({
   const [search, setSearch] = useState("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const resetTimeout = useRef<number | undefined>(undefined);
+  const copyRequest = useRef(0);
+  const isMounted = useRef(true);
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    isMounted.current = true;
+    return () => {
+      isMounted.current = false;
+      copyRequest.current += 1;
       clearTimeout(resetTimeout.current);
-    },
-    [],
-  );
+    };
+  }, []);
   const categories = Array.from(new Set(PRESET_SNIPPETS.map((s) => s.category)));
 
   const filteredSnippets = PRESET_SNIPPETS.filter((s) => {
@@ -40,19 +44,24 @@ export function QuerySnippetsDrawer({
     );
   });
 
-  const handleCopy = (snippet: QuerySnippet, e: React.MouseEvent) => {
+  const handleCopy = async (snippet: QuerySnippet, e: React.MouseEvent) => {
     e.stopPropagation();
-    void writeTextWithFeedback(snippet.query, snippet.id, navigator.clipboard, {
+    const request = ++copyRequest.current;
+    await writeTextWithFeedback(snippet.query, snippet.id, navigator.clipboard, {
       onSuccess: (copiedId) => {
+        if (!isMounted.current || request !== copyRequest.current) return;
         setCopiedId(copiedId);
         toast.success("Snippet copied to clipboard");
         clearTimeout(resetTimeout.current);
         resetTimeout.current = setTimeout(() => {
           setCopiedId(null);
-          resetTimeout.current = null;
+          resetTimeout.current = undefined;
         }, 1500);
       },
-      onError: () => toast.error("Failed to copy snippet"),
+      onError: () => {
+        if (!isMounted.current || request !== copyRequest.current) return;
+        toast.error("Failed to copy snippet");
+      },
     });
   };
 
