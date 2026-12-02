@@ -50,6 +50,21 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
         [key: string]: unknown
       }>
       const childRef = child.props.ref
+      const mergedProps = { ...props }
+      for (const propName of Object.keys(props)) {
+        const buttonHandler = props[propName as keyof typeof props]
+        const childHandler = child.props[propName]
+        if (
+          /^on[A-Z]/.test(propName) &&
+          typeof buttonHandler === "function" &&
+          typeof childHandler === "function"
+        ) {
+          mergedProps[propName as keyof typeof mergedProps] = ((...args: unknown[]) => {
+            childHandler(...args)
+            buttonHandler(...args)
+          }) as never
+        }
+      }
       const mergedRef = (node: HTMLElement | null) => {
         if (typeof ref === "function") ref(node as HTMLButtonElement | null)
         else if (ref) ref.current = node as HTMLButtonElement | null
@@ -57,7 +72,7 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
         else if (childRef) childRef.current = node
       }
       return React.cloneElement(child, {
-        ...props,
+        ...mergedProps,
         className: cn(classes, child.props.className),
         ref: mergedRef,
       })
