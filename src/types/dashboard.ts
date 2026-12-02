@@ -1,15 +1,18 @@
-export type PanelType =
-  | "timeseries"
-  | "stat"
-  | "bar"
-  | "pie"
-  | "heatmap"
-  | "gauge"
-  | "table"
-  | "logstream"
-  | "tracelist"
-  | "markdown";
 
+export const PANEL_TYPES = [
+  "timeseries",
+  "stat",
+  "bar",
+  "pie",
+  "heatmap",
+  "gauge",
+  "table",
+  "logstream",
+  "tracelist",
+  "markdown",
+] as const;
+
+export type PanelType = (typeof PANEL_TYPES)[number];
 export interface Dashboard {
   id: string;
   title: string;
@@ -42,13 +45,29 @@ export interface Panel {
   visualization?: PanelVisualization;
 }
 
+export const PANEL_VISUALIZATION_UNITS = [
+  "none",
+  "ms",
+  "s",
+  "bytes",
+  "kb",
+  "mb",
+  "percent",
+  "req/s",
+  "count",
+] as const;
+
+export const PANEL_CHART_TYPES = ["line", "area", "stacked-bar", "grouped-bar"] as const;
+
+export const DASHBOARD_VARIABLE_TYPES = ["query", "custom", "textbox"] as const;
+
 export interface PanelVisualization {
   xField?: string;
   yField?: string;
   groupBy?: string;
-  unit?: "none" | "ms" | "s" | "bytes" | "kb" | "mb" | "percent" | "req/s" | "count";
+  unit?: (typeof PANEL_VISUALIZATION_UNITS)[number];
   color?: string;
-  chartType?: "line" | "area" | "stacked-bar" | "grouped-bar";
+  chartType?: (typeof PANEL_CHART_TYPES)[number];
   thresholds?: Threshold[];
   sparkline?: boolean;
   gaugeMin?: number;
@@ -67,10 +86,11 @@ export interface DashboardVariable {
   id: string;
   name: string;
   label?: string;
-  type: "query" | "custom" | "textbox";
+  type: (typeof DASHBOARD_VARIABLE_TYPES)[number];
   query?: string;
   options?: string[];
   defaultValue?: string;
   currentValue?: string;
   includeAll?: boolean;
 }
+
