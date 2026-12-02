@@ -195,6 +195,79 @@ describe("Trace Tree Builder", () => {
     expect(emptyTree.total_duration_ms).toBe(0);
   });
 
+  it("assigns unique identities to duplicate supplied span IDs", () => {
+    const tree = buildTraceTree([
+      {
+        trace_id: "trace-duplicates",
+        span_id: "same",
+        timestamp: "2026-01-01T00:00:00Z",
+        service: "api",
+        event: "first",
+      },
+      {
+        trace_id: "trace-duplicates",
+        span_id: "same",
+        timestamp: "2026-01-01T00:00:01Z",
+        service: "api",
+        event: "second",
+      },
+      {
+        trace_id: "trace-duplicates",
+        span_id: "child",
+        parent_span_id: "same",
+        timestamp: "2026-01-01T00:00:02Z",
+        service: "api",
+        event: "child",
+      },
+    ]);
+
+    expect(tree.all_spans.map((span) => span.id)).toEqual([
+      "same",
+      "same_1",
+      "child",
+    ]);
+    expect(new Set(tree.all_spans.map((span) => span.id)).size).toBe(3);
+    expect(tree.root_spans.map((span) => span.id)).toEqual(["same", "same_1"]);
+    expect(tree.root_spans[0].children.map((span) => span.id)).toEqual(["child"]);
+    expect(tree.root_spans[1].children).toEqual([]);
+  });
+  it("keeps supplied IDs ahead of colliding synthetic IDs", () => {
+    const syntheticEvent = {
+      trace_id: "trace-synthetic-collision",
+      timestamp: "2026-01-01T00:00:00Z",
+      service: "api",
+      event: "synthetic",
+    };
+    const syntheticId = buildTraceTree([syntheticEvent]).all_spans[0].id;
+    const tree = buildTraceTree([
+      syntheticEvent,
+      {
+        trace_id: "trace-synthetic-collision",
+        span_id: syntheticId,
+        timestamp: "2026-01-01T00:00:01Z",
+        service: "api",
+        event: "explicit",
+      },
+      {
+        trace_id: "trace-synthetic-collision",
+        span_id: "child",
+        parent_span_id: syntheticId,
+        timestamp: "2026-01-01T00:00:02Z",
+        service: "api",
+        event: "child",
+      },
+    ]);
+
+    expect(tree.all_spans.map((span) => span.id)).toEqual([
+      `${syntheticId}_1`,
+      syntheticId,
+      "child",
+    ]);
+    expect(new Set(tree.all_spans.map((span) => span.id)).size).toBe(3);
+    expect(tree.all_spans[1].children.map((span) => span.id)).toEqual(["child"]);
+  });
+
+
   it("derives stable unique identities for events without IDs", () => {
     const events = [
       {
