@@ -3,7 +3,9 @@ import type { DashboardVariable } from "@/types/dashboard";
 /** Extract option values from a query result (first column of each row). */
 export function extractQueryOptions(rows: Record<string, unknown>[]): string[] {
   return rows
-    .map((r) => String(Object.values(r)[0] || ""))
+    .map((row) => Object.values(row)[0])
+    .filter((value): value is Exclude<typeof value, null | undefined> => value != null)
+    .map(String)
     .filter(Boolean);
 }
 

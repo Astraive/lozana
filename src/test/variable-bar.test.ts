@@ -28,6 +28,19 @@ describe("VariableBar query option handling", () => {
     ).toEqual(["200", "404"]);
   });
 
+  it("keeps zero and false while dropping null, missing, and empty values", () => {
+    expect(
+      extractQueryOptions([
+        { value: 0 },
+        { value: false },
+        { value: null },
+        {},
+        { value: "" },
+        { value: "ordinary" },
+      ])
+    ).toEqual(["0", "false", "ordinary"]);
+  });
+
   it("does not fabricate unrelated service names when a query fails", () => {
     // A status-code/region variable must never show service-name choices just
     // because its query rejected. The fallback is empty for unconfigured vars.
