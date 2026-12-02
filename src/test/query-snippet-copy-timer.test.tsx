@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { QuerySnippetsDrawer } from "@/components/lql/QuerySnippetsDrawer";
 
 afterEach(() => {
@@ -8,7 +8,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-it("keeps the latest snippet copy indicator for its full timeout and cleans up", () => {
+it("keeps the latest snippet copy indicator for its full timeout and cleans up", async () => {
   vi.useFakeTimers();
   Object.defineProperty(navigator, "clipboard", {
     configurable: true,
@@ -21,9 +21,15 @@ it("keeps the latest snippet copy indicator for its full timeout and cleans up",
     button.querySelector(".lucide-copy") || button.querySelector(".lucide-check"),
   );
 
-  fireEvent.click(copyButtons[0]);
+  await act(async () => {
+    fireEvent.click(copyButtons[0]);
+    await Promise.resolve();
+  });
   vi.advanceTimersByTime(1000);
-  fireEvent.click(copyButtons[1]);
+  await act(async () => {
+    fireEvent.click(copyButtons[1]);
+    await Promise.resolve();
+  });
   vi.advanceTimersByTime(600);
   expect(copyButtons[1].querySelector(".lucide-check")).toBeTruthy();
 
