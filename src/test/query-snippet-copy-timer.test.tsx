@@ -1,0 +1,42 @@
+// @vitest-environment jsdom
+import { afterEach, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import { QuerySnippetsDrawer } from "@/components/lql/QuerySnippetsDrawer";
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+it("keeps the latest snippet copy indicator for its full timeout, then expires it and cleans up", async () => {
+  vi.useFakeTimers();
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText: vi.fn().mockResolvedValue(undefined) },
+  });
+  const view = render(
+    <QuerySnippetsDrawer open onOpenChange={() => {}} onSelectSnippet={() => {}} />,
+  );
+  const copyButtons = Array.from(document.querySelectorAll("button")).filter((button) =>
+    button.querySelector(".lucide-copy") || button.querySelector(".lucide-check"),
+  );
+
+  await act(async () => {
+    fireEvent.click(copyButtons[0]);
+    await Promise.resolve();
+  });
+  vi.advanceTimersByTime(1000);
+  await act(async () => {
+    fireEvent.click(copyButtons[1]);
+    await Promise.resolve();
+  });
+  vi.advanceTimersByTime(600);
+  expect(copyButtons[1].querySelector(".lucide-check")).toBeTruthy();
+  act(() => vi.advanceTimersByTime(899));
+  expect(copyButtons[1].querySelector(".lucide-check")).toBeTruthy();
+  act(() => vi.advanceTimersByTime(1));
+  expect(copyButtons[1].querySelector(".lucide-check")).toBeFalsy();
+
+  view.unmount();
+  expect(vi.getTimerCount()).toBe(0);
+});
