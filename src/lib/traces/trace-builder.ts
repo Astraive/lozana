@@ -134,16 +134,41 @@ export function buildTraceTree(events: (LozaEvent | Record<string, unknown>)[]):
   let errorCount = 0;
   const spanMap = new Map<string, TraceSpan>();
   const flatSpans: TraceSpan[] = [];
+  const suppliedSpanIds = new Set(
+    sorted
+      .map((event) => String(event.span_id || event.event_id || ""))
+      .filter(Boolean)
+  );
+  const spanIdOccurrences = new Map<string, number>();
   const syntheticIdOccurrences = new Map<string, number>();
+  const usedSpanIds = new Set<string>();
 
   for (const evt of sorted) {
+    const isSynthetic = !evt.span_id && !evt.event_id;
     let spanId = String(evt.span_id || evt.event_id || "");
-    if (!spanId) {
+    if (isSynthetic) {
       const baseId = `synthetic_${stableHash(syntheticSpanKey(evt, traceId))}`;
       const occurrence = syntheticIdOccurrences.get(baseId) ?? 0;
       syntheticIdOccurrences.set(baseId, occurrence + 1);
       spanId = occurrence === 0 ? baseId : `${baseId}_${occurrence}`;
     }
+
+    const baseSpanId = spanId;
+    let occurrence = isSynthetic ? 0 : spanIdOccurrences.get(baseSpanId) ?? 0;
+    if (occurrence > 0) {
+      spanId = `${baseSpanId}_${occurrence}`;
+    }
+    while (
+      usedSpanIds.has(spanId) ||
+      (suppliedSpanIds.has(spanId) && (isSynthetic || spanId !== baseSpanId))
+    ) {
+      occurrence++;
+      spanId = `${baseSpanId}_${occurrence}`;
+    }
+    if (!isSynthetic) {
+      spanIdOccurrences.set(baseSpanId, occurrence + 1);
+    }
+    usedSpanIds.add(spanId);
     const parentSpanId = evt.parent_span_id ? String(evt.parent_span_id) : undefined;
     const service = String(evt.service || "unknown");
     const level = String(evt.level || "info").toLowerCase();
@@ -154,6 +179,7 @@ export function buildTraceTree(events: (LozaEvent | Record<string, unknown>)[]):
       1,
       typeof evt.duration_ms === "number" ? evt.duration_ms : 10
     );
+
 
     if (level === "error" || level === "fatal") {
       errorCount++;
@@ -187,6 +213,13 @@ export function buildTraceTree(events: (LozaEvent | Record<string, unknown>)[]):
       rawEvent: evt,
     };
 
+    // Parent references to duplicate supplied IDs resolve to the first span.
+    // Explicit IDs take precedence over generated synthetic identities.
+    if (!isSynthetic || !suppliedSpanIds.has(baseSpanId)) {
+      if (!spanMap.has(baseSpanId)) {
+        spanMap.set(baseSpanId, span);
+      }
+    }
     spanMap.set(spanId, span);
     flatSpans.push(span);
   }
@@ -205,6 +238,7 @@ export function buildTraceTree(events: (LozaEvent | Record<string, unknown>)[]):
 
   // When no parent hierarchy is declared every span is a legitimate root. Keep each
   // span as its own root instead of fabricating a hierarchy under flatSpans[0],
+
   // which would collapse independent spans and assign them incorrect depths.
 
   // Compute depths recursively
