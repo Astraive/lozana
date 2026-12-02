@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useCollectorHealth } from "@/lib/hooks";
 import { listDatabaseConnections } from "@/lib/api/events";
-import { errorMessage, formatHealthMetric, isSinkHealthy } from "@/lib/page-logic";
+import { errorMessage, isSinkHealthy } from "@/lib/page-logic";
 import { useAppStore } from "@/stores/app.store";
 import { LiveTailView } from "@/components/live/LiveTailView";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -141,7 +141,6 @@ export default function CollectorPage() {
                 </span>
                 <div className="text-2xl font-bold font-mono text-foreground">
                   {formatMetricValue(d?.events_ingested, "—")}
-                  {formatHealthMetric(d?.events_ingested)}
                 </div>
               </CardContent>
             </Card>
@@ -154,7 +153,6 @@ export default function CollectorPage() {
                 </span>
                 <div className="text-2xl font-bold font-mono text-emerald-400">
                   {formatMetricValue(d?.events_accepted, "—")}
-                  {formatHealthMetric(d?.events_accepted)}
                 </div>
               </CardContent>
             </Card>
@@ -167,7 +165,6 @@ export default function CollectorPage() {
                 </span>
                 <div className="text-2xl font-bold font-mono text-amber-400">
                   {formatMetricValue(d?.events_quarantined, "0")}
-                  {formatHealthMetric(d?.events_quarantined)}
                 </div>
               </CardContent>
             </Card>
@@ -180,7 +177,6 @@ export default function CollectorPage() {
                 </span>
                 <div className="text-2xl font-bold font-mono text-red-400">
                   {formatMetricValue(d?.dlq_size, "0")}
-                  {formatHealthMetric(d?.dlq_size)}
                 </div>
               </CardContent>
             </Card>
