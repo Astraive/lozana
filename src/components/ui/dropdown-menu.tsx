@@ -77,9 +77,11 @@ const DropdownMenuTrigger = React.forwardRef<HTMLButtonElement, DropdownMenuTrig
       const childProps = child.props as typeof child.props & {
         className?: string
         "aria-haspopup"?: React.AriaAttributes["aria-haspopup"]
+        type?: React.ButtonHTMLAttributes<HTMLButtonElement>["type"]
       }
       const childPropsToClone: Record<string, unknown> = {
         ...props,
+        type: props.type ?? childProps.type ?? "button",
         className: cn(
           "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
           childProps.className,

@@ -39,6 +39,27 @@ describe("asChild trigger props", () => {
     expect(screen.getByText("Sheet content")).toBeTruthy()
   })
 
+  it("defaults Sheet asChild triggers to type=button inside a form", () => {
+    const onSubmit = vi.fn((event: React.FormEvent<HTMLFormElement>) => event.preventDefault())
+    render(
+      <form onSubmit={onSubmit}>
+        <Sheet>
+          <SheetTrigger asChild>
+            <button>Open sheet</button>
+          </SheetTrigger>
+          <SheetContent>Sheet content</SheetContent>
+        </Sheet>
+      </form>,
+    )
+
+    const trigger = screen.getByRole("button", { name: "Open sheet" })
+    expect(trigger.getAttribute("type")).toBe("button")
+    fireEvent.click(trigger)
+
+    expect(onSubmit).not.toHaveBeenCalled()
+    expect(screen.getByText("Sheet content")).toBeTruthy()
+  })
+
   it("merges Sheet focus classes with wrapper classes outside asChild", () => {
     render(
       <Sheet>
@@ -130,6 +151,27 @@ describe("asChild trigger props", () => {
     expect(trigger.getAttribute("aria-expanded")).toBe("true")
     expect(childClick).toHaveBeenCalledOnce()
     expect(wrapperClick).toHaveBeenCalledOnce()
+    expect(screen.getByText("Menu content")).toBeTruthy()
+  })
+
+  it("defaults Dropdown asChild triggers to type=button inside a form", () => {
+    const onSubmit = vi.fn((event: React.FormEvent<HTMLFormElement>) => event.preventDefault())
+    render(
+      <form onSubmit={onSubmit}>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button>Open menu</button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent>Menu content</DropdownMenuContent>
+        </DropdownMenu>
+      </form>,
+    )
+
+    const trigger = screen.getByRole("button", { name: "Open menu" })
+    expect(trigger.getAttribute("type")).toBe("button")
+    fireEvent.click(trigger)
+
+    expect(onSubmit).not.toHaveBeenCalled()
     expect(screen.getByText("Menu content")).toBeTruthy()
   })
 })
