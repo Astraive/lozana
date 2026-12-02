@@ -8,7 +8,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-it("keeps the latest snippet copy indicator for its full timeout and cleans up", async () => {
+it("keeps the latest snippet copy indicator for its full timeout, then expires it and cleans up", async () => {
   vi.useFakeTimers();
   Object.defineProperty(navigator, "clipboard", {
     configurable: true,
@@ -32,6 +32,10 @@ it("keeps the latest snippet copy indicator for its full timeout and cleans up",
   });
   vi.advanceTimersByTime(600);
   expect(copyButtons[1].querySelector(".lucide-check")).toBeTruthy();
+  act(() => vi.advanceTimersByTime(899));
+  expect(copyButtons[1].querySelector(".lucide-check")).toBeTruthy();
+  act(() => vi.advanceTimersByTime(1));
+  expect(copyButtons[1].querySelector(".lucide-check")).toBeFalsy();
 
   view.unmount();
   expect(vi.getTimerCount()).toBe(0);
