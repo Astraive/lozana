@@ -54,6 +54,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   const setTheme = useCallback((newTheme: Theme) => {
     if (newTheme === "system") {
+      // The OS preference may have changed while the system listener was inactive.
       setSystemTheme(getSystemTheme())
     }
     setThemeState(newTheme)

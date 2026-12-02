@@ -139,6 +139,34 @@ describe("ThemeProvider system theme changes", () => {
     }
   });
 
+  it("uses the latest OS preference changed while explicit mode is active", () => {
+    localStorage.setItem("lozana-theme", "light");
+    const mql = installMatchMedia(false);
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    act(() => {
+      root.render(createElement(ThemeProvider, null, createElement(SystemSwitchProbe)));
+    });
+
+    try {
+      expect(container.querySelector("output")?.textContent).toBe("light");
+      act(() => {
+        mql.setMatches(true);
+      });
+      act(() => {
+        container.querySelector("button")?.dispatchEvent(
+          new MouseEvent("click", { bubbles: true }),
+        );
+      });
+
+      expect(container.querySelector("output")?.textContent).toBe("dark");
+      expect(document.documentElement.classList.contains("dark")).toBe(true);
+    } finally {
+      act(() => root.unmount());
+      container.remove();
+    }
+  });
   it("reads the current OS preference when switching to system mode", () => {
     localStorage.setItem("lozana-theme", "light");
     const mql = installMatchMedia(false);
