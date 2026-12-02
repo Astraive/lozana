@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useRef, useEffect } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -27,6 +27,7 @@ import {
   Eye,
 } from "lucide-react";
 import { toast } from "sonner";
+import { writeTextWithFeedback } from "@/lib/clipboard";
 import type { LozaEvent } from "@/types/event";
 
 interface EventDataGridProps {
@@ -73,8 +74,18 @@ export function EventDataGrid({
   onToggleDiffSelect,
 }: EventDataGridProps) {
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const copiedResetTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const copyRequestId = useRef(0);
   const [sortColumn, setSortColumn] = useState<string>("timestamp");
   const [sortDirection, setSortDirection] = useState<"asc" | "desc">("desc");
+
+  useEffect(
+    () => () => {
+      copyRequestId.current += 1;
+      clearTimeout(copiedResetTimer.current);
+    },
+    [],
+  );
 
   // Determine all available columns
   const allColumns = useMemo(() => {
@@ -138,10 +149,26 @@ export function EventDataGrid({
     index: number,
   ) => {
     e.stopPropagation();
-    navigator.clipboard.writeText(JSON.stringify(event, null, 2));
-    setCopiedId(getEventRowId(event, index));
-    toast.success("Event JSON copied to clipboard");
-    setTimeout(() => setCopiedId(null), 1500);
+    const key = getEventRowId(event, index);
+    const requestId = ++copyRequestId.current;
+    void writeTextWithFeedback(
+      JSON.stringify(event, null, 2),
+      key,
+      navigator.clipboard,
+      {
+        onSuccess: (copiedId) => {
+          if (requestId !== copyRequestId.current) return;
+          clearTimeout(copiedResetTimer.current);
+          setCopiedId(copiedId);
+          toast.success("Event JSON copied to clipboard");
+          copiedResetTimer.current = setTimeout(() => {
+            copiedResetTimer.current = undefined;
+            setCopiedId(null);
+          }, 1500);
+        },
+        onError: () => toast.error("Failed to copy event JSON"),
+      },
+    );
   };
 
   const renderCellContent = (col: string, val: unknown) => {

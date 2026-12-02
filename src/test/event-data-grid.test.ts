@@ -1,5 +1,14 @@
-import { describe, expect, it, vi } from "vitest";
-import { getEventRowId } from "@/components/explorer/EventDataGrid";
+// @vitest-environment jsdom
+import { createElement } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { EventDataGrid, getEventRowId } from "@/components/explorer/EventDataGrid";
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 describe("EventDataGrid copy-success feedback id", () => {
   it("uses the row index as a stable id when the event has no event_id", () => {
@@ -25,5 +34,111 @@ describe("EventDataGrid copy-success feedback id", () => {
 
   it("prefers a real event_id when one is present", () => {
     expect(getEventRowId({ event_id: "evt-42" }, 1)).toBe("evt-42");
+  });
+});
+
+describe("EventDataGrid copy-success timer", () => {
+  it("keeps the later copy indicated for its full 1500ms interval", async () => {
+    vi.useFakeTimers();
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: vi.fn().mockResolvedValue(undefined) },
+    });
+    const { container } = render(
+      createElement(EventDataGrid, {
+        events: [{ event_id: "evt-1", service: "api" }],
+        onSelectEvent: () => {},
+      }),
+    );
+    const copyButton = screen.getByTitle("Copy JSON");
+    const isCopied = () => container.querySelector(".lucide-check") !== null;
+
+    await act(async () => {
+      fireEvent.click(copyButton);
+    });
+    expect(isCopied()).toBe(true);
+
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+      fireEvent.click(copyButton);
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(500);
+    });
+    expect(isCopied()).toBe(true);
+
+    await act(async () => {
+      vi.advanceTimersByTime(999);
+    });
+    expect(isCopied()).toBe(true);
+    await act(async () => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(isCopied()).toBe(false);
+  });
+
+  it("clears a pending reset timer on unmount", async () => {
+    vi.useFakeTimers();
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: vi.fn().mockResolvedValue(undefined) },
+    });
+    const clearTimeoutSpy = vi.spyOn(globalThis, "clearTimeout");
+    const { unmount } = render(
+      createElement(EventDataGrid, {
+        events: [{ event_id: "evt-1", service: "api" }],
+        onSelectEvent: () => {},
+      }),
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByTitle("Copy JSON"));
+    });
+    const clearCallsBeforeUnmount = clearTimeoutSpy.mock.calls.length;
+
+    unmount();
+    expect(clearTimeoutSpy.mock.calls.length).toBeGreaterThan(clearCallsBeforeUnmount);
+  });
+
+  it("ignores a stale clipboard write that resolves after a newer copy", async () => {
+    vi.useFakeTimers();
+    let resolveFirstWrite!: () => void;
+    const writeText = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            resolveFirstWrite = resolve;
+          }),
+      )
+      .mockResolvedValueOnce(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+    const { container } = render(
+      createElement(EventDataGrid, {
+        events: [{ event_id: "evt-1", service: "api" }],
+        onSelectEvent: () => {},
+      }),
+    );
+    const copyButton = screen.getByTitle("Copy JSON");
+
+    await act(async () => {
+      fireEvent.click(copyButton);
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(500);
+      fireEvent.click(copyButton);
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(500);
+      resolveFirstWrite();
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+    });
+
+    expect(container.querySelector(".lucide-check")).toBeNull();
   });
 });

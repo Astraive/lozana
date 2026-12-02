@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { writeTextWithFeedback } from "@/lib/clipboard";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/components/ui/sheet";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -34,10 +35,14 @@ export function QuerySnippetsDrawer({
 
   const handleCopy = (snippet: QuerySnippet, e: React.MouseEvent) => {
     e.stopPropagation();
-    navigator.clipboard.writeText(snippet.query);
-    setCopiedId(snippet.id);
-    toast.success("Snippet copied to clipboard");
-    setTimeout(() => setCopiedId(null), 1500);
+    void writeTextWithFeedback(snippet.query, snippet.id, navigator.clipboard, {
+      onSuccess: (copiedId) => {
+        setCopiedId(copiedId);
+        toast.success("Snippet copied to clipboard");
+        setTimeout(() => setCopiedId(null), 1500);
+      },
+      onError: () => toast.error("Failed to copy snippet"),
+    });
   };
 
   return (
