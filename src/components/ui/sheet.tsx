@@ -1,7 +1,7 @@
 import * as React from "react"
 import { createPortal } from "react-dom"
 import { cn } from "@/lib/cn"
-import { chainEventHandlers, createScrollLock } from "@/lib/ui-utils"
+import { createScrollLock } from "@/lib/ui-utils"
 
 interface SheetContextValue {
   open: boolean
