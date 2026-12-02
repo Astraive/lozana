@@ -7,7 +7,7 @@ export interface CortexReconstruction {
   root_cause_summary: string;
   started_at: string;
   resolved_at?: string;
-  severity: "low" | "medium" | "high" | "critical";
+  severity: "low" | "medium" | "high" | "critical" | "unknown";
   causal_chain: CausalChainStep[];
   symptoms: string[];
   affected_services: string[];
@@ -127,4 +127,93 @@ export interface SchemaField {
 export interface CollectorSchema {
   fields: SchemaField[];
   custom_attributes: string[];
+}
+
+/** JSON response DTOs emitted by Astraive/loza/cortex. */
+export interface CortexGraphNodeDTO {
+  id: string;
+  type: string;
+  label: string;
+  attributes: Record<string, unknown> | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CortexGraphEdgeDTO {
+  id: string;
+  from_node_id: string;
+  to_node_id: string;
+  type: string;
+  weight: number;
+  attributes: Record<string, unknown> | null;
+  created_at: string;
+}
+
+export interface CortexGraphViewDTO {
+  nodes: CortexGraphNodeDTO[];
+  edges: CortexGraphEdgeDTO[];
+}
+
+export interface CortexCausalEventDTO {
+  event_id: string;
+  timestamp: string;
+  kind: string;
+  service: string;
+  description: string;
+  attributes: Record<string, unknown> | null;
+  causal_edge: string;
+  signal_density: number;
+}
+
+export interface CortexSimilarIncidentDTO {
+  incident_id: string;
+  timestamp: string;
+  similarity: number;
+  shape: string;
+  resolution: string;
+  resolution_time_seconds: number;
+  success_rate: number;
+}
+
+export interface CortexSymptomDTO {
+  type: string;
+  service: string;
+  metric?: string;
+  threshold?: number;
+  observed?: number;
+  description: string;
+}
+
+export interface CortexRemediationActionDTO {
+  action: string;
+  description: string;
+  success_rate: number;
+  avg_time_to_resolve_seconds: number;
+  priority: number;
+}
+
+export interface CortexIncidentContextDTO {
+  incident_id: string;
+  timestamp: string;
+  causal_chain: CortexCausalEventDTO[] | null;
+  related_services: string[] | null;
+  similar_incidents: CortexSimilarIncidentDTO[] | null;
+  symptoms: CortexSymptomDTO[] | null;
+  suggested_actions: CortexRemediationActionDTO[] | null;
+  partial?: boolean;
+  warnings?: string[];
+  confidence: number;
+  explain: string;
+  explain_report?: {
+    narrative: string;
+    confidence_breakdown: {
+      causal_chain_strength: number;
+      symptom_coverage: number;
+      historical_match: number;
+      remediation_confidence: number;
+    };
+    key_findings: string[];
+    data_gaps: string[];
+    alternative_hypotheses: string[];
+  } | null;
 }

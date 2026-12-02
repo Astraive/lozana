@@ -127,11 +127,12 @@ export function useCollectorVersion() {
   });
 }
 
-export function useServiceGraph(depth = 2) {
-  const queryKey = useScopedQueryKey("cortex", "service-graph", depth);
+export function useServiceGraph(service: string, depth = 2) {
+  const queryKey = useScopedQueryKey("cortex", "service-graph", service, depth);
   return useQuery<ServiceGraph>({
     queryKey,
-    queryFn: () => getServiceGraph(undefined, depth),
+    queryFn: () => getServiceGraph(service, depth),
+    enabled: Boolean(service),
     staleTime: 30_000,
   });
 }
