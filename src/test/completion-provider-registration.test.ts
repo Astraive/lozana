@@ -39,7 +39,7 @@ describe("LQL completion provider registration lifecycle", () => {
         registerCompletionItemProvider: completionRegistration,
         registerHoverProvider: failedHoverRegistration,
       },
-    } as unknown as MonacoType;
+    } as unknown as typeof MonacoType;
 
     expect(() => registerLqlCompletionProvider(monaco)).toThrow("hover unavailable");
 
