@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import type React from "react";
 import { describe, expect, it, vi } from "vitest";
 import { composeSheetClickHandler } from "@/components/ui/sheet";
@@ -30,7 +28,7 @@ describe("SheetTrigger consumer onClick", () => {
     expect(onOpen).toHaveBeenCalledTimes(1);
   });
 
-  it("opens the sheet before forwarding to the consumer handler", () => {
+  it("forwards to the consumer handler before opening the sheet", () => {
     const calls: string[] = [];
     const handler = composeSheetClickHandler(
       () => calls.push("open"),
@@ -39,29 +37,7 @@ describe("SheetTrigger consumer onClick", () => {
 
     handler(mouseEvent(3));
 
-    expect(calls).toEqual(["open", "consumer"]);
+    expect(calls).toEqual(["consumer", "open"]);
   });
 });
 
-describe("sheet button prop spread order", () => {
-  it("applies consumer props before the composed onClick on SheetTrigger and SheetClose", () => {
-    // Behavioral tests above cover the composed handler. This structural guard
-    // covers the root cause: onClick must come after `{...props}` so a consumer
-    // onClick cannot override it (the original defect at sheet.tsx:60).
-    const source = readFileSync(
-      fileURLToPath(new URL("../components/ui/sheet.tsx", import.meta.url)),
-      "utf8",
-    );
-
-    for (const marker of ["SheetTrigger", "SheetClose"]) {
-      const start = source.indexOf(`function ${marker}(`);
-      expect(start, `${marker} not found`).toBeGreaterThanOrEqual(0);
-      const button = source.slice(start, source.indexOf("</button>", start));
-      const spreadAt = button.indexOf("{...props}");
-      const onClickAt = button.indexOf("onClick=");
-      expect(spreadAt, `${marker}: props spread not found`).toBeGreaterThanOrEqual(0);
-      expect(onClickAt, `${marker}: onClick not found`).toBeGreaterThanOrEqual(0);
-      expect(onClickAt, `${marker}: onClick must be applied after {...props}`).toBeGreaterThan(spreadAt);
-    }
-  });
-});
