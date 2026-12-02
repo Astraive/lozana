@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import { useTraceEvents, useQueryEvents } from "@/lib/hooks";
 import { buildTraceTree, type TraceSpan } from "@/lib/traces/trace-builder";
@@ -61,13 +61,15 @@ export default function TracesPage() {
   const activeTraceId = searchParams.get("trace_id") || "";
   const [selectedSpan, setSelectedSpan] = useState<TraceSpan | null>(null);
   const [inspectorOpen, setInspectorOpen] = useState(false);
-  const selectedSpanForTrace =
-    selectedSpan?.trace_id === activeTraceId ? selectedSpan : null;
-
-  useEffect(() => {
+  const [previousTraceId, setPreviousTraceId] = useState(activeTraceId);
+  if (previousTraceId !== activeTraceId) {
+    setPreviousTraceId(activeTraceId);
     setSelectedSpan(null);
     setInspectorOpen(false);
-  }, [activeTraceId]);
+  }
+
+  const selectedSpanForTrace =
+    selectedSpan?.trace_id === activeTraceId ? selectedSpan : null;
 
   // TanStack query for trace events
   const traceQuery = useTraceEvents(activeTraceId);
@@ -81,10 +83,6 @@ export default function TracesPage() {
   );
 
   const handleSearch = (traceId: string) => {
-    if (traceId !== activeTraceId) {
-      setSelectedSpan(null);
-      setInspectorOpen(false);
-    }
     setSearchParams({ trace_id: traceId });
   };
 
