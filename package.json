@@ -5,6 +5,7 @@
   "private": true,
   "type": "module",
   "overrides": {
+    "cross-spawn": "7.1.1",
     "dompurify": "3.4.14"
   },
   "scripts": {
@@ -30,7 +31,7 @@
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "react-markdown": "^10.1.0",
-    "react-router-dom": "^7.18.2",
+    "react-router-dom": "^7.18.5",
     "recharts": "^3.10.1",
     "rehype-sanitize": "^6.0.0",
     "remark-gfm": "^4.0.1",
