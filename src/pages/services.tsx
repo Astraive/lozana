@@ -19,14 +19,15 @@ import {
 export default function ServicesPage() {
   const navigate = useNavigate();
   const [search, setSearch] = useState("");
+  const [serviceRootInput, setServiceRootInput] = useState("");
+  const [serviceRoot, setServiceRoot] = useState("");
   const [activeTab, setActiveTab] = useState<"topology" | "grid">("topology");
 
-  const graphQuery = useServiceGraph();
+  const graphQuery = useServiceGraph(serviceRoot);
   const graph = graphQuery.data;
   const filteredServices = (graph?.nodes ?? []).filter((service) =>
     service.name.toLowerCase().includes(search.toLowerCase())
   );
-
 
   return (
     <div className="space-y-6 pb-16">
@@ -39,7 +40,7 @@ export default function ServicesPage() {
           <div>
             <h1 className="text-xl font-bold tracking-tight">Services & Topology Map</h1>
             <p className="text-xs text-muted-foreground">
-              Cortex dependency topology and service telemetry reported by the active scope
+              Choose a root service to view its dependency topology and telemetry from Cortex.
             </p>
           </div>
         </div>
@@ -76,7 +77,38 @@ export default function ServicesPage() {
         </div>
       </div>
 
-      {graphQuery.isLoading ? (
+      <form
+        className="flex items-center gap-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          setServiceRoot(serviceRootInput.trim());
+        }}
+      >
+        <Input
+          aria-label="Topology root service"
+          value={serviceRootInput}
+          onChange={(event) => setServiceRootInput(event.target.value)}
+          placeholder="Root service name"
+          className="max-w-xs text-xs h-8"
+        />
+        <Button type="submit" size="sm" disabled={!serviceRootInput.trim()}>
+          Load topology
+        </Button>
+      </form>
+
+      {!serviceRoot ? (
+        <Card className="min-h-[420px] bg-card border-border">
+          <CardContent className="h-full min-h-[420px] flex flex-col items-center justify-center gap-3 text-center">
+            <Network className="h-8 w-8 text-muted-foreground" />
+            <div>
+              <p className="text-sm font-semibold">Choose a topology root</p>
+              <p className="mt-1 max-w-md text-xs text-muted-foreground">
+                Cortex returns a graph rooted at one service. Enter a service name above to load its dependencies.
+              </p>
+            </div>
+          </CardContent>
+        </Card>
+      ) : graphQuery.isLoading ? (
         <Card className="min-h-[420px] bg-card border-border">
           <CardContent className="h-full min-h-[420px] flex flex-col items-center justify-center gap-3 text-muted-foreground">
             <RefreshCw className="h-5 w-5 animate-spin" />
