@@ -196,4 +196,18 @@ describe("ThemeProvider system theme changes", () => {
       container.remove();
     }
   });
+
+  it("falls back to dark for an unsupported stored theme", () => {
+    localStorage.setItem("lozana-theme", "blue");
+    installMatchMedia(true);
+
+    const { root, container } = renderProvider();
+    try {
+      expect(container.textContent).toBe("dark");
+      expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
+    } finally {
+      act(() => root.unmount());
+      container.remove();
+    }
+  });
 });
