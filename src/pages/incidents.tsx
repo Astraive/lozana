@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import { reconstructIncident, getIncidentGraph } from "@/lib/api/cortex";
 import { isLatestRequest } from "@/lib/page-logic";
 import { IncidentWorkbench } from "@/components/cortex/IncidentWorkbench";
@@ -36,7 +36,6 @@ function IncidentWorkbenchPage({
   onModeChange: (mode: "fast" | "deep") => void;
 }) {
   const [, setSearchParams] = useSearchParams();
-  const navigate = useNavigate();
   const [incidentIdInput, setIncidentIdInput] = useState(urlIncidentId);
   const [reconstruction, setReconstruction] = useState<CortexReconstruction | null>(null);
   const [graph, setGraph] = useState<IncidentGraph | null>(null);
@@ -189,7 +188,6 @@ function IncidentWorkbenchPage({
         <IncidentWorkbench
           reconstruction={reconstruction}
           incidentGraph={graph}
-          onViewTrace={(traceId) => navigate(`/traces?trace_id=${encodeURIComponent(traceId)}`)}
         />
       ) : (
         <Card className="min-h-[420px] bg-card border-border">

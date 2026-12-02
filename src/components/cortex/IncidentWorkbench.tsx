@@ -16,7 +16,6 @@ import {
   Terminal,
   History,
   Sparkles,
-  GitBranch,
 } from "lucide-react";
 import { toast } from "sonner";
 import type { CortexReconstruction, IncidentGraph } from "@/types/cortex";
@@ -24,7 +23,6 @@ import type { CortexReconstruction, IncidentGraph } from "@/types/cortex";
 interface IncidentWorkbenchProps {
   reconstruction: CortexReconstruction;
   incidentGraph?: IncidentGraph;
-  onViewTrace?: (traceId: string) => void;
 }
 
 export type FeedbackVote = "helpful" | "unhelpful";
@@ -69,7 +67,6 @@ export async function copyTextToClipboard(
 export function IncidentWorkbench({
   reconstruction,
   incidentGraph,
-  onViewTrace,
 }: IncidentWorkbenchProps) {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [feedbackState, setFeedbackState] = useState<Record<string, FeedbackVote>>({});
@@ -181,20 +178,6 @@ export function IncidentWorkbench({
                 />
               </div>
 
-              {onViewTrace && reconstruction.incident_id && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  title={`View trace ${reconstruction.incident_id}`}
-                  data-trace-id={reconstruction.incident_id}
-                  onClick={() => onViewTrace(reconstruction.incident_id)}
-                  className="h-7 mt-1 gap-1.5 text-[11px] font-mono text-purple-300 border-purple-500/30 hover:text-purple-200 hover:bg-purple-500/10"
-                >
-                  <GitBranch className="h-3 w-3" />
-                  View Trace
-                </Button>
-              )}
             </div>
           </div>
 
