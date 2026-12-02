@@ -32,9 +32,37 @@ export default function CollectorPage() {
   const d = health.data;
   const app = useAppStore();
   const [connections, setConnections] = useState<{ name: string; backend: string; health: string; primary: boolean }[]>([]);
+  const [connectionsLoading, setConnectionsLoading] = useState(true);
+  const [connectionsError, setConnectionsError] = useState<unknown>(null);
+  const [connectionsRetry, setConnectionsRetry] = useState(0);
+  const requestKey = JSON.stringify([
+    app.collectorUrl,
+    app.activeCollector,
+    app.activeEnvironment,
+    connectionsRetry,
+  ]);
+  const [previousRequestKey, setPreviousRequestKey] = useState(requestKey);
+  if (previousRequestKey !== requestKey) {
+    setPreviousRequestKey(requestKey);
+    setConnectionsLoading(true);
+    setConnectionsError(null);
+  }
   useEffect(() => {
-    listDatabaseConnections().then(setConnections).catch(() => setConnections([]));
-  }, [app.collectorUrl, app.activeCollector, app.activeEnvironment]);
+    let cancelled = false;
+    listDatabaseConnections()
+      .then((result) => {
+        if (!cancelled) setConnections(result);
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) setConnectionsError(error);
+      })
+      .finally(() => {
+        if (!cancelled) setConnectionsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [requestKey]);
   return (
     <div className="space-y-6 pb-16">
       {/* Header */}
@@ -222,7 +250,25 @@ export default function CollectorPage() {
               <CardDescription className="text-xs">Sanitized Collector connection health</CardDescription>
             </CardHeader>
             <CardContent className="p-4 pt-1">
-              {connections.length === 0 ? (
+              {connectionsLoading ? (
+                <p role="status" className="py-4 text-center text-xs text-muted-foreground">
+                  Loading configured connections…
+                </p>
+              ) : connectionsError ? (
+                <div role="alert" className="flex items-center justify-between gap-3 py-3">
+                  <div>
+                    <p className="text-sm font-medium text-destructive">Failed to load database connections</p>
+                    <p className="text-xs text-muted-foreground">{errorMessage(connectionsError)}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setConnectionsRetry((retry) => retry + 1)}
+                    className="rounded border border-border px-3 py-1.5 text-xs font-medium hover:bg-muted"
+                  >
+                    Retry
+                  </button>
+                </div>
+              ) : connections.length === 0 ? (
                 <p className="py-4 text-center text-xs text-muted-foreground">No configured connections.</p>
               ) : (
                 <div className="space-y-2">
