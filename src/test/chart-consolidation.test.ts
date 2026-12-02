@@ -114,4 +114,75 @@ describe("line chart consolidation", () => {
     expect(findByType(chartTree, RechartsLineChart)).toHaveLength(0);
     expect(findByType(chartTree, Line)).toHaveLength(0);
   });
+
+  it("uses the configured measure and falls back only when it is missing or invalid", () => {
+    const panel: Panel = {
+      id: "configured-series",
+      title: "Configured latency",
+      type: "timeseries",
+      query: "from events | take 4",
+      position: { x: 0, y: 0, w: 6, h: 4 },
+      visualization: { yField: "p95_duration_ms" },
+    };
+    const wrapper = TimeSeriesPanel({ panel }) as Element;
+    const renderContent = wrapper.props.children as (
+      data: QueryResult | undefined,
+      isLoading: boolean,
+      error: Error | null,
+    ) => ReactNode;
+    const panelContent = renderContent(
+      {
+        columns: ["bin", "event_count", "p95_duration_ms"],
+        rows: [
+          { bin: "t1", event_count: 3, p95_duration_ms: 250 },
+          { bin: "t2", event_count: 3, p95_duration_ms: 0 },
+          { bin: "t3", event_count: 3, p95_duration_ms: "invalid" },
+          { bin: "t4", event_count: 0 },
+        ],
+      },
+      false,
+      null,
+    );
+    const chartElement = findByType(panelContent, TimeSeriesChart)[0];
+
+    expect(chartElement.props.data).toEqual([
+      { timestamp: "t1", value: 250, service: "series" },
+      { timestamp: "t2", value: 0, service: "series" },
+      { timestamp: "t3", value: 3, service: "series" },
+      { timestamp: "t4", value: 0, service: "series" },
+    ]);
+  });
+
+  it("keeps the finite fallback order when no measure is configured", () => {
+    const panel: Panel = {
+      id: "default-series",
+      title: "Default series",
+      type: "timeseries",
+      query: "from events | take 2",
+      position: { x: 0, y: 0, w: 6, h: 4 },
+    };
+    const wrapper = TimeSeriesPanel({ panel }) as Element;
+    const renderContent = wrapper.props.children as (
+      data: QueryResult | undefined,
+      isLoading: boolean,
+      error: Error | null,
+    ) => ReactNode;
+    const panelContent = renderContent(
+      {
+        columns: ["bin", "event_count", "value", "p95_duration_ms"],
+        rows: [
+          { bin: "t1", event_count: "invalid", p95_duration_ms: 250 },
+          { bin: "t2", value: 6, p95_duration_ms: 250 },
+        ],
+      },
+      false,
+      null,
+    );
+    const chartElement = findByType(panelContent, TimeSeriesChart)[0];
+
+    expect(chartElement.props.data).toEqual([
+      { timestamp: "t1", value: 250, service: "series" },
+      { timestamp: "t2", value: 250, service: "series" },
+    ]);
+  });
 });
