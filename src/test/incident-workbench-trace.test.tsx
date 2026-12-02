@@ -1,29 +1,23 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createElement } from "react";
 import { IncidentWorkbench } from "@/components/cortex/IncidentWorkbench";
 import { MOCK_CORTEX_RECONSTRUCTION } from "./fixtures/events";
 
-function renderWorkbench(onViewTrace?: (traceId: string) => void): string {
+function renderWorkbench(): string {
   return renderToStaticMarkup(
     createElement(IncidentWorkbench, {
       reconstruction: MOCK_CORTEX_RECONSTRUCTION,
-      onViewTrace,
     }),
   );
 }
 
-describe("IncidentWorkbench onViewTrace", () => {
-  it("exposes a View Trace control wired to the reconstruction trace id", () => {
-    const markup = renderWorkbench(vi.fn());
-
-    expect(markup).toContain("View Trace");
-    expect(markup).toContain(`data-trace-id="${MOCK_CORTEX_RECONSTRUCTION.incident_id}"`);
-  });
-
-  it("does not render the control when onViewTrace is not supplied", () => {
+describe("IncidentWorkbench trace navigation", () => {
+  it("keeps trace navigation unavailable when only an incident ID is known", () => {
     const markup = renderWorkbench();
 
     expect(markup).not.toContain("View Trace");
+    expect(markup).not.toContain(`data-trace-id="${MOCK_CORTEX_RECONSTRUCTION.incident_id}"`);
   });
+
 });
