@@ -35,10 +35,20 @@ export default function CollectorPage() {
   const [connectionsLoading, setConnectionsLoading] = useState(true);
   const [connectionsError, setConnectionsError] = useState<unknown>(null);
   const [connectionsRetry, setConnectionsRetry] = useState(0);
-  useEffect(() => {
-    let cancelled = false;
+  const requestKey = JSON.stringify([
+    app.collectorUrl,
+    app.activeCollector,
+    app.activeEnvironment,
+    connectionsRetry,
+  ]);
+  const [previousRequestKey, setPreviousRequestKey] = useState(requestKey);
+  if (previousRequestKey !== requestKey) {
+    setPreviousRequestKey(requestKey);
     setConnectionsLoading(true);
     setConnectionsError(null);
+  }
+  useEffect(() => {
+    let cancelled = false;
     listDatabaseConnections()
       .then((result) => {
         if (!cancelled) setConnections(result);
@@ -52,7 +62,7 @@ export default function CollectorPage() {
     return () => {
       cancelled = true;
     };
-  }, [app.collectorUrl, app.activeCollector, app.activeEnvironment, connectionsRetry]);
+  }, [requestKey]);
   return (
     <div className="space-y-6 pb-16">
       {/* Header */}
