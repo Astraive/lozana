@@ -8,7 +8,8 @@ import {
   LQL_CANONICAL_FIELDS,
 } from "./monaco-lql";
 
-let isProviderRegistered = false;
+let isCompletionProviderRegistered = false;
+let isHoverProviderRegistered = false;
 
 const FUNCTION_DOCS: Record<string, { desc: string; syntax: string; example: string }> = {
   bin: {
@@ -102,9 +103,10 @@ export function registerLqlCompletionProvider(
   monaco: typeof MonacoType,
   getCustomAttributes?: () => string[]
 ): void {
-  if (isProviderRegistered) return;
+  if (isCompletionProviderRegistered && isHoverProviderRegistered) return;
 
-  const completionProvider = monaco.languages.registerCompletionItemProvider(LQL_LANGUAGE_ID, {
+  if (!isCompletionProviderRegistered) {
+    monaco.languages.registerCompletionItemProvider(LQL_LANGUAGE_ID, {
     provideCompletionItems: (model, position) => {
       const word = model.getWordUntilPosition(position);
       const range = {
@@ -207,69 +209,69 @@ export function registerLqlCompletionProvider(
       return { suggestions };
     },
   });
-
-  // Hover Provider
-  try {
-    monaco.languages.registerHoverProvider(LQL_LANGUAGE_ID, {
-    provideHover: (model, position) => {
-      const word = model.getWordAtPosition(position);
-      if (!word) return null;
-
-      const token = word.word.toLowerCase();
-
-      if (FUNCTION_DOCS[token]) {
-        const info = FUNCTION_DOCS[token];
-        return {
-          range: new monaco.Range(
-            position.lineNumber,
-            word.startColumn,
-            position.lineNumber,
-            word.endColumn
-          ),
-          contents: [
-            { value: `**Function: \`${info.syntax}\`**` },
-            { value: info.desc },
-            { value: `*Example:* \`${info.example}\`` },
-          ],
-        };
-      }
-
-      if (KEYWORD_DOCS[token]) {
-        return {
-          range: new monaco.Range(
-            position.lineNumber,
-            word.startColumn,
-            position.lineNumber,
-            word.endColumn
-          ),
-          contents: [
-            { value: `**LQL Keyword: \`${token}\`**` },
-            { value: KEYWORD_DOCS[token] },
-          ],
-        };
-      }
-
-      if (LQL_CANONICAL_FIELDS.includes(token)) {
-        return {
-          range: new monaco.Range(
-            position.lineNumber,
-            word.startColumn,
-            position.lineNumber,
-            word.endColumn
-          ),
-          contents: [
-            { value: `**Canonical Field: \`${token}\`**` },
-            { value: "Standard indexed attribute of Loza wide events" },
-          ],
-        };
-      }
-
-      return null;
-    },
-    });
-  } catch (error) {
-    completionProvider.dispose();
-    throw error;
+    isCompletionProviderRegistered = true;
   }
-  isProviderRegistered = true;
+
+  if (!isHoverProviderRegistered) {
+
+    // Hover Provider
+    monaco.languages.registerHoverProvider(LQL_LANGUAGE_ID, {
+      provideHover: (model, position) => {
+        const word = model.getWordAtPosition(position);
+        if (!word) return null;
+
+        const token = word.word.toLowerCase();
+
+        if (FUNCTION_DOCS[token]) {
+          const info = FUNCTION_DOCS[token];
+          return {
+            range: new monaco.Range(
+              position.lineNumber,
+              word.startColumn,
+              position.lineNumber,
+              word.endColumn
+            ),
+            contents: [
+              { value: `**Function: \`${info.syntax}\`**` },
+              { value: info.desc },
+              { value: `*Example:* \`${info.example}\`` },
+            ],
+          };
+        }
+
+        if (KEYWORD_DOCS[token]) {
+          return {
+            range: new monaco.Range(
+              position.lineNumber,
+              word.startColumn,
+              position.lineNumber,
+              word.endColumn
+            ),
+            contents: [
+              { value: `**LQL Keyword: \`${token}\`**` },
+              { value: KEYWORD_DOCS[token] },
+            ],
+          };
+        }
+
+        if (LQL_CANONICAL_FIELDS.includes(token)) {
+          return {
+            range: new monaco.Range(
+              position.lineNumber,
+              word.startColumn,
+              position.lineNumber,
+              word.endColumn
+            ),
+            contents: [
+              { value: `**Canonical Field: \`${token}\`**` },
+              { value: "Standard indexed attribute of Loza wide events" },
+            ],
+          };
+        }
+
+        return null;
+      },
+    });
+    isHoverProviderRegistered = true;
+  }
 }
