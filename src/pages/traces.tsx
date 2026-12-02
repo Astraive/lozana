@@ -61,6 +61,15 @@ export default function TracesPage() {
   const activeTraceId = searchParams.get("trace_id") || "";
   const [selectedSpan, setSelectedSpan] = useState<TraceSpan | null>(null);
   const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [previousTraceId, setPreviousTraceId] = useState(activeTraceId);
+  if (previousTraceId !== activeTraceId) {
+    setPreviousTraceId(activeTraceId);
+    setSelectedSpan(null);
+    setInspectorOpen(false);
+  }
+
+  const selectedSpanForTrace =
+    selectedSpan?.trace_id === activeTraceId ? selectedSpan : null;
 
   // TanStack query for trace events
   const traceQuery = useTraceEvents(activeTraceId);
@@ -78,7 +87,7 @@ export default function TracesPage() {
   };
 
   const handleSelectTraceSuggestion = (traceId: string) => {
-    setSearchParams({ trace_id: traceId });
+    handleSearch(traceId);
   };
 
   const events = traceQuery.data?.rows ?? [];
@@ -182,7 +191,7 @@ export default function TracesPage() {
           /* Render Trace Waterfall */
           <TraceWaterfall
             traceTree={traceTree}
-            selectedSpanId={selectedSpan?.id}
+            selectedSpanId={selectedSpanForTrace?.id}
             onSelectSpan={(span) => {
               setSelectedSpan(span);
               setInspectorOpen(true);
@@ -193,8 +202,8 @@ export default function TracesPage() {
 
       {/* Slide-over Span & Lifecycle Inspector */}
       <SpanDetailPanel
-        span={selectedSpan}
-        open={inspectorOpen}
+        span={selectedSpanForTrace}
+        open={inspectorOpen && selectedSpanForTrace !== null}
         onOpenChange={setInspectorOpen}
         onReconstructCortex={(id) => navigate(`/incidents?incident_id=${encodeURIComponent(id)}`)}
       />
