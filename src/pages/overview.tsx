@@ -447,7 +447,9 @@ export default function OverviewPage() {
               {health.data.sinks.map((sink) => {
                 const status = sinkStatus(sink);
                 const isHealthy = isSinkHealthy(sink);
-                const statusLabel = status.charAt(0).toUpperCase() + status.slice(1);
+                const statusLabel = isHealthy
+                  ? "Healthy"
+                  : status.charAt(0).toUpperCase() + status.slice(1);
                 return (
                   <div
                     key={sink.name}
