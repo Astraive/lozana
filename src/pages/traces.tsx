@@ -81,11 +81,15 @@ export default function TracesPage() {
   );
 
   const handleSearch = (traceId: string) => {
+    if (traceId !== activeTraceId) {
+      setSelectedSpan(null);
+      setInspectorOpen(false);
+    }
     setSearchParams({ trace_id: traceId });
   };
 
   const handleSelectTraceSuggestion = (traceId: string) => {
-    setSearchParams({ trace_id: traceId });
+    handleSearch(traceId);
   };
 
   const events = traceQuery.data?.rows ?? [];
