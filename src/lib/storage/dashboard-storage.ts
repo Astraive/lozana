@@ -425,7 +425,7 @@ export function importDashboardJson(jsonString: string): Dashboard {
     invalid("variables must be an array");
   }
 
-  const variables = (parsed.variables ?? []).map(parseVariable);
+  const variables = Array.isArray(parsed.variables) ? parsed.variables.map(parseVariable) : [];
   const panels = parsed.panels.map(parsePanel);
   const panelIds = new Set<string>();
   panels.forEach((panel, index) => {
