@@ -16,8 +16,8 @@ interface LogStreamPanelProps {
 export function LogStreamPanel({ panel, onEdit, onDelete, onDuplicate }: LogStreamPanelProps) {
   const [paused, setPaused] = useState(false);
   const [frozenRows, setFrozenRows] = useState<Record<string, unknown>[] | null>(null);
-  const scrollRef = useRef<HTMLDivElement>(null);
   const followBottomRef = useRef(true);
+  const displayedRowCountRef = useRef(0);
 
   const togglePause = (liveRows: Record<string, unknown>[]) => {
     if (paused) {
@@ -73,8 +73,9 @@ export function LogStreamPanel({ panel, onEdit, onDelete, onDuplicate }: LogStre
 
             <div
               ref={(element) => {
-                scrollRef.current = element;
-                if (element && !paused && followBottomRef.current) {
+                const appendedRows = rows.length > displayedRowCountRef.current;
+                displayedRowCountRef.current = rows.length;
+                if (element && appendedRows && !paused && followBottomRef.current) {
                   element.scrollTop = element.scrollHeight;
                 }
               }}
