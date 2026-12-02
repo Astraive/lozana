@@ -100,6 +100,11 @@ function stableHash(value: string): string {
   return (hash >>> 0).toString(36);
 }
 
+function getTimestampMs(event: LozaEvent | Record<string, unknown>): number | null {
+  const timestampMs = new Date(String(event.timestamp || "")).getTime();
+  return Number.isFinite(timestampMs) ? timestampMs : null;
+}
+
 export function buildTraceTree(events: (LozaEvent | Record<string, unknown>)[]): TraceTree {
   if (!events || events.length === 0) {
     return {
@@ -117,14 +122,23 @@ export function buildTraceTree(events: (LozaEvent | Record<string, unknown>)[]):
 
   const traceId = String(events[0].trace_id || "");
 
-  // Sort chronologically
+  // Sort valid timestamps chronologically, keeping invalid timestamps at the end.
   const sorted = [...events].sort((a, b) => {
-    const aTime = new Date(String(a.timestamp || 0)).getTime();
-    const bTime = new Date(String(b.timestamp || 0)).getTime();
+    const aTime = getTimestampMs(a);
+    const bTime = getTimestampMs(b);
+    if (aTime === null) return bTime === null ? 0 : 1;
+    if (bTime === null) return -1;
     return aTime - bTime;
   });
 
-  const baseTimestampMs = new Date(String(sorted[0].timestamp || 0)).getTime();
+  let baseTimestampMs = 0;
+  for (const event of sorted) {
+    const timestampMs = getTimestampMs(event);
+    if (timestampMs !== null) {
+      baseTimestampMs = timestampMs;
+      break;
+    }
+  }
 
   // Collect distinct services
   const distinctServices = Array.from(
@@ -173,8 +187,11 @@ export function buildTraceTree(events: (LozaEvent | Record<string, unknown>)[]):
     const service = String(evt.service || "unknown");
     const level = String(evt.level || "info").toLowerCase();
     const timestampStr = String(evt.timestamp || "");
-    const evtTimeMs = new Date(timestampStr).getTime();
-    const startOffsetMs = Math.max(0, evtTimeMs - baseTimestampMs);
+    const eventTimestampMs = getTimestampMs(evt);
+    const startOffsetMs = Math.max(
+      0,
+      (eventTimestampMs ?? baseTimestampMs) - baseTimestampMs
+    );
     const durationMs = Math.max(
       1,
       typeof evt.duration_ms === "number" ? evt.duration_ms : 10
