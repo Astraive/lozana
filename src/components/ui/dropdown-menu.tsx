@@ -74,8 +74,19 @@ const DropdownMenuTrigger = React.forwardRef<HTMLButtonElement, DropdownMenuTrig
         onClick?: (e: React.MouseEvent) => void
         ref?: React.Ref<HTMLButtonElement>
       }>
-      const childProps: Record<string, unknown> = {
+      const childProps = child.props as typeof child.props & {
+        className?: string
+        "aria-haspopup"?: React.AriaAttributes["aria-haspopup"]
+      }
+      const childPropsToClone: Record<string, unknown> = {
         ...props,
+        className: cn(
+          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+          childProps.className,
+          className,
+        ),
+        "aria-haspopup": props["aria-haspopup"] ?? childProps["aria-haspopup"] ?? "menu",
+        "aria-expanded": props["aria-expanded"] ?? open,
         ref: (node: HTMLButtonElement | null) => {
           mergedRef(node)
           applyRef(child.props.ref, node)
@@ -88,7 +99,7 @@ const DropdownMenuTrigger = React.forwardRef<HTMLButtonElement, DropdownMenuTrig
           () => setOpen(!open)
         ),
       }
-      return React.cloneElement(child, childProps)
+      return React.cloneElement(child, childPropsToClone)
     }
 
     return (
@@ -98,7 +109,7 @@ const DropdownMenuTrigger = React.forwardRef<HTMLButtonElement, DropdownMenuTrig
         aria-haspopup="menu"
         aria-expanded={open}
         className={cn("focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background", className)}
-        onClick={chainEventHandlers(onClick, () => setOpen(!open))}
+        onClick={composeTriggerClick(onClick, () => setOpen(!open))}
         {...props}
       >
         {children}
