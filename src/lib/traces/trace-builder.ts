@@ -106,7 +106,7 @@ function stableHash(value: string): string {
 }
 
 function getTimestampMs(event: LozaEvent | Record<string, unknown>): number | null {
-  const timestampMs = new Date(String(event.timestamp || "")).getTime();
+  const timestampMs = Date.parse(String(event.timestamp || ""));
   return Number.isFinite(timestampMs) ? timestampMs : null;
 }
 
@@ -127,42 +127,51 @@ export function buildTraceTree(events: (LozaEvent | Record<string, unknown>)[]):
 
   const traceId = String(events[0].trace_id || "");
 
-  // Sort valid timestamps chronologically, keeping invalid timestamps at the end.
-  const sorted = [...events].sort((a, b) => {
-    const aTime = getTimestampMs(a);
-    const bTime = getTimestampMs(b);
-    if (aTime === null) return bTime === null ? 0 : 1;
-    if (bTime === null) return -1;
-    return aTime - bTime;
+  // Pre-parse timestamps once before sorting valid timestamps chronologically,
+  // keeping invalid timestamps at the end.
+  const parsedEvents = events.map((event) => ({
+    event,
+    timestampMs: getTimestampMs(event),
+  }));
+
+  parsedEvents.sort((a, b) => {
+    if (a.timestampMs === null) return b.timestampMs === null ? 0 : 1;
+    if (b.timestampMs === null) return -1;
+    return a.timestampMs - b.timestampMs;
   });
 
   let baseTimestampMs = 0;
-  for (const event of sorted) {
-    const timestampMs = getTimestampMs(event);
+  for (const { timestampMs } of parsedEvents) {
     if (timestampMs !== null) {
       baseTimestampMs = timestampMs;
       break;
     }
   }
 
-  // Collect distinct services
+  // Collect distinct services and precompute O(1) color lookups
   const distinctServices = Array.from(
-    new Set(sorted.map((e) => getServiceName(e.service, "unknown")).filter(Boolean))
+    new Set(parsedEvents.map(({ event: e }) => getServiceName(e.service, "unknown")).filter(Boolean))
+  );
+  const serviceColorMap = new Map<string, string>(
+    distinctServices.map((svc, index) => [
+      svc,
+      SERVICE_PALETTE[index % SERVICE_PALETTE.length],
+    ])
   );
 
   let errorCount = 0;
   const spanMap = new Map<string, TraceSpan>();
   const flatSpans: TraceSpan[] = [];
   const suppliedSpanIds = new Set(
-    sorted
-      .map((event) => String(event.span_id || event.event_id || ""))
+    parsedEvents
+      .map(({ event }) => String(event.span_id || event.event_id || ""))
       .filter(Boolean)
   );
   const spanIdOccurrences = new Map<string, number>();
   const syntheticIdOccurrences = new Map<string, number>();
   const usedSpanIds = new Set<string>();
 
-  for (const evt of sorted) {
+  for (const { event: evt, timestampMs: eventTimestampMs } of parsedEvents) {
     const isSynthetic = !evt.span_id && !evt.event_id;
     let spanId = String(evt.span_id || evt.event_id || "");
     if (isSynthetic) {
@@ -193,7 +202,6 @@ export function buildTraceTree(events: (LozaEvent | Record<string, unknown>)[]):
     const service = getServiceName(normalized.service, "unknown");
     const level = String(normalized.level || "info").toLowerCase();
     const timestampStr = String(normalized.timestamp || "");
-    const eventTimestampMs = getTimestampMs(evt);
     const startOffsetMs = Math.max(
       0,
       (eventTimestampMs ?? baseTimestampMs) - baseTimestampMs
@@ -240,7 +248,7 @@ export function buildTraceTree(events: (LozaEvent | Record<string, unknown>)[]):
       error_type: spanError?.type,
       error_message: spanError?.message,
       error_stack: spanError?.stack,
-      service_color: getServiceColor(service, distinctServices),
+      service_color: serviceColorMap.get(service) ?? getServiceColor(service, distinctServices),
       rawEvent: evt,
     };
 
@@ -255,13 +263,35 @@ export function buildTraceTree(events: (LozaEvent | Record<string, unknown>)[]):
     flatSpans.push(span);
   }
 
-  // Build Hierarchy
+  // Build Hierarchy with cycle breaking (Union-Find detects self-parenting and
+  // multi-node cycles in O(alpha(N)) time and promotes the cycle-closing span
+  // to a root so cyclic spans do not vanish).
   const rootSpans: TraceSpan[] = [];
+  const ufParent = new Map<TraceSpan, TraceSpan>();
+
+  function findRoot(span: TraceSpan): TraceSpan {
+    let current = span;
+    while (ufParent.has(current)) {
+      current = ufParent.get(current)!;
+    }
+    let node = span;
+    while (node !== current) {
+      const next = ufParent.get(node)!;
+      ufParent.set(node, current);
+      node = next;
+    }
+    return current;
+  }
 
   for (const span of flatSpans) {
     if (span.parent_span_id && spanMap.has(span.parent_span_id)) {
       const parent = spanMap.get(span.parent_span_id)!;
-      parent.children.push(span);
+      if (parent === span || findRoot(parent) === findRoot(span)) {
+        rootSpans.push(span);
+      } else {
+        parent.children.push(span);
+        ufParent.set(span, findRoot(parent));
+      }
     } else {
       rootSpans.push(span);
     }
@@ -269,11 +299,13 @@ export function buildTraceTree(events: (LozaEvent | Record<string, unknown>)[]):
 
   // When no parent hierarchy is declared every span is a legitimate root. Keep each
   // span as its own root instead of fabricating a hierarchy under flatSpans[0],
-
   // which would collapse independent spans and assign them incorrect depths.
 
-  // Compute depths recursively
+  // Compute depths recursively with cycle guard
+  const depthVisited = new Set<string>();
   function assignDepth(span: TraceSpan, currentDepth: number) {
+    if (depthVisited.has(span.id)) return;
+    depthVisited.add(span.id);
     span.depth = currentDepth;
     for (const child of span.children) {
       assignDepth(child, currentDepth + 1);
@@ -294,10 +326,13 @@ export function buildTraceTree(events: (LozaEvent | Record<string, unknown>)[]):
   }
   const totalDurationMs = Math.max(1, maxEndTime);
 
-  // Compute Critical Path
+  // Compute Critical Path with cycle guard
   const criticalPathIds: string[] = [];
+  const criticalVisited = new Set<string>();
 
   function findCriticalPath(span: TraceSpan) {
+    if (criticalVisited.has(span.id)) return;
+    criticalVisited.add(span.id);
     criticalPathIds.push(span.id);
     span.is_critical_path = true;
 
@@ -308,7 +343,7 @@ export function buildTraceTree(events: (LozaEvent | Record<string, unknown>)[]):
     let maxChildDuration = -1;
 
     for (const child of span.children) {
-      if (child.duration_ms > maxChildDuration) {
+      if (!criticalVisited.has(child.id) && child.duration_ms > maxChildDuration) {
         maxChildDuration = child.duration_ms;
         longestChild = child;
       }
@@ -341,7 +376,7 @@ export function buildTraceTree(events: (LozaEvent | Record<string, unknown>)[]):
     service: svc,
     span_count: serviceDurations[svc]?.count || 1,
     duration_ms: serviceDurations[svc]?.duration || 0,
-    color: getServiceColor(svc, distinctServices),
+    color: serviceColorMap.get(svc) ?? getServiceColor(svc, distinctServices),
   }));
 
   return {

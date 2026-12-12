@@ -35,60 +35,68 @@ const buttonVariants = cva(
 )
 
 export interface ButtonProps
-  extends React.ButtonHTMLAttributes<HTMLButtonElement>,
+  extends React.ComponentProps<"button">,
     VariantProps<typeof buttonVariants> {
   asChild?: boolean
 }
 
-const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
-  ({ className, variant, size, asChild, children, ...props }, ref) => {
-    const classes = cn(buttonVariants({ variant, size, className }))
-    if (asChild && React.isValidElement(children)) {
-      const child = children as React.ReactElement<{
-        className?: string
-        ref?: React.Ref<HTMLElement>
-        [key: string]: unknown
-      }>
-      const childRef = child.props.ref
-      const mergedProps = { ...props }
-      for (const propName of Object.keys(props)) {
-        const buttonHandler = props[propName as keyof typeof props]
-        const childHandler = child.props[propName]
-        if (
-          /^on[A-Z]/.test(propName) &&
-          typeof buttonHandler === "function" &&
-          typeof childHandler === "function"
-        ) {
-          mergedProps[propName as keyof typeof mergedProps] = ((...args: unknown[]) => {
-            childHandler(...args)
-            buttonHandler(...args)
-          }) as never
-        }
-      }
-      const mergedRef = (node: HTMLElement | null) => {
-        if (typeof ref === "function") ref(node as HTMLButtonElement | null)
-        else if (ref) ref.current = node as HTMLButtonElement | null
-        if (typeof childRef === "function") childRef(node)
-        else if (childRef) childRef.current = node
-      }
-      return React.cloneElement(child, {
-        ...mergedProps,
-        className: cn(classes, child.props.className),
-        ref: mergedRef,
-      })
-    }
+function applyRef<T>(ref: React.Ref<T> | undefined, node: T | null) {
+  if (typeof ref === "function") ref(node)
+  else if (ref) ref.current = node
+}
 
-    return (
-      <button
-        className={classes}
-        ref={ref}
-        {...props}
-      >
-        {children}
-      </button>
-    )
+function Button({
+  className,
+  variant,
+  size,
+  asChild,
+  children,
+  ref,
+  ...props
+}: ButtonProps) {
+  const classes = cn(buttonVariants({ variant, size, className }))
+  if (asChild && React.isValidElement(children)) {
+    const child = children as React.ReactElement<{
+      className?: string
+      ref?: React.Ref<HTMLElement>
+      [key: string]: unknown
+    }>
+    const childRef = child.props.ref
+    const mergedProps = { ...props }
+    for (const propName of Object.keys(props)) {
+      const buttonHandler = props[propName as keyof typeof props]
+      const childHandler = child.props[propName]
+      if (
+        /^on[A-Z]/.test(propName) &&
+        typeof buttonHandler === "function" &&
+        typeof childHandler === "function"
+      ) {
+        mergedProps[propName as keyof typeof mergedProps] = ((...args: unknown[]) => {
+          childHandler(...args)
+          buttonHandler(...args)
+        }) as never
+      }
+    }
+    const mergedRef = (node: HTMLElement | null) => {
+      applyRef(ref, node as HTMLButtonElement | null)
+      applyRef(childRef, node)
+    }
+    return React.cloneElement(child, {
+      ...mergedProps,
+      className: cn(classes, child.props.className),
+      ref: mergedRef,
+    })
   }
-)
-Button.displayName = "Button"
+
+  return (
+    <button
+      className={classes}
+      ref={ref}
+      {...props}
+    >
+      {children}
+    </button>
+  )
+}
 
 export { Button, buttonVariants }

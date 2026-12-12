@@ -1,204 +1,344 @@
-import { Card, CardContent } from "@/components/ui/card";
+import { useCallback, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { Bell, Loader2, Play, Plus, RotateCcw } from "lucide-react";
+import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { CortexStatusBar } from "@/components/alerts/CortexStatusBar";
+import { MonitorCard } from "@/components/alerts/MonitorCard";
+import { MonitorEditorModal } from "@/components/alerts/MonitorEditorModal";
 import {
-  BellOff,
-  Shield,
-  Zap,
-  Clock,
-  ArrowRight,
-  Server,
-  Activity,
-  Bell,
-} from "lucide-react";
-import { cn } from "@/lib/utils";
-
-/* -- Preset Alerts --------------------------------------------------------- */
-
-const PRESET_ALERTS = [
-  {
-    name: "High Error Rate",
-    description: "Detects when error event volume exceeds normal thresholds",
-    query:
-      'from events | where level = "error" | summarize count()',
-    threshold: "> 100/min",
-    severity: "critical" as const,
-    icon: Shield,
-  },
-  {
-    name: "Payment Failures",
-    description: "Monitors checkout payment failure events",
-    query:
-      'from events | where event = "checkout_payment_failed" | summarize count()',
-    threshold: "> 50/10min",
-    severity: "critical" as const,
-    icon: Zap,
-  },
-  {
-    name: "Slow Requests",
-    description: "Flags requests exceeding 5 second response time",
-    query:
-      "from events | where duration_ms > 5000 | summarize count()",
-    threshold: "> 10/min",
-    severity: "warning" as const,
-    icon: Clock,
-  },
-  {
-    name: "Collector Drops",
-    description: "Alerts when events are being dropped by the pipeline",
-    query:
-      'from events | where event_state = "dropped" | summarize count()',
-    threshold: "> 0",
-    severity: "critical" as const,
-    icon: Activity,
-  },
-];
-
-/* -- Page ------------------------------------------------------------------ */
+  evaluateMonitor,
+  formatThreshold,
+  MAX_CONCURRENT_MONITOR_TESTS,
+  runWithConcurrency,
+} from "@/lib/alerts-evaluator";
+import { useAlertsStore } from "@/stores/alerts.store";
+import { useAppStore } from "@/stores/app.store";
+import { useDashboardStore } from "@/stores/dashboard.store";
+import type {
+  AlertMonitor,
+  AlertMonitorInput,
+  MonitorEvaluationResult,
+} from "@/types/alerts";
 
 export default function AlertsPage() {
+  const navigate = useNavigate();
+  const cortexUrl = useAppStore((s) => s.cortexUrl);
+  const activeDatabaseConnection = useAppStore((s) => s.activeDatabaseConnection);
+
+  const {
+    monitors,
+    addMonitor,
+    updateMonitor,
+    duplicateMonitor,
+    toggleMonitor,
+    deleteMonitor,
+    resetPresets,
+  } = useAlertsStore();
+
+  const addPanelToActiveDashboard = useDashboardStore(
+    (s) => s.addPanelToActiveDashboard,
+  );
+  const getActiveDashboard = useDashboardStore((s) => s.getActiveDashboard);
+
+  const [evaluations, setEvaluations] = useState<
+    Record<string, MonitorEvaluationResult>
+  >({});
+  const [isTestingAll, setIsTestingAll] = useState(false);
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [editingMonitor, setEditingMonitor] = useState<AlertMonitor | null>(null);
+
+  const monitorRunSeqRef = useRef<Record<string, number>>({});
+
+  const runSingleMonitor = useCallback(
+    async (monitor: AlertMonitor): Promise<MonitorEvaluationResult> => {
+      const nextSeq = (monitorRunSeqRef.current[monitor.id] ?? 0) + 1;
+      monitorRunSeqRef.current[monitor.id] = nextSeq;
+
+      setEvaluations((prev) => ({
+        ...prev,
+        [monitor.id]: {
+          status: "running",
+          value: prev[monitor.id]?.value ?? null,
+          evaluatedAt: prev[monitor.id]?.evaluatedAt ?? null,
+        },
+      }));
+
+      const result = await evaluateMonitor(
+        monitor,
+        activeDatabaseConnection || undefined,
+      );
+
+      if (monitorRunSeqRef.current[monitor.id] === nextSeq) {
+        setEvaluations((prev) => ({
+          ...prev,
+          [monitor.id]: result,
+        }));
+      }
+
+      return result;
+    },
+    [activeDatabaseConnection],
+  );
+
+  const handleTestAll = async () => {
+    if (isTestingAll) return;
+    const enabledMonitors = monitors.filter((m) => m.enabled);
+    if (enabledMonitors.length === 0) {
+      toast.info("No enabled monitors to test.");
+      return;
+    }
+
+    setIsTestingAll(true);
+    try {
+      const results = await runWithConcurrency(
+        enabledMonitors,
+        MAX_CONCURRENT_MONITOR_TESTS,
+        (monitor) => runSingleMonitor(monitor),
+      );
+      const breachingCount = results.filter((r) => r.status === "breaching").length;
+      const errorCount = results.filter((r) => r.status === "error").length;
+
+      if (errorCount > 0) {
+        toast.warning(
+          `Tested ${enabledMonitors.length} monitors: ${breachingCount} breaching, ${errorCount} failed.`,
+        );
+      } else if (breachingCount > 0) {
+        toast.warning(
+          `Tested ${enabledMonitors.length} monitors: ${breachingCount} breaching.`,
+        );
+      } else {
+        toast.success(`All ${enabledMonitors.length} monitors evaluated OK.`);
+      }
+    } finally {
+      setIsTestingAll(false);
+    }
+  };
+
+  const handleRunInExplore = (monitor: AlertMonitor) => {
+    navigate(`/explore?q=${encodeURIComponent(monitor.query)}`);
+  };
+
+  const handlePinToDashboard = (monitor: AlertMonitor) => {
+    const activeDashboard = getActiveDashboard();
+    const thresholdColor =
+      monitor.severity === "critical" ? "#FF5C7A" : "#F59E0B";
+
+    addPanelToActiveDashboard({
+      title: monitor.name,
+      description:
+        monitor.description ||
+        `Alert threshold: ${formatThreshold(monitor.operator, monitor.threshold, monitor.window)}`,
+      type: "stat",
+      query: monitor.query,
+      position: { x: 0, y: 100, w: 4, h: 3 },
+      visualization: {
+        unit: "count",
+        thresholds: [
+          {
+            value: monitor.threshold,
+            color: thresholdColor,
+            label: formatThreshold(
+              monitor.operator,
+              monitor.threshold,
+              monitor.window,
+            ),
+          },
+        ],
+      },
+    });
+
+    toast.success(
+      `Pinned "${monitor.name}" to ${activeDashboard?.title || "active dashboard"}`,
+    );
+  };
+
+  const handleOpenCreate = () => {
+    setEditingMonitor(null);
+    setEditorOpen(true);
+  };
+
+  const handleOpenEdit = (monitor: AlertMonitor) => {
+    setEditingMonitor(monitor);
+    setEditorOpen(true);
+  };
+
+  const handleSaveMonitor = (
+    values: AlertMonitorInput,
+    editingId: string | null,
+  ) => {
+    if (editingId) {
+      updateMonitor(editingId, values);
+      toast.success(`Updated monitor "${values.name}"`);
+    } else {
+      addMonitor(values);
+      toast.success(`Created monitor "${values.name}"`);
+    }
+  };
+
+  const handleDuplicateMonitor = (monitor: AlertMonitor) => {
+    duplicateMonitor(monitor.id);
+    toast.success(`Duplicated "${monitor.name}"`);
+  };
+
+  const handleToggleMonitor = (monitor: AlertMonitor) => {
+    toggleMonitor(monitor.id);
+    toast.info(
+      monitor.enabled
+        ? `Paused "${monitor.name}"`
+        : `Enabled "${monitor.name}"`,
+    );
+  };
+
+  const handleDeleteMonitor = (monitor: AlertMonitor) => {
+    deleteMonitor(monitor.id);
+    setEvaluations((prev) => {
+      const next = { ...prev };
+      delete next[monitor.id];
+      return next;
+    });
+    toast.success(`Deleted monitor "${monitor.name}"`);
+  };
+
   return (
     <div className="space-y-6">
-      {/* -- Header -------------------------------------------------------- */}
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight">Alerts</h1>
-        <p className="text-sm text-muted-foreground">
-          Alert rules and anomaly detection (coming soon)
-        </p>
-      </div>
-
-      {/* -- Coming Soon Banner -------------------------------------------- */}
-      <Card className="bg-card border-[#FFF1F1]/20">
-        <CardContent className="p-6">
-          <div className="flex items-start gap-4">
-            <div className="h-12 w-12 rounded-lg bg-[#FFF1F1]/10 flex items-center justify-center shrink-0">
-              <BellOff className="h-6 w-6 text-[#FFF1F1]" />
-            </div>
-            <div className="flex-1">
-              <h3 className="text-sm font-medium text-[#FFF1F1] mb-1">
-                Alert engine not connected
-              </h3>
-              <p className="text-sm text-muted-foreground mb-4">
-                Connect to Loza Cortex to enable real-time alert evaluation,
-                notification routing, and alert history. The alert engine
-                evaluates LQL queries on a schedule and triggers notifications
-                when thresholds are breached.
-              </p>
-              <div className="flex items-center gap-3">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="text-xs border-[#FFF1F1]/30 text-[#FFF1F1] hover:bg-[#FFF1F1]/10"
-                  disabled
-                >
-                  <Server className="h-3.5 w-3.5 mr-1.5" />
-                  Connect Cortex
-                </Button>
-                <span className="text-xs text-muted-foreground/60">
-                  Coming in a future release
-                </span>
-              </div>
-            </div>
+      {/* Page Header */}
+      <header className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div>
+          <div className="flex items-center gap-3">
+            <h1 className="text-2xl font-bold tracking-tight">Alerts</h1>
+            <Badge
+              variant="outline"
+              className="rounded-full text-xs font-medium px-2.5 py-0.5 bg-muted/40 text-muted-foreground border-border"
+              title="Monitors are stored in this browser and evaluated on demand; closing this tab stops local checks."
+            >
+              Local Mode
+            </Badge>
           </div>
-        </CardContent>
-      </Card>
+          <p className="text-sm text-muted-foreground mt-1">
+            Test LQL alert rules live against Collector telemetry. Evaluated on
+            demand in your active browser session.
+          </p>
+        </div>
 
-      {/* -- Suggested Rules ----------------------------------------------- */}
-      <div>
+        <div className="flex items-center gap-2.5 shrink-0">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-9 px-3.5 text-xs gap-1.5 hover:text-foreground"
+            onClick={() => {
+              void handleTestAll();
+            }}
+          >
+            {isTestingAll ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Play className="h-3.5 w-3.5" />
+            )}
+            {isTestingAll ? "Testing..." : "Test All"}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            className="h-9 px-3.5 text-xs gap-1.5"
+            onClick={handleOpenCreate}
+          >
+            <Plus className="h-3.5 w-3.5" />
+            New Monitor
+          </Button>
+        </div>
+      </header>
+
+      {/* Live Cortex Status Bar */}
+      <CortexStatusBar cortexUrl={cortexUrl} />
+
+      {/* LQL Monitors Grid */}
+      <section aria-label="LQL Monitors">
         <div className="flex items-center justify-between mb-4">
           <div>
-            <h2 className="text-sm font-medium flex items-center gap-2">
+            <h2 className="text-sm font-semibold flex items-center gap-2">
               <Bell className="h-4 w-4 text-primary" />
-              Suggested Alert Rules
+              LQL Monitors
             </h2>
             <p className="text-xs text-muted-foreground mt-0.5">
-              Pre-built rules for common observability patterns
+              Pre-built and custom rules for live observability checks
             </p>
           </div>
-          <Badge variant="outline" className="text-[10px] font-mono text-muted-foreground">
-            {PRESET_ALERTS.length} rules
+          <Badge
+            variant="outline"
+            className="text-xs font-mono text-muted-foreground bg-card"
+          >
+            {monitors.length} {monitors.length === 1 ? "monitor" : "monitors"}
           </Badge>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {PRESET_ALERTS.map((alert) => {
-            const Icon = alert.icon;
-            const isCritical = alert.severity === "critical";
+        {monitors.length === 0 ? (
+          <Card className="bg-card border-border">
+            <CardContent className="p-8 text-center space-y-3">
+              <p className="text-sm font-medium text-foreground">
+                No LQL monitors configured
+              </p>
+              <p className="text-xs text-muted-foreground">
+                Create a custom monitor or restore the four starter presets.
+              </p>
+              <div className="flex items-center justify-center gap-2 pt-1">
+                <Button
+                  type="button"
+                  size="sm"
+                  className="text-xs gap-1.5"
+                  onClick={handleOpenCreate}
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  New Monitor
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="text-xs gap-1.5"
+                  onClick={() => {
+                    resetPresets();
+                    toast.success("Restored starter LQL monitors");
+                  }}
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  Restore Presets
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {monitors.map((monitor) => (
+              <MonitorCard
+                key={monitor.id}
+                monitor={monitor}
+                evaluation={evaluations[monitor.id]}
+                onTestNow={(m) => {
+                  void runSingleMonitor(m);
+                }}
+                onRunInExplore={handleRunInExplore}
+                onPinToDashboard={handlePinToDashboard}
+                onEdit={handleOpenEdit}
+                onDuplicate={handleDuplicateMonitor}
+                onToggle={handleToggleMonitor}
+                onDelete={handleDeleteMonitor}
+              />
+            ))}
+          </div>
+        )}
+      </section>
 
-            return (
-              <Card
-                key={alert.name}
-                className="bg-card border-border hover:border-border/60 transition-all group"
-              >
-                <CardContent className="p-5">
-                  <div className="flex items-start justify-between mb-3">
-                    <div className="flex items-center gap-2.5">
-                      <div
-                        className={cn(
-                          "h-9 w-9 rounded-md flex items-center justify-center",
-                          isCritical
-                            ? "bg-destructive/10"
-                            : "bg-[#FFF1F1]/10",
-                        )}
-                      >
-                        <Icon
-                          className={cn(
-                            "h-4.5 w-4.5",
-                            isCritical ? "text-destructive" : "text-[#FFF1F1]",
-                          )}
-                        />
-                      </div>
-                      <div>
-                        <span className="text-sm font-medium block">
-                          {alert.name}
-                        </span>
-                        <span className="text-[11px] text-muted-foreground">
-                          {alert.description}
-                        </span>
-                      </div>
-                    </div>
-                    <Badge
-                      variant="outline"
-                      className={cn(
-                        "text-[10px] shrink-0",
-                        isCritical
-                          ? "text-destructive border-destructive/30"
-                          : "text-[#FFF1F1] border-[#FFF1F1]/30",
-                      )}
-                    >
-                      {alert.severity}
-                    </Badge>
-                  </div>
-
-                  <div className="bg-background/50 rounded-md border border-border/50 p-2.5 mb-3">
-                    <code className="text-xs font-mono text-accent block truncate">
-                      {alert.query}
-                    </code>
-                  </div>
-
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-1.5 text-xs">
-                      <span className="text-muted-foreground">Threshold:</span>
-                      <span className="font-mono font-medium text-primary">
-                        {alert.threshold}
-                      </span>
-                    </div>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="h-7 text-xs text-muted-foreground hover:text-foreground"
-                      disabled
-                    >
-                      Configure
-                      <ArrowRight className="h-3 w-3 ml-1" />
-                    </Button>
-                  </div>
-                </CardContent>
-              </Card>
-            );
-          })}
-        </div>
-      </div>
+      {/* Create / Edit Monitor Modal */}
+      <MonitorEditorModal
+        open={editorOpen}
+        monitor={editingMonitor}
+        onOpenChange={setEditorOpen}
+        onSave={handleSaveMonitor}
+      />
     </div>
   );
 }

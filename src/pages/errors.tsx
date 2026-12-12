@@ -144,7 +144,17 @@ export default function ErrorsPage() {
             <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
               Total Error Events
             </span>
-            <div className="text-2xl font-bold font-mono text-red-400">{rows.length}</div>
+            {errorQuery.isLoading ? (
+              <div
+                role="status"
+                aria-label="Loading total error events"
+                className="h-8 w-16 animate-pulse rounded bg-muted"
+              />
+            ) : errorQuery.isError ? (
+              <div className="text-2xl font-bold font-mono text-muted-foreground">--</div>
+            ) : (
+              <div className="text-2xl font-bold font-mono text-red-400">{rows.length}</div>
+            )}
           </CardContent>
         </Card>
 
@@ -153,9 +163,19 @@ export default function ErrorsPage() {
             <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
               Distinct Error Signatures
             </span>
-            <div className="text-2xl font-bold font-mono text-purple-400">
-              {errorGroups.length}
-            </div>
+            {errorQuery.isLoading ? (
+              <div
+                role="status"
+                aria-label="Loading distinct error signatures"
+                className="h-8 w-16 animate-pulse rounded bg-muted"
+              />
+            ) : errorQuery.isError ? (
+              <div className="text-2xl font-bold font-mono text-muted-foreground">--</div>
+            ) : (
+              <div className="text-2xl font-bold font-mono text-purple-400">
+                {errorGroups.length}
+              </div>
+            )}
           </CardContent>
         </Card>
 
@@ -164,9 +184,19 @@ export default function ErrorsPage() {
             <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
               Failing Services
             </span>
-            <div className="text-2xl font-bold font-mono text-amber-400">
-              {new Set(errorGroups.map((g) => g.service)).size}
-            </div>
+            {errorQuery.isLoading ? (
+              <div
+                role="status"
+                aria-label="Loading failing services"
+                className="h-8 w-16 animate-pulse rounded bg-muted"
+              />
+            ) : errorQuery.isError ? (
+              <div className="text-2xl font-bold font-mono text-muted-foreground">--</div>
+            ) : (
+              <div className="text-2xl font-bold font-mono text-amber-400">
+                {new Set(errorGroups.map((g) => g.service)).size}
+              </div>
+            )}
           </CardContent>
         </Card>
       </div>

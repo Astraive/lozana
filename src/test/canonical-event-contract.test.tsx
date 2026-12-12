@@ -304,7 +304,11 @@ describe("FacetSidebar, EventDataGrid, and AlertsPage canonical fields", () => {
   });
 
   it("queries event_state = \"dropped\" in the Collector Drops preset alert", () => {
-    render(<AlertsPage />);
+    render(
+      <MemoryRouter>
+        <AlertsPage />
+      </MemoryRouter>
+    );
     expect(
       screen.getByText('from events | where event_state = "dropped" | summarize count()')
     ).toBeTruthy();
