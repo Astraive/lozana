@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -7,6 +8,7 @@ import { FormField } from "@/components/ui/form-field";
 import { LiveStatus } from "@/components/ui/live-status";
 import { useTheme } from "@/components/layout/theme-provider";
 import { useAppStore } from "@/stores/app.store";
+import { extractRedirectFrom } from "@/lib/auth/redirect";
 import { testCollectorConnection, testCortexConnection } from "@/lib/api/client";
 import { validateEndpointUrl, type EndpointPurpose } from "@/lib/api/endpoint-policy";
 import {
@@ -92,6 +94,12 @@ function useSynchronizedDraft<T>(storeValue: T) {
 export default function SettingsPage() {
   const { theme, setTheme } = useTheme();
   const store = useAppStore();
+  const location = useLocation();
+  const navigate = useNavigate();
+
+  const redirectFrom = extractRedirectFrom(location.state);
+  const showAuthBanner = Boolean(redirectFrom) || !store.apiKey;
+  const apiKeyInputRef = useRef<HTMLInputElement>(null);
 
   const [collectorUrl, setCollectorUrl] = useSynchronizedDraft(store.collectorUrl);
   const [cortexUrl, setCortexUrl] = useSynchronizedDraft(store.cortexUrl);
@@ -102,6 +110,12 @@ export default function SettingsPage() {
   const [activeEnvironment, setActiveEnvironment] = useSynchronizedDraft(store.activeEnvironment);
   const [autoRefreshInterval, setAutoRefreshInterval] = useSynchronizedDraft(store.autoRefreshInterval);
   const [endpointErrors, setEndpointErrors] = useState<EndpointFieldErrors>({});
+
+  useEffect(() => {
+    if (redirectFrom) {
+      apiKeyInputRef.current?.focus();
+    }
+  }, [redirectFrom]);
 
   const [collectorTest, setCollectorTest] = useState<ConnectionTestState>({
     testing: false,
@@ -249,11 +263,24 @@ export default function SettingsPage() {
       toast.error(error instanceof Error ? error.message : "Invalid endpoint URL");
       return;
     }
+    const trimmedApiKey = apiKey.trim();
     store.setApiKey(apiKey);
     store.setCortexApiKey(cortexApiKey);
     store.setActiveCollector(activeCollector);
     store.setActiveEnvironment(activeEnvironment);
     store.setAutoRefreshInterval(autoRefreshInterval);
+
+    if (redirectFrom) {
+      if (trimmedApiKey) {
+        toast.success("Settings saved successfully");
+        navigate(redirectFrom, { replace: true });
+      } else {
+        toast.info(`Settings saved. Enter a Collector API key to open ${redirectFrom}.`);
+        apiKeyInputRef.current?.focus();
+      }
+      return;
+    }
+
     toast.success("Settings saved successfully");
   };
 
@@ -274,28 +301,124 @@ export default function SettingsPage() {
   return (
     <div className="space-y-6 max-w-4xl pb-16">
       {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0">
           <h1 className="text-2xl font-bold tracking-tight">System Settings</h1>
-          <p className="text-sm text-muted-foreground">
+          <p className="text-sm text-muted-foreground mt-0.5">
             Configure Loza Collector data-plane, Cortex intelligence engine, tenancy, and UI preferences
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <Button variant="outline" size="sm" onClick={handleResetDefaults} className="gap-1.5">
             <RotateCcw className="h-3.5 w-3.5" />
             Reset Defaults
           </Button>
           <Button size="sm" onClick={handleSave} className="gap-1.5">
             <Save className="h-3.5 w-3.5" />
-            Save Changes
+            {redirectFrom ? "Save & Continue" : "Save Changes"}
           </Button>
         </div>
       </div>
 
+      {/* Contextual Auth Redirect / Missing Key Banner */}
+      {showAuthBanner && (
+        <div
+          role="status"
+          className="flex items-start sm:items-center gap-3 rounded-lg border border-primary/30 bg-primary/10 px-4 py-3 text-sm text-foreground"
+        >
+          <div className="mt-0.5 sm:mt-0 flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-primary/30 bg-primary/15 text-primary">
+            <Key className="h-3.5 w-3.5" />
+          </div>
+          <p className="leading-snug min-w-0 break-words">
+            {redirectFrom ? (
+              <>
+                Collector API key required to open{" "}
+                <code className="rounded border border-primary/30 bg-primary/20 px-1.5 py-0.5 font-mono text-xs font-medium text-foreground">
+                  {redirectFrom}
+                </code>
+                . Enter your key for this browser session below and save to return automatically.
+              </>
+            ) : (
+              <>
+                Collector API key required for this browser session to access operational routes.
+                Enter your key below and save to continue.
+              </>
+            )}
+          </p>
+        </div>
+      )}
+
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        {/* Collector Connection Card */}
-        <Card className="bg-card border-border">
+        {/* Row 1 Left: Collector Authentication Card (promoted above the fold) */}
+        <Card className="bg-card border-border flex flex-col">
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base font-semibold flex items-center gap-2">
+              <div className="h-7 w-7 rounded-md bg-blue-500/10 flex items-center justify-center text-blue-400">
+                <Key className="h-4 w-4" />
+              </div>
+              Collector Authentication
+            </CardTitle>
+            <CardDescription className="text-xs">
+              Required for operational routes. Stored only for this browser session.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="flex-1 flex flex-col justify-between space-y-4">
+            <div className="space-y-4">
+              <FormField
+                id="collector-api-token"
+                label={
+                  <span className="flex items-center gap-1.5">
+                    <Key aria-hidden="true" className="h-3.5 w-3.5" />
+                    API Token / Bearer Key
+                  </span>
+                }
+                description="Stored only for this browser session; never written to durable browser storage."
+              >
+                <Input
+                  ref={apiKeyInputRef}
+                  type="password"
+                  value={apiKey}
+                  onChange={(e) => setApiKey(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && redirectFrom) {
+                      e.preventDefault();
+                      handleSave();
+                    }
+                  }}
+                  placeholder="lz_secret_••••••••••••"
+                  className={
+                    redirectFrom && !store.apiKey
+                      ? "font-mono text-sm border-primary ring-2 ring-primary/25"
+                      : "font-mono text-sm"
+                  }
+                />
+              </FormField>
+
+              <FormField
+                id="cortex-api-token"
+                label={
+                  <span className="flex items-center gap-1.5">
+                    <BrainCircuit aria-hidden="true" className="h-3.5 w-3.5" />
+                    Cortex API Token (separate trust domain)
+                  </span>
+                }
+                description="Used only for Cortex requests. The collector key above is never forwarded to Cortex."
+                className="border-t border-border pt-4"
+              >
+                <Input
+                  type="password"
+                  value={cortexApiKey}
+                  onChange={(e) => setCortexApiKey(e.target.value)}
+                  placeholder="Optional — distinct from the collector key"
+                  className="font-mono text-sm"
+                />
+              </FormField>
+            </div>
+          </CardContent>
+        </Card>
+
+        {/* Row 1 Right: Collector Connection Card */}
+        <Card className="bg-card border-border flex flex-col">
           <CardHeader className="pb-3">
             <div className="flex items-center justify-between">
               <CardTitle className="text-base font-semibold flex items-center gap-2">
@@ -334,40 +457,44 @@ export default function SettingsPage() {
               Data-plane ingest, LQL execution, NDJSON tail, and schema registry
             </CardDescription>
           </CardHeader>
-          <CardContent className="space-y-4">
-            <FormField
-              label="Collector HTTP URL"
-              error={endpointErrors.collectorUrl}
-              required
-            >
-              <Input
-                value={collectorUrl}
-                onChange={(e) => {
-                  setCollectorUrl(e.target.value);
-                  if (endpointErrors.collectorUrl) {
-                    setEndpointErrors((prev) => ({ ...prev, collectorUrl: undefined }));
-                  }
-                }}
-                placeholder="http://localhost:9308"
-                className="font-mono text-sm"
-              />
-            </FormField>
+          <CardContent className="flex-1 flex flex-col justify-between space-y-4">
+            <div className="space-y-4">
+              <FormField
+                id="collector-http-url"
+                label="Collector HTTP URL"
+                error={endpointErrors.collectorUrl}
+                required
+              >
+                <Input
+                  value={collectorUrl}
+                  onChange={(e) => {
+                    setCollectorUrl(e.target.value);
+                    if (endpointErrors.collectorUrl) {
+                      setEndpointErrors((prev) => ({ ...prev, collectorUrl: undefined }));
+                    }
+                  }}
+                  placeholder="http://localhost:9308"
+                  className="font-mono text-sm"
+                />
+              </FormField>
 
-            <FormField
-              label="Scoped Collector Tenancy"
-              description={
-                <>
-                  Routes queries to <code>/collectors/{activeCollector || "{id}"}/lql/query</code>
-                </>
-              }
-            >
-              <Input
-                value={activeCollector}
-                onChange={(e) => setActiveCollector(e.target.value)}
-                placeholder="default (leave blank for unscoped root)"
-                className="font-mono text-sm"
-              />
-            </FormField>
+              <FormField
+                id="collector-tenancy"
+                label="Scoped Collector Tenancy"
+                description={
+                  <>
+                    Routes queries to <code>/collectors/{activeCollector || "{id}"}/lql/query</code>
+                  </>
+                }
+              >
+                <Input
+                  value={activeCollector}
+                  onChange={(e) => setActiveCollector(e.target.value)}
+                  placeholder="default (leave blank for unscoped root)"
+                  className="font-mono text-sm"
+                />
+              </FormField>
+            </div>
 
             <Button
               variant="secondary"
@@ -385,6 +512,145 @@ export default function SettingsPage() {
             </Button>
           </CardContent>
         </Card>
+
+        {/* Row 2 Left: Cortex Intelligence Card */}
+        <Card className="bg-card border-border flex flex-col">
+          <CardHeader className="pb-3">
+            <div className="flex items-center justify-between">
+              <CardTitle className="text-base font-semibold flex items-center gap-2">
+                <div className="h-7 w-7 rounded-md bg-purple-500/10 flex items-center justify-center text-purple-400">
+                  <BrainCircuit className="h-4 w-4" />
+                </div>
+                Loza Cortex (:9312)
+              </CardTitle>
+              <LiveStatus
+                as="div"
+                politeness={cortexTest.tested && !cortexTest.ok ? "assertive" : "polite"}
+                busy={cortexTest.testing}
+              >
+                {cortexTest.testing && (
+                  <span className="sr-only">Testing Cortex connection...</span>
+                )}
+                {cortexTest.tested && (
+                  cortexTest.ok ? (
+                    <Badge variant="default" className="text-xs rounded-full gap-1.5">
+                      <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-current" />
+                      {cortexTest.latencyMs}ms
+                    </Badge>
+                  ) : (
+                    <Badge
+                      variant="outline"
+                      className="text-xs rounded-full gap-1.5 bg-destructive/15 text-destructive border-destructive/30"
+                    >
+                      <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-destructive" />
+                      Offline
+                    </Badge>
+                  )
+                )}
+              </LiveStatus>
+            </div>
+            <CardDescription className="text-xs">
+              Autonomous incident reconstruction, causal graphs, and topology
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="flex-1 flex flex-col justify-between space-y-4">
+            <div className="space-y-4">
+              <FormField
+                id="cortex-http-url"
+                label="Cortex HTTP URL"
+                error={endpointErrors.cortexUrl}
+                required
+              >
+                <Input
+                  value={cortexUrl}
+                  onChange={(e) => {
+                    setCortexUrl(e.target.value);
+                    if (endpointErrors.cortexUrl) {
+                      setEndpointErrors((prev) => ({ ...prev, cortexUrl: undefined }));
+                    }
+                  }}
+                  placeholder="http://localhost:9312"
+                  className="font-mono text-sm"
+                />
+              </FormField>
+
+              <FormField
+                id="ws-stream-url"
+                label="WebSocket Stream URL"
+                error={endpointErrors.wsUrl}
+                required
+              >
+                <Input
+                  value={wsUrl}
+                  onChange={(e) => {
+                    setWsUrl(e.target.value);
+                    if (endpointErrors.wsUrl) {
+                      setEndpointErrors((prev) => ({ ...prev, wsUrl: undefined }));
+                    }
+                  }}
+                  placeholder="ws://localhost:9308/ws/tail"
+                  className="font-mono text-sm"
+                />
+              </FormField>
+            </div>
+
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={handleTestCortex}
+              disabled={cortexTest.testing}
+              className="w-full gap-1.5"
+            >
+              {cortexTest.testing ? (
+                <RefreshCw aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <BrainCircuit aria-hidden="true" className="h-3.5 w-3.5" />
+              )}
+              {cortexTest.testing ? "Testing Cortex..." : "Test Cortex Ping"}
+            </Button>
+          </CardContent>
+        </Card>
+
+        {/* Row 2 Right: Environment & Tenancy Card */}
+        <Card className="bg-card border-border flex flex-col">
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base font-semibold flex items-center gap-2">
+              <div className="h-7 w-7 rounded-md bg-blue-500/10 flex items-center justify-center text-blue-400">
+                <Layers className="h-4 w-4" />
+              </div>
+              Environment & Tenancy
+            </CardTitle>
+            <CardDescription className="text-xs">
+              Scopes collector queries with the X-Loza-Env tenancy header
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="flex-1 flex flex-col justify-between space-y-4">
+            <div className="space-y-2">
+              <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                Target Environment
+              </label>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {(["all", "production", "staging", "dev"] as const).map((env) => (
+                  <Button
+                    key={env}
+                    type="button"
+                    variant={activeEnvironment === env ? "default" : "outline"}
+                    size="sm"
+                    onClick={() => setActiveEnvironment(env)}
+                    className="capitalize text-xs"
+                  >
+                    {env}
+                  </Button>
+                ))}
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                Applied to collector requests via <code className="font-mono">X-Loza-Env</code>; never forwarded to Cortex.
+              </p>
+            </div>
+          </CardContent>
+        </Card>
+
+        {/* Row 3 Full-Width: Database Connections Card */}
         <Card className="bg-card border-border md:col-span-2">
           <CardHeader className="pb-3">
             <CardTitle className="text-base font-semibold flex items-center gap-2">
@@ -447,178 +713,7 @@ export default function SettingsPage() {
             })}
           </CardContent>
         </Card>
-
-        {/* Cortex Intelligence Card */}
-        <Card className="bg-card border-border">
-          <CardHeader className="pb-3">
-            <div className="flex items-center justify-between">
-              <CardTitle className="text-base font-semibold flex items-center gap-2">
-                <div className="h-7 w-7 rounded-md bg-purple-500/10 flex items-center justify-center text-purple-400">
-                  <BrainCircuit className="h-4 w-4" />
-                </div>
-                Loza Cortex (:9312)
-              </CardTitle>
-              <LiveStatus
-                as="div"
-                politeness={cortexTest.tested && !cortexTest.ok ? "assertive" : "polite"}
-                busy={cortexTest.testing}
-              >
-                {cortexTest.testing && (
-                  <span className="sr-only">Testing Cortex connection...</span>
-                )}
-                {cortexTest.tested && (
-                  cortexTest.ok ? (
-                    <Badge variant="default" className="text-xs rounded-full gap-1.5">
-                      <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-current" />
-                      {cortexTest.latencyMs}ms
-                    </Badge>
-                  ) : (
-                    <Badge
-                      variant="outline"
-                      className="text-xs rounded-full gap-1.5 bg-destructive/15 text-destructive border-destructive/30"
-                    >
-                      <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-destructive" />
-                      Offline
-                    </Badge>
-                  )
-                )}
-              </LiveStatus>
-            </div>
-            <CardDescription className="text-xs">
-              Autonomous incident reconstruction, causal graphs, and topology
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <FormField
-              label="Cortex HTTP URL"
-              error={endpointErrors.cortexUrl}
-              required
-            >
-              <Input
-                value={cortexUrl}
-                onChange={(e) => {
-                  setCortexUrl(e.target.value);
-                  if (endpointErrors.cortexUrl) {
-                    setEndpointErrors((prev) => ({ ...prev, cortexUrl: undefined }));
-                  }
-                }}
-                placeholder="http://localhost:9312"
-                className="font-mono text-sm"
-              />
-            </FormField>
-
-            <FormField
-              label="WebSocket Stream URL"
-              error={endpointErrors.wsUrl}
-              required
-            >
-              <Input
-                value={wsUrl}
-                onChange={(e) => {
-                  setWsUrl(e.target.value);
-                  if (endpointErrors.wsUrl) {
-                    setEndpointErrors((prev) => ({ ...prev, wsUrl: undefined }));
-                  }
-                }}
-                placeholder="ws://localhost:9308/ws/tail"
-                className="font-mono text-sm"
-              />
-            </FormField>
-
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={handleTestCortex}
-              disabled={cortexTest.testing}
-              className="w-full gap-1.5"
-            >
-              {cortexTest.testing ? (
-                <RefreshCw aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <BrainCircuit aria-hidden="true" className="h-3.5 w-3.5" />
-              )}
-              {cortexTest.testing ? "Testing Cortex..." : "Test Cortex Ping"}
-            </Button>
-          </CardContent>
-        </Card>
       </div>
-
-      {/* Tenancy & Environment Card */}
-      <Card className="bg-card border-border">
-        <CardHeader className="pb-3">
-          <CardTitle className="text-base font-semibold flex items-center gap-2">
-            <div className="h-7 w-7 rounded-md bg-blue-500/10 flex items-center justify-center text-blue-400">
-              <Layers className="h-4 w-4" />
-            </div>
-            Environment Tenancy & Authentication
-          </CardTitle>
-          <CardDescription className="text-xs">
-            Collector tenancy headers (X-Loza-Env & Authorization) and a separate Cortex credential
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="space-y-2">
-              <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                Target Environment
-              </label>
-              <div className="grid grid-cols-4 gap-2">
-                {(["all", "production", "staging", "dev"] as const).map((env) => (
-                  <Button
-                    key={env}
-                    type="button"
-                    variant={activeEnvironment === env ? "default" : "outline"}
-                    size="sm"
-                    onClick={() => setActiveEnvironment(env)}
-                    className="capitalize text-xs"
-                  >
-                    {env}
-                  </Button>
-                ))}
-              </div>
-            </div>
-
-            <FormField
-              label={
-                <span className="flex items-center gap-1.5">
-                  <Key aria-hidden="true" className="h-3.5 w-3.5" />
-                  API Token / Bearer Key
-                </span>
-              }
-              description="Stored only for this browser session; never written to durable browser storage."
-              className="space-y-2"
-            >
-              <Input
-                type="password"
-                value={apiKey}
-                onChange={(e) => setApiKey(e.target.value)}
-                placeholder="lz_secret_••••••••••••"
-                className="font-mono text-sm"
-              />
-            </FormField>
-          </div>
-
-          <FormField
-            label={
-              <span className="flex items-center gap-1.5">
-                <BrainCircuit aria-hidden="true" className="h-3.5 w-3.5" />
-                Cortex API Token (separate trust domain)
-              </span>
-            }
-            description="Used only for Cortex requests. The collector key above is never forwarded to Cortex."
-            className="space-y-2 border-t border-border pt-4"
-          >
-            <Input
-              type="password"
-              value={cortexApiKey}
-              onChange={(e) => setCortexApiKey(e.target.value)}
-              placeholder="Optional — distinct from the collector key"
-              className="font-mono text-sm"
-            />
-          </FormField>
-        </CardContent>
-      </Card>
-
       {/* UI Preferences Card */}
       <Card className="bg-card border-border">
         <CardHeader className="pb-3">
@@ -690,7 +785,7 @@ export default function SettingsPage() {
 
       {/* About Lozana */}
       <Card className="bg-card/50 border-border">
-        <CardContent className="py-4 flex items-center justify-between text-xs text-muted-foreground">
+        <CardContent className="py-4 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
           <div className="flex items-center gap-2">
             <Zap className="h-4 w-4 text-primary" />
             <span>Lozana Wide-Event Observability Suite</span>

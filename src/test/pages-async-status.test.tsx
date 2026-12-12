@@ -15,6 +15,7 @@ const mockUseTopErrors = vi.fn();
 const mockUseEventsOverTime = vi.fn();
 const mockUseQueryEvents = vi.fn();
 const mockUseTraceEvents = vi.fn();
+const mockUseDistinctServices = vi.fn();
 const mockUseServiceGraph = vi.fn();
 const mockReconstructIncident = vi.fn();
 const mockGetIncidentGraph = vi.fn();
@@ -29,6 +30,7 @@ vi.mock("@/lib/hooks", async () => {
     useEventsOverTime: () => mockUseEventsOverTime(),
     useQueryEvents: () => mockUseQueryEvents(),
     useTraceEvents: () => mockUseTraceEvents(),
+    useDistinctServices: () => mockUseDistinctServices(),
     useServiceGraph: () => mockUseServiceGraph(),
   };
 });
@@ -77,6 +79,13 @@ beforeEach(() => {
     isLoading: false,
     isError: false,
     error: null,
+  });
+  mockUseDistinctServices.mockReturnValue({
+    data: [],
+    isLoading: false,
+    isError: false,
+    error: null,
+    refetch: vi.fn(),
   });
   mockUseServiceGraph.mockReturnValue({
     data: undefined,

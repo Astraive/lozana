@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import * as React from "react";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PageLoader } from "@/app/app";
 import { CopyButton } from "@/components/common/CopyButton";
@@ -52,6 +53,9 @@ vi.mock("@/lib/api/streaming", async () => {
       };
     }
     onEvent() {
+      return () => {};
+    }
+    onError() {
       return () => {};
     }
     connect() {}
@@ -193,7 +197,11 @@ describe("Shared live-status components", () => {
   });
 
   it("LiveTailView announces status transitions, throttles backpressure alerts, and keeps regex validation", async () => {
-    render(<LiveTailView />);
+    render(
+      <MemoryRouter>
+        <LiveTailView />
+      </MemoryRouter>
+    );
 
     const statusRegion = screen.getByRole("status");
     expect(statusRegion.textContent).toContain("disconnected");

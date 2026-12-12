@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import * as React from "react";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import SettingsPage from "@/pages/settings";
 import { ThemeProvider } from "@/components/layout/theme-provider";
@@ -38,9 +39,11 @@ vi.mock("sonner", () => ({
 
 function renderSettings() {
   return render(
-    <ThemeProvider>
-      <SettingsPage />
-    </ThemeProvider>
+    <MemoryRouter initialEntries={["/settings"]}>
+      <ThemeProvider>
+        <SettingsPage />
+      </ThemeProvider>
+    </MemoryRouter>
   );
 }
 

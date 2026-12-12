@@ -1,4 +1,7 @@
 import { Component, Fragment, type ErrorInfo, type ReactNode } from "react";
+import { AlertTriangle, Home, RefreshCw } from "lucide-react";
+import { Card, CardContent } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
 import {
   getPublicErrorMessage,
   shouldResetErrorBoundary,
@@ -9,6 +12,8 @@ interface Props {
   fallback?: ReactNode;
   /** Change this to explicitly reset the boundary (e.g. on route change). */
   resetKey?: unknown;
+  /** Optional handler to navigate back to Overview when a route crashes. */
+  onReturnHome?: () => void;
 }
 
 interface State {
@@ -44,7 +49,10 @@ export class ErrorBoundary extends Component<Props, State> {
         this.props.resetKey
       )
     ) {
-      this.setState({ hasError: false });
+      this.setState((state) => ({
+        hasError: false,
+        generation: state.generation + 1,
+      }));
     }
   }
 
@@ -55,14 +63,53 @@ export class ErrorBoundary extends Component<Props, State> {
     }));
   };
 
+  private handleReturnHome = () => {
+    this.props.onReturnHome?.();
+  };
+
   render() {
     if (this.state.hasError) {
       return (
         this.props.fallback ?? (
-          <div style={{ padding: 24, textAlign: "center" }}>
-            <h2>Something went wrong</h2>
-            <p>{getPublicErrorMessage()}</p>
-            <button onClick={this.handleRetry}>Try again</button>
+          <div className="flex min-h-[420px] items-center justify-center p-6">
+            <Card className="w-full max-w-md bg-card border-destructive/40 shadow-sm">
+              <CardContent className="p-6 flex flex-col items-center text-center gap-4">
+                <div className="h-10 w-10 rounded-full bg-destructive/10 flex items-center justify-center text-destructive">
+                  <AlertTriangle className="h-5 w-5" aria-hidden="true" />
+                </div>
+                <div className="space-y-1">
+                  <h2 className="text-base font-semibold tracking-tight text-foreground">
+                    Something went wrong
+                  </h2>
+                  <p className="text-xs text-muted-foreground">
+                    {getPublicErrorMessage()}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={this.handleRetry}
+                    className="gap-1.5"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                    Try again
+                  </Button>
+                  {this.props.onReturnHome && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={this.handleReturnHome}
+                      className="gap-1.5"
+                    >
+                      <Home className="h-3.5 w-3.5" aria-hidden="true" />
+                      Return to Overview
+                    </Button>
+                  )}
+                </div>
+              </CardContent>
+            </Card>
           </div>
         )
       );

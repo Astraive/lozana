@@ -30,7 +30,6 @@ import {
   Upload,
   Copy,
   Trash2,
-  Edit2,
   RotateCcw,
   Check,
   ChevronDown,
@@ -49,8 +48,6 @@ export default function DashboardsPage() {
     resetToPresets,
     addPanelToActiveDashboard,
     updatePanelInActiveDashboard,
-    isEditingLayout,
-    setIsEditingLayout,
     getActiveDashboard,
   } = useDashboardStore();
 
@@ -213,23 +210,6 @@ export default function DashboardsPage() {
 
         {/* Dashboard Actions Bar */}
         <div className="flex items-center gap-2 flex-wrap">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setIsEditingLayout(!isEditingLayout)}
-            className={`h-8 text-xs gap-1.5 ${
-              isEditingLayout ? "bg-primary/20 text-primary border-primary/40" : ""
-            }`}
-          >
-            <Edit2 className="h-3.5 w-3.5" />
-            {isEditingLayout ? "Finish Editing" : "Edit Layout"}
-          </Button>
-
-          <Button size="sm" onClick={handleAddNewPanel} className="h-8 text-xs gap-1.5 bg-primary">
-            <Plus className="h-3.5 w-3.5" />
-            Add Panel
-          </Button>
-
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button variant="outline" size="sm" className="h-8 text-xs gap-1">
@@ -263,6 +243,11 @@ export default function DashboardsPage() {
               )}
             </DropdownMenuContent>
           </DropdownMenu>
+
+          <Button size="sm" onClick={handleAddNewPanel} className="h-8 text-xs gap-1.5 bg-primary">
+            <Plus className="h-3.5 w-3.5" />
+            Add Panel
+          </Button>
         </div>
       </div>
 
