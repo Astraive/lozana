@@ -1,11 +1,14 @@
 import * as React from "react"
 import { cn } from "@/lib/cn"
-import { getHeatmapValueRange, isFiniteHeatmapPoint } from "@/lib/panel-math"
+import {
+  getHeatmapValueRange,
+  isFiniteHeatmapPoint,
+  MAX_HEATMAP_AXIS_LABELS,
+} from "@/lib/panel-math"
 
-// A delimiter-free, unambiguous key for an (x, y) cell. Using a plain
-// `${x}:${y}` concatenation collides whenever a label contains the delimiter
-// (e.g. x="a:b",y="c" and x="a",y="b:c" both produce "a:b:c").
-const cellKey = (x: string, y: string) => JSON.stringify([x, y])
+type RgbTuple = readonly [number, number, number]
+
+const DEFAULT_COLOR_SCALE: [string, string] = ["#081417", "#6F00FF"]
 
 interface HeatmapDataPoint {
   x: string
@@ -39,55 +42,78 @@ export function computeValueRange(data: readonly HeatmapDataPoint[]): { min: num
   return { min, max }
 }
 
-function interpolateColor(minColor: string, maxColor: string, ratio: number): string {
-  const parseHex = (hex: string) => {
-    const h = hex.replace("#", "")
-    return [
-      parseInt(h.substring(0, 2), 16),
-      parseInt(h.substring(2, 4), 16),
-      parseInt(h.substring(4, 6), 16),
-    ]
-  }
+function parseHex(hex: string): RgbTuple {
+  const h = hex.replace("#", "")
+  return [
+    parseInt(h.substring(0, 2), 16),
+    parseInt(h.substring(2, 4), 16),
+    parseInt(h.substring(4, 6), 16),
+  ]
+}
 
-  const [r1, g1, b1] = parseHex(minColor)
-  const [r2, g2, b2] = parseHex(maxColor)
-  const r = Math.round(r1 + (r2 - r1) * ratio)
-  const g = Math.round(g1 + (g2 - g1) * ratio)
-  const b = Math.round(b1 + (b2 - b1) * ratio)
-
+function interpolateRgb(minRgb: RgbTuple, maxRgb: RgbTuple, ratio: number): string {
+  const r = Math.round(minRgb[0] + (maxRgb[0] - minRgb[0]) * ratio)
+  const g = Math.round(minRgb[1] + (maxRgb[1] - minRgb[1]) * ratio)
+  const b = Math.round(minRgb[2] + (maxRgb[2] - minRgb[2]) * ratio)
   return `rgb(${r}, ${g}, ${b})`
 }
 
 export function HeatmapChart({
   data,
-  colorScale = ["#081417", "#6F00FF"],
+  colorScale = DEFAULT_COLOR_SCALE,
   className,
   cellSize = 16,
 }: HeatmapChartProps) {
+  const [minColor, maxColor] = colorScale
+
   // Drop malformed points so one bad row cannot blank the chart or produce NaN colors.
   const validData = React.useMemo(() => data.filter(isFiniteHeatmapPoint), [data])
   const xLabels = React.useMemo(() => [...new Set(validData.map((d) => d.x))], [validData])
   const yLabels = React.useMemo(() => [...new Set(validData.map((d) => d.y))], [validData])
 
+  const renderedXLabels = React.useMemo(
+    () => xLabels.slice(0, MAX_HEATMAP_AXIS_LABELS),
+    [xLabels]
+  )
+  const renderedYLabels = React.useMemo(
+    () => yLabels.slice(0, MAX_HEATMAP_AXIS_LABELS),
+    [yLabels]
+  )
+  const isTruncated =
+    xLabels.length > MAX_HEATMAP_AXIS_LABELS || yLabels.length > MAX_HEATMAP_AXIS_LABELS
+
   const valueRange = React.useMemo(() => getHeatmapValueRange(validData), [validData])
 
+  // Nested Map<y, Map<x, value>> avoids delimiter collisions and per-cell JSON.stringify overhead.
   const dataMap = React.useMemo(() => {
-    const map = new Map<string, number>()
-    validData.forEach((d) => map.set(cellKey(d.x, d.y), d.value))
+    const map = new Map<string, Map<string, number>>()
+    for (const d of validData) {
+      let row = map.get(d.y)
+      if (!row) {
+        row = new Map<string, number>()
+        map.set(d.y, row)
+      }
+      row.set(d.x, d.value)
+    }
     return map
   }, [validData])
 
+  const parsedColors = React.useMemo(
+    () => [parseHex(minColor), parseHex(maxColor)] as const,
+    [minColor, maxColor]
+  )
+
   const getColor = (value: number) => {
-    if (valueRange.max === valueRange.min) return colorScale[0]
+    if (valueRange.max === valueRange.min) return minColor
     const ratio = (value - valueRange.min) / (valueRange.max - valueRange.min)
-    return interpolateColor(colorScale[0], colorScale[1], ratio)
+    return interpolateRgb(parsedColors[0], parsedColors[1], ratio)
   }
 
   return (
     <div className={cn("inline-block", className)}>
       <div className="flex">
         <div className="flex flex-col justify-end pr-2">
-          {yLabels.map((label) => (
+          {renderedYLabels.map((label) => (
             <div
               key={label}
               className="flex items-center justify-end text-xs text-muted-foreground font-mono"
@@ -99,7 +125,7 @@ export function HeatmapChart({
         </div>
         <div>
           <div className="flex mb-1">
-            {xLabels.map((label) => (
+            {renderedXLabels.map((label) => (
               <div
                 key={label}
                 className="text-xs text-muted-foreground text-center font-mono"
@@ -112,17 +138,18 @@ export function HeatmapChart({
           <div
             className="grid gap-px"
             style={{
-              gridTemplateColumns: `repeat(${xLabels.length}, ${cellSize}px)`,
-              gridTemplateRows: `repeat(${yLabels.length}, ${cellSize}px)`,
+              gridTemplateColumns: `repeat(${renderedXLabels.length}, ${cellSize}px)`,
+              gridTemplateRows: `repeat(${renderedYLabels.length}, ${cellSize}px)`,
             }}
           >
-            {yLabels.map((y) =>
-              xLabels.map((x) => {
-                const value = dataMap.get(cellKey(x, y)) ?? 0
+            {renderedYLabels.map((y, yIndex) => {
+              const row = dataMap.get(y)
+              return renderedXLabels.map((x, xIndex) => {
+                const value = row?.get(x) ?? 0
                 return (
                   <div
-                    key={cellKey(x, y)}
-                    className="rounded-sm cursor-default transition-all duration-150 hover:ring-1 hover:ring-primary hover:ring-offset-1 hover:ring-offset-background"
+                    key={`${yIndex}:${xIndex}`}
+                    className="rounded-sm cursor-default hover:ring-1 hover:ring-primary hover:ring-offset-1 hover:ring-offset-background"
                     style={{
                       backgroundColor: getColor(value),
                       width: cellSize,
@@ -132,10 +159,15 @@ export function HeatmapChart({
                   />
                 )
               })
-            )}
+            })}
           </div>
         </div>
       </div>
+      {isTruncated && (
+        <p className="mt-2 text-[10px] text-muted-foreground font-mono">
+          Showing {renderedXLabels.length} of {xLabels.length} X labels and {renderedYLabels.length} of {yLabels.length} Y labels (capped at {MAX_HEATMAP_AXIS_LABELS} per axis).
+        </p>
+      )}
     </div>
   )
 }

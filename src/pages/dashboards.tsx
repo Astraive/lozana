@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { useDashboardStore } from "@/stores/dashboard.store";
 import { exportDashboardJson, importDashboardJson } from "@/lib/storage/dashboard-storage";
 import { DashboardGrid } from "@/components/dashboard/DashboardGrid";
@@ -50,10 +51,24 @@ export default function DashboardsPage() {
     updatePanelInActiveDashboard,
     isEditingLayout,
     setIsEditingLayout,
-    getActiveDashboard,
-  } = useDashboardStore();
+  } = useDashboardStore(
+    useShallow((s) => ({
+      dashboards: s.dashboards,
+      activeDashboardId: s.activeDashboardId,
+      setActiveDashboardId: s.setActiveDashboardId,
+      addDashboard: s.addDashboard,
+      deleteDashboard: s.deleteDashboard,
+      duplicateDashboard: s.duplicateDashboard,
+      resetToPresets: s.resetToPresets,
+      addPanelToActiveDashboard: s.addPanelToActiveDashboard,
+      updatePanelInActiveDashboard: s.updatePanelInActiveDashboard,
+      isEditingLayout: s.isEditingLayout,
+      setIsEditingLayout: s.setIsEditingLayout,
+    }))
+  );
 
-  const activeDashboard = getActiveDashboard() || dashboards[0];
+  const activeDashboard =
+    dashboards.find((d) => d.id === activeDashboardId) || dashboards[0];
 
   // Modals state
   const [createOpen, setCreateOpen] = useState(false);

@@ -46,10 +46,9 @@ export function PanelWrapper({
   children,
 }: PanelWrapperProps) {
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const interpolateQuery = useDashboardStore((s) => s.interpolateQuery);
+  const finalQuery = useDashboardStore((s) => s.interpolateQuery(panel.query));
   const isEditingLayout = useDashboardStore((s) => s.isEditingLayout);
 
-  const finalQuery = interpolateQuery(panel.query);
   const queryResult = useQueryEvents(
     finalQuery,
     {},

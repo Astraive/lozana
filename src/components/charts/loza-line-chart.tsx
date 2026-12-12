@@ -17,6 +17,8 @@ interface LozaLineChartProps {
  * styling, which are expressed here through the shared component's optional
  * props. The public props of this component are unchanged.
  */
+const LOZA_LINE_TOOLTIP_CURSOR = { stroke: "var(--border)" } as const;
+
 export function LozaLineChart({
   data,
   xField,
@@ -34,7 +36,7 @@ export function LozaLineChart({
       color={color}
       className={className}
       gridVertical={false}
-      tooltipCursor={{ stroke: "var(--border)" }}
+      tooltipCursor={LOZA_LINE_TOOLTIP_CURSOR}
     />
   );
 }

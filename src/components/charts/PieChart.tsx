@@ -1,3 +1,4 @@
+import { memo } from "react"
 import {
   ResponsiveContainer,
   PieChart as RechartsPieChart,
@@ -35,7 +36,26 @@ const DEFAULT_COLORS = [
   "#6366f1",
 ]
 
-export function PieChart({
+const TOOLTIP_CONTENT_STYLE = {
+  backgroundColor: "var(--card)",
+  border: "1px solid var(--border)",
+  borderRadius: "var(--radius)",
+  fontSize: "0.75rem",
+  fontFamily: "var(--font-mono)",
+  boxShadow: "0 4px 12px rgba(50, 224, 196, 0.05)",
+} as const
+
+const LEGEND_LABEL_STYLE = {
+  color: "var(--muted-foreground)",
+  fontSize: "0.75rem",
+  fontFamily: "var(--font-mono)",
+} as const
+
+const formatLegendLabel = (value: string) => (
+  <span style={LEGEND_LABEL_STYLE}>{value}</span>
+)
+
+export const PieChart = memo(function PieChart({
   data,
   height = 300,
   innerRadius = 0,
@@ -57,6 +77,7 @@ export function PieChart({
             paddingAngle={2}
             dataKey="value"
             nameKey="name"
+            isAnimationActive={false}
           >
             {data.map((entry, index) => (
               <Cell
@@ -67,27 +88,14 @@ export function PieChart({
               />
             ))}
           </Pie>
-          <Tooltip
-            contentStyle={{
-              backgroundColor: "var(--card)",
-              border: "1px solid var(--border)",
-              borderRadius: "var(--radius)",
-              fontSize: "0.75rem",
-              fontFamily: "var(--font-mono)",
-              boxShadow: "0 4px 12px rgba(50, 224, 196, 0.05)",
-            }}
-          />
+          <Tooltip contentStyle={TOOLTIP_CONTENT_STYLE} />
           <Legend
             verticalAlign="bottom"
             height={36}
-            formatter={(value: string) => (
-              <span style={{ color: "var(--muted-foreground)", fontSize: "0.75rem", fontFamily: "var(--font-mono)" }}>
-                {value}
-              </span>
-            )}
+            formatter={formatLegendLabel}
           />
         </RechartsPieChart>
       </ResponsiveContainer>
     </div>
   )
-}
+})

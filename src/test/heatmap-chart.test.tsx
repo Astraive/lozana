@@ -48,3 +48,34 @@ describe("HeatmapChart value range", () => {
     expect(html).not.toContain("Infinity");
   });
 });
+
+describe("HeatmapChart axis cap and rendering efficiency", () => {
+  it("caps rendered X and Y axes to 50 labels and shows a truncation note", () => {
+    const data = [];
+    for (let x = 0; x < 60; x++) {
+      data.push({ x: `x-${x}`, y: `y-${x}`, value: x + 1 });
+    }
+
+    const html = renderToStaticMarkup(<HeatmapChart data={data} />);
+
+    // First 50 labels rendered, 51st omitted
+    expect(html).toContain('title="x-0, y-0: 1"');
+    expect(html).toContain('title="x-49, y-49: 50"');
+    expect(html).not.toContain('title="x-50, y-50: 51"');
+    expect(html).toContain("Showing 50 of 60 X labels and 50 of 60 Y labels (capped at 50 per axis).");
+    // Individual cells should not use transition-all
+    expect(html).not.toContain("transition-all");
+  });
+
+  it("does not show a truncation note when axes are within the 50-label cap", () => {
+    const data = [
+      { x: "x-0", y: "y-0", value: 1 },
+      { x: "x-1", y: "y-1", value: 2 },
+    ];
+
+    const html = renderToStaticMarkup(<HeatmapChart data={data} />);
+
+    expect(html).not.toContain("capped at 50 per axis");
+    expect(html).not.toContain("transition-all");
+  });
+});
