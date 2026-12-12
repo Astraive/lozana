@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -6,6 +7,14 @@ import { Badge } from "@/components/ui/badge";
 import { useTheme } from "@/components/layout/theme-provider";
 import { useAppStore } from "@/stores/app.store";
 import { testCollectorConnection, testCortexConnection } from "@/lib/api/client";
+import { validateEndpointUrl } from "@/lib/api/endpoint-policy";
+import { isAuthenticated } from "@/lib/auth/auth.client";
+import {
+  clearRedirectTarget,
+  readRedirectTarget,
+  readRedirectTargetFromState,
+  saveRedirectTarget,
+} from "@/lib/auth/redirect";
 import {
   listDatabaseConnections,
   testDatabaseConnection,
@@ -24,6 +33,7 @@ import {
   Layers,
   RotateCcw,
   RefreshCw,
+  X,
   Zap,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -36,6 +46,7 @@ interface ConnectionTestState {
   latencyMs: number;
   status: number;
   error?: string;
+  draftKeyVerified?: boolean;
 }
 
 function useSynchronizedDraft<T>(storeValue: T) {
@@ -53,6 +64,21 @@ function useSynchronizedDraft<T>(storeValue: T) {
 export default function SettingsPage() {
   const { theme, setTheme } = useTheme();
   const store = useAppStore();
+  const location = useLocation();
+  const navigate = useNavigate();
+
+  const redirectFromState = readRedirectTargetFromState(location.state);
+  const redirectTarget = readRedirectTarget(location.state);
+  const isAuthed = Boolean(store.apiKey) && isAuthenticated();
+  const [bannerDismissed, setBannerDismissed] = useState(false);
+
+  useEffect(() => {
+    if (redirectFromState) {
+      saveRedirectTarget(redirectFromState);
+    }
+  }, [redirectFromState]);
+
+  const showOnboardingBanner = (!isAuthed || Boolean(redirectTarget)) && !bannerDismissed;
 
   const [collectorUrl, setCollectorUrl] = useSynchronizedDraft(store.collectorUrl);
   const [cortexUrl, setCortexUrl] = useSynchronizedDraft(store.cortexUrl);
@@ -102,8 +128,15 @@ export default function SettingsPage() {
 
 
   const handleTestCollector = async () => {
-    setCollectorTest((s) => ({ ...s, testing: true, tested: false }));
-    const result = await testCollectorConnection(collectorUrl);
+    setCollectorTest((s) => ({ ...s, testing: true, tested: false, draftKeyVerified: false }));
+    const trimmedDraftKey = apiKey.trim();
+    const isDraftKey = trimmedDraftKey.length > 0 && trimmedDraftKey !== store.apiKey;
+    const result = await testCollectorConnection({
+      url: collectorUrl,
+      apiKey,
+      activeCollector,
+      activeEnvironment,
+    });
     setCollectorTest({
       testing: false,
       tested: true,
@@ -111,6 +144,7 @@ export default function SettingsPage() {
       latencyMs: result.latencyMs,
       status: result.status,
       error: result.error,
+      draftKeyVerified: result.ok && isDraftKey,
     });
     if (result.ok) {
       toast.success(`Collector online (${result.latencyMs}ms)`);
@@ -121,7 +155,10 @@ export default function SettingsPage() {
 
   const handleTestCortex = async () => {
     setCortexTest((s) => ({ ...s, testing: true, tested: false }));
-    const result = await testCortexConnection(cortexUrl);
+    const result = await testCortexConnection({
+      url: cortexUrl,
+      apiKey: cortexApiKey,
+    });
     setCortexTest({
       testing: false,
       tested: true,
@@ -172,7 +209,14 @@ export default function SettingsPage() {
   };
 
   const handleSave = () => {
+    const trimmedApiKey = apiKey.trim();
+    const trimmedCortexKey = cortexApiKey.trim();
+    const requireCollectorTls = Boolean(trimmedApiKey);
+    const requireCortexTls = Boolean(trimmedApiKey) || Boolean(trimmedCortexKey);
     try {
+      validateEndpointUrl(collectorUrl, { purpose: "http", requireTls: requireCollectorTls });
+      validateEndpointUrl(cortexUrl, { purpose: "http", requireTls: requireCortexTls });
+      validateEndpointUrl(wsUrl, { purpose: "websocket", requireTls: requireCollectorTls });
       store.setCollectorUrl(collectorUrl);
       store.setCortexUrl(cortexUrl);
       store.setWsUrl(wsUrl);
@@ -186,6 +230,10 @@ export default function SettingsPage() {
     store.setActiveEnvironment(activeEnvironment);
     store.setAutoRefreshInterval(autoRefreshInterval);
     toast.success("Settings saved successfully");
+    if (trimmedApiKey && redirectTarget) {
+      clearRedirectTarget();
+      navigate(redirectTarget, { replace: true });
+    }
   };
 
   const handleResetDefaults = () => {
@@ -218,26 +266,78 @@ export default function SettingsPage() {
           </Button>
           <Button size="sm" onClick={handleSave} className="gap-1.5">
             <Save className="h-3.5 w-3.5" />
-            Save Changes
+            {redirectTarget ? "Save and Continue" : "Save Changes"}
           </Button>
         </div>
       </div>
+
+      {showOnboardingBanner && (
+        <section
+          aria-label="Collector Connection Onboarding"
+          className="w-full rounded-lg bg-violet-500/10 dark:bg-violet-950/25 border border-violet-500/30 px-4 py-3.5 flex items-center justify-between gap-3.5"
+        >
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div className="h-8 w-8 rounded-md bg-violet-600/20 border border-violet-500/30 flex items-center justify-center text-violet-500 dark:text-violet-400 shrink-0">
+              <Key className="h-4 w-4" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-sm font-semibold text-foreground">
+                Connect your Loza Collector to continue
+              </h2>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                {redirectTarget ? (
+                  <>
+                    A collector API key is required. Enter your token below to return to{" "}
+                    <code className="font-mono text-violet-600 dark:text-violet-300 break-all">
+                      {redirectTarget}
+                    </code>
+                  </>
+                ) : (
+                  "A collector API key is required to query events, inspect traces, and view dashboards."
+                )}
+              </p>
+            </div>
+          </div>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            onClick={() => setBannerDismissed(true)}
+            aria-label="Dismiss onboarding banner"
+            className="h-7 w-7 shrink-0 text-muted-foreground hover:text-foreground"
+          >
+            <X className="h-3.5 w-3.5" />
+          </Button>
+        </section>
+      )}
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         {/* Collector Connection Card */}
         <Card className="bg-card border-border">
           <CardHeader className="pb-3">
-            <div className="flex items-center justify-between">
-              <CardTitle className="text-base font-semibold flex items-center gap-2">
-                <div className="h-7 w-7 rounded-md bg-primary/10 flex items-center justify-center text-primary">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <CardTitle className="text-base font-semibold flex items-center gap-2 whitespace-nowrap">
+                <div className="h-7 w-7 rounded-md bg-primary/10 flex items-center justify-center text-primary shrink-0">
                   <Server className="h-4 w-4" />
                 </div>
                 Loza Collector (:9308)
               </CardTitle>
               {collectorTest.tested && (
-                <Badge variant={collectorTest.ok ? "default" : "destructive"} className="text-xs">
-                  {collectorTest.ok ? `${collectorTest.latencyMs}ms` : "Offline"}
-                </Badge>
+                collectorTest.ok ? (
+                  <Badge
+                    variant="outline"
+                    className="gap-1.5 rounded-full text-[11px] font-medium whitespace-nowrap shrink-0 bg-emerald-500/15 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-400 border-emerald-500/30"
+                  >
+                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 dark:bg-emerald-400 shrink-0" />
+                    {collectorTest.draftKeyVerified
+                      ? `${collectorTest.latencyMs}ms · Draft key verified`
+                      : `${collectorTest.latencyMs}ms`}
+                  </Badge>
+                ) : (
+                  <Badge variant="destructive" className="text-xs whitespace-nowrap shrink-0">
+                    Offline
+                  </Badge>
+                )
               )}
             </div>
             <CardDescription className="text-xs">
@@ -246,10 +346,14 @@ export default function SettingsPage() {
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="space-y-1.5">
-              <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+              <label
+                htmlFor="collector-url"
+                className="text-xs font-medium text-muted-foreground uppercase tracking-wider"
+              >
                 Collector HTTP URL
               </label>
               <Input
+                id="collector-url"
                 value={collectorUrl}
                 onChange={(e) => setCollectorUrl(e.target.value)}
                 placeholder="http://localhost:9308"
@@ -258,10 +362,14 @@ export default function SettingsPage() {
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+              <label
+                htmlFor="collector-tenancy"
+                className="text-xs font-medium text-muted-foreground uppercase tracking-wider"
+              >
                 Scoped Collector Tenancy
               </label>
               <Input
+                id="collector-tenancy"
                 value={activeCollector}
                 onChange={(e) => setActiveCollector(e.target.value)}
                 placeholder="default (leave blank for unscoped root)"
@@ -269,6 +377,27 @@ export default function SettingsPage() {
               />
               <p className="text-[11px] text-muted-foreground">
                 Routes queries to <code>/collectors/{activeCollector || "{id}"}/lql/query</code>
+              </p>
+            </div>
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="collector-api-token"
+                className="text-xs font-medium text-muted-foreground uppercase tracking-wider flex items-center gap-1.5"
+              >
+                <Key className="h-3.5 w-3.5" />
+                API Token / Bearer Key
+              </label>
+              <Input
+                id="collector-api-token"
+                type="password"
+                value={apiKey}
+                onChange={(e) => setApiKey(e.target.value)}
+                placeholder="lz_secret_••••••••••••"
+                className="font-mono text-sm"
+              />
+              <p className="text-[11px] text-muted-foreground">
+                Stored only for this browser session; never written to durable browser storage.
               </p>
             </div>
 
@@ -440,38 +569,25 @@ export default function SettingsPage() {
             </div>
 
             <div className="space-y-2">
-              <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider flex items-center gap-1.5">
-                <Key className="h-3.5 w-3.5" />
-                API Token / Bearer Key
+              <label
+                htmlFor="cortex-api-token"
+                className="text-xs font-medium text-muted-foreground uppercase tracking-wider flex items-center gap-1.5"
+              >
+                <BrainCircuit className="h-3.5 w-3.5" />
+                Cortex API Token (separate trust domain)
               </label>
               <Input
+                id="cortex-api-token"
                 type="password"
-                value={apiKey}
-                onChange={(e) => setApiKey(e.target.value)}
-                placeholder="lz_secret_••••••••••••"
+                value={cortexApiKey}
+                onChange={(e) => setCortexApiKey(e.target.value)}
+                placeholder="Optional — distinct from the collector key"
                 className="font-mono text-sm"
               />
               <p className="text-[11px] text-muted-foreground">
-                Stored only for this browser session; never written to durable browser storage.
+                Used only for Cortex requests. The collector key above is never forwarded to Cortex.
               </p>
             </div>
-          </div>
-
-          <div className="space-y-2 border-t border-border pt-4">
-            <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider flex items-center gap-1.5">
-              <BrainCircuit className="h-3.5 w-3.5" />
-              Cortex API Token (separate trust domain)
-            </label>
-            <Input
-              type="password"
-              value={cortexApiKey}
-              onChange={(e) => setCortexApiKey(e.target.value)}
-              placeholder="Optional — distinct from the collector key"
-              className="font-mono text-sm"
-            />
-            <p className="text-[11px] text-muted-foreground">
-              Used only for Cortex requests. The collector key above is never forwarded to Cortex.
-            </p>
           </div>
         </CardContent>
       </Card>

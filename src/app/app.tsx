@@ -1,4 +1,4 @@
-import { lazy, Suspense, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, type ReactNode } from "react";
 import { Navigate, Outlet, Route, Routes, useLocation } from "react-router-dom";
 import { Providers } from "./providers";
 import { AppShell } from "@/components/layout/app-shell";
@@ -6,6 +6,7 @@ import { ThemeProvider } from "@/components/layout/theme-provider";
 import { Toaster } from "@/components/ui/sonner";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { isAuthenticated } from "@/lib/auth/auth.client";
+import { buildRedirectTarget, saveRedirectTarget } from "@/lib/auth/redirect";
 import { useAppStore } from "@/stores/app.store";
 
 const OverviewPage = lazy(() => import("@/pages/overview"));
@@ -43,13 +44,27 @@ function RoutedErrorBoundary({ children }: { children: ReactNode }) {
  * configured a collector credential. Settings stays public so a credential
  * can be entered there. Cortex is a separate trust domain with its own key.
  */
-function RequireAuth() {
+export function RequireAuth() {
   // Subscribe to the credential so the guard re-evaluates when it changes.
   const apiKey = useAppStore((state) => state.apiKey);
   const location = useLocation();
+  const authed = Boolean(apiKey) && isAuthenticated();
+  const redirectTarget = buildRedirectTarget(location);
 
-  if (!apiKey || !isAuthenticated()) {
-    return <Navigate to="/settings" replace state={{ from: location.pathname }} />;
+  useEffect(() => {
+    if (!authed && redirectTarget) {
+      saveRedirectTarget(redirectTarget);
+    }
+  }, [authed, redirectTarget]);
+
+  if (!authed) {
+    return (
+      <Navigate
+        to="/settings"
+        replace
+        state={redirectTarget ? { from: redirectTarget } : undefined}
+      />
+    );
   }
 
   return <Outlet />;
