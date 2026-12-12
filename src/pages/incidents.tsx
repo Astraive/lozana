@@ -1,20 +1,117 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { reconstructIncident, getIncidentGraph } from "@/lib/api/cortex";
+import { reconstructIncident, getIncidentGraph, getIncidentsList } from "@/lib/api/cortex";
+import { ApiError } from "@/lib/api/errors";
 import { isLatestRequest } from "@/lib/page-logic";
 import { IncidentWorkbench } from "@/components/cortex/IncidentWorkbench";
+import {
+  IncidentQueueRail,
+  type QueueSeverityFilter,
+  type QueueStatusFilter,
+} from "@/components/cortex/IncidentQueueRail";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent } from "@/components/ui/card";
 import { AlertCircle, BrainCircuit, RefreshCw, Search } from "lucide-react";
 import { toast } from "sonner";
 import { RequestGuard } from "@/lib/incident-request-guard";
-import type { CortexReconstruction, IncidentGraph } from "@/types/cortex";
+import type {
+  CortexIncidentSummary,
+  CortexReconstruction,
+  IncidentGraph,
+} from "@/types/cortex";
+
+function describeGraphError(reason: unknown): string {
+  if (reason instanceof ApiError && reason.status === 404) {
+    return "Cortex has not indexed a causal graph for this incident yet (404).";
+  }
+  return "Cortex could not load the causal graph for this incident.";
+}
 
 export default function IncidentsPage() {
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const urlIncidentId = searchParams.get("incident_id")?.trim() ?? "";
   const [mode, setMode] = useState<"fast" | "deep">("fast");
+
+  // Queue rail state persists across incident selections
+  const [incidents, setIncidents] = useState<CortexIncidentSummary[]>([]);
+  const [totalIncidents, setTotalIncidents] = useState(0);
+  const [queueLoading, setQueueLoading] = useState(true);
+  const [queueError, setQueueError] = useState<string | null>(null);
+  const [queueUnsupported, setQueueUnsupported] = useState(false);
+  const [statusFilter, setStatusFilter] = useState<QueueStatusFilter>("all");
+  const [severityFilter, setSeverityFilter] = useState<QueueSeverityFilter>("all");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [railCollapsed, setRailCollapsed] = useState(false);
+  const queueRequestIdRef = useRef(0);
+
+  const fetchQueue = useCallback(
+    (status: QueueStatusFilter, severity: QueueSeverityFilter) => {
+      const reqId = ++queueRequestIdRef.current;
+
+      void getIncidentsList({
+        limit: 50,
+        offset: 0,
+        status: status === "all" ? undefined : status,
+        severity: severity === "all" ? undefined : severity,
+      })
+        .then((res) => {
+          if (!isLatestRequest(reqId, queueRequestIdRef.current)) return;
+          setIncidents(res.incidents);
+          setTotalIncidents(res.total);
+          setQueueUnsupported(false);
+          setQueueError(null);
+        })
+        .catch((err: unknown) => {
+          if (!isLatestRequest(reqId, queueRequestIdRef.current)) return;
+          if (err instanceof ApiError && err.status === 404) {
+            setQueueUnsupported(true);
+            setIncidents([]);
+            setTotalIncidents(0);
+            setQueueError(null);
+          } else {
+            setQueueUnsupported(false);
+            setQueueError("Unable to reach Cortex incident list. Check your connection and retry.");
+          }
+        })
+        .finally(() => {
+          if (!isLatestRequest(reqId, queueRequestIdRef.current)) return;
+          setQueueLoading(false);
+        });
+    },
+    []
+  );
+
+  useEffect(() => {
+    fetchQueue(statusFilter, severityFilter);
+  }, [fetchQueue, statusFilter, severityFilter]);
+
+  const handleStatusFilterChange = useCallback((nextStatus: QueueStatusFilter) => {
+    setQueueLoading(true);
+    setQueueError(null);
+    setStatusFilter(nextStatus);
+  }, []);
+
+  const handleSeverityFilterChange = useCallback((nextSeverity: QueueSeverityFilter) => {
+    setQueueLoading(true);
+    setQueueError(null);
+    setSeverityFilter(nextSeverity);
+  }, []);
+
+  const handleRefreshQueue = useCallback(() => {
+    setQueueLoading(true);
+    setQueueError(null);
+    fetchQueue(statusFilter, severityFilter);
+  }, [fetchQueue, statusFilter, severityFilter]);
+
+  const handleSelectIncident = useCallback(
+    (incidentId: string) => {
+      const trimmed = incidentId.trim();
+      if (!trimmed) return;
+      setSearchParams({ incident_id: trimmed });
+    },
+    [setSearchParams]
+  );
 
   return (
     <IncidentWorkbenchPage
@@ -22,23 +119,71 @@ export default function IncidentsPage() {
       urlIncidentId={urlIncidentId}
       mode={mode}
       onModeChange={setMode}
+      incidents={incidents}
+      totalIncidents={totalIncidents}
+      queueLoading={queueLoading}
+      queueError={queueError}
+      queueUnsupported={queueUnsupported}
+      statusFilter={statusFilter}
+      severityFilter={severityFilter}
+      searchQuery={searchQuery}
+      railCollapsed={railCollapsed}
+      onStatusFilterChange={handleStatusFilterChange}
+      onSeverityFilterChange={handleSeverityFilterChange}
+      onSearchChange={setSearchQuery}
+      onRefreshQueue={handleRefreshQueue}
+      onToggleRail={() => setRailCollapsed((prev) => !prev)}
+      onSelectIncident={handleSelectIncident}
     />
   );
+}
+
+interface IncidentWorkbenchPageProps {
+  urlIncidentId: string;
+  mode: "fast" | "deep";
+  onModeChange: (mode: "fast" | "deep") => void;
+  incidents: CortexIncidentSummary[];
+  totalIncidents: number;
+  queueLoading: boolean;
+  queueError: string | null;
+  queueUnsupported: boolean;
+  statusFilter: QueueStatusFilter;
+  severityFilter: QueueSeverityFilter;
+  searchQuery: string;
+  railCollapsed: boolean;
+  onStatusFilterChange: (status: QueueStatusFilter) => void;
+  onSeverityFilterChange: (severity: QueueSeverityFilter) => void;
+  onSearchChange: (query: string) => void;
+  onRefreshQueue: () => void;
+  onToggleRail: () => void;
+  onSelectIncident: (incidentId: string) => void;
 }
 
 function IncidentWorkbenchPage({
   urlIncidentId,
   mode,
   onModeChange,
-}: {
-  urlIncidentId: string;
-  mode: "fast" | "deep";
-  onModeChange: (mode: "fast" | "deep") => void;
-}) {
-  const [, setSearchParams] = useSearchParams();
+  incidents,
+  totalIncidents,
+  queueLoading,
+  queueError,
+  queueUnsupported,
+  statusFilter,
+  severityFilter,
+  searchQuery,
+  railCollapsed,
+  onStatusFilterChange,
+  onSeverityFilterChange,
+  onSearchChange,
+  onRefreshQueue,
+  onToggleRail,
+  onSelectIncident,
+}: IncidentWorkbenchPageProps) {
   const [incidentIdInput, setIncidentIdInput] = useState(urlIncidentId);
   const [reconstruction, setReconstruction] = useState<CortexReconstruction | null>(null);
   const [graph, setGraph] = useState<IncidentGraph | null>(null);
+  const [graphError, setGraphError] = useState<string | null>(null);
+  const [graphLoading, setGraphLoading] = useState(false);
   const [loading, setLoading] = useState(Boolean(urlIncidentId));
   const [error, setError] = useState(false);
   const modeRef = useRef(mode);
@@ -46,47 +191,86 @@ function IncidentWorkbenchPage({
   // Incremented for every request (and on navigation) so late responses from a
   // superseded request cannot overwrite the current view.
   const requestIdRef = useRef(0);
+  const graphRequestIdRef = useRef(0);
 
-  const loadIncident = useCallback((
-    targetId: string,
-    targetMode: "fast" | "deep",
-  ) => {
-    const guard = requestGuardRef.current;
-    const token = guard.begin();
-    const requestId = ++requestIdRef.current;
-    void Promise.all([
-      reconstructIncident(targetId, targetMode),
-      getIncidentGraph(targetId),
-    ])
-      .then(([recData, graphData]) => {
-        if (!guard.isCurrent(token)) return;
-        if (!isLatestRequest(requestId, requestIdRef.current)) return;
-        setReconstruction(recData);
+  const loadIncident = useCallback(
+    (targetId: string, targetMode: "fast" | "deep") => {
+      const guard = requestGuardRef.current;
+      const token = guard.begin();
+      const requestId = ++requestIdRef.current;
+
+      void Promise.allSettled([
+        reconstructIncident(targetId, targetMode),
+        getIncidentGraph(targetId),
+      ])
+        .then(([recResult, graphResult]) => {
+          if (!guard.isCurrent(token)) return;
+          if (!isLatestRequest(requestId, requestIdRef.current)) return;
+
+          if (recResult.status === "rejected") {
+            setError(true);
+            setReconstruction(null);
+            setGraph(null);
+            setGraphError(null);
+            toast.error("Cortex could not reconstruct this incident");
+            return;
+          }
+
+          setReconstruction(recResult.value);
+          setError(false);
+
+          if (graphResult.status === "fulfilled") {
+            setGraph(graphResult.value);
+            setGraphError(null);
+          } else {
+            setGraph(null);
+            setGraphError(describeGraphError(graphResult.reason));
+          }
+
+          toast.success("Incident reconstructed by Cortex");
+        })
+        .finally(() => {
+          if (!guard.isCurrent(token)) return;
+          if (!isLatestRequest(requestId, requestIdRef.current)) return;
+          setLoading(false);
+        });
+    },
+    []
+  );
+
+  const retryGraph = useCallback(() => {
+    if (!urlIncidentId) return;
+    const reqId = ++graphRequestIdRef.current;
+    setGraphLoading(true);
+    setGraphError(null);
+
+    void getIncidentGraph(urlIncidentId)
+      .then((graphData) => {
+        if (!isLatestRequest(reqId, graphRequestIdRef.current)) return;
         setGraph(graphData);
-        toast.success("Incident reconstructed by Cortex");
+        setGraphError(null);
       })
-      .catch(() => {
-        if (!guard.isCurrent(token)) return;
-        if (!isLatestRequest(requestId, requestIdRef.current)) return;
-        setError(true);
-        toast.error("Cortex could not reconstruct this incident");
+      .catch((reason: unknown) => {
+        if (!isLatestRequest(reqId, graphRequestIdRef.current)) return;
+        setGraph(null);
+        setGraphError(describeGraphError(reason));
       })
       .finally(() => {
-        if (!guard.isCurrent(token)) return;
-        if (!isLatestRequest(requestId, requestIdRef.current)) return;
-        setLoading(false);
+        if (!isLatestRequest(reqId, graphRequestIdRef.current)) return;
+        setGraphLoading(false);
       });
-  }, []);
+  }, [urlIncidentId]);
 
   const startReconstruction = (
     targetId: string,
-    targetMode: "fast" | "deep" = mode,
+    targetMode: "fast" | "deep" = mode
   ) => {
     if (!targetId) return;
     setLoading(true);
     setError(false);
     setReconstruction(null);
     setGraph(null);
+    setGraphError(null);
     void loadIncident(targetId, targetMode);
   };
 
@@ -113,14 +297,15 @@ function IncidentWorkbenchPage({
     const targetId = incidentIdInput.trim();
     if (!targetId) return;
     if (targetId === urlIncidentId) startReconstruction(targetId);
-    else setSearchParams({ incident_id: targetId });
+    else onSelectIncident(targetId);
   };
 
   return (
-    <div className="space-y-6 max-w-7xl pb-16">
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-border pb-4">
+    <div className="flex flex-col min-h-[calc(100vh-4rem)] pb-8">
+      {/* Top RCA Header Bar */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-border pb-4 mb-4">
         <div className="flex items-center gap-3">
-          <div className="h-8 w-8 rounded-lg bg-purple-500/10 flex items-center justify-center text-purple-400">
+          <div className="h-8 w-8 rounded-lg bg-purple-500/10 border border-purple-500/25 flex items-center justify-center text-purple-400 shrink-0">
             <BrainCircuit className="h-4 w-4" />
           </div>
           <div>
@@ -135,7 +320,9 @@ function IncidentWorkbenchPage({
           <Input
             value={incidentIdInput}
             onChange={(event) => setIncidentIdInput(event.target.value)}
-            onKeyDown={(event) => { if (event.key === "Enter") handleSubmit(); }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") handleSubmit();
+            }}
             placeholder="Incident ID or Trace ID…"
             aria-label="Incident ID or trace ID"
             className="text-xs h-8 font-mono"
@@ -155,53 +342,90 @@ function IncidentWorkbenchPage({
             disabled={loading || !incidentIdInput.trim()}
             className="h-8 text-xs gap-1.5 bg-purple-600 hover:bg-purple-700 text-white flex-shrink-0"
           >
-            {loading ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <BrainCircuit className="h-3.5 w-3.5" />}
+            {loading ? (
+              <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <BrainCircuit className="h-3.5 w-3.5" />
+            )}
             Reconstruct
           </Button>
         </div>
       </div>
 
-      {loading ? (
-        <Card className="min-h-[420px] bg-card border-border">
-          <CardContent className="min-h-[420px] flex flex-col items-center justify-center gap-3 text-muted-foreground">
-            <RefreshCw className="h-6 w-6 animate-spin" />
-            <p className="text-sm">Reconstructing incident from Cortex evidence…</p>
-          </CardContent>
-        </Card>
-      ) : error ? (
-        <Card className="min-h-[420px] bg-card border-destructive/40">
-          <CardContent className="min-h-[420px] flex flex-col items-center justify-center gap-3 text-center">
-            <AlertCircle className="h-7 w-7 text-destructive" />
-            <div>
-              <p className="text-sm font-semibold">Incident reconstruction unavailable</p>
-              <p className="mt-1 max-w-md text-xs text-muted-foreground">
-                Cortex returned no reconstruction for this request. Verify the incident ID and active connection, then retry.
-              </p>
-            </div>
-            <Button variant="outline" size="sm" onClick={() => startReconstruction(urlIncidentId)} className="gap-1.5">
-              <RefreshCw className="h-3.5 w-3.5" />
-              Retry
-            </Button>
-          </CardContent>
-        </Card>
-      ) : reconstruction && graph ? (
-        <IncidentWorkbench
-          reconstruction={reconstruction}
-          incidentGraph={graph}
+      {/* Split-Pane Triage Workspace */}
+      <div className="flex-1 flex flex-col lg:flex-row min-h-0 rounded-xl border border-border overflow-hidden bg-background/40">
+        <IncidentQueueRail
+          incidents={incidents}
+          total={totalIncidents}
+          selectedIncidentId={urlIncidentId}
+          loading={queueLoading}
+          error={queueError}
+          unsupported={queueUnsupported}
+          statusFilter={statusFilter}
+          severityFilter={severityFilter}
+          searchQuery={searchQuery}
+          collapsed={railCollapsed}
+          onSelectIncident={onSelectIncident}
+          onStatusFilterChange={onStatusFilterChange}
+          onSeverityFilterChange={onSeverityFilterChange}
+          onSearchChange={onSearchChange}
+          onRefresh={onRefreshQueue}
+          onToggleCollapse={onToggleRail}
         />
-      ) : (
-        <Card className="min-h-[420px] bg-card border-border">
-          <CardContent className="min-h-[420px] flex flex-col items-center justify-center gap-3 text-center">
-            <Search className="h-8 w-8 text-muted-foreground" />
-            <div>
-              <p className="text-sm font-semibold">Choose an incident to reconstruct</p>
-              <p className="mt-1 max-w-md text-xs text-muted-foreground">
-                Enter a real incident or trace ID. Results appear only when Cortex returns reconstruction evidence.
-              </p>
-            </div>
-          </CardContent>
-        </Card>
-      )}
+
+        <div className="flex-1 min-w-0 p-5 overflow-y-auto">
+          {loading ? (
+            <Card className="min-h-[420px] bg-card border-border">
+              <CardContent className="min-h-[420px] flex flex-col items-center justify-center gap-3 text-muted-foreground">
+                <RefreshCw className="h-6 w-6 animate-spin" />
+                <p className="text-sm">Reconstructing incident from Cortex evidence…</p>
+              </CardContent>
+            </Card>
+          ) : error ? (
+            <Card className="min-h-[420px] bg-card border-destructive/40">
+              <CardContent className="min-h-[420px] flex flex-col items-center justify-center gap-3 text-center">
+                <AlertCircle className="h-7 w-7 text-destructive" />
+                <div>
+                  <p className="text-sm font-semibold">Incident reconstruction unavailable</p>
+                  <p className="mt-1 max-w-md text-xs text-muted-foreground">
+                    Cortex returned no reconstruction for this request. Verify the incident ID and active connection, then retry.
+                  </p>
+                </div>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => startReconstruction(urlIncidentId)}
+                  className="gap-1.5"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  Retry
+                </Button>
+              </CardContent>
+            </Card>
+          ) : reconstruction ? (
+            <IncidentWorkbench
+              reconstruction={reconstruction}
+              incidentGraph={graph}
+              graphLoading={graphLoading}
+              graphError={graphError}
+              onRetryGraph={retryGraph}
+              onSelectIncident={onSelectIncident}
+            />
+          ) : (
+            <Card className="min-h-[420px] bg-card border-border">
+              <CardContent className="min-h-[420px] flex flex-col items-center justify-center gap-3 text-center">
+                <Search className="h-8 w-8 text-muted-foreground" />
+                <div>
+                  <p className="text-sm font-semibold">Choose an incident to reconstruct</p>
+                  <p className="mt-1 max-w-md text-xs text-muted-foreground">
+                    Select an incident from the queue or enter an incident or trace ID above to view Cortex reconstruction evidence.
+                  </p>
+                </div>
+              </CardContent>
+            </Card>
+          )}
+        </div>
+      </div>
     </div>
   );
 }

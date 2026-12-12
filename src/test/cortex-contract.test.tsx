@@ -1,9 +1,15 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
-import { getServiceGraph, reconstructIncident } from "@/lib/api/cortex";
+import {
+  getIncidentGraph,
+  getIncidentsList,
+  getServiceGraph,
+  reconstructIncident,
+} from "@/lib/api/cortex";
 import { ServiceTopologyGraph } from "@/components/topology/ServiceTopologyGraph";
+import { IncidentGraphViewer } from "@/components/cortex/IncidentGraphViewer";
 import { IncidentWorkbench } from "@/components/cortex/IncidentWorkbench";
 import { useAppStore } from "@/stores/app.store";
 
@@ -145,5 +151,166 @@ describe("Cortex backend response contracts", () => {
     render(<IncidentWorkbench reconstruction={reconstruction} />);
     expect(screen.getByText("Incident incident-42")).toBeTruthy();
     expect(screen.getByText("Restart worker")).toBeTruthy();
+  });
+
+  it("adapts Cortex incident GraphView edges and renders relation labels and confidence in IncidentGraphViewer", async () => {
+    const backendIncidentGraph = {
+      nodes: [
+        {
+          id: "n-db",
+          type: "service",
+          label: "payments-db",
+          attributes: { service: "payments-db", is_culprit: true },
+          created_at: "2026-06-01T14:22:08Z",
+          updated_at: "2026-06-01T14:22:08Z",
+        },
+        {
+          id: "n-api",
+          type: "service",
+          label: "checkout-api",
+          attributes: { service: "checkout-api" },
+          created_at: "2026-06-01T14:22:11Z",
+          updated_at: "2026-06-01T14:22:11Z",
+        },
+        {
+          id: "n-gw",
+          type: "service",
+          label: "api-gateway",
+          attributes: { service: "api-gateway" },
+          created_at: "2026-06-01T14:22:14Z",
+          updated_at: "2026-06-01T14:22:14Z",
+        },
+      ],
+      edges: [
+        {
+          id: "e-1",
+          from_node_id: "n-db",
+          to_node_id: "n-api",
+          type: "caused_probably",
+          weight: 0.94,
+          attributes: {},
+          created_at: "2026-06-01T14:22:11Z",
+        },
+        {
+          id: "e-2",
+          from_node_id: "n-api",
+          to_node_id: "n-gw",
+          type: "log_error_after",
+          weight: 0.88,
+          attributes: {},
+          created_at: "2026-06-01T14:22:14Z",
+        },
+      ],
+    };
+
+    const fetchMock = stubJSONResponse(backendIncidentGraph);
+    const graph = await getIncidentGraph("inc-4082", 2);
+
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("http://localhost:9312/graph/incident/inc-4082?depth=2");
+    expect(graph.incident_id).toBe("inc-4082");
+    expect(graph.nodes[0]).toMatchObject({ id: "n-db", service: "payments-db", is_culprit: true });
+    expect(graph.edges).toEqual([
+      { source: "n-db", target: "n-api", relation: "caused", confidence: 0.94 },
+      { source: "n-api", target: "n-gw", relation: "triggered", confidence: 0.88 },
+    ]);
+
+    const { container } = render(<IncidentGraphViewer graph={graph} />);
+    expect(container.querySelectorAll('svg[aria-label="Causal Chain DAG"] path').length).toBe(2);
+    expect(screen.getByText("caused (94%)")).toBeTruthy();
+    expect(screen.getByText("triggered (88%)")).toBeTruthy();
+  });
+
+  it("preserves real severity, warnings, explain_report, and renders clickable evidence links in IncidentWorkbench", async () => {
+    stubJSONResponse({
+      ...backendIncident,
+      incident_id: "inc-4082",
+      severity: "critical",
+      status: "active",
+      partial: true,
+      warnings: ["Partial enrichment: similarity archive timed out"],
+      explain_report: {
+        narrative: "Connection pool exhaustion on payments-db.",
+        confidence_breakdown: {
+          causal_chain_strength: 0.92,
+          symptom_coverage: 0.85,
+          historical_match: 0.4,
+          remediation_confidence: 0.8,
+        },
+        key_findings: ["High-confidence trace correlation across 1,420 spans"],
+        data_gaps: ["Historical similarity archive timed out after 1,500ms"],
+        alternative_hypotheses: ["Upstream traffic surge from checkout-api"],
+      },
+    });
+
+    const reconstruction = await reconstructIncident("inc-4082");
+    expect(reconstruction.severity).toBe("critical");
+    expect(reconstruction.status).toBe("active");
+    expect(reconstruction.partial).toBe(true);
+    expect(reconstruction.warnings).toEqual(["Partial enrichment: similarity archive timed out"]);
+    expect(reconstruction.explain_report?.key_findings).toHaveLength(1);
+
+    const onRetryGraph = vi.fn();
+    render(
+      <MemoryRouter>
+        <IncidentWorkbench
+          reconstruction={reconstruction}
+          incidentGraph={null}
+          graphError="Cortex has not indexed a causal graph for this incident yet (404)."
+          onRetryGraph={onRetryGraph}
+        />
+      </MemoryRouter>
+    );
+
+    expect(screen.getByText("critical")).toBeTruthy();
+    expect(screen.getByText("Partial enrichment: similarity archive timed out")).toBeTruthy();
+
+    // Event ID link navigates to /explore?q=...
+    const eventLink = screen.getByRole("link", { name: /event-1/i });
+    expect(eventLink.getAttribute("href")).toContain("/explore?q=");
+    expect(decodeURIComponent(eventLink.getAttribute("href") ?? "")).toContain('event_id = "event-1"');
+
+    // Similar incident card navigates to /incidents?incident_id=...
+    const similarLink = screen.getByRole("link", { name: /API latency incident/i });
+    expect(similarLink.getAttribute("href")).toBe("/incidents?incident_id=incident-old");
+
+    // Inline graph fallback renders with Retry button
+    expect(screen.getByText(/404/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Retry Graph/i }));
+    expect(onRetryGraph).toHaveBeenCalledTimes(1);
+
+    // Collapsible Explainability & Gaps panel expands to show findings, gaps, hypotheses
+    fireEvent.click(screen.getByRole("button", { name: /Explainability & Gaps/i }));
+    expect(screen.getByText(/High-confidence trace correlation/)).toBeTruthy();
+    expect(screen.getByText(/Historical similarity archive timed out/)).toBeTruthy();
+    expect(screen.getByText(/Upstream traffic surge/)).toBeTruthy();
+  });
+
+  it("queries GET /incidents with filter parameters and adapts the response envelope", async () => {
+    const fetchMock = stubJSONResponse({
+      incidents: [
+        {
+          id: "inc-4082",
+          timestamp: "2026-06-01T14:22:00Z",
+          status: "active",
+          severity: "critical",
+          primary_service: "payments-db",
+          affected_services: ["payments-db", "checkout-api"],
+          created_at: "2026-06-01T14:22:00Z",
+        },
+      ],
+      total: 1,
+    });
+
+    const list = await getIncidentsList({ limit: 20, offset: 0, status: "active", severity: "critical" });
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(
+      "http://localhost:9312/incidents?limit=20&offset=0&status=active&severity=critical"
+    );
+    expect(list.total).toBe(1);
+    expect(list.incidents[0]).toMatchObject({
+      id: "inc-4082",
+      status: "active",
+      severity: "critical",
+      primary_service: "payments-db",
+    });
   });
 });

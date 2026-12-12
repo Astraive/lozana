@@ -1,24 +1,49 @@
 import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
-import { BrainCircuit } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { AlertTriangle, BrainCircuit, RefreshCw } from "lucide-react";
 import type { IncidentGraph, IncidentGraphNode } from "@/types/cortex";
 
 interface IncidentGraphViewerProps {
-  graph: IncidentGraph;
+  graph?: IncidentGraph | null;
+  loading?: boolean;
+  error?: string | null;
+  onRetry?: () => void;
   onSelectNode?: (node: IncidentGraphNode) => void;
 }
 
-export function IncidentGraphViewer({ graph, onSelectNode }: IncidentGraphViewerProps) {
+const NODE_WIDTH = 144;
+const NODE_HEIGHT = 44;
+
+export function IncidentGraphViewer({
+  graph,
+  loading = false,
+  error = null,
+  onRetry,
+  onSelectNode,
+}: IncidentGraphViewerProps) {
   const [selectedNode, setSelectedNode] = useState<IncidentGraphNode | null>(null);
 
-  const nodes = graph.nodes || [];
-  const edges = graph.edges || [];
+  const nodes = graph?.nodes ?? [];
+  const edges = graph?.edges ?? [];
 
-  // Compute layered DAG positions
+  // Compute bounded, responsive DAG positions scaled to the number of nodes so
+  // small 2-3 node graphs remain large and legible inside the right-column card.
+  const total = nodes.length;
+  const viewWidth = total <= 3 ? 460 : Math.min(760, 180 + total * 140);
+  const viewHeight = 240;
+
   const layoutNodes = nodes.map((node, idx) => {
-    const total = nodes.length;
-    const x = 80 + (idx * 520) / Math.max(1, total - 1);
-    const y = 140 + (idx % 2 === 0 ? -40 : 40);
+    if (total === 1) {
+      return { ...node, x: viewWidth / 2, y: viewHeight / 2 };
+    }
+    const minX = NODE_WIDTH / 2 + 16;
+    const maxX = viewWidth - NODE_WIDTH / 2 - 16;
+    const x = minX + (idx * (maxX - minX)) / (total - 1);
+    const y =
+      total <= 3
+        ? 46 + (idx * (viewHeight - 92)) / (total - 1)
+        : viewHeight / 2 + (idx % 2 === 0 ? -52 : 52);
     return {
       ...node,
       x,
@@ -26,7 +51,7 @@ export function IncidentGraphViewer({ graph, onSelectNode }: IncidentGraphViewer
     };
   });
 
-  const nodeMap = new Map<string, typeof layoutNodes[0]>();
+  const nodeMap = new Map<string, (typeof layoutNodes)[number]>();
   for (const n of layoutNodes) {
     nodeMap.set(n.id, n);
   }
@@ -38,7 +63,7 @@ export function IncidentGraphViewer({ graph, onSelectNode }: IncidentGraphViewer
 
   return (
     <div className="bg-card border border-border rounded-xl p-4 space-y-3 shadow-sm">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <BrainCircuit className="h-4 w-4 text-purple-400" />
           <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
@@ -46,25 +71,75 @@ export function IncidentGraphViewer({ graph, onSelectNode }: IncidentGraphViewer
           </h3>
         </div>
         <Badge variant="outline" className="text-[10px] font-mono">
-          {nodes.length} causal steps • {edges.length} relations
+          {error ? "Unavailable" : `${nodes.length} nodes · ${edges.length} edges`}
         </Badge>
       </div>
 
-      <div className="h-72 w-full bg-black/20 rounded-lg border border-border/60 relative overflow-hidden flex items-center justify-center">
-        {nodes.length === 0 ? (
-          <div className="text-xs text-muted-foreground">No causal DAG available.</div>
+      <div className="h-72 w-full bg-black/30 rounded-lg border border-border/60 relative overflow-hidden flex items-center justify-center">
+        {loading ? (
+          <div className="flex flex-col items-center gap-2 text-xs text-muted-foreground">
+            <RefreshCw className="h-4 w-4 animate-spin text-purple-400" />
+            <span>Loading causal graph…</span>
+          </div>
+        ) : error ? (
+          <div
+            className="flex flex-col items-center justify-center gap-2.5 px-6 text-center"
+            role="status"
+          >
+            <AlertTriangle className="h-5 w-5 text-amber-400" />
+            <div className="space-y-1">
+              <p className="text-xs font-semibold text-foreground">
+                Causal graph unavailable
+              </p>
+              <p className="text-[11px] text-muted-foreground max-w-xs">
+                {error}
+              </p>
+            </div>
+            {onRetry && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={onRetry}
+                className="h-7 text-xs gap-1.5"
+              >
+                <RefreshCw className="h-3 w-3" />
+                Retry Graph
+              </Button>
+            )}
+          </div>
+        ) : nodes.length === 0 ? (
+          <div className="flex flex-col items-center gap-2 text-xs text-muted-foreground text-center px-4">
+            <span>No causal DAG available for this incident.</span>
+            {onRetry && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={onRetry}
+                className="h-7 text-xs gap-1.5"
+              >
+                <RefreshCw className="h-3 w-3" />
+                Retry Graph
+              </Button>
+            )}
+          </div>
         ) : (
-          <svg className="w-full h-full select-none" viewBox="0 0 680 280">
+          <svg
+            aria-label="Causal Chain DAG"
+            role="img"
+            className="w-full h-full select-none"
+            viewBox={`0 0 ${viewWidth} ${viewHeight}`}
+            preserveAspectRatio="xMidYMid meet"
+          >
             <defs>
               <marker
                 id="causal-arrow"
                 markerWidth="8"
                 markerHeight="6"
-                refX="18"
+                refX="7"
                 refY="3"
                 orient="auto"
               >
-                <polygon points="0 0, 8 3, 0 6" fill="#a855f7" />
+                <polygon points="0 0, 8 3, 0 6" fill="#a78bfa" />
               </marker>
             </defs>
 
@@ -74,27 +149,48 @@ export function IncidentGraphViewer({ graph, onSelectNode }: IncidentGraphViewer
               const tgt = nodeMap.get(edge.target);
               if (!src || !tgt) return null;
 
+              const dx = tgt.x - src.x;
+              const startX = dx >= 0 ? src.x + NODE_WIDTH / 2 : src.x - NODE_WIDTH / 2;
+              const endX = dx >= 0 ? tgt.x - NODE_WIDTH / 2 - 4 : tgt.x + NODE_WIDTH / 2 + 4;
+              const midX = (startX + endX) / 2;
+              const midY = (src.y + tgt.y) / 2;
+              const confidencePct = Math.round(
+                edge.confidence <= 1 ? edge.confidence * 100 : edge.confidence
+              );
+              const labelText = `${edge.relation} (${confidencePct}%)`;
+              const pillWidth = Math.max(76, labelText.length * 6.2 + 12);
+
               return (
-                <g key={idx}>
+                <g key={`${edge.source}-${edge.target}-${idx}`}>
                   <path
-                    d={`M ${src.x} ${src.y} C ${(src.x + tgt.x) / 2} ${src.y}, ${(src.x + tgt.x) / 2} ${tgt.y}, ${tgt.x} ${tgt.y}`}
+                    d={`M ${startX} ${src.y} C ${midX} ${src.y}, ${midX} ${tgt.y}, ${endX} ${tgt.y}`}
                     fill="none"
-                    stroke="#a855f7"
-                    strokeWidth="2"
-                    strokeDasharray="4 2"
+                    stroke="#8b5cf6"
+                    strokeWidth="1.75"
+                    strokeDasharray="5 4"
                     markerEnd="url(#causal-arrow)"
-                    className="animate-pulse opacity-80"
+                    className="opacity-90"
                   />
-                  {/* Relation Label */}
+                  {/* Relation Label Pill */}
+                  <rect
+                    x={midX - pillWidth / 2}
+                    y={midY - 10}
+                    width={pillWidth}
+                    height="18"
+                    rx="4"
+                    fill="#111622"
+                    stroke="#2e2648"
+                    strokeWidth="1"
+                  />
                   <text
-                    x={(src.x + tgt.x) / 2}
-                    y={(src.y + tgt.y) / 2 - 8}
+                    x={midX}
+                    y={midY + 2}
                     textAnchor="middle"
-                    fill="#c084fc"
-                    fontSize="9"
-                    fontFamily="monospace"
+                    fill="#c4b5fd"
+                    fontSize="9.5"
+                    fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
                   >
-                    {edge.relation} ({Math.round(edge.confidence * 100)}%)
+                    {labelText}
                   </text>
                 </g>
               );
@@ -104,6 +200,10 @@ export function IncidentGraphViewer({ graph, onSelectNode }: IncidentGraphViewer
             {layoutNodes.map((node) => {
               const isSelected = selectedNode?.id === node.id;
               const isCulprit = Boolean(node.is_culprit);
+              const displayService =
+                node.service.length > 16 ? `${node.service.substring(0, 15)}…` : node.service;
+              const displayLabel =
+                node.label.length > 18 ? `${node.label.substring(0, 17)}…` : node.label;
 
               return (
                 <g
@@ -112,53 +212,50 @@ export function IncidentGraphViewer({ graph, onSelectNode }: IncidentGraphViewer
                   onClick={() => handleNodeClick(node)}
                   className="cursor-pointer group"
                 >
-                  {/* Culprit Ping */}
-                  {isCulprit && (
-                    <circle
-                      r="28"
-                      fill="none"
-                      stroke="#ef4444"
-                      strokeWidth="2"
-                      strokeOpacity="0.4"
-                      className="animate-ping"
-                    />
-                  )}
-
                   {/* Node Body */}
                   <rect
-                    x="-65"
-                    y="-22"
-                    width="130"
-                    height="44"
-                    rx="8"
-                    fill="#0f172a"
-                    stroke={isCulprit ? "#ef4444" : isSelected ? "#3b82f6" : "#475569"}
-                    strokeWidth={isCulprit || isSelected ? 2.5 : 1.5}
+                    x={-NODE_WIDTH / 2}
+                    y={-NODE_HEIGHT / 2}
+                    width={NODE_WIDTH}
+                    height={NODE_HEIGHT}
+                    rx="7"
+                    fill={isCulprit ? "#16121e" : "#111622"}
+                    stroke={isCulprit ? "#f43f5e" : isSelected ? "#a78bfa" : "#334155"}
+                    strokeWidth={isCulprit || isSelected ? 1.8 : 1.2}
                     className="transition-colors group-hover:stroke-purple-400"
                   />
 
-                  {/* Icon & Label */}
+                  {/* Status Dot */}
+                  <circle
+                    cx={-NODE_WIDTH / 2 + 12}
+                    cy={-6}
+                    r="3.5"
+                    fill={isCulprit ? "#f43f5e" : "#a78bfa"}
+                  />
+
+                  {/* Service Name */}
                   <text
-                    x="0"
-                    y="-5"
-                    textAnchor="middle"
+                    x={-NODE_WIDTH / 2 + 22}
+                    y={-3}
+                    textAnchor="start"
                     fill="#f8fafc"
-                    fontSize="10"
-                    fontFamily="sans-serif"
-                    fontWeight="bold"
+                    fontSize="10.5"
+                    fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                    fontWeight="600"
                   >
-                    {node.service}
+                    {displayService}
                   </text>
 
+                  {/* Node Label */}
                   <text
-                    x="0"
-                    y="10"
-                    textAnchor="middle"
+                    x={-NODE_WIDTH / 2 + 12}
+                    y={12}
+                    textAnchor="start"
                     fill="#94a3b8"
                     fontSize="9"
-                    fontFamily="monospace"
+                    fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
                   >
-                    {node.label.length > 18 ? `${node.label.substring(0, 16)}…` : node.label}
+                    {displayLabel}
                   </text>
                 </g>
               );
