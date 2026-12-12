@@ -128,7 +128,7 @@ export default function TracesPage() {
   const handleSelectSpan = useCallback((span: TraceSpan) => {
     setSelectedSpan(span);
     setInspectorOpen(true);
-  }, []);
+  }, [setSelectedSpan, setInspectorOpen]);
 
   return (
     <div className="flex flex-col h-[calc(100vh-4rem)] space-y-3 pb-2">
