@@ -14,6 +14,10 @@ import {
 let isCompletionProviderRegistered = false;
 let isHoverProviderRegistered = false;
 
+const LQL_SYMBOL_OPERATORS = LQL_CATALOG.comparison_operators.filter(
+  (op) => op === "=~" || op === "!~"
+);
+
 function formatFunctionSyntax(fn: LqlFunctionCatalogEntry): string {
   switch (fn.arity.kind) {
     case "exact":
@@ -165,7 +169,7 @@ export function registerLqlCompletionProvider(
         }
 
         // 3. Infix operators
-        for (const operator of LQL_OPERATORS) {
+        for (const operator of [...LQL_OPERATORS, ...LQL_SYMBOL_OPERATORS]) {
           suggestions.push({
             label: operator,
             kind: monaco.languages.CompletionItemKind.Operator,

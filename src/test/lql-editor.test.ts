@@ -1,4 +1,5 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
+import type * as MonacoType from "monaco-editor";
 import {
   LQL_KEYWORDS,
   LQL_AGGREGATES,
@@ -75,10 +76,64 @@ describe("Monaco LQL Grammar & Tokens", () => {
     }
   });
 
-  it("defines infix comparison operators separately from functions and excludes like", () => {
+  it("defines keyword comparison operators separately from functions and symbolic operators, and excludes like", () => {
     expect(LQL_OPERATORS).toContain("contains");
+    expect(LQL_OPERATORS).toContain("has");
+    expect(LQL_OPERATORS).toContain("startswith");
+    expect(LQL_OPERATORS).toContain("endswith");
     expect(LQL_OPERATORS).toContain("matches");
     expect(LQL_OPERATORS).not.toContain("like");
+    expect(LQL_OPERATORS).not.toContain("=~");
+    expect(LQL_OPERATORS).not.toContain("!~");
+  });
+
+  it("registers Monarch rules for integer durations, =~ and !~, and # line comments", async () => {
+    vi.resetModules();
+    const { registerLqlLanguage } = await import("@/lib/lql/monaco-lql");
+    let capturedTokensProvider: MonacoType.languages.IMonarchLanguage | undefined;
+    let capturedLanguageConfig: MonacoType.languages.LanguageConfiguration | undefined;
+
+    const monaco = {
+      languages: {
+        register: vi.fn(),
+        setMonarchTokensProvider: vi.fn((_id: string, provider: MonacoType.languages.IMonarchLanguage) => {
+          capturedTokensProvider = provider;
+        }),
+        setLanguageConfiguration: vi.fn((_id: string, config: MonacoType.languages.LanguageConfiguration) => {
+          capturedLanguageConfig = config;
+        }),
+        registerDocumentFormattingEditProvider: vi.fn(),
+      },
+      editor: {
+        defineTheme: vi.fn(),
+      },
+    } as unknown as typeof MonacoType;
+
+    registerLqlLanguage(monaco);
+
+    expect(capturedTokensProvider).toBeDefined();
+    const rootRules = capturedTokensProvider!.tokenizer.root as Array<[RegExp, string]>;
+    const durationRule = rootRules.find((rule) => Array.isArray(rule) && rule[1] === "number.duration");
+    const comparisonRule = rootRules.find((rule) => Array.isArray(rule) && rule[1] === "operator.comparison");
+    const whitespaceRules = capturedTokensProvider!.tokenizer.whitespace as Array<[RegExp, string]>;
+    const commentRule = whitespaceRules.find((rule) => Array.isArray(rule) && rule[1] === "comment");
+
+    const matchAtStart = (rule: [RegExp, string] | undefined, input: string) =>
+      rule ? new RegExp(`^(?:${rule[0].source})`).exec(input)?.[0] ?? null : null;
+
+    expect(matchAtStart(durationRule, "5m")).toBe("5m");
+    expect(matchAtStart(durationRule, "500ms")).toBe("500ms");
+    expect(matchAtStart(durationRule, "1.5h")).toBeNull();
+
+    expect(matchAtStart(comparisonRule, "=~")).toBe("=~");
+    expect(matchAtStart(comparisonRule, "!~")).toBe("!~");
+    expect(matchAtStart(comparisonRule, "==")).toBe("=");
+
+    expect(matchAtStart(commentRule, "# lql comment")).toBe("# lql comment");
+    expect(matchAtStart(commentRule, "// not a comment")).toBeNull();
+    expect(capturedTokensProvider!.tokenizer.comment).toBeUndefined();
+
+    expect(capturedLanguageConfig?.comments).toEqual({ lineComment: "#" });
   });
 
   it("defines canonical Loza wide-event fields from generated catalog", () => {

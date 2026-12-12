@@ -1,5 +1,6 @@
 import type * as MonacoType from "monaco-editor";
 import { LQL_CATALOG } from "./wasm-client";
+import { formatLql } from "./format-lql";
 
 export const LQL_LANGUAGE_ID = "lql";
 
@@ -112,14 +113,13 @@ export const LQL_LANGUAGE_CONFIGURATION: MonacoType.languages.LanguageConfigurat
 };
 
 let isRegistered = false;
+let isFormatterRegistered = false;
 
 export function registerLqlLanguage(monaco: typeof MonacoType): void {
-  if (isRegistered) return;
-  isRegistered = true;
-
-  monaco.languages.register({ id: LQL_LANGUAGE_ID });
-  monaco.languages.setMonarchTokensProvider(LQL_LANGUAGE_ID, createLqlMonarchTokensProvider());
-  monaco.languages.setLanguageConfiguration(LQL_LANGUAGE_ID, LQL_LANGUAGE_CONFIGURATION);
+  if (!isRegistered) {
+    monaco.languages.register({ id: LQL_LANGUAGE_ID });
+    monaco.languages.setMonarchTokensProvider(LQL_LANGUAGE_ID, createLqlMonarchTokensProvider());
+    monaco.languages.setLanguageConfiguration(LQL_LANGUAGE_ID, LQL_LANGUAGE_CONFIGURATION);
 
   // Register dark theme
   monaco.editor.defineTheme("lozana-dark", {
@@ -179,4 +179,26 @@ export function registerLqlLanguage(monaco: typeof MonacoType): void {
       "editorIndentGuide.background": "#e2e8f0",
     },
   });
+
+    isRegistered = true;
+  }
+
+  if (!isFormatterRegistered) {
+    monaco.languages.registerDocumentFormattingEditProvider(LQL_LANGUAGE_ID, {
+      provideDocumentFormattingEdits: (model) => {
+        const source = model.getValue();
+        const formatted = formatLql(source);
+        if (formatted === source) {
+          return [];
+        }
+        return [
+          {
+            range: model.getFullModelRange(),
+            text: formatted,
+          },
+        ];
+      },
+    });
+    isFormatterRegistered = true;
+  }
 }

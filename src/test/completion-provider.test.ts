@@ -71,7 +71,7 @@ describe("LQL completion provider registration", () => {
     expect(hoverRegistration).toHaveBeenCalledOnce();
   });
 
-  it("suggests and documents all 25 built-in scalar functions from LQL catalog and none of lower/upper/concat/format", async () => {
+  it("suggests and documents all 25 built-in scalar functions from LQL catalog and =~ / !~ operators while omitting unsupported tokens", async () => {
     vi.resetModules();
     const { registerLqlCompletionProvider } = await import("@/lib/lql/completion-provider");
     const { monaco, getCompletionProvider, getHoverProvider } = createMockMonaco();
@@ -92,11 +92,18 @@ describe("LQL completion provider registration", () => {
 
     const suggestions = result?.suggestions ?? [];
     const labels = suggestions.map((s) => String(s.label));
+    const byLabel = new Map(suggestions.map((item) => [String(item.label), item]));
+
+    expect(labels).toContain("=~");
+    expect(labels).toContain("!~");
+    expect(byLabel.get("=~")?.kind).toBe(monaco.languages.CompletionItemKind.Operator);
+    expect(byLabel.get("!~")?.kind).toBe(monaco.languages.CompletionItemKind.Operator);
 
     expect(LQL_CATALOG.functions).toHaveLength(25);
     for (const fn of LQL_CATALOG.functions) {
-      const item = suggestions.find((s) => s.label === fn.name);
+      const item = byLabel.get(fn.name);
       expect(item, `missing completion for ${fn.name}`).toBeDefined();
+      expect(item?.kind).toBe(monaco.languages.CompletionItemKind.Function);
       expect(item?.detail).toContain(fn.name);
       expect(item?.documentation).toBeTruthy();
 
@@ -111,6 +118,8 @@ describe("LQL completion provider registration", () => {
       expect(hover, `missing hover doc for ${fn.name}`).not.toBeNull();
       expect(hover?.contents.length).toBeGreaterThanOrEqual(2);
     }
+
+    expect(byLabel.get("now")?.insertText).toBe("now()");
 
     for (const unsupported of ["lower", "upper", "concat", "format", "like"]) {
       expect(labels).not.toContain(unsupported);
