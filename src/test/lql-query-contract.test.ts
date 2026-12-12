@@ -1,13 +1,18 @@
 import { describe, expect, it } from "vitest";
 import {
+  applyLqlGroupByStage,
   buildServiceExploreQuery,
   buildVisualLql,
   buildLqlCountBy,
   buildLqlServiceFilter,
   buildLqlWhere,
+  clearLqlFilterAndGroupStages,
+  extractLqlQueryChips,
+  insertLqlWhereStage,
   isLqlIdentifier,
   lqlStringLiteral,
   parseVisualLql,
+  removeLqlStageAt,
   type VisualQueryState,
 } from "@/lib/lql/query-contract";
 
@@ -282,5 +287,123 @@ describe("LQL clause builders reject injection payloads", () => {
     expect(clause).toBe('where message = "a\\\\b\\"c"');
     expect(clause.startsWith('where message = "')).toBe(true);
     expect(clause.endsWith('"')).toBe(true);
+  });
+});
+
+describe("pipeline-aware LQL rewriters", () => {
+  it("inserts where before limit, summarize, timeseries, project, distinct, sort, top, offset, and take", () => {
+    expect(
+      insertLqlWhereStage("from events | limit 100", buildLqlWhere("service", "=", "checkout")),
+    ).toBe('from events | where service = "checkout" | limit 100');
+
+    expect(
+      insertLqlWhereStage(
+        'from events | where level = "error" | summarize count() by service | sort count desc | limit 20',
+        buildLqlWhere("attrs.region", "=", "us-east"),
+      ),
+    ).toBe(
+      'from events | where level = "error" | where attrs.region = "us-east" | summarize count() by service | sort count desc | limit 20',
+    );
+
+    expect(
+      insertLqlWhereStage("from events | timeseries 5m", buildLqlWhere("service", "=", "api")),
+    ).toBe('from events | where service = "api" | timeseries 5m');
+
+    expect(
+      insertLqlWhereStage(
+        "from events | project service, level | take 10",
+        buildLqlWhere("level", "!=", "debug"),
+      ),
+    ).toBe('from events | where level != "debug" | project service, level | take 10');
+
+    expect(
+      insertLqlWhereStage(
+        "from events | distinct service | offset 5 | limit 10",
+        buildLqlWhere("service", "=", "api"),
+      ),
+    ).toBe('from events | where service = "api" | distinct service | offset 5 | limit 10');
+
+    expect(
+      insertLqlWhereStage(
+        "from events | top 10 by duration_ms desc",
+        buildLqlWhere("service", "=", "api"),
+      ),
+    ).toBe('from events | where service = "api" | top 10 by duration_ms desc');
+
+    // Respects pipes inside quoted string literals
+    expect(
+      insertLqlWhereStage(
+        'from events | where message = "a | limit 1" | limit 50',
+        buildLqlWhere("service", "=", "api"),
+      ),
+    ).toBe('from events | where message = "a | limit 1" | where service = "api" | limit 50');
+
+    // Appends when no boundary stage exists
+    expect(
+      insertLqlWhereStage("from events", buildLqlWhere("service", "=", "checkout")),
+    ).toBe('from events | where service = "checkout"');
+  });
+
+  it("inserts summarize count() by <field> before sort/limit/take and drops stale sorts", () => {
+    expect(applyLqlGroupByStage("from events | limit 100", "service")).toEqual({
+      query: "from events | summarize count() by service | limit 100",
+      replacedSummarize: false,
+    });
+
+    expect(
+      applyLqlGroupByStage(
+        'from events | where level = "error" | sort timestamp desc | take 25',
+        "attrs.region",
+      ),
+    ).toEqual({
+      query: 'from events | where level = "error" | summarize count() by attrs.region | take 25',
+      replacedSummarize: false,
+    });
+  });
+
+  it("replaces an existing summarize or timeseries stage and prunes stale sort keys", () => {
+    expect(
+      applyLqlGroupByStage(
+        "from events | summarize event_count = count() by level | sort event_count desc | limit 20",
+        "service",
+      ),
+    ).toEqual({
+      query: "from events | summarize count() by service | limit 20",
+      replacedSummarize: true,
+    });
+
+    // Preserves valid sort keys (`count` or the new group field) while dropping removed ones
+    expect(
+      applyLqlGroupByStage(
+        "from events | summarize count() by level | sort level asc, count desc | limit 20",
+        "service",
+      ),
+    ).toEqual({
+      query: "from events | summarize count() by service | sort count desc | limit 20",
+      replacedSummarize: true,
+    });
+
+    expect(
+      applyLqlGroupByStage("from events | timeseries 5m | sort timestamp asc", "service"),
+    ).toEqual({
+      query: "from events | summarize count() by service",
+      replacedSummarize: true,
+    });
+  });
+
+  it("extracts and removes active filter and grouping chips", () => {
+    const query =
+      'from events | where service = "checkout" | where attrs.region = "us-east" | summarize count() by level | limit 100';
+    const chips = extractLqlQueryChips(query);
+    expect(chips.map(({ kind, label, stageIndex }) => ({ kind, label, stageIndex }))).toEqual([
+      { kind: "filter", label: "service = checkout", stageIndex: 1 },
+      { kind: "filter", label: "attrs.region = us-east", stageIndex: 2 },
+      { kind: "group", label: "group by level", stageIndex: 3 },
+    ]);
+
+    expect(removeLqlStageAt(query, 1)).toBe(
+      'from events | where attrs.region = "us-east" | summarize count() by level | limit 100',
+    );
+    expect(clearLqlFilterAndGroupStages(query)).toBe("from events | limit 100");
   });
 });
