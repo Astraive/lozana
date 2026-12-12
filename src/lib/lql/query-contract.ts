@@ -1,3 +1,9 @@
+import {
+  isValidAbsoluteRange,
+  parseUtcInput,
+  type TimeRange,
+} from "@/lib/time-range";
+
 export const LQL_QUERY_CONTRACT_VERSION = "0.4";
 
 export type QueryOperator = "=" | "!=" | "contains" | ">" | "<" | ">=" | "<=";
@@ -393,3 +399,117 @@ export function parseVisualLql(query?: string | null): VisualQueryState {
   }
   return state;
 }
+
+/**
+ * Strip single- and double-quoted LQL string literals from a clause so
+ * identifier matching cannot be fooled by `"timestamp"` inside a string value.
+ */
+function stripStringLiterals(text: string): string {
+  let result = "";
+  let quote: string | null = null;
+  let escaped = false;
+  for (const char of text) {
+    if (quote) {
+      if (escaped) escaped = false;
+      else if (char === "\\") escaped = true;
+      else if (char === quote) quote = null;
+      result += " ";
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      quote = char;
+      result += " ";
+      continue;
+    }
+    result += char;
+  }
+  return result;
+}
+
+/**
+ * Return true when an LQL pipeline already contains an explicit `timestamp`
+ * predicate inside a `where` stage (ignoring `timestamp` in `sort`, `project`,
+ * `bin(timestamp, ...)`, quoted literals, or dotted paths like `attrs.timestamp`).
+ */
+export function hasExplicitTimestampPredicate(query: string): boolean {
+  if (!query || !query.trim()) return false;
+  for (const stage of splitTopLevel(query, "|")) {
+    const cleaned = stage.replace(/^\/\/.*$/gm, "").trim();
+    if (!/^where\b/i.test(cleaned)) continue;
+    const body = stripStringLiterals(cleaned.slice(5));
+    if (/(?<![.\w])timestamp(?![.\w])/i.test(body)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export interface ScopedLqlQuery {
+  query: string;
+  parameters: Record<string, { type?: string; value: unknown }>;
+  applied: boolean;
+}
+
+/**
+ * Inject the active global time range into an LQL query at execution time
+ * without mutating the editor text.
+ *
+ * - Skips injection when the query is empty, does not start with `from ...`,
+ *   or already filters on `timestamp` in a `where` stage.
+ * - Relative ranges inject `where timestamp >= ago(<preset>)` immediately
+ *   after the `from <source>` stage.
+ * - Absolute ranges validate `from < to`, inject parameterized
+ *   `where timestamp >= $time_from and timestamp <= $time_to`, and bind
+ *   typed LQL `timestamp` parameters.
+ */
+export function applyTimeRangeToLql(
+  query: string,
+  timeRange: TimeRange,
+  existingParameters: Record<string, { type?: string; value: unknown }> = {},
+): ScopedLqlQuery {
+  const trimmed = query.trim();
+  if (!trimmed) {
+    return { query, parameters: existingParameters, applied: false };
+  }
+
+  const stages = splitTopLevel(trimmed, "|");
+  const firstStageClean = stages[0]?.replace(/^\/\/.*$/gm, "").trim() ?? "";
+  if (!/^from\s+[A-Za-z_][A-Za-z0-9_.]*$/i.test(firstStageClean)) {
+    return { query, parameters: existingParameters, applied: false };
+  }
+
+  if (hasExplicitTimestampPredicate(trimmed)) {
+    return { query, parameters: existingParameters, applied: false };
+  }
+
+  let timeClause: string;
+  let parameters: Record<string, { type?: string; value: unknown }> = existingParameters;
+
+  if (timeRange.type === "relative") {
+    if (!DURATION.test(timeRange.preset)) {
+      throw new Error(`invalid LQL duration: ${timeRange.preset}`);
+    }
+    timeClause = `where timestamp >= ago(${timeRange.preset})`;
+  } else {
+    if (!isValidAbsoluteRange(timeRange.from, timeRange.to)) {
+      throw new Error("Absolute time range start must precede end");
+    }
+    const fromIso = parseUtcInput(timeRange.from)!;
+    const toIso = parseUtcInput(timeRange.to)!;
+    timeClause = "where timestamp >= $time_from and timestamp <= $time_to";
+    parameters = {
+      ...existingParameters,
+      time_from: { type: "timestamp", value: fromIso },
+      time_to: { type: "timestamp", value: toIso },
+    };
+  }
+
+  const normalizedStages = stages.map((stage) => stage.trim());
+  const scopedStages = [normalizedStages[0], timeClause, ...normalizedStages.slice(1)];
+  return {
+    query: scopedStages.join(" | "),
+    parameters,
+    applied: true,
+  };
+}
+
