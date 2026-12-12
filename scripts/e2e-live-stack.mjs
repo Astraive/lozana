@@ -303,17 +303,19 @@ async function main() {
   const ingestKey = `lz_sec_live_kingest_${ingestSecret}`;
   const adminKey = `lz_sec_live_kadmin_${adminSecret}`;
 
+  const useDockerProd = MODE === "prod" && isDockerAvailable();
+  const collectorBindHost = useDockerProd ? "0.0.0.0" : "127.0.0.1";
   const duckDbPath = join(workDir, "loza-e2e.db");
   const collectorConfigPath = join(workDir, "collector-e2e.yaml");
   const collectorConfig = `
 collector:
-  addr: "127.0.0.1:${collectorPort}"
+  addr: "${collectorBindHost}:${collectorPort}"
   read_header_timeout: 5s
   shutdown_timeout: 5s
   server:
     http:
       enabled: true
-      addr: "127.0.0.1:${collectorPort}"
+      addr: "${collectorBindHost}:${collectorPort}"
       dev_allow_localhost_origins: true
 
 auth:
@@ -500,8 +502,10 @@ logging:
 
     // Start Lozana frontend in proxy or prod mode.
     let uiCollectorUrl = collectorUrl;
+    let uiWsUrl = `ws://127.0.0.1:${collectorPort}/ws/tail`;
     if (MODE === "proxy") {
       uiCollectorUrl = appUrl;
+      uiWsUrl = `ws://127.0.0.1:${appPort}/ws/tail`;
       const viteProc = spawn(
         "bun",
         ["run", "dev", "--", "--host", "127.0.0.1", "--port", String(appPort), "--strictPort"],
@@ -520,25 +524,15 @@ logging:
       await waitForHttp(appUrl, { timeoutMs: 30_000 });
       console.log(`[e2e-live-stack] Vite dev proxy server ready at ${appUrl}`);
     } else {
-      uiCollectorUrl = collectorUrl;
-      if (isDockerAvailable()) {
+      if (useDockerProd) {
+        uiCollectorUrl = `${appUrl}/api/collector`;
+        uiWsUrl = `ws://127.0.0.1:${appPort}/api/collector/ws/tail`;
         const imageTag = `lozana-e2e-nginx:${appPort}`;
         dockerContainerName = `lozana-e2e-nginx-${appPort}`;
         console.log(`[e2e-live-stack] Building production Nginx Docker image (${imageTag})...`);
-        const buildRes = spawnSync(
-          "docker",
-          [
-            "build",
-            "-t",
-            imageTag,
-            "--build-arg",
-            `VITE_LOZANA_API_URL=${collectorUrl}`,
-            "--build-arg",
-            `VITE_LOZANA_WS_URL=ws://127.0.0.1:${collectorPort}/ws/tail`,
-            ROOT,
-          ],
-          { stdio: "inherit" }
-        );
+        const buildRes = spawnSync("docker", ["build", "-t", imageTag, ROOT], {
+          stdio: "inherit",
+        });
         if (buildRes.status !== 0) {
           throw new Error(`Docker build for lozana production Nginx bundle failed (exit ${buildRes.status})`);
         }
@@ -550,6 +544,9 @@ logging:
             "--rm",
             "--name",
             dockerContainerName,
+            "--add-host=host.docker.internal:host-gateway",
+            "-e",
+            `LOZA_COLLECTOR_UPSTREAM=http://host.docker.internal:${collectorPort}`,
             "-p",
             `127.0.0.1:${appPort}:8080`,
             imageTag,
@@ -596,7 +593,7 @@ logging:
         LOZANA_E2E_BASE_URL: appUrl,
         LOZANA_E2E_COLLECTOR_URL: collectorUrl,
         LOZANA_E2E_UI_COLLECTOR_URL: uiCollectorUrl,
-        LOZANA_E2E_WS_URL: `ws://127.0.0.1:${collectorPort}/ws/tail`,
+        LOZANA_E2E_WS_URL: uiWsUrl,
         LOZANA_E2E_ADMIN_KEY: adminKey,
         LOZANA_E2E_INGEST_KEY: ingestKey,
         LOZANA_E2E_SEED_COUNT: String(seedEvents.length),

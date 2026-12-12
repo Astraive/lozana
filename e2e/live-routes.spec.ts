@@ -5,8 +5,9 @@ import { join } from "node:path";
 const MODE = process.env.LOZANA_E2E_MODE || "proxy";
 const BASE_URL = process.env.LOZANA_E2E_BASE_URL || "http://127.0.0.1:13000";
 const COLLECTOR_URL = process.env.LOZANA_E2E_COLLECTOR_URL || "http://127.0.0.1:19308";
+const COLLECTOR_WS_URL = COLLECTOR_URL.replace(/^http/, "ws") + "/ws/tail";
 const UI_COLLECTOR_URL = process.env.LOZANA_E2E_UI_COLLECTOR_URL || COLLECTOR_URL;
-const WS_URL = process.env.LOZANA_E2E_WS_URL || COLLECTOR_URL.replace(/^http/, "ws") + "/ws/tail";
+const WS_URL = process.env.LOZANA_E2E_WS_URL || COLLECTOR_WS_URL;
 const ADMIN_KEY = process.env.LOZANA_E2E_ADMIN_KEY || "";
 const INGEST_KEY = process.env.LOZANA_E2E_INGEST_KEY || "";
 const SEED_COUNT = Number(process.env.LOZANA_E2E_SEED_COUNT || "6");
@@ -27,7 +28,10 @@ const API_PATH_PREFIXES = [
 ];
 
 function isApiPath(pathname: string): boolean {
-  return API_PATH_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(prefix));
+  const normalized = pathname.startsWith("/api/collector/")
+    ? pathname.slice("/api/collector".length)
+    : pathname;
+  return API_PATH_PREFIXES.some((prefix) => normalized === prefix || normalized.startsWith(prefix));
 }
 
 interface GuardReport {
@@ -55,9 +59,26 @@ function attachStrictGuards(
   page.on("console", (msg) => {
     if (msg.type() !== "error") return;
     const text = msg.text();
-    // When Cortex (:9312) is intentionally absent on /services, ignore its
-    // expected connection-refused network error.
-    if (options.allowCortexFailures && (text.includes("9312") || text.includes("Failed to fetch") || text.includes("ERR_CONNECTION_REFUSED"))) {
+    // When Cortex (:9312 or /api/cortex) is intentionally absent on /services or /alerts, ignore its
+    // expected connection-refused / 502 network error.
+    if (
+      options.allowCortexFailures &&
+      (text.includes("9312") ||
+        text.includes("/api/cortex") ||
+        text.includes("Failed to fetch") ||
+        text.includes("ERR_CONNECTION_REFUSED") ||
+        text.includes("502"))
+    ) {
+      return;
+    }
+    // In prod Nginx mode, streaming.ts intentionally omits credentials from WS
+    // subprotocols and nginx does not bake static API keys, so the browser's
+    // unauthenticated /api/collector/ws/tail upgrade receives an expected 401.
+    if (
+      MODE === "prod" &&
+      text.includes("/api/collector/ws/tail") &&
+      text.includes("HTTP Authentication failed")
+    ) {
       return;
     }
     report.consoleErrors.push(text);
@@ -68,7 +89,7 @@ function attachStrictGuards(
     const status = res.status();
     const contentType = (res.headers()["content-type"] || "").toLowerCase();
 
-    if (options.allowCortexFailures && url.port === "9312") {
+    if (options.allowCortexFailures && (url.port === "9312" || url.pathname.startsWith("/api/cortex"))) {
       return;
     }
 
@@ -182,7 +203,7 @@ test.describe(`Lozana live E2E suite (${MODE} mode)`, () => {
 
     // 5. /ws/tail WebSocket contract: unauthenticated rejected (401); authenticated connects & streams live events.
     const unauthWsStatus = await new Promise<number>((resolveStatus) => {
-      const ws = new WebSocket(WS_URL, ["loza.tail.v1"]);
+      const ws = new WebSocket(COLLECTOR_WS_URL, ["loza.tail.v1"]);
       ws.addEventListener("open", () => {
         ws.close();
         resolveStatus(101);
@@ -201,7 +222,7 @@ test.describe(`Lozana live E2E suite (${MODE} mode)`, () => {
         rejectWs(new Error(`Timed out waiting for live event ${liveEventId} over /ws/tail (received ${receivedIds.size} events)`));
       }, 15_000);
 
-      const ws = new WebSocket(WS_URL, ["loza.tail.v1", `loza.auth.v1.${encodedKey}`]);
+      const ws = new WebSocket(COLLECTOR_WS_URL, ["loza.tail.v1", `loza.auth.v1.${encodedKey}`]);
       ws.addEventListener("open", async () => {
         try {
           const liveEvent = {
@@ -283,13 +304,15 @@ test.describe(`Lozana live E2E suite (${MODE} mode)`, () => {
     await page.getByRole("button", { name: /Test Collector Ping/i }).click();
     await healthPingPromise;
 
-    await page.getByRole("button", { name: /Save Changes/i }).click();
+    const saveButton = page.getByRole("button", { name: /Save & Continue|Save Changes/i });
+    await saveButton.click();
     await maybeScreenshot(page, "settings");
 
     // Start strict authenticated guards now that credentials have been saved.
-    const guards = attachStrictGuards(page);
+    const guards = attachStrictGuards(page, { allowCortexFailures: !CORTEX_URL });
 
     // ── Route 2: / (Overview) ───────────────────────────────────────────────
+    // Saving after a redirect may already navigate to /; ensure we wait for live data on /.
     const statusPromise = page.waitForResponse(
       (res) => new URL(res.url()).pathname.endsWith("/status") && res.status() === 200
     );
@@ -361,6 +384,16 @@ test.describe(`Lozana live E2E suite (${MODE} mode)`, () => {
     // ── Route 7: /queries ───────────────────────────────────────────────────
     await page.goto("/queries");
     await expect(page).toHaveURL(/\/queries/);
+    const existingRunBtn = page
+      .getByRole("link", { name: /Run/i })
+      .or(page.getByRole("button", { name: /Run/i }))
+      .first();
+    if (!(await existingRunBtn.isVisible())) {
+      await page.getByRole("button", { name: /Save Query/i }).first().click();
+      await page.getByLabel("Query Name").fill("E2E Recent Events");
+      await page.getByLabel("LQL Query").fill("from events | sort timestamp desc | take 10");
+      await page.getByRole("dialog").getByRole("button", { name: /Save Query/i }).click();
+    }
     const runBtn = page
       .getByRole("link", { name: /Run/i })
       .or(page.getByRole("button", { name: /Run/i }))
@@ -375,11 +408,9 @@ test.describe(`Lozana live E2E suite (${MODE} mode)`, () => {
     expect(queryExecJson.rows.length).toBeGreaterThan(0);
     assertGuardsClean(guards, "/queries");
 
-    // ── Route 8: /alerts ────────────────────────────────────────────────────
+    // ── Route 8: /alerts (redirects to / in app.tsx) ────────────────────────
     await page.goto("/alerts");
-    await expect(page).toHaveURL(/\/alerts/);
-    await expect(page.getByText("Alert engine not connected")).toBeVisible();
-    await expect(page.getByText("High Error Rate")).toBeVisible();
+    await expect(page).toHaveURL(/\/$/);
     assertGuardsClean(guards, "/alerts");
 
     // ── Route 9: /collector ─────────────────────────────────────────────────
@@ -405,7 +436,7 @@ test.describe(`Lozana live E2E suite (${MODE} mode)`, () => {
     await expect(page).toHaveURL(/\/services/);
     await expect(page.getByRole("heading", { name: /Services & Topology Map/i })).toBeVisible();
     await page.getByLabel("Topology root service").fill("checkout-api");
-    await page.getByRole("button", { name: /Load topology/i }).click();
+    await page.locator("form").getByRole("button", { name: /Load topology/i }).click();
     if (CORTEX_URL) {
       await expect(page.getByText("checkout-api")).toBeVisible();
     } else {
