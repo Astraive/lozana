@@ -230,6 +230,7 @@ export function resolveCollectorPath(path: string): string {
   // Scoped routes
   if (
     path.startsWith("/lql/query") ||
+    path.startsWith("/lql/check") ||
     path.startsWith("/database") ||
     path.startsWith("/schema") ||
     path.startsWith("/status") ||
@@ -334,8 +335,13 @@ export async function fetchJSON<T>(path: string, init?: RequestInit): Promise<T>
   }
 }
 
-export async function postJSON<T>(path: string, body: unknown): Promise<T> {
+export async function postJSON<T>(
+  path: string,
+  body: unknown,
+  init?: Omit<RequestInit, "method" | "body">
+): Promise<T> {
   return fetchJSON<T>(path, {
+    ...init,
     method: "POST",
     body: JSON.stringify(body),
   });

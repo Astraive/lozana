@@ -13,12 +13,34 @@ export interface LqlQueryValue {
   value: unknown;
 }
 
+export interface LqlSpan {
+  start: number;
+  end: number;
+}
+
+export interface LqlDiagnosticLabel {
+  span: LqlSpan;
+  message?: string;
+}
+
 export interface LqlDiagnostic {
   code?: string;
   severity?: string;
   message: string;
-  primary_span?: unknown;
-  labels?: unknown[];
+  primary_span?: LqlSpan;
+  labels?: LqlDiagnosticLabel[];
+}
+
+export interface LqlCheckResult {
+  ok: boolean;
+  diagnostics: LqlDiagnostic[];
+}
+
+export interface CheckLqlOptions {
+  parameters?: Record<string, LqlQueryValue>;
+  limit?: number;
+  connection?: string;
+  signal?: AbortSignal;
 }
 
 export class LqlQueryError extends Error {
@@ -87,6 +109,28 @@ export async function queryLqlEvents(
     }
     throw error;
   }
+}
+
+export async function checkLqlQuery(
+  query: string,
+  options: CheckLqlOptions = {},
+): Promise<LqlCheckResult> {
+  const { parameters = {}, limit = 1000, connection, signal } = options;
+  const body: Record<string, unknown> = {
+    query,
+    parameters,
+    limit: normalizeLimit(limit, 1000),
+  };
+  if (connection) body.connection = connection;
+  const result = await postJSON<{ ok?: boolean; diagnostics?: LqlDiagnostic[] }>(
+    "/lql/check",
+    body,
+    signal ? { signal } : undefined,
+  );
+  return {
+    ok: Boolean(result.ok),
+    diagnostics: Array.isArray(result.diagnostics) ? result.diagnostics : [],
+  };
 }
 
 export async function listDatabaseConnections(): Promise<DatabaseConnectionSummary[]> {

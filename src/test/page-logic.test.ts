@@ -34,11 +34,19 @@ describe("Explore URL -> tab sync (LOZ-BUG-003)", () => {
 });
 
 describe("Query failures are user-visible (LOZ-BUG-003)", () => {
-  it("surfaces LQL diagnostics with the LQL title", () => {
-    const error = new LqlQueryError("bad query", 400, [{ message: "unknown column" }]);
+  it("surfaces LQL diagnostics with the LQL title and preserves structured fields", () => {
+    const diag = {
+      code: "LQL102",
+      severity: "error",
+      message: "unknown column",
+      primary_span: { start: 20, end: 27 },
+      labels: [],
+    };
+    const error = new LqlQueryError("bad query", 400, [diag]);
     expect(resolveQueryError(error)).toEqual({
       title: "LQL Diagnostic Errors",
       messages: ["unknown column"],
+      diagnostics: [diag],
     });
   });
 
@@ -46,6 +54,7 @@ describe("Query failures are user-visible (LOZ-BUG-003)", () => {
     expect(resolveQueryError(new LqlQueryError("compile failed", 400))).toEqual({
       title: "LQL Diagnostic Errors",
       messages: ["compile failed"],
+      diagnostics: [],
     });
   });
 
@@ -53,10 +62,12 @@ describe("Query failures are user-visible (LOZ-BUG-003)", () => {
     expect(resolveQueryError(new Error("Failed to fetch"))).toEqual({
       title: "Query failed",
       messages: ["Failed to fetch"],
+      diagnostics: [],
     });
     expect(resolveQueryError("offline")).toEqual({
       title: "Query failed",
       messages: ["offline"],
+      diagnostics: [],
     });
   });
 

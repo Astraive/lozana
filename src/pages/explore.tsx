@@ -2,8 +2,14 @@ import { useState, useCallback, useEffect, useRef } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import Editor, { type OnMount } from "@monaco-editor/react";
 import type * as MonacoType from "monaco-editor";
-import { listDatabaseConnections } from "@/lib/api/events";
-import { shouldSyncUrlQuery, resolveQueryError } from "@/lib/page-logic";
+import { listDatabaseConnections, checkLqlQuery, type LqlDiagnostic } from "@/lib/api/events";
+import { ApiError } from "@/lib/api/errors";
+import { shouldSyncUrlQuery, resolveQueryError, isLatestRequest } from "@/lib/page-logic";
+import {
+  diagnosticsToMonacoMarkers,
+  formatDiagnosticLocation,
+  utf8SpanToMonacoRange,
+} from "@/lib/lql/diagnostics";
 import { useQueryEvents } from "@/lib/hooks";
 import { useQueryStore } from "@/stores/query.store";
 import { useAppStore } from "@/stores/app.store";
@@ -41,6 +47,7 @@ import {
   Pin,
   Split,
   AlertTriangle,
+  AlertCircle,
   RefreshCw,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -88,6 +95,21 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const [diffModalOpen, setDiffModalOpen] = useState(false);
 
   const editorRef = useRef<MonacoType.editor.IStandaloneCodeEditor | null>(null);
+  const monacoRef = useRef<typeof MonacoType | null>(null);
+  const [editorMountVersion, setEditorMountVersion] = useState(0);
+
+  // Live dry-run validation state
+  const [liveCheckState, setLiveCheckState] = useState<{
+    query: string;
+    status: "idle" | "checking" | "valid" | "error" | "busy";
+    diagnostics: LqlDiagnostic[];
+  }>({
+    query: "",
+    status: "idle",
+    diagnostics: [],
+  });
+  const liveCheckRequestIdRef = useRef(0);
+  const liveCheckAbortRef = useRef<AbortController | null>(null);
 
   const [databaseConnections, setDatabaseConnections] = useState<{ name: string; backend: string }[]>([]);
   useEffect(() => {
@@ -142,11 +164,75 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     }
   }, [queryResult.data, queryResult.isSuccess, queryResult.isError, queryResult.error, submittedQuery, addHistoryEntry]);
 
+  // Debounced live dry-run validation via POST /lql/check
+  useEffect(() => {
+    // Always abort any in-flight check immediately on query/tab/connection change.
+    liveCheckAbortRef.current?.abort();
+    liveCheckAbortRef.current = null;
+    const requestId = ++liveCheckRequestIdRef.current;
+
+    if (!activeQuery.trim()) {
+      return;
+    }
+
+    const timer = globalThis.setTimeout(() => {
+      const controller = new AbortController();
+      liveCheckAbortRef.current = controller;
+
+      void checkLqlQuery(activeQuery, {
+        connection: activeDatabaseConnection || undefined,
+        signal: controller.signal,
+      })
+        .then((result) => {
+          if (!isLatestRequest(requestId, liveCheckRequestIdRef.current) || controller.signal.aborted) {
+            return;
+          }
+          setLiveCheckState({
+            query: activeQuery,
+            diagnostics: result.diagnostics,
+            status: result.ok && result.diagnostics.length === 0 ? "valid" : "error",
+          });
+        })
+        .catch((error: unknown) => {
+          if (!isLatestRequest(requestId, liveCheckRequestIdRef.current) || controller.signal.aborted) {
+            return;
+          }
+          if (error instanceof DOMException && error.name === "AbortError") {
+            return;
+          }
+          if (error instanceof ApiError && error.status === 503) {
+            // Keep last valid editor state when the single stdio compiler slot is busy.
+            const status = error.body.includes("lql_compiler_busy") ? "busy" : "idle";
+            setLiveCheckState((prev) => ({
+              query: activeQuery,
+              diagnostics: prev.diagnostics,
+              status,
+            }));
+            return;
+          }
+          // Never fabricate client-side diagnostics on transport errors.
+          setLiveCheckState({
+            query: activeQuery,
+            diagnostics: [],
+            status: "idle",
+          });
+        });
+    }, 300);
+
+    return () => {
+      globalThis.clearTimeout(timer);
+      liveCheckAbortRef.current?.abort();
+      liveCheckAbortRef.current = null;
+    };
+  }, [activeQuery, activeTabId, activeDatabaseConnection]);
+
   // Monaco Editor Mount
   const handleEditorDidMount: OnMount = (editor, monaco) => {
     editorRef.current = editor;
+    monacoRef.current = monaco;
     registerLqlLanguage(monaco);
     registerLqlCompletionProvider(monaco);
+    setEditorMountVersion((v) => v + 1);
 
     // Keyboard shortcut: Ctrl+Enter or Cmd+Enter to execute
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
@@ -256,6 +342,57 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   }));
 
   const queryErrorDisplay = resolveQueryError(queryResult.error);
+
+  const hasActiveQuery = activeQuery.trim().length > 0;
+  const liveStateMatchesQuery = hasActiveQuery && liveCheckState.query === activeQuery;
+  const liveCheckStatus = !hasActiveQuery
+    ? "idle"
+    : liveStateMatchesQuery
+      ? liveCheckState.status
+      : "checking";
+  const liveDiagnostics = liveStateMatchesQuery ? liveCheckState.diagnostics : [];
+
+  const executionDiagnostics =
+    queryErrorDisplay && activeQuery.trim() === submittedQuery.trim()
+      ? queryErrorDisplay.diagnostics
+      : [];
+  const effectiveDiagnostics =
+    liveDiagnostics.length > 0 ? liveDiagnostics : executionDiagnostics;
+
+  // Apply inline Monaco markers whenever diagnostics or editor mount state change.
+  useEffect(() => {
+    const monaco = monacoRef.current;
+    const editor = editorRef.current;
+    if (!monaco || !editor) return;
+    const model = editor.getModel();
+    if (!model) return;
+
+    const markers = diagnosticsToMonacoMarkers(
+      activeQuery,
+      effectiveDiagnostics,
+      monaco.MarkerSeverity
+    );
+    monaco.editor.setModelMarkers(model, "lql", markers);
+  }, [activeQuery, effectiveDiagnostics, editorMountVersion]);
+
+  const handleJumpToDiagnostic = useCallback(
+    (diag: LqlDiagnostic) => {
+      const editor = editorRef.current;
+      if (!editor) return;
+      const span = diag.primary_span ?? diag.labels?.[0]?.span;
+      const range = span
+        ? utf8SpanToMonacoRange(activeQuery, span)
+        : { startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 2 };
+      editor.focus();
+      editor.setPosition({
+        lineNumber: range.startLineNumber,
+        column: range.startColumn,
+      });
+      editor.setSelection(range);
+      editor.revealRangeInCenter(range);
+    },
+    [activeQuery]
+  );
 
   return (
     <div className="flex flex-col h-[calc(100vh-4rem)] space-y-3">
@@ -425,6 +562,47 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
               </div>
 
               <div className="flex items-center gap-3 text-xs text-muted-foreground">
+                {effectiveDiagnostics.length > 0 ? (
+                  <div
+                    data-testid="live-check-status"
+                    className="flex items-center gap-1.5 text-red-400 font-medium"
+                  >
+                    <span className="w-1.5 h-1.5 rounded-full bg-red-400" />
+                    <span>
+                      Live check: {effectiveDiagnostics.length}{" "}
+                      {effectiveDiagnostics.length === 1 ? "error" : "errors"}
+                    </span>
+                  </div>
+                ) : liveCheckStatus === "checking" ? (
+                  <div
+                    data-testid="live-check-status"
+                    className="flex items-center gap-1.5 text-muted-foreground"
+                  >
+                    <span className="w-1.5 h-1.5 rounded-full bg-primary animate-pulse" />
+                    <span>Live check: checking…</span>
+                  </div>
+                ) : liveCheckStatus === "valid" ? (
+                  <div
+                    data-testid="live-check-status"
+                    className="flex items-center gap-1.5 text-emerald-400"
+                  >
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                    <span>Live check: valid</span>
+                  </div>
+                ) : liveCheckStatus === "busy" ? (
+                  <div
+                    data-testid="live-check-status"
+                    className="flex items-center gap-1.5 text-amber-400"
+                  >
+                    <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+                    <span>Live check: busy</span>
+                  </div>
+                ) : null}
+
+                {(effectiveDiagnostics.length > 0 || liveCheckStatus !== "idle") && (
+                  <span className="text-border">|</span>
+                )}
+
                 {queryResult.data?.duration_ms !== undefined && (
                   <div className="flex items-center gap-1 font-mono">
                     <Zap className="h-3.5 w-3.5 text-amber-400" />
@@ -438,8 +616,47 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
         </Card>
       )}
 
-      {/* Diagnostics / Error Banner (LQL diagnostics and generic/network failures) */}
-      {queryErrorDisplay && (
+      {/* Compact Clickable Diagnostic Strip (live check & structured execution diagnostics) */}
+      {effectiveDiagnostics.length > 0 && (
+        <div role="alert" data-testid="lql-diagnostic-strip" className="space-y-1.5 flex-shrink-0">
+          {effectiveDiagnostics.map((diag, idx) => {
+            const location = formatDiagnosticLocation(
+              activeQuery,
+              diag.primary_span ?? diag.labels?.[0]?.span
+            );
+            return (
+              <div
+                key={`${diag.code ?? "diag"}-${idx}-${diag.primary_span?.start ?? 0}`}
+                onClick={() => handleJumpToDiagnostic(diag)}
+                className="bg-red-500/10 border border-red-500/30 rounded-lg px-3 py-1.5 flex items-center gap-2.5 hover:bg-red-500/15 transition-colors cursor-pointer text-xs"
+              >
+                <AlertCircle className="h-4 w-4 text-red-400 shrink-0" />
+                {diag.code && (
+                  <span className="px-1.5 py-0.5 rounded bg-red-500/20 text-red-200 font-mono text-[11px] font-medium shrink-0">
+                    {diag.code}
+                  </span>
+                )}
+                {location && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleJumpToDiagnostic(diag);
+                    }}
+                    className="px-1.5 py-0.5 rounded bg-muted/80 border border-border text-foreground hover:border-red-400 font-mono text-[11px] transition-colors shrink-0"
+                  >
+                    {location}
+                  </button>
+                )}
+                <span className="text-red-200 truncate">{diag.message}</span>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Generic / Network Execution Error Banner (when no structured diagnostics are shown) */}
+      {queryErrorDisplay && effectiveDiagnostics.length === 0 && (
         <div role="alert" className="p-3 rounded-lg bg-red-500/10 border border-red-500/30 text-xs space-y-1">
           <div className="flex items-center gap-1.5 text-red-400 font-semibold">
             <AlertTriangle className="h-4 w-4" />

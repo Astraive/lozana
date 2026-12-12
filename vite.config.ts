@@ -22,6 +22,7 @@ export default defineConfig(({ mode }) => {
       proxy: {
         "/query": collectorProxy(),
         "/lql/query": collectorProxy(),
+        "/lql/check": collectorProxy(),
         "/status": collectorProxy(),
         "/version": collectorProxy(),
         "/ready": collectorProxy(),
