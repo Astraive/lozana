@@ -12,7 +12,6 @@ interface DashboardStoreState {
   dashboards: Dashboard[];
   activeDashboardId: string;
   variableValues: Record<string, string>;
-  isEditingLayout: boolean;
 
   // Dashboard actions
   addDashboard: (d: Partial<Dashboard>) => string;
@@ -21,7 +20,6 @@ interface DashboardStoreState {
   duplicateDashboard: (id: string) => string;
   setActiveDashboardId: (id: string) => void;
   resetToPresets: () => void;
-  setIsEditingLayout: (editing: boolean) => void;
 
   // Panel actions
   addPanelToActiveDashboard: (panel: Omit<Panel, "id">) => string;
@@ -44,7 +42,6 @@ export const useDashboardStore = create<DashboardStoreState>()(
         service: "all",
         environment: "all",
       },
-      isEditingLayout: false,
 
       addDashboard: (d) => {
         const id = "dash-" + Math.random().toString(36).substring(2, 9);
@@ -113,8 +110,6 @@ export const useDashboardStore = create<DashboardStoreState>()(
           activeDashboardId: STARTER_PRESETS[0].id,
         });
       },
-
-      setIsEditingLayout: (isEditingLayout) => set({ isEditingLayout }),
 
       addPanelToActiveDashboard: (panel) => {
         const activeDash = get().getActiveDashboard();

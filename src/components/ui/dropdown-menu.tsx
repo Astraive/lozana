@@ -30,7 +30,7 @@ function DropdownMenu({ children }: DropdownMenuProps) {
   )
 }
 
-interface DropdownMenuTriggerProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
+interface DropdownMenuTriggerProps extends React.ComponentProps<"button"> {
   asChild?: boolean
 }
 
@@ -57,69 +57,73 @@ function applyRef<T>(ref: React.Ref<T> | undefined, node: T | null) {
   else if (ref) (ref as React.MutableRefObject<T | null>).current = node
 }
 
-const DropdownMenuTrigger = React.forwardRef<HTMLButtonElement, DropdownMenuTriggerProps>(
-  ({ className, children, asChild, onClick, ...props }, ref) => {
-    const { open, setOpen, triggerRef } = React.useContext(DropdownMenuContext)
-    const mergedRef = React.useCallback(
-      (node: HTMLButtonElement | null) => {
-        triggerRef.current = node
-        if (typeof ref === "function") ref(node)
-        else if (ref) ref.current = node
-      },
-      [ref, triggerRef]
-    )
+function DropdownMenuTrigger({
+  className,
+  children,
+  asChild,
+  onClick,
+  ref,
+  ...props
+}: DropdownMenuTriggerProps) {
+  const { open, setOpen, triggerRef } = React.useContext(DropdownMenuContext)
+  const mergedRef = React.useCallback(
+    (node: HTMLButtonElement | null) => {
+      triggerRef.current = node
+      if (typeof ref === "function") ref(node)
+      else if (ref) ref.current = node
+    },
+    [ref, triggerRef]
+  )
 
-    if (asChild && React.isValidElement(children)) {
-      const child = children as React.ReactElement<{
-        onClick?: (e: React.MouseEvent) => void
-        ref?: React.Ref<HTMLButtonElement>
-      }>
-      const childProps = child.props as typeof child.props & {
-        className?: string
-        "aria-haspopup"?: React.AriaAttributes["aria-haspopup"]
-        type?: React.ButtonHTMLAttributes<HTMLButtonElement>["type"]
-      }
-      const childPropsToClone: Record<string, unknown> = {
-        ...props,
-        type: props.type ?? childProps.type ?? "button",
-        className: cn(
-          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
-          childProps.className,
-          className,
-        ),
-        "aria-haspopup": props["aria-haspopup"] ?? childProps["aria-haspopup"] ?? "menu",
-        "aria-expanded": props["aria-expanded"] ?? open,
-        ref: (node: HTMLButtonElement | null) => {
-          mergedRef(node)
-          applyRef(child.props.ref, node)
-        },
-        onClick: composeTriggerClick(
-          (event) => {
-            child.props.onClick?.(event)
-            onClick?.(event)
-          },
-          () => setOpen(!open)
-        ),
-      }
-      return React.cloneElement(child, childPropsToClone)
+  if (asChild && React.isValidElement(children)) {
+    const child = children as React.ReactElement<{
+      onClick?: (e: React.MouseEvent) => void
+      ref?: React.Ref<HTMLButtonElement>
+    }>
+    const childProps = child.props as typeof child.props & {
+      className?: string
+      "aria-haspopup"?: React.AriaAttributes["aria-haspopup"]
+      type?: React.ButtonHTMLAttributes<HTMLButtonElement>["type"]
     }
-
-    return (
-      <button
-        ref={mergedRef}
-        type="button"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        className={cn("focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background", className)}
-        onClick={composeTriggerClick(onClick, () => setOpen(!open))}
-        {...props}
-      >
-        {children}
-      </button>
-    )
+    const childPropsToClone: Record<string, unknown> = {
+      ...props,
+      type: props.type ?? childProps.type ?? "button",
+      className: cn(
+        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+        childProps.className,
+        className,
+      ),
+      "aria-haspopup": props["aria-haspopup"] ?? childProps["aria-haspopup"] ?? "menu",
+      "aria-expanded": props["aria-expanded"] ?? open,
+      ref: (node: HTMLButtonElement | null) => {
+        mergedRef(node)
+        applyRef(child.props.ref, node)
+      },
+      onClick: composeTriggerClick(
+        (event) => {
+          child.props.onClick?.(event)
+          onClick?.(event)
+        },
+        () => setOpen(!open)
+      ),
+    }
+    return React.cloneElement(child, childPropsToClone)
   }
-)
-DropdownMenuTrigger.displayName = "DropdownMenuTrigger"
+
+  return (
+    <button
+      ref={mergedRef}
+      type="button"
+      aria-haspopup="menu"
+      aria-expanded={open}
+      className={cn("focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background", className)}
+      onClick={composeTriggerClick(onClick, () => setOpen(!open))}
+      {...props}
+    >
+      {children}
+    </button>
+  )
+}
 
 interface DropdownMenuContentProps extends React.HTMLAttributes<HTMLDivElement> {
   align?: "start" | "center" | "end"

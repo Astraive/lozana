@@ -372,7 +372,6 @@ function IncidentWorkbenchPage({
           onRefresh={onRefreshQueue}
           onToggleCollapse={onToggleRail}
         />
-
         <div className="flex-1 min-w-0 p-5 overflow-y-auto">
           {loading ? (
             <Card className="min-h-[420px] bg-card border-border">
