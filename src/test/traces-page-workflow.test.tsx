@@ -154,7 +154,10 @@ describe("TracesPage workflow", () => {
       target: { value: "24h" },
     });
 
-    const latestQuery = recordedQueries[recordedQueries.length - 1];
+    const traceSearchQueries = recordedQueries.filter(
+      (query) => !query.includes("distinct service")
+    );
+    const latestQuery = traceSearchQueries[traceSearchQueries.length - 1];
     expect(latestQuery).toContain('where timestamp >= ago(24h)');
     expect(latestQuery).toContain('where event contains "/v1/charge" or route contains "/v1/charge"');
     expect(latestQuery).toContain('where level = "error" or level = "fatal" or status_code >= 500');

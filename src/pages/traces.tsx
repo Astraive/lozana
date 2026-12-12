@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import { useTraceEvents, useQueryEvents } from "@/lib/hooks";
 import {
@@ -50,7 +50,7 @@ function TraceSearchForm({ traceId, loading, onSearch }: TraceSearchFormProps) {
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const cleanTraceId = searchInput.trim();
-    if (cleanTraceId) onSearch(cleanTraceId);
+    if (cleanTraceId || traceId) onSearch(cleanTraceId);
   };
 
   return (
@@ -61,8 +61,21 @@ function TraceSearchForm({ traceId, loading, onSearch }: TraceSearchFormProps) {
           value={searchInput}
           onChange={(event) => setSearchInput(event.target.value)}
           placeholder="Search by Trace ID (e.g. tr_8f9a2e...)"
-          className="pl-8 text-xs h-8 font-mono"
+          className="pl-8 pr-7 text-xs h-8 font-mono"
         />
+        {(searchInput || traceId) && (
+          <button
+            type="button"
+            aria-label="Clear trace search"
+            onClick={() => {
+              setSearchInput("");
+              if (traceId) onSearch("");
+            }}
+            className="absolute right-2 top-2 text-muted-foreground hover:text-foreground transition-colors"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        )}
       </div>
       <Button type="submit" size="sm" className="h-8 text-xs gap-1.5" disabled={loading}>
         {loading ? (
@@ -80,9 +93,9 @@ export default function TracesPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
 
-  const activeTraceId = (searchParams.get("trace_id") || "").trim();
-  const urlService = (searchParams.get("service") || "").trim();
-  const urlSpanId = (searchParams.get("span_id") || "").trim();
+  const activeTraceId = searchParams.get("trace_id")?.trim() ?? "";
+  const urlService = searchParams.get("service")?.trim() ?? "";
+  const urlSpanId = searchParams.get("span_id")?.trim() ?? "";
 
   // Structured trace filter state (draft + applied)
   const [serviceFilter, setServiceFilter] = useState(urlService);
@@ -99,37 +112,8 @@ export default function TracesPage() {
     setPreviousUrlService(urlService);
     setServiceFilter(urlService);
   }
-
-  const [selectedSpan, setSelectedSpan] = useState<TraceSpan | null>(null);
-  const [inspectorOpen, setInspectorOpen] = useState(false);
-  const [previousTraceId, setPreviousTraceId] = useState(activeTraceId);
-  if (previousTraceId !== activeTraceId) {
-    setPreviousTraceId(activeTraceId);
-    setSelectedSpan(null);
-    setInspectorOpen(false);
-  }
-
   // TanStack query for active trace events
   const traceQuery = useTraceEvents(activeTraceId);
-
-  // Distinct services for the filter dropdown
-  const distinctServicesQuery = useQueryEvents(
-    "from events | distinct service | take 100",
-    {},
-    100,
-    true
-  );
-
-  const serviceOptions = useMemo(() => {
-    const set = new Set<string>();
-    const rows = distinctServicesQuery.data?.rows ?? [];
-    for (const row of rows) {
-      const name = String(row.service || row.distinct_service || "").trim();
-      if (name) set.add(name);
-    }
-    if (serviceFilter) set.add(serviceFilter);
-    return Array.from(set).sort();
-  }, [distinctServicesQuery.data?.rows, serviceFilter]);
 
   const parsedMinDurationMs = parseMinDurationInput(minDurationInput);
 
@@ -157,14 +141,30 @@ export default function TracesPage() {
   // Structured LQL trace search query (runs when browsing/searching traces)
   const traceSearchQuery = useQueryEvents(traceSearchLql, {}, 25, !activeTraceId);
 
-  const events = useMemo(
-    () => traceQuery.data?.rows ?? [],
-    [traceQuery.data?.rows]
+  // Distinct services for the filter dropdown
+  const distinctServicesQuery = useQueryEvents(
+    "from events | distinct service | take 100",
+    {},
+    100,
+    true
   );
-  const traceTree = useMemo(() => buildTraceTree(events), [events]);
 
-  // Resolve span deep link from ?span_id= when traceTree loads
-  const urlMatchedSpan = useMemo(() => {
+  const serviceOptions = useMemo(() => {
+    const set = new Set<string>();
+    const rows = distinctServicesQuery.data?.rows ?? [];
+    for (const row of rows) {
+      const name = String(row.service || row.distinct_service || "").trim();
+      if (name) set.add(name);
+    }
+    if (serviceFilter) set.add(serviceFilter);
+    return Array.from(set).sort();
+  }, [distinctServicesQuery.data?.rows, serviceFilter]);
+
+  const events = traceQuery.data?.rows;
+  const traceTree = useMemo(() => buildTraceTree(events ?? []), [events]);
+
+  // Resolve selected span from ?span_id= when traceTree loads
+  const selectedSpanForTrace = useMemo(() => {
     if (!activeTraceId || !urlSpanId) return null;
     return (
       traceTree.all_spans.find(
@@ -173,35 +173,40 @@ export default function TracesPage() {
     );
   }, [activeTraceId, urlSpanId, traceTree.all_spans]);
 
-  const selectedSpanForTrace =
-    (selectedSpan?.trace_id === activeTraceId ? selectedSpan : null) ?? urlMatchedSpan;
-  const isInspectorOpen =
-    selectedSpanForTrace !== null && (inspectorOpen || urlMatchedSpan !== null);
+  const isInspectorOpen = selectedSpanForTrace !== null;
 
-  const updateUrlParams = (updates: {
-    trace_id?: string | null;
-    service?: string | null;
-    span_id?: string | null;
-  }) => {
-    const next = new URLSearchParams(searchParams);
-    for (const [key, value] of Object.entries(updates)) {
-      if (value) {
-        next.set(key, value);
-      } else {
-        next.delete(key);
-      }
-    }
-    setSearchParams(next);
-  };
+  const updateUrlParams = useCallback(
+    (updates: {
+      trace_id?: string | null;
+      service?: string | null;
+      span_id?: string | null;
+    }) => {
+      setSearchParams((prev) => {
+        const next = new URLSearchParams(prev);
+        for (const [key, value] of Object.entries(updates)) {
+          if (value) {
+            next.set(key, value);
+          } else {
+            next.delete(key);
+          }
+        }
+        return next;
+      });
+    },
+    [setSearchParams]
+  );
 
   const handleSearchTraceId = (traceId: string) => {
-    setSelectedSpan(null);
-    setInspectorOpen(false);
     updateUrlParams({
-      trace_id: traceId,
+      trace_id: traceId || null,
       span_id: null,
       service: serviceFilter || null,
     });
+  };
+
+  const handleClearServiceFilter = () => {
+    setServiceFilter("");
+    updateUrlParams({ service: null });
   };
 
   const handleSelectTraceSuggestion = (traceId: string) => {
@@ -215,8 +220,6 @@ export default function TracesPage() {
       handleSearchTraceId(directTraceId);
       return;
     }
-    setSelectedSpan(null);
-    setInspectorOpen(false);
     updateUrlParams({
       trace_id: null,
       span_id: null,
@@ -246,23 +249,33 @@ export default function TracesPage() {
     });
   };
 
-  const handleSelectSpan = (span: TraceSpan) => {
-    setSelectedSpan(span);
-    setInspectorOpen(true);
-    updateUrlParams({
-      trace_id: activeTraceId || span.trace_id,
-      span_id: span.span_id || span.id,
-      service: serviceFilter || null,
+  const setSearchParamsRef = useRef(setSearchParams);
+  useEffect(() => {
+    setSearchParamsRef.current = setSearchParams;
+  }, [setSearchParams]);
+
+  const handleSelectSpan = useCallback((span: TraceSpan) => {
+    setSearchParamsRef.current((prev) => {
+      const next = new URLSearchParams(prev);
+      const traceId = prev.get("trace_id")?.trim() || span.trace_id;
+      if (traceId) {
+        next.set("trace_id", traceId);
+      } else {
+        next.delete("trace_id");
+      }
+      const spanId = span.span_id || span.id;
+      if (spanId) {
+        next.set("span_id", spanId);
+      } else {
+        next.delete("span_id");
+      }
+      return next;
     });
-  };
+  }, []);
 
   const handleInspectorOpenChange = (open: boolean) => {
-    setInspectorOpen(open);
-    if (!open) {
-      setSelectedSpan(null);
-      if (urlSpanId) {
-        updateUrlParams({ span_id: null });
-      }
+    if (!open && urlSpanId) {
+      updateUrlParams({ span_id: null });
     }
   };
 
@@ -466,6 +479,26 @@ export default function TracesPage() {
         {!activeTraceId ? (
           /* Trace Discovery & Search Results */
           <div className="h-full overflow-y-auto p-2">
+            {/* Active Service Filter Badge */}
+            {serviceFilter && (
+              <div className="max-w-4xl mx-auto flex items-center gap-2 pb-2">
+                <Badge
+                  variant="secondary"
+                  className="text-xs font-mono gap-1.5 py-1 px-2.5"
+                >
+                  <span>service: {serviceFilter}</span>
+                  <button
+                    type="button"
+                    aria-label={`Remove service filter ${serviceFilter}`}
+                    onClick={handleClearServiceFilter}
+                    className="rounded-sm hover:bg-muted-foreground/20 p-0.5 transition-colors cursor-pointer"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </Badge>
+              </div>
+            )}
+
             {traceSearchQuery.isLoading ? (
               <div className="h-full flex flex-col items-center justify-center space-y-3">
                 <RefreshCw className="h-7 w-7 animate-spin text-primary" />
@@ -566,9 +599,16 @@ export default function TracesPage() {
                       : "Inspect Distributed Traces"}
                   </h2>
                   <p className="text-xs text-muted-foreground">
-                    {hasActiveSearchFilters
-                      ? "Try widening your time window, lowering the duration threshold, or clearing active filters."
-                      : "Filter by service, operation, status, or duration above, or enter a trace_id to reconstruct the span waterfall."}
+                    {serviceFilter ? (
+                      <>
+                        No recent traces found for service{" "}
+                        <code className="font-mono text-foreground">{serviceFilter}</code>.
+                      </>
+                    ) : hasActiveSearchFilters ? (
+                      "Try widening your time window, lowering the duration threshold, or clearing active filters."
+                    ) : (
+                      "Filter by service, operation, status, or duration above, or enter a trace_id to reconstruct the span waterfall."
+                    )}
                   </p>
                 </div>
                 {hasActiveSearchFilters && (
@@ -610,7 +650,7 @@ export default function TracesPage() {
               Retry
             </Button>
           </div>
-        ) : events.length === 0 ? (
+        ) : !events || events.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center space-y-2 text-center p-6">
             <GitBranch className="h-10 w-10 text-muted-foreground/40" />
             <h3 className="text-sm font-semibold">No spans found for trace ID</h3>
@@ -619,6 +659,7 @@ export default function TracesPage() {
         ) : (
           /* Render Trace Waterfall */
           <TraceWaterfall
+            key={activeTraceId}
             traceTree={traceTree}
             selectedSpanId={selectedSpanForTrace?.id}
             onSelectSpan={handleSelectSpan}

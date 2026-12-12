@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -16,6 +16,10 @@ import {
   X,
 } from "lucide-react";
 import type { TraceTree, TraceSpan } from "@/lib/traces/trace-builder";
+
+const ROW_HEIGHT = 40; // Matches h-10 (2.5rem = 40px)
+const DEFAULT_VIEWPORT_HEIGHT = 600;
+const OVERSCAN = 10;
 
 interface TraceWaterfallProps {
   traceTree: TraceTree;
@@ -89,8 +93,12 @@ export function computeVisibleSpanIds(
   matchedIds: ReadonlySet<string>
 ): Set<string> {
   const visible = new Set<string>();
+  const visited = new Set<string>();
 
   function visit(span: TraceSpan): boolean {
+    if (visited.has(span.id)) return visible.has(span.id);
+    visited.add(span.id);
+
     let descendantMatched = false;
     for (const child of span.children) {
       if (visit(child)) {
@@ -164,13 +172,17 @@ function formatAxisTick(ms: number, windowDuration: number): string {
   return `${Math.round(ms)}ms`;
 }
 
-export function TraceWaterfall({
+export const TraceWaterfall = memo(function TraceWaterfall({
   traceTree,
   selectedSpanId,
   onSelectSpan,
 }: TraceWaterfallProps) {
   const [collapsedSpans, setCollapsedSpans] = useState<Record<string, boolean>>({});
+  const [prevTraceId, setPrevTraceId] = useState(traceTree.trace_id);
   const [highlightCriticalPath, setHighlightCriticalPath] = useState(true);
+  const [scrollTop, setScrollTop] = useState(0);
+  const [viewportHeight, setViewportHeight] = useState(DEFAULT_VIEWPORT_HEIGHT);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
 
   // In-trace span filtering state
   const [spanSearch, setSpanSearch] = useState("");
@@ -182,17 +194,35 @@ export function TraceWaterfall({
   const [dragRange, setDragRange] = useState<{ startFrac: number; currentFrac: number } | null>(null);
   const axisRef = useRef<HTMLDivElement | null>(null);
 
-  // Reset zoom and filters when switching to a different trace
-  const [previousTraceId, setPreviousTraceId] = useState(traceTree.trace_id);
-  if (previousTraceId !== traceTree.trace_id) {
-    setPreviousTraceId(traceTree.trace_id);
+  // Reset collapse, scroll, zoom, and filters when switching to a different trace
+  if (prevTraceId !== traceTree.trace_id) {
+    setPrevTraceId(traceTree.trace_id);
+    setCollapsedSpans({});
+    setScrollTop(0);
     setZoomWindow(null);
     setDragRange(null);
     setSpanSearch("");
     setErrorsOnly(false);
     setSelectedServices(new Set());
-    setCollapsedSpans({});
   }
+
+  useEffect(() => {
+    if (scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTop = 0;
+    }
+  }, [traceTree.trace_id]);
+
+  useEffect(() => {
+    const el = scrollContainerRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+
+    const observer = new ResizeObserver(() => {
+      const nextHeight = el.clientHeight > 0 ? el.clientHeight : DEFAULT_VIEWPORT_HEIGHT;
+      setViewportHeight((prev) => (prev === nextHeight ? prev : nextHeight));
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
   const totalDuration = Math.max(1, traceTree.total_duration_ms);
   const minWindowMs = Math.max(1, totalDuration * 0.01);
@@ -360,12 +390,52 @@ export function TraceWaterfall({
     formatAxisTick(windowStartMs + windowDuration * fraction, windowDuration)
   );
 
-  // Recursive flat rendering of visible spans
-  const renderSpanRow = (span: TraceSpan) => {
-    if (visibleSpanIds && !visibleSpanIds.has(span.id)) {
-      return null;
+  // Iteratively flatten visible spans in pre-order DFS with cycle protection
+  const visibleSpans = useMemo(() => {
+    const result: TraceSpan[] = [];
+    const visited = new Set<string>();
+    const stack: TraceSpan[] = [];
+
+    for (let i = traceTree.root_spans.length - 1; i >= 0; i--) {
+      stack.push(traceTree.root_spans[i]);
     }
 
+    while (stack.length > 0) {
+      const span = stack.pop()!;
+      if (visited.has(span.id)) continue;
+      visited.add(span.id);
+
+      if (visibleSpanIds && !visibleSpanIds.has(span.id)) {
+        continue;
+      }
+
+      result.push(span);
+
+      // Auto-expand ancestor context rows while filtering so matched descendants stay visible
+      const isRowCollapsed = hasActiveFilters ? false : Boolean(collapsedSpans[span.id]);
+      if (!isRowCollapsed && span.children.length > 0) {
+        for (let i = span.children.length - 1; i >= 0; i--) {
+          stack.push(span.children[i]);
+        }
+      }
+    }
+
+    return result;
+  }, [traceTree.root_spans, collapsedSpans, visibleSpanIds, hasActiveFilters]);
+
+  const totalHeight = visibleSpans.length * ROW_HEIGHT;
+  const effectiveViewportHeight =
+    viewportHeight > 0 ? viewportHeight : DEFAULT_VIEWPORT_HEIGHT;
+  const maxScrollTop = Math.max(0, totalHeight - effectiveViewportHeight);
+  const clampedScrollTop = Math.min(scrollTop, maxScrollTop);
+
+  const startIndex = Math.max(0, Math.floor(clampedScrollTop / ROW_HEIGHT) - OVERSCAN);
+  const visibleCount = Math.ceil(effectiveViewportHeight / ROW_HEIGHT) + OVERSCAN * 2;
+  const endIndex = Math.min(visibleSpans.length, startIndex + visibleCount);
+  const renderedSpans = visibleSpans.slice(startIndex, endIndex);
+  const offsetY = startIndex * ROW_HEIGHT;
+
+  const renderSpanRow = (span: TraceSpan) => {
     const isDirectMatch = !hasActiveFilters || matchedSpanIds.has(span.id);
     const isAncestorContext = hasActiveFilters && !isDirectMatch;
     // Auto-expand ancestor context rows while filtering so matched descendants stay visible
@@ -383,22 +453,22 @@ export function TraceWaterfall({
     );
 
     return (
-      <div key={span.id} className="flex flex-col">
-        {/* Row Item */}
-        <div
-          data-testid={`span-row-${span.id}`}
-          data-filter-state={
-            hasActiveFilters ? (isDirectMatch ? "match" : "ancestor") : "default"
-          }
-          onClick={() => onSelectSpan(span)}
-          className={`flex items-center h-10 border-b border-border/40 hover:bg-accent/40 cursor-pointer transition-colors text-xs select-none ${
-            isSelected
-              ? "bg-primary/15 hover:bg-primary/20 border-l-2 border-l-primary"
-              : isCritical
-              ? "bg-amber-500/5 dark:bg-amber-500/10"
-              : ""
-          } ${isAncestorContext ? "opacity-60" : ""}`}
-        >
+      <div
+        key={span.id}
+        data-span-id={span.id}
+        data-testid={`span-row-${span.id}`}
+        data-filter-state={
+          hasActiveFilters ? (isDirectMatch ? "match" : "ancestor") : "default"
+        }
+        onClick={() => onSelectSpan(span)}
+        className={`flex items-center h-10 border-b border-border/40 hover:bg-accent/40 cursor-pointer transition-colors text-xs select-none ${
+          isSelected
+            ? "bg-primary/15 hover:bg-primary/20 border-l-2 border-l-primary"
+            : isCritical
+            ? "bg-amber-500/5 dark:bg-amber-500/10"
+            : ""
+        } ${isAncestorContext ? "opacity-60" : ""}`}
+      >
           {/* Left Column: Span Hierarchy & Info */}
           <div
             className="w-[45%] flex items-center pr-2 overflow-hidden flex-shrink-0"
@@ -516,10 +586,6 @@ export function TraceWaterfall({
               </div>
             )}
           </div>
-        </div>
-
-        {/* Children Spans */}
-        {!isCollapsed && span.children.map((child) => renderSpanRow(child))}
       </div>
     );
   };
@@ -750,7 +816,12 @@ export function TraceWaterfall({
       </div>
 
       {/* Waterfall Spans Scrollable Container */}
-      <div className="flex-1 overflow-y-auto">
+      <div
+        ref={scrollContainerRef}
+        onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
+        className="flex-1 overflow-y-auto"
+        data-testid="trace-waterfall-scroll"
+      >
         {hasActiveFilters && matchedSpanIds.size === 0 ? (
           <div className="h-full flex flex-col items-center justify-center p-8 text-center space-y-2">
             <Search className="h-8 w-8 text-muted-foreground/40" />
@@ -760,9 +831,13 @@ export function TraceWaterfall({
             </Button>
           </div>
         ) : (
-          traceTree.root_spans.map((root) => renderSpanRow(root))
+          <div style={{ height: `${totalHeight}px`, position: "relative" }}>
+            <div style={{ transform: `translateY(${offsetY}px)` }}>
+              {renderedSpans.map((span) => renderSpanRow(span))}
+            </div>
+          </div>
         )}
       </div>
     </div>
   );
-}
+});
