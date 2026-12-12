@@ -55,7 +55,35 @@ export function VisualQueryBuilder({
   const [sortDir, setSortDir] = useState<"asc" | "desc">(initialState.sortDir);
   const [limit, setLimit] = useState<number>(initialState.limit);
 
-  const allFields = Array.from(new Set([...LQL_CANONICAL_FIELDS, ...availableCustomAttributes])).filter(isLqlIdentifier);
+  const validCustomAttributes = Array.from(new Set(availableCustomAttributes)).filter(isLqlIdentifier);
+  const allFields = Array.from(new Set([...LQL_CANONICAL_FIELDS, ...validCustomAttributes])).filter(isLqlIdentifier);
+  const aggregateFields = Array.from(
+    new Set([
+      "duration_ms",
+      "status_code",
+      ...LQL_CANONICAL_FIELDS.filter(
+        (f) => f.includes("duration") || f.includes("ms") || f.includes("count") || f.includes("bytes") || f.includes("size")
+      ),
+      ...validCustomAttributes,
+    ])
+  );
+  const defaultGroupByFields = [
+    "service",
+    "level",
+    "kind",
+    "outcome",
+    "environment",
+    "status_code",
+    "route",
+    "error.type",
+  ];
+  const groupByFields = Array.from(
+    new Set([
+      ...defaultGroupByFields,
+      ...validCustomAttributes,
+      ...(groupByField && isLqlIdentifier(groupByField) ? [groupByField] : []),
+    ])
+  );
 
   const addFilter = () => {
     setFilters((prev) => [
@@ -323,15 +351,14 @@ export function VisualQueryBuilder({
                       onChange={(e) => updateAggregate(agg.id, { field: e.target.value })}
                       className="h-7 rounded bg-background border border-input px-2 text-xs flex-1"
                     >
-                      <option value="duration_ms">duration_ms</option>
-                      <option value="status_code">status_code</option>
-                      {allFields
-                        .filter((f) => f.includes("duration") || f.includes("ms") || f.includes("count") || f.includes("bytes") || f.includes("size"))
-                        .map((f) => (
-                          <option key={f} value={f}>
-                            {f}
-                          </option>
-                        ))}
+                      {aggregateFields.map((f) => (
+                        <option key={f} value={f}>
+                          {f}
+                        </option>
+                      ))}
+                      {agg.field && !aggregateFields.includes(agg.field) && isLqlIdentifier(agg.field) && (
+                        <option value={agg.field}>{agg.field}</option>
+                      )}
                     </select>
                   )}
 
@@ -359,14 +386,11 @@ export function VisualQueryBuilder({
                   className="w-full h-7 rounded bg-background border border-input px-2 text-xs"
                 >
                   <option value="">(None)</option>
-                  <option value="service">service</option>
-                  <option value="level">level</option>
-                  <option value="kind">kind</option>
-                  <option value="outcome">outcome</option>
-                  <option value="environment">environment</option>
-                  <option value="status_code">status_code</option>
-                  <option value="route">route</option>
-                  <option value="error.type">error.type</option>
+                  {groupByFields.map((field) => (
+                    <option key={field} value={field}>
+                      {field}
+                    </option>
+                  ))}
                 </select>
               </div>
 

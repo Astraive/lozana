@@ -236,6 +236,7 @@ export function registerLqlLanguage(monaco: typeof MonacoType): void {
 
   // Language configuration
   monaco.languages.setLanguageConfiguration(LQL_LANGUAGE_ID, {
+    wordPattern: /[a-zA-Z_][a-zA-Z0-9_.]*/,
     comments: {
       lineComment: "//",
       blockComment: ["/*", "*/"],

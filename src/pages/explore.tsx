@@ -1,14 +1,15 @@
-import { useState, useCallback, useEffect, useRef } from "react";
+import { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import Editor, { type OnMount } from "@monaco-editor/react";
 import type * as MonacoType from "monaco-editor";
 import { listDatabaseConnections } from "@/lib/api/events";
 import { shouldSyncUrlQuery, resolveQueryError } from "@/lib/page-logic";
-import { useQueryEvents } from "@/lib/hooks";
+import { useCollectorSchema, useQueryEvents } from "@/lib/hooks";
 import { useQueryStore } from "@/stores/query.store";
 import { useAppStore } from "@/stores/app.store";
 import { registerLqlLanguage, LQL_LANGUAGE_ID } from "@/lib/lql/monaco-lql";
-import { registerLqlCompletionProvider } from "@/lib/lql/completion-provider";
+import { registerLqlCompletionProvider, setLqlCustomAttributesAccessor } from "@/lib/lql/completion-provider";
+import { mergeCustomAttributes } from "@/lib/lql/completion-context";
 import { resolveMetricValue } from "@/lib/timeseries-data";
 import { buildLqlWhere, buildLqlCountBy } from "@/lib/lql/query-contract";
 import { VisualQueryBuilder } from "@/components/lql/VisualQueryBuilder";
@@ -100,6 +101,16 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     queryEnabled,
     activeDatabaseConnection || undefined
   );
+  const collectorSchema = useCollectorSchema(activeDatabaseConnection || undefined);
+  const availableCustomAttributes = useMemo(
+    () => mergeCustomAttributes(collectorSchema.data?.custom_attributes, queryResult.data?.rows),
+    [collectorSchema.data?.custom_attributes, queryResult.data?.rows]
+  );
+  const customAttributesRef = useRef<string[]>(availableCustomAttributes);
+  useEffect(() => {
+    customAttributesRef.current = availableCustomAttributes;
+    setLqlCustomAttributesAccessor(() => customAttributesRef.current);
+  }, [availableCustomAttributes]);
   // Keep the active tab aligned with a query supplied by navigation, but only
   // when the URL actually changes. Reacting to activeQuery here clobbers a
   // newly switched/created tab with the stale URL value.
@@ -146,7 +157,8 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const handleEditorDidMount: OnMount = (editor, monaco) => {
     editorRef.current = editor;
     registerLqlLanguage(monaco);
-    registerLqlCompletionProvider(monaco);
+    monaco.editor.setTheme(theme === "light" ? "lozana-light" : "lozana-dark");
+    registerLqlCompletionProvider(monaco, () => customAttributesRef.current);
 
     // Keyboard shortcut: Ctrl+Enter or Cmd+Enter to execute
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
@@ -349,6 +361,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
       {isVisualMode ? (
         <VisualQueryBuilder
           initialQuery={activeQuery}
+          availableCustomAttributes={availableCustomAttributes}
           onApply={(lql) => {
             updateActiveTabQuery(lql);
             setIsVisualMode(false);
@@ -380,6 +393,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                   automaticLayout: true,
                   padding: { top: 6, bottom: 6 },
                   suggestOnTriggerCharacters: true,
+                  fixedOverflowWidgets: true,
                 }}
               />
             </div>

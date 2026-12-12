@@ -1,8 +1,8 @@
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { queryLqlEvents, getTraceEvents, getRecentEvents, getEventsOverTime, getTopServices, getTopErrors, getErrorEvents, getEventById } from "@/lib/api/events";
-import { getCollectorHealth, getCollectorVersion } from "@/lib/api/collector";
+import { getCollectorHealth, getCollectorSchema, getCollectorVersion } from "@/lib/api/collector";
 import { getServiceGraph } from "@/lib/api/cortex";
-import type { ServiceGraph } from "@/types/cortex";
+import type { CollectorSchema, ServiceGraph } from "@/types/cortex";
 import type { QueryResult, CollectorHealth } from "@/types/event";
 import { scopedQueryKey } from "@/lib/query-client";
 import { useAppStore } from "@/stores/app.store";
@@ -124,6 +124,16 @@ export function useCollectorVersion() {
     queryKey,
     queryFn: getCollectorVersion,
     staleTime: 300_000,
+  });
+}
+
+export function useCollectorSchema(connection?: string) {
+  const queryKey = useScopedQueryKey("collector", "schema", connection ?? "");
+  return useQuery<CollectorSchema>({
+    queryKey,
+    queryFn: () => getCollectorSchema(connection || undefined),
+    staleTime: 30_000,
+    retry: 1,
   });
 }
 

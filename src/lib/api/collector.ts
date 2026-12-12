@@ -14,8 +14,11 @@ export async function getCollectorReady(): Promise<{ ready: boolean }> {
   return fetchJSON<{ ready: boolean }>("/ready");
 }
 
-export async function getCollectorSchema(): Promise<CollectorSchema> {
-  return fetchJSON<CollectorSchema>("/schema");
+export async function getCollectorSchema(connection?: string): Promise<CollectorSchema> {
+  const path = connection
+    ? `/schema/fields?connection=${encodeURIComponent(connection)}`
+    : "/schema/fields";
+  return fetchJSON<CollectorSchema>(path);
 }
 
 export async function getCollectorSinks(): Promise<{ sinks: SinkHealth[] }> {
