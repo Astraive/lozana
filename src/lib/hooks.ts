@@ -5,11 +5,17 @@ import { getServiceGraph } from "@/lib/api/cortex";
 import type { ServiceGraph } from "@/types/cortex";
 import type { QueryResult, CollectorHealth } from "@/types/event";
 import { scopedQueryKey } from "@/lib/query-client";
+import { toRefetchInterval } from "@/lib/time-range";
 import { useAppStore } from "@/stores/app.store";
 
 function useScopedQueryKey(...parts: readonly unknown[]): readonly unknown[] {
   const scopeRevision = useAppStore((state) => state.queryScopeRevision);
   return scopedQueryKey(scopeRevision, ...parts);
+}
+
+function useEffectiveRefetchInterval(override?: number | false): number | false {
+  const autoRefreshInterval = useAppStore((state) => state.autoRefreshInterval);
+  return toRefetchInterval(autoRefreshInterval, override);
 }
 
 // ── Events ─────────────────────────────────────────────────────────────────
@@ -20,64 +26,78 @@ export function useQueryEvents(
   limit = 1000,
   enabled = true,
   connection?: string,
-  refetchInterval: number | false = false,
+  refetchInterval?: number | false,
 ) {
   const queryKey = useScopedQueryKey("events", "lql", query, parameters, limit, connection);
+  const effectiveRefetchInterval = useEffectiveRefetchInterval(refetchInterval);
   return useQuery<QueryResult>({
     queryKey,
     queryFn: () => queryLqlEvents(query, parameters, limit, connection),
     enabled: enabled && query.trim().length > 0,
     staleTime: 30_000,
-    refetchInterval,
+    refetchInterval: effectiveRefetchInterval,
   });
 }
 
-export function useRecentEvents(limit = 50) {
+export function useRecentEvents(limit = 50, refetchInterval?: number | false) {
   const queryKey = useScopedQueryKey("events", "recent", limit);
+  const effectiveRefetchInterval = useEffectiveRefetchInterval(refetchInterval);
   return useQuery<QueryResult>({
     queryKey,
     queryFn: () => getRecentEvents(limit),
-    refetchInterval: 10_000,
+    refetchInterval: effectiveRefetchInterval,
     staleTime: 5_000,
   });
 }
 
-export function useEventsOverTime(intervalMinutes = 5, hours = 24) {
-  const queryKey = useScopedQueryKey("events", "over-time", intervalMinutes, hours);
+export function useEventsOverTime(timeRange?: string, refetchInterval?: number | false) {
+  const storeTimeRange = useAppStore((state) => state.timeRange);
+  const effectiveTimeRange = timeRange ?? storeTimeRange;
+  const queryKey = useScopedQueryKey("events", "over-time", effectiveTimeRange);
+  const effectiveRefetchInterval = useEffectiveRefetchInterval(refetchInterval);
   return useQuery<QueryResult>({
     queryKey,
-    queryFn: () => getEventsOverTime(intervalMinutes, hours),
-    refetchInterval: 30_000,
+    queryFn: () => getEventsOverTime(effectiveTimeRange),
+    refetchInterval: effectiveRefetchInterval,
     staleTime: 15_000,
   });
 }
 
-export function useTopServices(limit = 10) {
-  const queryKey = useScopedQueryKey("events", "top-services", limit);
+export function useTopServices(limit = 10, timeRange?: string, refetchInterval?: number | false) {
+  const storeTimeRange = useAppStore((state) => state.timeRange);
+  const effectiveTimeRange = timeRange ?? storeTimeRange;
+  const queryKey = useScopedQueryKey("events", "top-services", limit, effectiveTimeRange);
+  const effectiveRefetchInterval = useEffectiveRefetchInterval(refetchInterval);
   return useQuery<QueryResult>({
     queryKey,
-    queryFn: () => getTopServices(limit),
-    refetchInterval: 30_000,
+    queryFn: () => getTopServices(limit, effectiveTimeRange),
+    refetchInterval: effectiveRefetchInterval,
     staleTime: 15_000,
   });
 }
 
-export function useTopErrors(limit = 10) {
-  const queryKey = useScopedQueryKey("events", "top-errors", limit);
+export function useTopErrors(limit = 10, timeRange?: string, refetchInterval?: number | false) {
+  const storeTimeRange = useAppStore((state) => state.timeRange);
+  const effectiveTimeRange = timeRange ?? storeTimeRange;
+  const queryKey = useScopedQueryKey("events", "top-errors", limit, effectiveTimeRange);
+  const effectiveRefetchInterval = useEffectiveRefetchInterval(refetchInterval);
   return useQuery<QueryResult>({
     queryKey,
-    queryFn: () => getTopErrors(limit),
-    refetchInterval: 30_000,
+    queryFn: () => getTopErrors(limit, effectiveTimeRange),
+    refetchInterval: effectiveRefetchInterval,
     staleTime: 15_000,
   });
 }
 
-export function useErrorEvents(limit = 100) {
-  const queryKey = useScopedQueryKey("events", "errors", limit);
+export function useErrorEvents(limit = 100, timeRange?: string, refetchInterval?: number | false) {
+  const storeTimeRange = useAppStore((state) => state.timeRange);
+  const effectiveTimeRange = timeRange ?? storeTimeRange;
+  const queryKey = useScopedQueryKey("events", "errors", limit, effectiveTimeRange);
+  const effectiveRefetchInterval = useEffectiveRefetchInterval(refetchInterval);
   return useQuery<QueryResult>({
     queryKey,
-    queryFn: () => getErrorEvents(limit),
-    refetchInterval: 15_000,
+    queryFn: () => getErrorEvents(limit, effectiveTimeRange),
+    refetchInterval: effectiveRefetchInterval,
     staleTime: 5_000,
   });
 }
@@ -94,13 +114,15 @@ export function useEventById(eventId: string) {
 
 // ── Traces ─────────────────────────────────────────────────────────────────
 
-export function useTraceEvents(traceId: string) {
+export function useTraceEvents(traceId: string, refetchInterval?: number | false) {
   const queryKey = useScopedQueryKey("traces", traceId);
+  const effectiveRefetchInterval = useEffectiveRefetchInterval(refetchInterval);
   return useQuery<QueryResult>({
     queryKey,
     queryFn: () => getTraceEvents(traceId),
     enabled: traceId.length > 0,
     staleTime: 60_000,
+    refetchInterval: effectiveRefetchInterval,
   });
 }
 

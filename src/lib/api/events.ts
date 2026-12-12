@@ -6,7 +6,8 @@ import type {
   DatabaseConnectionTestResult,
   DatabaseQueryResult,
 } from "@/types/api";
-import { lqlStringLiteral } from "@/lib/lql/query-contract";
+import { lqlStringLiteral, requireLqlDuration } from "@/lib/lql/query-contract";
+import { getTimeRangeBin } from "@/lib/time-range";
 
 export interface LqlQueryValue {
   type?: string;
@@ -129,9 +130,14 @@ export async function getServiceEvents(service: string, limit = 100): Promise<Qu
   return queryLqlEvents(`from events | where service = ${lqlStringLiteral(service)} | sort timestamp desc | take ${normalized}`, {}, normalized);
 }
 
-export async function getErrorEvents(limit = 100): Promise<QueryResult> {
+export async function getErrorEvents(limit = 100, timeRange?: string): Promise<QueryResult> {
   const normalized = normalizeLimit(limit);
-  return queryLqlEvents(`from events | where level = "error" or level = "fatal" | sort timestamp desc | take ${normalized}`, {}, normalized);
+  const timeClause = timeRange ? ` | where timestamp >= ago(${requireLqlDuration(timeRange)})` : "";
+  return queryLqlEvents(
+    `from events${timeClause} | where level = "error" or level = "fatal" | sort timestamp desc | take ${normalized}`,
+    {},
+    normalized,
+  );
 }
 
 export async function getEventById(eventId: string): Promise<QueryResult> {
@@ -143,25 +149,31 @@ export async function getRecentEvents(limit = 50): Promise<QueryResult> {
   return queryLqlEvents(`from events | sort timestamp desc | take ${normalized}`, {}, normalized);
 }
 
-export async function getEventsOverTime(intervalMinutes = 5, hours = 24): Promise<QueryResult> {
-  const interval = normalizePositive(intervalMinutes, 5, 1440);
-  const normalizedHours = normalizePositive(hours, 24, 720);
+export async function getEventsOverTime(timeRange = "1h", binSize?: string): Promise<QueryResult> {
+  const validatedRange = requireLqlDuration(timeRange);
+  const validatedBin = binSize ? requireLqlDuration(binSize) : getTimeRangeBin(validatedRange);
   return queryLqlEvents(
-    `from events | where timestamp >= ago(${normalizedHours}h) | summarize event_count = count() by bin(timestamp, ${interval}m) | sort bin asc`,
+    `from events | where timestamp >= ago(${validatedRange}) | summarize event_count = count() by bin(timestamp, ${validatedBin}) | sort bin asc`,
     {},
     1000,
   );
 }
 
-export async function getTopServices(limit = 10): Promise<QueryResult> {
+export async function getTopServices(limit = 10, timeRange?: string): Promise<QueryResult> {
   const normalized = normalizePositive(limit, 10, 100);
-  return queryLqlEvents(`from events | summarize event_count = count() by service | sort event_count desc | take ${normalized}`, {}, normalized);
+  const timeClause = timeRange ? ` | where timestamp >= ago(${requireLqlDuration(timeRange)})` : "";
+  return queryLqlEvents(
+    `from events${timeClause} | summarize event_count = count() by service | sort event_count desc | take ${normalized}`,
+    {},
+    normalized,
+  );
 }
 
-export async function getTopErrors(limit = 10): Promise<QueryResult> {
+export async function getTopErrors(limit = 10, timeRange?: string): Promise<QueryResult> {
   const normalized = normalizePositive(limit, 10, 100);
+  const timeClause = timeRange ? ` | where timestamp >= ago(${requireLqlDuration(timeRange)})` : "";
   return queryLqlEvents(
-    `from events | where level = "error" or level = "fatal" | summarize event_count = count() by error.type | sort event_count desc | take ${normalized}`,
+    `from events${timeClause} | where level = "error" or level = "fatal" | summarize event_count = count() by error.type | sort event_count desc | take ${normalized}`,
     {},
     normalized,
   );

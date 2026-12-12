@@ -2,16 +2,7 @@ import * as React from "react"
 import { Clock, ChevronDown } from "lucide-react"
 import { cn } from "@/lib/cn"
 import { getArrowKeyIndex } from "@/lib/ui-utils"
-
-const TIME_RANGES = [
-  { label: "Last 5m", value: "5m" },
-  { label: "Last 15m", value: "15m" },
-  { label: "Last 1h", value: "1h" },
-  { label: "Last 6h", value: "6h" },
-  { label: "Last 24h", value: "24h" },
-  { label: "Last 7d", value: "7d" },
-  { label: "Last 30d", value: "30d" },
-] as const
+import { TIME_RANGE_PRESETS } from "@/lib/time-range"
 
 interface TimeRangePickerProps {
   value: string
@@ -43,7 +34,7 @@ export function TimeRangePicker({ value, onChange, className }: TimeRangePickerP
   }, [])
 
   const selectedLabel =
-    TIME_RANGES.find((r) => r.value === value)?.label ?? value
+    TIME_RANGE_PRESETS.find((r) => r.value === value)?.label ?? `Last ${value}`
 
   const select = (rangeValue: string) => {
     onChange(rangeValue)
@@ -55,21 +46,21 @@ export function TimeRangePicker({ value, onChange, className }: TimeRangePickerP
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault()
       if (!open) {
-        const selectedIndex = TIME_RANGES.findIndex((r) => r.value === value)
+        const selectedIndex = TIME_RANGE_PRESETS.findIndex((r) => r.value === value)
         setActiveIndex(
           e.key === "ArrowDown"
             ? Math.max(selectedIndex, 0)
             : selectedIndex >= 0
             ? selectedIndex
-            : TIME_RANGES.length - 1
+            : TIME_RANGE_PRESETS.length - 1
         )
         setOpen(true)
       } else {
-        setActiveIndex((index) => getArrowKeyIndex(e.key, index, TIME_RANGES.length))
+        setActiveIndex((index) => getArrowKeyIndex(e.key, index, TIME_RANGE_PRESETS.length))
       }
     } else if ((e.key === "Enter" || e.key === " ") && open && activeIndex >= 0) {
       e.preventDefault()
-      select(TIME_RANGES[activeIndex].value)
+      select(TIME_RANGE_PRESETS[activeIndex].value)
     }
   }
 
@@ -78,38 +69,40 @@ export function TimeRangePicker({ value, onChange, className }: TimeRangePickerP
       <button
         type="button"
         role="combobox"
+        aria-label="Time range"
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={listboxId}
         aria-activedescendant={
           open && activeIndex >= 0
-            ? `${listboxId}-option-${TIME_RANGES[activeIndex].value}`
+            ? `${listboxId}-option-${TIME_RANGE_PRESETS[activeIndex].value}`
             : undefined
         }
-        className="inline-flex items-center gap-2 rounded-md border border-input bg-transparent px-3 py-1.5 text-sm text-muted-foreground hover:bg-primary/10 hover:text-primary hover:border-primary/40 transition-all duration-200 font-mono focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background"
+        className="inline-flex h-7 items-center gap-1.5 rounded-md border border-input bg-card px-2.5 text-xs text-muted-foreground hover:bg-primary/10 hover:text-foreground hover:border-primary/40 transition-colors font-mono focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background"
         onClick={() => {
           if (!open) {
-            const selectedIndex = TIME_RANGES.findIndex((r) => r.value === value)
+            const selectedIndex = TIME_RANGE_PRESETS.findIndex((r) => r.value === value)
             setActiveIndex(selectedIndex)
           }
           setOpen(!open)
         }}
         onKeyDown={handleTriggerKeyDown}
       >
-        <Clock className="h-3.5 w-3.5" />
-        {selectedLabel}
-        <ChevronDown className={cn("h-3.5 w-3.5 transition-transform duration-200", open && "rotate-180")} />
+        <Clock className="h-3.5 w-3.5 shrink-0" />
+        <span>{selectedLabel}</span>
+        <ChevronDown className={cn("h-3 w-3 shrink-0 transition-transform duration-200", open && "rotate-180")} />
       </button>
       {open && (
-        <div id={listboxId} role="listbox" aria-label="Time range" className="absolute right-0 z-50 mt-1 w-40 overflow-hidden rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-md shadow-primary/5 animate-in fade-in-0 zoom-in-95">
-          {TIME_RANGES.map((range, index) => (
+        <div id={listboxId} role="listbox" aria-label="Time range" className="absolute right-0 z-50 mt-1 w-36 overflow-hidden rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-md shadow-primary/5 animate-in fade-in-0 zoom-in-95">
+          {TIME_RANGE_PRESETS.map((range, index) => (
             <button
               key={range.value}
+              type="button"
               id={`${listboxId}-option-${range.value}`}
               role="option"
               aria-selected={value === range.value}
               className={cn(
-                "flex w-full items-center rounded-sm px-2 py-1.5 text-sm transition-colors hover:bg-primary/10 hover:text-primary focus-visible:bg-primary/10 focus-visible:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset font-mono",
+                "flex w-full items-center rounded-sm px-2 py-1.5 text-xs transition-colors hover:bg-primary/10 hover:text-primary focus-visible:bg-primary/10 focus-visible:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset font-mono",
                 (value === range.value || index === activeIndex) && "bg-primary/10 text-primary font-medium"
               )}
               onMouseEnter={() => setActiveIndex(index)}

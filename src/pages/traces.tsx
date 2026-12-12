@@ -1,6 +1,8 @@
 import { useState, type FormEvent } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import { useTraceEvents, useQueryEvents } from "@/lib/hooks";
+import { applyTimeRangeToLql } from "@/lib/lql/query-contract";
+import { useAppStore } from "@/stores/app.store";
 import { buildTraceTree, type TraceSpan } from "@/lib/traces/trace-builder";
 import { TraceWaterfall } from "@/components/traces/TraceWaterfall";
 import { SpanDetailPanel } from "@/components/traces/SpanDetailPanel";
@@ -57,6 +59,7 @@ function TraceSearchForm({ traceId, loading, onSearch }: TraceSearchFormProps) {
 export default function TracesPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
+  const timeRange = useAppStore((s) => s.timeRange);
 
   const activeTraceId = searchParams.get("trace_id") || "";
   const [selectedSpan, setSelectedSpan] = useState<TraceSpan | null>(null);
@@ -76,14 +79,21 @@ export default function TracesPage() {
 
   // Fetch recent active traces for quick suggestions
   const recentTracesQuery = useQueryEvents(
-    'from events | where trace_id != "" | summarize event_count = count(), max_duration_ms = max(duration_ms) by trace_id, service | sort max_duration_ms desc | take 6',
+    applyTimeRangeToLql(
+      'from events | where trace_id != "" | summarize event_count = count(), max_duration_ms = max(duration_ms) by trace_id, service | sort max_duration_ms desc | take 6',
+      timeRange,
+    ),
     {},
     6,
     !activeTraceId
   );
 
   const handleSearch = (traceId: string) => {
-    setSearchParams({ trace_id: traceId });
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.set("trace_id", traceId);
+      return next;
+    });
   };
 
   const handleSelectTraceSuggestion = (traceId: string) => {
@@ -94,7 +104,7 @@ export default function TracesPage() {
   const traceTree = buildTraceTree(events);
 
   return (
-    <div className="flex flex-col h-[calc(100vh-4rem)] space-y-3 pb-2">
+    <div className="flex flex-col h-[calc(100vh-8.75rem)] lg:h-[calc(100vh-6rem)] space-y-3 pb-2">
       {/* Header & Search Bar */}
       <div className="flex items-center justify-between gap-4 border-b border-border pb-3">
         <div className="flex items-center gap-3">

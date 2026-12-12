@@ -1,5 +1,7 @@
 import { useState } from "react";
 import { useQueryEvents } from "@/lib/hooks";
+import { applyTimeRangeToLql } from "@/lib/lql/query-contract";
+import { useAppStore } from "@/stores/app.store";
 import { useDashboardStore } from "@/stores/dashboard.store";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -48,8 +50,9 @@ export function PanelWrapper({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const interpolateQuery = useDashboardStore((s) => s.interpolateQuery);
   const isEditingLayout = useDashboardStore((s) => s.isEditingLayout);
+  const timeRange = useAppStore((s) => s.timeRange);
 
-  const finalQuery = interpolateQuery(panel.query);
+  const finalQuery = applyTimeRangeToLql(interpolateQuery(panel.query), timeRange);
   const queryResult = useQueryEvents(
     finalQuery,
     {},

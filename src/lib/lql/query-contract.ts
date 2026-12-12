@@ -47,6 +47,18 @@ export function isLqlIdentifier(value: string): boolean {
   return IDENTIFIER.test(value);
 }
 
+export function isLqlDuration(value: string): boolean {
+  return DURATION.test(value);
+}
+
+export function requireLqlDuration(value: string): string {
+  const trimmed = value.trim();
+  if (!DURATION.test(trimmed)) {
+    throw new Error(`invalid LQL duration: ${value}`);
+  }
+  return trimmed;
+}
+
 function requireIdentifier(value: string): string {
   if (!isLqlIdentifier(value)) throw new Error(`invalid LQL identifier: ${value}`);
   return value;
@@ -392,4 +404,75 @@ export function parseVisualLql(query?: string | null): VisualQueryState {
     if (take) state.limit = Math.min(10_000, Math.max(1, Math.trunc(Number(take[1]))));
   }
   return state;
+}
+
+/** Replace quoted string literals with spaces so keyword/field checks ignore literal content. */
+function stripStringLiterals(text: string): string {
+  let out = "";
+  let quote: string | null = null;
+  let escaped = false;
+  for (const char of text) {
+    if (quote) {
+      if (escaped) {
+        escaped = false;
+      } else if (char === "\\") {
+        escaped = true;
+      } else if (char === quote) {
+        quote = null;
+      }
+      out += " ";
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      quote = char;
+      out += " ";
+      continue;
+    }
+    out += char;
+  }
+  return out;
+}
+
+/**
+ * Returns true if any `where` stage in the LQL pipeline already contains an
+ * explicit predicate on `timestamp` (ignoring string literals and comments).
+ */
+export function hasExplicitTimestampPredicate(query: string): boolean {
+  if (!query || !query.trim()) return false;
+  for (const clause of splitTopLevel(query, "|")) {
+    const cleaned = clause.replace(/^\/\/.*$/gm, "").trim();
+    if (!/^where\b/i.test(cleaned)) continue;
+    const body = stripStringLiterals(cleaned.slice(5));
+    if (
+      /\btimestamp\s*(?:>=|<=|!=|==|=|>|<|between\b|in\b)/i.test(body) ||
+      /(?:>=|<=|!=|==|=|>|<)\s*timestamp\b/i.test(body)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Injects `where timestamp >= ago(<timeRange>)` immediately after the leading
+ * `from <source>` stage when the LQL query has no explicit `timestamp` filter.
+ * Validates `timeRange` against the LQL `DURATION` contract before interpolating.
+ */
+export function applyTimeRangeToLql(query: string, timeRange: string): string {
+  const trimmed = query.trim();
+  if (!trimmed) return query;
+  const validatedRange = requireLqlDuration(timeRange);
+  if (hasExplicitTimestampPredicate(trimmed)) return query;
+
+  const stages = splitTopLevel(trimmed, "|");
+  if (stages.length === 0) return query;
+
+  const firstStageClean = stages[0].replace(/^\/\/.*$/gm, "").trim();
+  if (!/^from\s+[A-Za-z_][A-Za-z0-9_.]*$/i.test(firstStageClean)) {
+    return query;
+  }
+
+  const head = stages[0].trimEnd();
+  const tail = stages.slice(1).map((s) => s.trim()).filter(Boolean);
+  return [head, `where timestamp >= ago(${validatedRange})`, ...tail].join(" | ");
 }

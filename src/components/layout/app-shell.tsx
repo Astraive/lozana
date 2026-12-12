@@ -1,11 +1,16 @@
 import { useState, useCallback, useEffect, type ReactNode } from "react"
+import { useLocation } from "react-router-dom"
 import { Sidebar } from "@/components/layout/sidebar"
+import { AnalyticalControlBar } from "@/components/layout/analytical-control-bar"
 import { CommandMenu } from "@/components/layout/command-menu"
 import { CommandMenuProvider } from "@/components/layout/command-menu-context"
+import { isAnalyticalRoute } from "@/lib/time-range"
 import { Menu } from "lucide-react"
 
 export function AppShell({ children }: { children: ReactNode }) {
   const [sidebarOpen, setSidebarOpen] = useState(false)
+  const { pathname } = useLocation()
+  const showAnalyticalBar = isAnalyticalRoute(pathname)
 
   const toggleSidebar = useCallback(() => setSidebarOpen((v) => !v), [])
   const closeSidebar = useCallback(() => setSidebarOpen(false), [])
@@ -67,6 +72,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
         {/* Main content area -- offset by sidebar width on desktop, by mobile topbar height on mobile */}
         <div className="flex h-full flex-col pt-12 lg:ml-56 lg:pt-0">
+          {showAnalyticalBar && <AnalyticalControlBar />}
           {/* Scrollable content area */}
           <main id="main-content" className="flex-1 overflow-y-auto" tabIndex={-1}>
             <div className="mx-auto w-full max-w-[1600px] p-4 lg:p-6">

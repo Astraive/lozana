@@ -10,7 +10,7 @@ import { useAppStore } from "@/stores/app.store";
 import { registerLqlLanguage, LQL_LANGUAGE_ID } from "@/lib/lql/monaco-lql";
 import { registerLqlCompletionProvider } from "@/lib/lql/completion-provider";
 import { resolveMetricValue } from "@/lib/timeseries-data";
-import { buildLqlWhere, buildLqlCountBy } from "@/lib/lql/query-contract";
+import { applyTimeRangeToLql, buildLqlWhere, buildLqlCountBy } from "@/lib/lql/query-contract";
 import { VisualQueryBuilder } from "@/components/lql/VisualQueryBuilder";
 import { QuerySnippetsDrawer } from "@/components/lql/QuerySnippetsDrawer";
 import { QueryHistoryDrawer } from "@/components/lql/QueryHistoryDrawer";
@@ -58,7 +58,7 @@ export default function ExplorePage() {
 function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const [, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
-  const { theme, activeDatabaseConnection, setActiveDatabaseConnection } = useAppStore();
+  const { theme, timeRange, activeDatabaseConnection, setActiveDatabaseConnection } = useAppStore();
 
   const {
     tabs,
@@ -93,8 +93,9 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   useEffect(() => {
     listDatabaseConnections().then(setDatabaseConnections).catch(() => setDatabaseConnections([]));
   }, []);
+  const scopedQuery = applyTimeRangeToLql(submittedQuery, timeRange);
   const queryResult = useQueryEvents(
-    submittedQuery,
+    scopedQuery,
     {},
     1000,
     queryEnabled,
@@ -121,7 +122,11 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     }
     setSubmittedQuery(current);
     setQueryEnabled(true);
-    setSearchParams({ q: current });
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.set("q", current);
+      return next;
+    });
   }, [getActiveQuery, setSearchParams]);
 
   // Record history on successful/failed query result
@@ -258,7 +263,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const queryErrorDisplay = resolveQueryError(queryResult.error);
 
   return (
-    <div className="flex flex-col h-[calc(100vh-4rem)] space-y-3">
+    <div className="flex flex-col h-[calc(100vh-8.75rem)] lg:h-[calc(100vh-6rem)] space-y-3">
       {/* Top Header & Tab Bar */}
       <div className="flex items-center justify-between border-b border-border pb-2 px-1">
         <div className="flex items-center gap-1.5 overflow-x-auto flex-1 mr-4">

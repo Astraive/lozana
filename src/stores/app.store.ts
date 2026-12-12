@@ -3,6 +3,7 @@ import { persist } from "zustand/middleware";
 import { clearStoredValue, writeStoredValue } from "@/lib/storage";
 import { validateEndpointUrl, type EndpointPurpose } from "@/lib/api/endpoint-policy";
 import { removeScopeQueries } from "@/lib/query-client";
+import { normalizeTimeRange } from "@/lib/time-range";
 
 export type Environment = "all" | "production" | "staging" | "dev";
 export type ThemeMode = "dark" | "light" | "system";
@@ -143,7 +144,7 @@ export function migratePersistedAppState(persistedState: unknown): PersistedAppS
     theme: state.theme ?? "dark",
     autoRefreshInterval: state.autoRefreshInterval ?? 0,
     sidebarCollapsed: state.sidebarCollapsed ?? false,
-    timeRange: state.timeRange ?? "1h",
+    timeRange: normalizeTimeRange(state.timeRange),
   };
 }
 
@@ -236,7 +237,7 @@ export const useAppStore = create<AppState>()(
       setAutoRefreshInterval: (autoRefreshInterval) => set({ autoRefreshInterval }),
       toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
       setSidebarCollapsed: (sidebarCollapsed) => set({ sidebarCollapsed }),
-      setTimeRange: (timeRange) => set({ timeRange }),
+      setTimeRange: (timeRange) => set({ timeRange: normalizeTimeRange(timeRange) }),
       resetConnectionDefaults: () => {
         clearStoredValue("loza-collector-url");
         clearStoredValue("loza-cortex-url");
