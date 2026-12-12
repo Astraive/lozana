@@ -9,6 +9,7 @@ import { useQueryStore } from "@/stores/query.store";
 import { useAppStore } from "@/stores/app.store";
 import { registerLqlLanguage, LQL_LANGUAGE_ID } from "@/lib/lql/monaco-lql";
 import { registerLqlCompletionProvider } from "@/lib/lql/completion-provider";
+import { attachLqlDiagnostics } from "@/lib/lql/diagnostics";
 import { resolveMetricValue } from "@/lib/timeseries-data";
 import { buildLqlWhere, buildLqlCountBy } from "@/lib/lql/query-contract";
 import { VisualQueryBuilder } from "@/components/lql/VisualQueryBuilder";
@@ -88,6 +89,14 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const [diffModalOpen, setDiffModalOpen] = useState(false);
 
   const editorRef = useRef<MonacoType.editor.IStandaloneCodeEditor | null>(null);
+  const diagnosticsDisposableRef = useRef<{ dispose: () => void } | null>(null);
+
+  useEffect(() => {
+    return () => {
+      diagnosticsDisposableRef.current?.dispose();
+      diagnosticsDisposableRef.current = null;
+    };
+  }, []);
 
   const [databaseConnections, setDatabaseConnections] = useState<{ name: string; backend: string }[]>([]);
   useEffect(() => {
@@ -147,6 +156,8 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     editorRef.current = editor;
     registerLqlLanguage(monaco);
     registerLqlCompletionProvider(monaco);
+    diagnosticsDisposableRef.current?.dispose();
+    diagnosticsDisposableRef.current = attachLqlDiagnostics(editor, monaco);
 
     // Keyboard shortcut: Ctrl+Enter or Cmd+Enter to execute
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {

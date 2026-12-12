@@ -1,177 +1,30 @@
 import type * as MonacoType from "monaco-editor";
+import { LQL_CATALOG } from "./wasm-client";
 
 export const LQL_LANGUAGE_ID = "lql";
 
-export const LQL_KEYWORDS = [
-  "from",
-  "where",
-  "summarize",
-  "by",
-  "sort",
-  "asc",
-  "desc",
-  "take",
-  "limit",
-  "offset",
-  "distinct",
-  "project",
-  "extend",
-  "top",
-  "timeseries",
-  "and",
-  "or",
-  "not",
-  "in",
-  "between",
-  "as",
-  "true",
-  "false",
-  "null",
-];
+export const LQL_KEYWORDS: readonly string[] = LQL_CATALOG.keywords;
+export const LQL_AGGREGATES: readonly string[] = LQL_CATALOG.aggregates;
+export const LQL_OPERATORS: readonly string[] = LQL_CATALOG.operators;
+export const LQL_COMPARISON_OPERATORS: readonly string[] = LQL_CATALOG.comparison_operators;
+export const LQL_DURATION_UNITS: readonly string[] = LQL_CATALOG.duration_units;
+export const LQL_FUNCTIONS: readonly string[] = LQL_CATALOG.functions.map((fn) => fn.name);
+export const LQL_CANONICAL_FIELDS: readonly string[] = LQL_CATALOG.fields;
 
-export const LQL_AGGREGATES = [
-  "count",
-  "sum",
-  "avg",
-  "min",
-  "max",
-  "p50",
-  "p95",
-  "p99",
-  "percentile",
-  "dcount",
-  "first",
-  "last",
-];
+const DURATION_UNITS_PATTERN = LQL_DURATION_UNITS.join("|");
+const INTEGER_DURATION_REGEX = new RegExp(`\\b\\d+(?:${DURATION_UNITS_PATTERN})\\b`);
 
-export const LQL_OPERATORS = [
-  "contains",
-  "has",
-  "startswith",
-  "endswith",
-  "like",
-  "matches",
-];
-
-export const LQL_FUNCTIONS = [
-  "bin",
-  "ago",
-  "now",
-  "coalesce",
-  "if",
-  "lower",
-  "upper",
-  "trim",
-  "strlen",
-  "concat",
-  "format",
-  "round",
-  "floor",
-  "ceil",
-  "abs",
-];
-
-export const LQL_CANONICAL_FIELDS = [
-  "attrs",
-  "checkpoints",
-  "collector",
-  "delivery_attempts",
-  "deployment",
-  "deployment.environment",
-  "deployment.region",
-  "duration_ms",
-  "environment",
-  "error",
-  "error.cause",
-  "error.code",
-  "error.message",
-  "error.retriable",
-  "error.stack",
-  "error.type",
-  "errors",
-  "event",
-  "event_id",
-  "event_state",
-  "event_version",
-  "finished_at",
-  "groups",
-  "http",
-  "http.client_ip",
-  "http.host",
-  "http.method",
-  "http.path",
-  "http.route",
-  "http.status_code",
-  "http.url",
-  "http.user_agent",
-  "incident_id",
-  "kind",
-  "level",
-  "links",
-  "message",
-  "method",
-  "organization",
-  "organization.id",
-  "outcome",
-  "partial",
-  "partial_reason",
-  "path",
-  "pii",
-  "pii.classification",
-  "pii.redacted",
-  "pii.redaction_policy",
-  "processes",
-  "redaction",
-  "release",
-  "request_id",
-  "resource",
-  "route",
-  "sampling",
-  "schema_version",
-  "sdk",
-  "sdk.language",
-  "sdk.name",
-  "sdk.version",
-  "service",
-  "source",
-  "source.instance_id",
-  "source.sdk",
-  "span_id",
-  "started_at",
-  "status_code",
-  "tenant",
-  "tenant.id",
-  "timers",
-  "timestamp",
-  "trace_flags",
-  "trace_id",
-  "user",
-  "user.email",
-  "user.id",
-  "user.plan",
-  "version",
-  "workspace",
-  "workspace.id",
-];
-
-let isRegistered = false;
-
-export function registerLqlLanguage(monaco: typeof MonacoType): void {
-  if (isRegistered) return;
-  isRegistered = true;
-
-  monaco.languages.register({ id: LQL_LANGUAGE_ID });
-
-  monaco.languages.setMonarchTokensProvider(LQL_LANGUAGE_ID, {
+export function createLqlMonarchTokensProvider(): MonacoType.languages.IMonarchLanguage {
+  return {
     defaultToken: "",
     tokenPostfix: ".lql",
     ignoreCase: true,
 
-    keywords: LQL_KEYWORDS,
-    aggregates: LQL_AGGREGATES,
-    builtinFunctions: LQL_FUNCTIONS,
-    operators: LQL_OPERATORS,
-    canonicalFields: LQL_CANONICAL_FIELDS,
+    keywords: [...LQL_KEYWORDS],
+    aggregates: [...LQL_AGGREGATES],
+    builtinFunctions: [...LQL_FUNCTIONS],
+    operators: [...LQL_OPERATORS],
+    canonicalFields: [...LQL_CANONICAL_FIELDS],
 
     brackets: [
       { open: "(", close: ")", token: "delimiter.parenthesis" },
@@ -181,18 +34,25 @@ export function registerLqlLanguage(monaco: typeof MonacoType): void {
 
     tokenizer: {
       root: [
-        // Whitespace and comments
+        // Whitespace and # line comments
         { include: "@whitespace" },
 
-        // Pipe operator
+        // Pipe operator (distinguish from logical ||)
+        [/\|\|/, "operator.logical"],
+        [/&&/, "operator.logical"],
         [/\|/, "delimiter.pipe"],
 
-        // Durations e.g. 5m, 1h, 30s, 500ms, 7d, 2w
-        [/\b\d+(?:\.\d+)?(?:ms|s|m|h|d|w)\b/, "number.duration"],
+        // Named parameters e.g. $service
+        [/\$[a-zA-Z_][a-zA-Z0-9_]*/, "variable.parameter"],
 
-        // Hex / Numbers
-        [/0[xX][0-9a-fA-F]+/, "number.hex"],
-        [/\d+(?:\.\d+)?/, "number"],
+        // Floating-point numbers (matched before integer durations so 1.5h is never a duration)
+        [/\b\d+\.\d+\b/, "number.float"],
+
+        // Integer-only durations e.g. 5m, 1h, 30s, 500ms, 7d, 2w
+        [INTEGER_DURATION_REGEX, "number.duration"],
+
+        // Integers
+        [/\b\d+\b/, "number"],
 
         // Strings
         [/"([^"\\]|\\.)*"/, "string"],
@@ -216,43 +76,47 @@ export function registerLqlLanguage(monaco: typeof MonacoType): void {
         // Delimiters and operators
         [/[{}()[\]]/, "@brackets"],
         [/[;,]/, "delimiter"],
-        [/==|!=|<=|>=|<|>|=/, "operator.comparison"],
+        // == is not a valid LQL comparison operator; flag as invalid rather than operator.comparison
+        [/==/, "invalid"],
+        [/=~|!~|!=|<=|>=|<|>|=/, "operator.comparison"],
         [/[+\-*/%]/, "operator.arithmetic"],
       ],
 
       whitespace: [
         [/[ \t\r\n]+/, "white"],
-        [/\/\/.*$/, "comment"],
-        [/\/\*/, "comment", "@comment"],
-      ],
-
-      comment: [
-        [/[^/*]+/, "comment"],
-        [/\*\//, "comment", "@pop"],
-        [/[/*]/, "comment"],
+        [/#.*$/, "comment"],
       ],
     },
-  });
+  };
+}
 
-  // Language configuration
-  monaco.languages.setLanguageConfiguration(LQL_LANGUAGE_ID, {
-    comments: {
-      lineComment: "//",
-      blockComment: ["/*", "*/"],
-    },
-    brackets: [
-      ["(", ")"],
-      ["[", "]"],
-      ["{", "}"],
-    ],
-    autoClosingPairs: [
-      { open: "(", close: ")" },
-      { open: "[", close: "]" },
-      { open: "{", close: "}" },
-      { open: '"', close: '"', notIn: ["string"] },
-      { open: "'", close: "'", notIn: ["string"] },
-    ],
-  });
+export const LQL_LANGUAGE_CONFIGURATION: MonacoType.languages.LanguageConfiguration = {
+  comments: {
+    lineComment: "#",
+  },
+  brackets: [
+    ["(", ")"],
+    ["[", "]"],
+    ["{", "}"],
+  ],
+  autoClosingPairs: [
+    { open: "(", close: ")" },
+    { open: "[", close: "]" },
+    { open: "{", close: "}" },
+    { open: '"', close: '"', notIn: ["string"] },
+    { open: "'", close: "'", notIn: ["string"] },
+  ],
+};
+
+let isRegistered = false;
+
+export function registerLqlLanguage(monaco: typeof MonacoType): void {
+  if (isRegistered) return;
+  isRegistered = true;
+
+  monaco.languages.register({ id: LQL_LANGUAGE_ID });
+  monaco.languages.setMonarchTokensProvider(LQL_LANGUAGE_ID, createLqlMonarchTokensProvider());
+  monaco.languages.setLanguageConfiguration(LQL_LANGUAGE_ID, LQL_LANGUAGE_CONFIGURATION);
 
   // Register dark theme
   monaco.editor.defineTheme("lozana-dark", {
@@ -263,6 +127,7 @@ export function registerLqlLanguage(monaco: typeof MonacoType): void {
       { token: "keyword.aggregate", foreground: "4EC9B0", fontStyle: "bold" },
       { token: "support.function", foreground: "DCDCAA" },
       { token: "variable.name", foreground: "9CDCFE" },
+      { token: "variable.parameter", foreground: "9CDCFE", fontStyle: "italic" },
       { token: "identifier", foreground: "D4D4D4" },
       { token: "number.duration", foreground: "B5CEA8", fontStyle: "italic" },
       { token: "number", foreground: "B5CEA8" },
@@ -270,6 +135,7 @@ export function registerLqlLanguage(monaco: typeof MonacoType): void {
       { token: "delimiter.pipe", foreground: "E5C07B", fontStyle: "bold" },
       { token: "operator", foreground: "569CD6" },
       { token: "comment", foreground: "6A9955", fontStyle: "italic" },
+      { token: "invalid", foreground: "F44747", fontStyle: "underline" },
     ],
     colors: {
       "editor.background": "#0c0e14",
@@ -291,6 +157,7 @@ export function registerLqlLanguage(monaco: typeof MonacoType): void {
       { token: "keyword.aggregate", foreground: "0070C1", fontStyle: "bold" },
       { token: "support.function", foreground: "795E26" },
       { token: "variable.name", foreground: "001080" },
+      { token: "variable.parameter", foreground: "001080", fontStyle: "italic" },
       { token: "identifier", foreground: "1E293B" },
       { token: "number.duration", foreground: "098658", fontStyle: "italic" },
       { token: "number", foreground: "098658" },
@@ -298,6 +165,7 @@ export function registerLqlLanguage(monaco: typeof MonacoType): void {
       { token: "delimiter.pipe", foreground: "D97706", fontStyle: "bold" },
       { token: "operator", foreground: "0000FF" },
       { token: "comment", foreground: "008000", fontStyle: "italic" },
+      { token: "invalid", foreground: "CD3131", fontStyle: "underline" },
     ],
     colors: {
       "editor.background": "#ffffff",

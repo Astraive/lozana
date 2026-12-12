@@ -1,4 +1,6 @@
-export const LQL_QUERY_CONTRACT_VERSION = "0.4";
+import { LQL_CATALOG } from "./wasm-client";
+
+export const LQL_QUERY_CONTRACT_VERSION = LQL_CATALOG.contract_version;
 
 export type QueryOperator = "=" | "!=" | "contains" | ">" | "<" | ">=" | "<=";
 export type AggregateFunction = "count" | "p50" | "p95" | "p99" | "avg" | "sum" | "min" | "max" | "dcount";
@@ -33,10 +35,8 @@ export interface VisualQueryState {
   limit: number;
 }
 const RESERVED_ALIAS = new Set([
-  "from", "where", "project", "extend", "summarize", "by", "sort", "asc", "desc",
-  "take", "limit", "distinct", "count", "sum", "avg", "min", "max", "p50", "p95",
-  "p99", "percentile", "dcount", "first", "last", "and", "or", "not", "in",
-  "between", "as", "true", "false", "null",
+  ...LQL_CATALOG.keywords,
+  ...LQL_CATALOG.aggregates,
 ]);
 
 const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_.]*$/;
@@ -63,27 +63,30 @@ function requireOperator(value: string): QueryOperator {
   return value as QueryOperator;
 }
 
-// LQL string literals are single-line tokens (see monaco-lql.ts string rule:
-// /"([^"\\]|\\.)*"/ — a raw line terminator can break the literal). Escape
-// backslashes and quotes, then encode every control character/line terminator
-// so no raw newline can terminate the literal and inject further LQL tokens.
-const CONTROL_ESCAPES: Record<string, string> = {
-  "\t": "\\t",
-  "\n": "\\n",
-  "\r": "\\r",
-};
-
-function isControlCharacter(char: string): boolean {
+// LQL's Rust lexer (`lql/src/lexer.rs`) decodes only `\n`, `\t`, `\\`, and
+// `\"` / `\'`; any other `\x` sequence (such as `\r` or `\uXXXX`) is left
+// literal. Emit only escapes the lexer decodes, normalize CRLF to `\n`, and
+// strip unsupported control characters so no raw line terminator can break out
+// of the single-line literal.
+function isUnsupportedControlCharacter(char: string): boolean {
   const code = char.charCodeAt(0);
-  return code <= 0x1f || code === 0x7f || char === "\u2028" || char === "\u2029";}
+  return (
+    (code <= 0x1f && char !== "\n" && char !== "\t") ||
+    code === 0x7f ||
+    char === "\u2028" ||
+    char === "\u2029"
+  );
+}
 
 export function lqlStringLiteral(value: string): string {
+  const normalized = value.replace(/\r\n/g, "\n");
   let escaped = "";
-  for (const char of value) {
+  for (const char of normalized) {
     if (char === "\\") escaped += "\\\\";
     else if (char === '"') escaped += '\\"';
-    else if (CONTROL_ESCAPES[char]) escaped += CONTROL_ESCAPES[char];
-    else if (isControlCharacter(char)) escaped += `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`;
+    else if (char === "\n") escaped += "\\n";
+    else if (char === "\t") escaped += "\\t";
+    else if (isUnsupportedControlCharacter(char)) continue;
     else escaped += char;
   }
   return `"${escaped}"`;
@@ -250,12 +253,50 @@ function splitByKeyword(text: string, keyword: string): string[] {
   return parts;
 }
 
-/** Reverse of `lqlStringLiteral`: turn a quoted LQL literal back into its value. */
+/** Strip `#` line comments outside quoted string literals (matching `lql/src/lexer.rs`). */
+function stripLqlComments(query: string): string {
+  let result = "";
+  let quote: string | null = null;
+  let escaped = false;
+  let inComment = false;
+
+  for (let i = 0; i < query.length; i += 1) {
+    const char = query[i];
+    if (inComment) {
+      if (char === "\n") {
+        inComment = false;
+        result += char;
+      }
+      continue;
+    }
+    if (quote) {
+      result += char;
+      if (escaped) escaped = false;
+      else if (char === "\\") escaped = true;
+      else if (char === quote) quote = null;
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      quote = char;
+      result += char;
+      continue;
+    }
+    if (char === "#") {
+      inComment = true;
+      continue;
+    }
+    result += char;
+  }
+  return result;
+}
+
+/** Reverse of `lqlStringLiteral`: decode escapes matching `lql/src/lexer.rs`. */
 function unquoteLqlLiteral(raw: string): string {
   const value = raw.trim();
   if (value.length < 2 || (value[0] !== '"' && value[0] !== "'") || value[value.length - 1] !== value[0]) {
     return value;
   }
+  const quote = value[0];
   const body = value.slice(1, -1);
   let result = "";
   for (let i = 0; i < body.length; i += 1) {
@@ -264,13 +305,10 @@ function unquoteLqlLiteral(raw: string): string {
     const next = body[i + 1];
     i += 1;
     if (next === "n") result += "\n";
-    else if (next === "r") result += "\r";
     else if (next === "t") result += "\t";
-    else if (next === "u") {
-      const hex = body.slice(i + 1, i + 5);
-      if (/^[0-9a-fA-F]{4}$/.test(hex)) { result += String.fromCharCode(parseInt(hex, 16)); i += 4; }
-      else result += next;
-    } else result += next;
+    else if (next === "\\") result += "\\";
+    else if (next === quote) result += quote;
+    else result += `\\${next}`;
   }
   return result;
 }
@@ -284,12 +322,12 @@ function parseWherePredicates(
     const text = part.trim();
     if (!text) continue;
 
-    const ago = text.match(/^timestamp\s*>=\s*ago\(\s*(\d+(?:\.\d+)?(?:ms|s|m|h|d|w))\s*\)$/i);
+    const ago = text.match(/^timestamp\s*>=\s*ago\(\s*(\d+(?:ms|s|m|h|d|w))\s*\)$/i);
     if (ago) { state.timePreset = ago[1]; continue; }
 
-    const comparison = text.match(/^([A-Za-z_][A-Za-z0-9_.]*)\s*(>=|<=|!=|==|=|>|<|contains)\s*(.+)$/i);
+    const comparison = text.match(/^([A-Za-z_][A-Za-z0-9_.]*)\s*(>=|<=|!=|=(?![=~])|>|<|contains)\s*(.+)$/i);
     if (!comparison) continue;
-    const operator = (comparison[2] === "==" ? "=" : comparison[2].toLowerCase()) as QueryOperator;
+    const operator = comparison[2].toLowerCase() as QueryOperator;
     if (!QUERY_OPERATORS.has(operator)) continue;
     const value = comparison[3].trim();
     // The builder only models one scalar comparison per filter. Skip compound
@@ -329,7 +367,7 @@ function parseSummarizeClause(
   for (const group of splitTopLevel(groupPart, ",")) {
     const text = group.trim();
     if (!text) continue;
-    const bin = text.match(/^bin\s*\(\s*timestamp\s*,\s*(\d+(?:\.\d+)?(?:ms|s|m|h|d|w))\s*\)$/i);
+    const bin = text.match(/^bin\s*\(\s*timestamp\s*,\s*(\d+(?:ms|s|m|h|d|w))\s*\)$/i);
     if (bin) { state.useTimeBucket = true; state.timeBucket = bin[1]; continue; }
     if (!state.groupByField && isLqlIdentifier(text)) state.groupByField = text;
   }
@@ -364,8 +402,9 @@ export function parseVisualLql(query?: string | null): VisualQueryState {
 
   let filterSeq = 0;
   let aggregateSeq = 0;
-  for (const clause of splitTopLevel(query, "|")) {
-    const text = clause.trim().replace(/^\/\/.*$/gm, "").trim();
+  const uncommented = stripLqlComments(query);
+  for (const clause of splitTopLevel(uncommented, "|")) {
+    const text = clause.trim();
     if (!text) continue;
 
     const from = text.match(/^from\s+([A-Za-z_][A-Za-z0-9_.]*)$/i);

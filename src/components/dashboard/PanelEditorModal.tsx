@@ -1,10 +1,12 @@
-import { useState } from "react";
-import Editor from "@monaco-editor/react";
+import { useEffect, useRef, useState } from "react";
+import Editor, { type OnMount } from "@monaco-editor/react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useAppStore } from "@/stores/app.store";
-import { LQL_LANGUAGE_ID } from "@/lib/lql/monaco-lql";
+import { registerLqlLanguage, LQL_LANGUAGE_ID } from "@/lib/lql/monaco-lql";
+import { registerLqlCompletionProvider } from "@/lib/lql/completion-provider";
+import { attachLqlDiagnostics } from "@/lib/lql/diagnostics";
 import { PanelRenderer } from "@/components/panels/PanelRenderer";
 import type { Panel, PanelType } from "@/types/dashboard";
 import {
@@ -55,6 +57,21 @@ function PanelEditorForm({ panel, open, onOpenChange, onSave }: PanelEditorModal
     panel?.visualization?.chartType === "line" ? "line" : "area"
   );
   const [sparkline, setSparkline] = useState<boolean>(Boolean(panel?.visualization?.sparkline));
+  const diagnosticsDisposableRef = useRef<{ dispose: () => void } | null>(null);
+
+  useEffect(() => {
+    return () => {
+      diagnosticsDisposableRef.current?.dispose();
+      diagnosticsDisposableRef.current = null;
+    };
+  }, []);
+
+  const handleEditorDidMount: OnMount = (editor, monaco) => {
+    registerLqlLanguage(monaco);
+    registerLqlCompletionProvider(monaco);
+    diagnosticsDisposableRef.current?.dispose();
+    diagnosticsDisposableRef.current = attachLqlDiagnostics(editor, monaco);
+  };
 
   const handleSave = () => {
     if (!panel) return;
@@ -269,6 +286,7 @@ function PanelEditorForm({ panel, open, onOpenChange, onSave }: PanelEditorModal
                     theme={theme === "light" ? "lozana-light" : "lozana-dark"}
                     value={query}
                     onChange={(val) => setQuery(val || "")}
+                    onMount={handleEditorDidMount}
                     options={{
                       minimap: { enabled: false },
                       fontSize: 12,

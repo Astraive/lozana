@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  LQL_QUERY_CONTRACT_VERSION,
   buildServiceExploreQuery,
   buildVisualLql,
   buildLqlCountBy,
@@ -10,6 +11,7 @@ import {
   parseVisualLql,
   type VisualQueryState,
 } from "@/lib/lql/query-contract";
+import { LQL_CATALOG } from "@/lib/lql/wasm-client";
 
 const baseState: VisualQueryState = {
   source: "events",
@@ -79,17 +81,24 @@ describe("LQL query contract", () => {
     }
   });
 
-  it("escapes newlines and control characters so a literal cannot be broken out of", () => {
+  it("aligns LQL_QUERY_CONTRACT_VERSION with the generated LQL catalog", () => {
+    expect(LQL_QUERY_CONTRACT_VERSION).toBe(LQL_CATALOG.contract_version);
+    expect(LQL_QUERY_CONTRACT_VERSION).not.toBe("0.4");
+  });
+
+  it("escapes newlines and strips unsupported control characters without emitting \\r or \\uXXXX", () => {
     const hasRawControl = (text: string) =>
       [...text].some((char) => {
         const code = char.charCodeAt(0);
         return code <= 0x1f || code === 0x7f || char === "\u2028" || char === "\u2029";
       });
 
-    const injected = 'api"\n| where 1 == 1\r\n\x00\u2028';
+    const injected = 'api"\n| where 1 = 1\r\n\t\x00\u2028';
     const literal = lqlStringLiteral(injected);
 
-    expect(literal).toBe('"api\\"\\n| where 1 == 1\\r\\n\\u0000\\u2028"');
+    expect(literal).toBe('"api\\"\\n| where 1 = 1\\n\\t"');
+    expect(literal).not.toContain("\\r");
+    expect(literal).not.toContain("\\u");
     // No raw line terminator or control character may remain inside the literal.
     expect(hasRawControl(literal)).toBe(false);
 
@@ -98,7 +107,7 @@ describe("LQL query contract", () => {
       filters: [{ id: "3", field: "service", operator: "=", value: injected }],
     });
     expect(query).toBe(
-      'from events | where service = "api\\"\\n| where 1 == 1\\r\\n\\u0000\\u2028" | sort timestamp desc | take 100',
+      'from events | where service = "api\\"\\n| where 1 = 1\\n\\t" | sort timestamp desc | take 100',
     );
     expect(hasRawControl(query)).toBe(false);
   });
@@ -229,6 +238,41 @@ describe("parseVisualLql (visual builder initialQuery)", () => {
     expect(parseVisualLql("this is not LQL | take ???").limit).toBe(100);
     expect(parseVisualLql('from events | where service = "unterminated').filters).toEqual([]);
     expect(parseVisualLql("from events | where 1 == 1 | take 50000").limit).toBe(10_000);
+  });
+
+  it("strips # comments outside strings, does not strip //, and rejects == and fractional durations", () => {
+    const withHashComments = [
+      "# header comment | ignored pipe",
+      'from events # inline comment',
+      '| where timestamp >= ago(2h)',
+      '| where service = "api#1" # trailing comment',
+      "| take 25",
+    ].join("\n");
+    const parsed = parseVisualLql(withHashComments);
+    expect(parsed.source).toBe("events");
+    expect(parsed.timePreset).toBe("2h");
+    expect(parsed.filters).toEqual([
+      { id: "1", field: "service", operator: "=", value: "api#1" },
+    ]);
+    expect(parsed.limit).toBe(25);
+
+    // == is not a valid LQL operator and must not be parsed as =
+    const withDoubleEq = parseVisualLql('from events | where service == "api"');
+    expect(withDoubleEq.filters).toEqual([]);
+
+    // Fractional durations are rejected by the Rust lexer and must not be accepted
+    const withFractionalAgo = parseVisualLql("from events | where timestamp >= ago(1.5h)");
+    expect(withFractionalAgo.timePreset).toBe("all");
+
+    const withFractionalBin = parseVisualLql(
+      "from events | summarize count() by bin(timestamp, 2.5m)"
+    );
+    expect(withFractionalBin.useTimeBucket).toBe(false);
+
+    // // is not a comment in LQL so a // line is not silently stripped
+    const withSlashComment = parseVisualLql("// comment\nfrom events | take 10");
+    expect(withSlashComment.source).toBe("events");
+    expect(withSlashComment.limit).toBe(10);
   });
 });
 
