@@ -1,108 +1,309 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { KeyboardEvent, MouseEvent } from "react";
+// @vitest-environment jsdom
+import * as React from "react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 
-const { setOpen } = vi.hoisted(() => ({ setOpen: vi.fn() }));
-
-// The item reads `setOpen` from the menu context. Stub `useContext` so the
-// component can be invoked directly and its rendered handlers exercised
-// without a DOM renderer (none is installed in this project).
-vi.mock("react", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("react")>();
-  return {
-    ...actual,
-    useContext: () => ({ open: true, setOpen, triggerRef: { current: null } }),
-  };
+afterEach(() => {
+  cleanup();
 });
 
-import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
-
-type ItemHandlers = {
-  onClick: (e: MouseEvent<HTMLDivElement>) => void;
-  onKeyDown: (e: KeyboardEvent<HTMLDivElement>) => void;
-};
-
-function getItemHandlers(props: Record<string, unknown> = {}): ItemHandlers {
-  const element = (
-    DropdownMenuItem as unknown as (p: Record<string, unknown>) => { props: ItemHandlers }
-  )({ children: "Item", ...props });
-  return element.props;
+function renderMenu(options?: {
+  onFirstClick?: React.MouseEventHandler<HTMLDivElement>;
+  onFirstKeyDown?: React.KeyboardEventHandler<HTMLDivElement>;
+  onSecondClick?: React.MouseEventHandler<HTMLDivElement>;
+  withLabelAndSeparator?: boolean;
+}) {
+  return render(
+    React.createElement(
+      DropdownMenu,
+      null,
+      React.createElement(DropdownMenuTrigger, { id: "actions-trigger" }, "Actions"),
+      React.createElement(
+        DropdownMenuContent,
+        { align: "end" },
+        options?.withLabelAndSeparator
+          ? React.createElement(DropdownMenuLabel, null, "Menu Label")
+          : null,
+        options?.withLabelAndSeparator ? React.createElement(DropdownMenuSeparator, null) : null,
+        React.createElement(
+          DropdownMenuItem,
+          { onClick: options?.onFirstClick, onKeyDown: options?.onFirstKeyDown },
+          "First Item",
+        ),
+        React.createElement(
+          DropdownMenuItem,
+          { onClick: options?.onSecondClick },
+          "Second Item",
+        ),
+      ),
+    ),
+  );
 }
 
-function mouseEvent() {
-  return {
-    preventDefault: vi.fn(),
-    stopPropagation: vi.fn(),
-  } as unknown as MouseEvent<HTMLDivElement>;
-}
+describe("DropdownMenu keyboard, focus, and ARIA semantics", () => {
+  it("closes the menu on click and calls the consumer onClick", async () => {
+    const onFirstClick = vi.fn();
+    renderMenu({ onFirstClick });
 
-function keyEvent(key: string) {
-  return {
-    key,
-    preventDefault: vi.fn(),
-    stopPropagation: vi.fn(),
-  } as unknown as KeyboardEvent<HTMLDivElement>;
-}
+    fireEvent.click(screen.getByRole("button", { name: "Actions" }));
+    const firstItem = await screen.findByRole("menuitem", { name: "First Item" });
 
-describe("DropdownMenuItem auto-close with consumer handlers", () => {
-  beforeEach(() => {
-    setOpen.mockClear();
+    fireEvent.click(firstItem);
+
+    expect(onFirstClick).toHaveBeenCalledOnce();
+    await waitFor(() => {
+      expect(screen.queryByRole("menu")).toBeNull();
+    });
   });
 
-  it("closes the menu and still calls a consumer onClick", () => {
-    const onClick = vi.fn();
-    const handlers = getItemHandlers({ onClick });
-    const event = mouseEvent();
+  it("activates the menu item on Enter, calling consumer onClick and onKeyDown, and closes the menu", async () => {
+    const onFirstClick = vi.fn();
+    const onFirstKeyDown = vi.fn();
+    renderMenu({ onFirstClick, onFirstKeyDown });
 
-    handlers.onClick(event);
+    const trigger = screen.getByRole("button", { name: "Actions" });
+    fireEvent.click(trigger);
 
-    expect(onClick).toHaveBeenCalledWith(event);
-    expect(setOpen).toHaveBeenCalledWith(false);
+    const firstItem = await screen.findByRole("menuitem", { name: "First Item" });
+    act(() => {
+      firstItem.focus();
+    });
+
+    fireEvent.keyDown(firstItem, { key: "Enter" });
+
+    expect(onFirstKeyDown).toHaveBeenCalledOnce();
+    expect(onFirstClick).toHaveBeenCalledOnce();
+    await waitFor(() => {
+      expect(screen.queryByRole("menu")).toBeNull();
+    });
   });
 
-  it("closes the menu on Enter and still calls a consumer onKeyDown", () => {
-    const onKeyDown = vi.fn();
-    const handlers = getItemHandlers({ onKeyDown });
-    const event = keyEvent("Enter");
+  it("activates the menu item on Space, calling consumer onClick and onKeyDown, and closes the menu", async () => {
+    const onFirstClick = vi.fn();
+    const onFirstKeyDown = vi.fn();
+    renderMenu({ onFirstClick, onFirstKeyDown });
 
-    handlers.onKeyDown(event);
+    const trigger = screen.getByRole("button", { name: "Actions" });
+    fireEvent.click(trigger);
 
-    expect(onKeyDown).toHaveBeenCalledWith(event);
-    expect(event.preventDefault).toHaveBeenCalledTimes(1);
-    expect(setOpen).toHaveBeenCalledWith(false);
+    const firstItem = await screen.findByRole("menuitem", { name: "First Item" });
+    act(() => {
+      firstItem.focus();
+    });
+
+    fireEvent.keyDown(firstItem, { key: " " });
+    fireEvent.keyUp(firstItem, { key: " " });
+
+    expect(onFirstKeyDown).toHaveBeenCalledOnce();
+    expect(onFirstClick).toHaveBeenCalledOnce();
+    await waitFor(() => {
+      expect(screen.queryByRole("menu")).toBeNull();
+    });
   });
 
-  it("closes the menu on Space and still calls a consumer onKeyDown", () => {
-    const onKeyDown = vi.fn();
-    const handlers = getItemHandlers({ onKeyDown });
-    const event = keyEvent(" ");
+  it("forwards non-activation keys to the consumer without closing the menu", async () => {
+    const onFirstKeyDown = vi.fn();
+    renderMenu({ onFirstKeyDown });
 
-    handlers.onKeyDown(event);
+    fireEvent.click(screen.getByRole("button", { name: "Actions" }));
+    const firstItem = await screen.findByRole("menuitem", { name: "First Item" });
+    act(() => {
+      firstItem.focus();
+    });
 
-    expect(onKeyDown).toHaveBeenCalledWith(event);
-    expect(event.preventDefault).toHaveBeenCalledTimes(1);
-    expect(setOpen).toHaveBeenCalledWith(false);
+    fireEvent.keyDown(firstItem, { key: "x" });
+
+    expect(onFirstKeyDown).toHaveBeenCalledOnce();
+    expect(screen.getByRole("menu")).toBeTruthy();
   });
 
-  it("forwards non-activation keys to the consumer without closing the menu", () => {
-    const onKeyDown = vi.fn();
-    const handlers = getItemHandlers({ onKeyDown });
-    const event = keyEvent("a");
+  it("uses roving tabindex across menu items with ArrowDown and ArrowUp navigation", async () => {
+    renderMenu();
 
-    handlers.onKeyDown(event);
+    const trigger = screen.getByRole("button", { name: "Actions" });
+    fireEvent.keyDown(trigger, { key: "ArrowDown" });
 
-    expect(onKeyDown).toHaveBeenCalledWith(event);
-    expect(event.preventDefault).not.toHaveBeenCalled();
-    expect(setOpen).not.toHaveBeenCalled();
+    const items = await screen.findAllByRole("menuitem");
+    expect(items).toHaveLength(2);
+
+    await waitFor(() => {
+      expect(items[0].getAttribute("tabindex")).toBe("0");
+      expect(items[1].getAttribute("tabindex")).toBe("-1");
+    });
+
+    fireEvent.keyDown(items[0], { key: "ArrowDown" });
+    await waitFor(() => {
+      expect(items[0].getAttribute("tabindex")).toBe("-1");
+      expect(items[1].getAttribute("tabindex")).toBe("0");
+    });
+
+    fireEvent.keyDown(items[1], { key: "ArrowUp" });
+    await waitFor(() => {
+      expect(items[0].getAttribute("tabindex")).toBe("0");
+      expect(items[1].getAttribute("tabindex")).toBe("-1");
+    });
   });
 
-  it("still closes the menu when no consumer handlers are supplied", () => {
-    const handlers = getItemHandlers();
+  it("dismisses the menu on Escape and returns focus to the trigger", async () => {
+    renderMenu();
 
-    handlers.onClick(mouseEvent());
-    expect(setOpen).toHaveBeenCalledWith(false);
+    const trigger = screen.getByRole("button", { name: "Actions" });
+    fireEvent.click(trigger);
+    await screen.findByRole("menu");
 
-    setOpen.mockClear();
-    handlers.onKeyDown(keyEvent("Enter"));
-    expect(setOpen).toHaveBeenCalledWith(false);
+    fireEvent.keyDown(document.activeElement ?? trigger, { key: "Escape" });
+
+    await waitFor(() => {
+      expect(screen.queryByRole("menu")).toBeNull();
+      expect(document.activeElement).toBe(trigger);
+    });
+  });
+
+  it("dismisses the menu on Tab and advances focus to the next control", async () => {
+    render(
+      React.createElement(
+        React.Fragment,
+        null,
+        React.createElement(
+          DropdownMenu,
+          null,
+          React.createElement(DropdownMenuTrigger, { id: "tab-trigger" }, "Actions"),
+          React.createElement(
+            DropdownMenuContent,
+            null,
+            React.createElement(DropdownMenuItem, null, "First Item"),
+          ),
+        ),
+        React.createElement("button", { type: "button" }, "Next Control"),
+      ),
+    );
+
+    const trigger = screen.getByRole("button", { name: "Actions" });
+    fireEvent.keyDown(trigger, { key: "ArrowDown" });
+    const firstItem = await screen.findByRole("menuitem", { name: "First Item" });
+    const nextControl = screen.getByRole("button", { name: "Next Control" });
+
+    // In a real browser, pressing Tab from the active menu item moves focus to
+    // Base UI's trailing inside focus guard, which closes the menu and moves
+    // focus to the next tabbable element after the trigger.
+    const insideGuards = document.querySelectorAll<HTMLElement>(
+      '[data-base-ui-focus-guard][data-type="inside"]',
+    );
+    const trailingGuard = insideGuards[insideGuards.length - 1];
+    expect(trailingGuard).toBeTruthy();
+
+    act(() => {
+      firstItem.focus();
+    });
+    fireEvent.keyDown(firstItem, { key: "Tab" });
+    act(() => {
+      trailingGuard.focus();
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByRole("menu")).toBeNull();
+      expect(document.activeElement).toBe(nextControl);
+    });
+  });
+
+  it("sets aria-labelledby on the menu, role=separator on separators, and associates group labels", async () => {
+    renderMenu({ withLabelAndSeparator: true });
+
+    const trigger = screen.getByRole("button", { name: "Actions" });
+    fireEvent.click(trigger);
+
+    const menu = await screen.findByRole("menu");
+    expect(menu.getAttribute("aria-labelledby")).toBe(trigger.id);
+
+    const separator = screen.getByRole("separator");
+    expect(separator).toBeTruthy();
+
+    const group = screen.getByRole("group");
+    const label = screen.getByText("Menu Label");
+    expect(label.id).toBeTruthy();
+    expect(group.getAttribute("aria-labelledby")).toBe(label.id);
+  });
+
+  it("still toggles and closes cleanly when consumer onClick calls preventDefault (EventDataGrid pattern)", async () => {
+    const toggleColumn = vi.fn();
+    renderMenu({
+      onFirstClick: (e) => {
+        e.preventDefault();
+        toggleColumn("timestamp");
+      },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Actions" }));
+    const firstItem = await screen.findByRole("menuitem", { name: "First Item" });
+    act(() => {
+      firstItem.focus();
+    });
+
+    fireEvent.keyDown(firstItem, { key: "Enter" });
+
+    expect(toggleColumn).toHaveBeenCalledWith("timestamp");
+    await waitFor(() => {
+      expect(screen.queryByRole("menu")).toBeNull();
+    });
+  });
+
+  it("does not steal focus from a Dialog opened by activating a menu item", async () => {
+    function MenuWithDialog() {
+      const [open, setOpen] = React.useState(false);
+      return React.createElement(
+        React.Fragment,
+        null,
+        React.createElement(
+          DropdownMenu,
+          null,
+          React.createElement(DropdownMenuTrigger, null, "Dashboards"),
+          React.createElement(
+            DropdownMenuContent,
+            { align: "start" },
+            React.createElement(
+              DropdownMenuItem,
+              { onClick: () => setOpen(true) },
+              "Create New Dashboard",
+            ),
+          ),
+        ),
+        React.createElement(
+          Dialog,
+          { open, onOpenChange: setOpen },
+          React.createElement(
+            DialogContent,
+            null,
+            React.createElement(DialogTitle, null, "Create New Dashboard"),
+            React.createElement("input", { "aria-label": "Dashboard title" }),
+          ),
+        ),
+      );
+    }
+
+    render(React.createElement(MenuWithDialog));
+
+    const trigger = screen.getByRole("button", { name: "Dashboards" });
+    fireEvent.click(trigger);
+
+    const createItem = await screen.findByRole("menuitem", { name: "Create New Dashboard" });
+    act(() => {
+      createItem.focus();
+    });
+    fireEvent.keyDown(createItem, { key: "Enter" });
+
+    const dialog = await screen.findByRole("dialog");
+    await waitFor(() => {
+      expect(dialog.contains(document.activeElement)).toBe(true);
+      expect(document.activeElement).not.toBe(trigger);
+    });
   });
 });
