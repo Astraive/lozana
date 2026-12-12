@@ -265,18 +265,18 @@ describe("Migrated Lozana views accessibility", () => {
     );
 
     const fullscreenBtn = screen.getByRole("button", {
-      name: "Expand Request Latency to fullscreen",
+      name: "Fullscreen Request Latency",
     });
     expect(fullscreenBtn.getAttribute("aria-pressed")).toBe("false");
 
     fireEvent.click(fullscreenBtn);
     const exitFullscreenBtn = screen.getByRole("button", {
-      name: "Exit fullscreen for Request Latency",
+      name: "Exit fullscreen Request Latency",
     });
     expect(exitFullscreenBtn.getAttribute("aria-pressed")).toBe("true");
 
     const actionsBtn = screen.getByRole("button", {
-      name: "Panel actions for Request Latency",
+      name: "Request Latency actions",
     });
     expect(actionsBtn.getAttribute("aria-haspopup")).toBe("menu");
     fireEvent.click(actionsBtn);

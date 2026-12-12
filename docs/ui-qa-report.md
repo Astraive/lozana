@@ -194,4 +194,4 @@ The Lozana dashboard is a well-crafted React SPA with strong design fundamentals
 
 ## License
 
-See [LICENSE](LICENSE) file.
+See [LICENSE](../LICENSE) file.
