@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useRef } from "react";
+import { useState, useCallback, useEffect, useRef, useMemo } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import Editor, { type OnMount } from "@monaco-editor/react";
 import type * as MonacoType from "monaco-editor";
@@ -12,7 +12,10 @@ import { resolveMetricValue } from "@/lib/timeseries-data";
 import {
   buildLqlWhere,
   insertLqlWhereStage,
-  insertLqlSummarizeStage,
+  applyLqlGroupByStage,
+  extractLqlQueryChips,
+  removeLqlStageAt,
+  clearLqlFilterAndGroupStages,
 } from "@/lib/lql/query-contract";
 import { VisualQueryBuilder } from "@/components/lql/VisualQueryBuilder";
 import { QuerySnippetsDrawer } from "@/components/lql/QuerySnippetsDrawer";
@@ -29,6 +32,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import {
   Play,
+  AlignLeft,
   Terminal,
   Zap,
   History,
@@ -140,6 +144,11 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     executeQuery();
   }, [executeQuery]);
 
+  // Format query handler (triggers Monaco DocumentFormattingEditProvider)
+  const handleFormat = useCallback(() => {
+    void editorRef.current?.getAction("editor.action.formatDocument")?.run();
+  }, []);
+
   // Monaco Editor Mount
   const handleEditorDidMount: OnMount = (editor, monaco) => {
     editorRef.current = editor;
@@ -152,39 +161,66 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     });
   };
 
+  const applyAndExecuteQuery = useCallback(
+    (nextQuery: string) => {
+      updateActiveTabQuery(nextQuery);
+      if (editorRef.current) {
+        editorRef.current.setValue(nextQuery);
+      }
+      executeQuery(nextQuery);
+    },
+    [updateActiveTabQuery, executeQuery],
+  );
+
+  const activeQueryChips = useMemo(() => extractLqlQueryChips(activeQuery), [activeQuery]);
+
   // Filter injection from Facet Sidebar (stage-aware, executes immediately)
   const handleAddFilterFromFacet = (field: string, operator: "=" | "!=", value: string) => {
     let filterClause: string;
-    let newQuery: string;
     try {
       filterClause = buildLqlWhere(field, operator, value);
-      newQuery = insertLqlWhereStage(activeQuery, field, operator, value);
     } catch (error) {
       toast.error(`Cannot add filter: ${error instanceof Error ? error.message : "invalid field"}`);
       return;
     }
-    updateActiveTabQuery(newQuery);
-    if (editorRef.current) {
-      editorRef.current.setValue(newQuery);
-    }
-    executeQuery(newQuery);
+    const newQuery = insertLqlWhereStage(activeQuery, filterClause);
+    applyAndExecuteQuery(newQuery);
     toast.success(`Filter applied: ${filterClause}`);
   };
 
   const handleGroupByFromFacet = (field: string) => {
-    let newQuery: string;
+    const previousQuery = activeQuery;
+    let rewritten: { query: string; replacedSummarize: boolean };
     try {
-      newQuery = insertLqlSummarizeStage(activeQuery, field);
+      rewritten = applyLqlGroupByStage(activeQuery, field);
     } catch (error) {
       toast.error(`Cannot group by: ${error instanceof Error ? error.message : "invalid field"}`);
       return;
     }
-    updateActiveTabQuery(newQuery);
-    if (editorRef.current) {
-      editorRef.current.setValue(newQuery);
+    applyAndExecuteQuery(rewritten.query);
+    if (rewritten.replacedSummarize) {
+      toast.success(`Grouped by ${field}`, {
+        description: "Replaced existing aggregation stage.",
+        action: {
+          label: "Undo",
+          onClick: () => {
+            applyAndExecuteQuery(previousQuery);
+          },
+        },
+      });
+    } else {
+      toast.success(`Grouped by ${field}`);
     }
-    executeQuery(newQuery);
-    toast.success(`Grouped by ${field}`);
+  };
+
+  const handleRemoveQueryChip = (stageIndex: number) => {
+    const nextQuery = removeLqlStageAt(activeQuery, stageIndex);
+    applyAndExecuteQuery(nextQuery);
+  };
+
+  const handleClearAllQueryChips = () => {
+    const nextQuery = clearLqlFilterAndGroupStages(activeQuery);
+    applyAndExecuteQuery(nextQuery);
   };
 
   const handleExportCsv = () => {
@@ -363,12 +399,8 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
         <VisualQueryBuilder
           initialQuery={activeQuery}
           onApply={(lql) => {
-            updateActiveTabQuery(lql);
             setIsVisualMode(false);
-            if (editorRef.current) {
-              editorRef.current.setValue(lql);
-            }
-            executeQuery(lql);
+            applyAndExecuteQuery(lql);
           }}
           onCancel={() => setIsVisualMode(false)}
         />
@@ -424,6 +456,17 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                     <Play className="h-3.5 w-3.5 fill-current" />
                   )}
                   {isFetching ? "Running..." : "Run LQL"}
+                </Button>
+
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={handleFormat}
+                  title="Format LQL (Shift+Alt+F)"
+                  className="h-8 gap-1.5 text-xs"
+                >
+                  <AlignLeft className="h-3.5 w-3.5" />
+                  Format
                 </Button>
 
                 <span className="text-[11px] text-muted-foreground flex items-center gap-1">
@@ -495,6 +538,44 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
 
         {/* Center Results Container */}
         <div className="flex-1 flex flex-col overflow-hidden bg-card border border-border rounded-lg shadow-sm">
+          {/* Active Filters & Grouping Chip Strip */}
+          {activeQueryChips.length > 0 && (
+            <div
+              data-testid="active-query-chips"
+              className="px-3 py-1.5 bg-muted/30 border-b border-border flex items-center justify-between gap-2 flex-shrink-0"
+            >
+              <div className="flex items-center gap-2 flex-wrap min-w-0">
+                <span className="text-[11px] font-medium text-muted-foreground shrink-0">
+                  Active Filters:
+                </span>
+                {activeQueryChips.map((chip) => (
+                  <button
+                    key={`${chip.stageIndex}-${chip.rawStage}`}
+                    type="button"
+                    title={`Remove ${chip.rawStage}`}
+                    aria-label={`Remove ${chip.label}`}
+                    onClick={() => handleRemoveQueryChip(chip.stageIndex)}
+                    className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded border text-[11px] font-mono transition-colors ${
+                      chip.kind === "group"
+                        ? "bg-amber-500/15 border-amber-500/40 text-amber-700 dark:text-amber-200 hover:border-amber-400"
+                        : "bg-primary/15 border-primary/40 text-foreground dark:text-violet-200 hover:border-primary/80"
+                    }`}
+                  >
+                    <span className="truncate max-w-[260px]">{chip.label}</span>
+                    <X className="h-3 w-3 opacity-70 hover:opacity-100 shrink-0" />
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={handleClearAllQueryChips}
+                className="text-[11px] text-muted-foreground hover:text-foreground transition-colors shrink-0"
+              >
+                Clear all
+              </button>
+            </div>
+          )}
+
           {/* Result Toolbar */}
           <div className="flex items-center justify-between p-2 border-b border-border bg-card/60 flex-shrink-0">
             {/* View switcher */}
@@ -577,15 +658,14 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
 
             {activeView === "timeseries" && (
               <div className="h-full min-h-[350px] p-4 flex flex-col">
-                <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">
-                  Time Series Chart
-                </h3>
                 <div className="flex-1">
                   <TimeSeriesChart
                     data={timeSeriesData}
                     xField="timestamp"
                     yField="value"
                     height={320}
+                    title="Time Series Chart"
+                    enableTableToggle
                   />
                 </div>
               </div>
@@ -593,15 +673,14 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
 
             {activeView === "bar" && (
               <div className="h-full min-h-[350px] p-4 flex flex-col">
-                <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">
-                  Bar Aggregation Chart
-                </h3>
                 <div className="flex-1">
                   <BarChart
                     data={barData}
                     xField="name"
                     yField="value"
                     height={320}
+                    title="Bar Aggregation Chart"
+                    enableTableToggle
                   />
                 </div>
               </div>
@@ -609,13 +688,12 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
 
             {activeView === "pie" && (
               <div className="h-full min-h-[350px] p-4 flex flex-col">
-                <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">
-                  Distribution Pie Chart
-                </h3>
                 <div className="flex-1">
                   <PieChart
                     data={pieData}
                     height={320}
+                    title="Distribution Pie Chart"
+                    enableTableToggle
                   />
                 </div>
               </div>
@@ -635,11 +713,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
         open={snippetsOpen}
         onOpenChange={setSnippetsOpen}
         onSelectSnippet={(q) => {
-          updateActiveTabQuery(q);
-          if (editorRef.current) {
-            editorRef.current.setValue(q);
-          }
-          executeQuery(q);
+          applyAndExecuteQuery(q);
         }}
       />
 
@@ -647,11 +721,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
         open={historyOpen}
         onOpenChange={setHistoryOpen}
         onSelectQuery={(q) => {
-          updateActiveTabQuery(q);
-          if (editorRef.current) {
-            editorRef.current.setValue(q);
-          }
-          executeQuery(q);
+          applyAndExecuteQuery(q);
         }}
       />
 

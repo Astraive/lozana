@@ -1,15 +1,19 @@
 import { describe, expect, it } from "vitest";
 import {
+  applyLqlGroupByStage,
   buildServiceExploreQuery,
   buildVisualLql,
   buildLqlCountBy,
   buildLqlServiceFilter,
   buildLqlWhere,
+  clearLqlFilterAndGroupStages,
+  extractLqlQueryChips,
   insertLqlSummarizeStage,
   insertLqlWhereStage,
   isLqlIdentifier,
   lqlStringLiteral,
   parseVisualLql,
+  removeLqlStageAt,
   type VisualQueryState,
 } from "@/lib/lql/query-contract";
 
@@ -81,17 +85,19 @@ describe("LQL query contract", () => {
     }
   });
 
-  it("escapes newlines and control characters so a literal cannot be broken out of", () => {
+  it("escapes supported control characters, normalizes CR/CRLF, and strips other control characters", () => {
     const hasRawControl = (text: string) =>
       [...text].some((char) => {
         const code = char.charCodeAt(0);
         return code <= 0x1f || code === 0x7f || char === "\u2028" || char === "\u2029";
       });
 
-    const injected = 'api"\n| where 1 == 1\r\n\x00\u2028';
+    const injected = 'api"\n| where 1 = 1\r\n\t\r\x00\x1b\x7f\u2028\u2029';
     const literal = lqlStringLiteral(injected);
 
-    expect(literal).toBe('"api\\"\\n| where 1 == 1\\r\\n\\u0000\\u2028"');
+    expect(literal).toBe('"api\\"\\n| where 1 = 1\\n\\t\\n"');
+    expect(literal).not.toContain("\\r");
+    expect(literal).not.toContain("\\u");
     // No raw line terminator or control character may remain inside the literal.
     expect(hasRawControl(literal)).toBe(false);
 
@@ -100,7 +106,7 @@ describe("LQL query contract", () => {
       filters: [{ id: "3", field: "service", operator: "=", value: injected }],
     });
     expect(query).toBe(
-      'from events | where service = "api\\"\\n| where 1 == 1\\r\\n\\u0000\\u2028" | sort timestamp desc | take 100',
+      'from events | where service = "api\\"\\n| where 1 = 1\\n\\t\\n" | sort timestamp desc | take 100',
     );
     expect(hasRawControl(query)).toBe(false);
   });
@@ -232,6 +238,48 @@ describe("parseVisualLql (visual builder initialQuery)", () => {
     expect(parseVisualLql('from events | where service = "unterminated').filters).toEqual([]);
     expect(parseVisualLql("from events | where 1 == 1 | take 50000").limit).toBe(10_000);
   });
+
+  it("strips # comments (preserving # inside strings) and ignores // comments", () => {
+    const withHashComments = parseVisualLql(
+      '# leading comment | not a pipe\nfrom events # source table\n| where message = "ticket #42" # inline\n| sort timestamp asc',
+    );
+    expect(withHashComments.source).toBe("events");
+    expect(withHashComments.filters).toEqual([
+      { id: "1", field: "message", operator: "=", value: "ticket #42" },
+    ]);
+    expect(withHashComments.sortField).toBe("timestamp");
+    expect(withHashComments.sortDir).toBe("asc");
+
+    const withSlashComment = parseVisualLql(
+      'from events | // not a valid LQL comment\nwhere service = "api"',
+    );
+    expect(withSlashComment.filters).toEqual([]);
+  });
+
+  it("rejects ==, sort by, and fractional durations without throwing", () => {
+    const parsed = parseVisualLql(
+      'from events | where timestamp >= ago(1.5h) | where service == "api" | summarize count() by bin(timestamp, 2.5m) | sort by service asc | take 25',
+    );
+    expect(parsed.timePreset).toBe("all");
+    expect(parsed.filters).toEqual([]);
+    expect(parsed.useTimeBucket).toBe(false);
+    expect(parsed.sortField).toBe("timestamp");
+    expect(parsed.sortDir).toBe("desc");
+    expect(parsed.limit).toBe(25);
+
+    const sortByNonAgg = parseVisualLql("from events | sort by service asc");
+    expect(sortByNonAgg.sortField).toBe("timestamp");
+    expect(sortByNonAgg.sortDir).toBe("desc");
+  });
+
+  it("decodes only LQL-supported escapes in string literals and keeps unknown escapes verbatim", () => {
+    const parsed = parseVisualLql(
+      'from events | where message = "line1\\nline2\\t\\\\\\"\\\'\\r\\u0041\\d"',
+    );
+    expect(parsed.filters).toEqual([
+      { id: "1", field: "message", operator: "=", value: 'line1\nline2\t\\"\'\\r\\u0041\\d' },
+    ]);
+  });
 });
 
 describe("LQL clause builders reject injection payloads", () => {
@@ -318,5 +366,123 @@ describe("stage-aware LQL insertion helpers", () => {
     expect(() => insertLqlSummarizeStage("from events | limit 100", "service | take 1")).toThrow(
       "invalid LQL identifier",
     );
+  });
+});
+
+describe("pipeline-aware LQL rewriters", () => {
+  it("inserts where before limit, summarize, timeseries, project, distinct, sort, top, offset, and take", () => {
+    expect(
+      insertLqlWhereStage("from events | limit 100", buildLqlWhere("service", "=", "checkout")),
+    ).toBe('from events | where service = "checkout" | limit 100');
+
+    expect(
+      insertLqlWhereStage(
+        'from events | where level = "error" | summarize count() by service | sort count desc | limit 20',
+        buildLqlWhere("attrs.region", "=", "us-east"),
+      ),
+    ).toBe(
+      'from events | where level = "error" | where attrs.region = "us-east" | summarize count() by service | sort count desc | limit 20',
+    );
+
+    expect(
+      insertLqlWhereStage("from events | timeseries 5m", buildLqlWhere("service", "=", "api")),
+    ).toBe('from events | where service = "api" | timeseries 5m');
+
+    expect(
+      insertLqlWhereStage(
+        "from events | project service, level | take 10",
+        buildLqlWhere("level", "!=", "debug"),
+      ),
+    ).toBe('from events | where level != "debug" | project service, level | take 10');
+
+    expect(
+      insertLqlWhereStage(
+        "from events | distinct service | offset 5 | limit 10",
+        buildLqlWhere("service", "=", "api"),
+      ),
+    ).toBe('from events | where service = "api" | distinct service | offset 5 | limit 10');
+
+    expect(
+      insertLqlWhereStage(
+        "from events | top 10 by duration_ms desc",
+        buildLqlWhere("service", "=", "api"),
+      ),
+    ).toBe('from events | where service = "api" | top 10 by duration_ms desc');
+
+    // Respects pipes inside quoted string literals
+    expect(
+      insertLqlWhereStage(
+        'from events | where message = "a | limit 1" | limit 50',
+        buildLqlWhere("service", "=", "api"),
+      ),
+    ).toBe('from events | where message = "a | limit 1" | where service = "api" | limit 50');
+
+    // Appends when no boundary stage exists
+    expect(
+      insertLqlWhereStage("from events", buildLqlWhere("service", "=", "checkout")),
+    ).toBe('from events | where service = "checkout"');
+  });
+
+  it("inserts summarize count() by <field> before sort/limit/take and drops stale sorts", () => {
+    expect(applyLqlGroupByStage("from events | limit 100", "service")).toEqual({
+      query: "from events | summarize count() by service | limit 100",
+      replacedSummarize: false,
+    });
+
+    expect(
+      applyLqlGroupByStage(
+        'from events | where level = "error" | sort timestamp desc | take 25',
+        "attrs.region",
+      ),
+    ).toEqual({
+      query: 'from events | where level = "error" | summarize count() by attrs.region | take 25',
+      replacedSummarize: false,
+    });
+  });
+
+  it("replaces an existing summarize or timeseries stage and prunes stale sort keys", () => {
+    expect(
+      applyLqlGroupByStage(
+        "from events | summarize event_count = count() by level | sort event_count desc | limit 20",
+        "service",
+      ),
+    ).toEqual({
+      query: "from events | summarize count() by service | limit 20",
+      replacedSummarize: true,
+    });
+
+    // Preserves valid sort keys (`count` or the new group field) while dropping removed ones
+    expect(
+      applyLqlGroupByStage(
+        "from events | summarize count() by level | sort level asc, count desc | limit 20",
+        "service",
+      ),
+    ).toEqual({
+      query: "from events | summarize count() by service | sort count desc | limit 20",
+      replacedSummarize: true,
+    });
+
+    expect(
+      applyLqlGroupByStage("from events | timeseries 5m | sort timestamp asc", "service"),
+    ).toEqual({
+      query: "from events | summarize count() by service",
+      replacedSummarize: true,
+    });
+  });
+
+  it("extracts and removes active filter and grouping chips", () => {
+    const query =
+      'from events | where service = "checkout" | where attrs.region = "us-east" | summarize count() by level | limit 100';
+    const chips = extractLqlQueryChips(query);
+    expect(chips.map(({ kind, label, stageIndex }) => ({ kind, label, stageIndex }))).toEqual([
+      { kind: "filter", label: "service = checkout", stageIndex: 1 },
+      { kind: "filter", label: "attrs.region = us-east", stageIndex: 2 },
+      { kind: "group", label: "group by level", stageIndex: 3 },
+    ]);
+
+    expect(removeLqlStageAt(query, 1)).toBe(
+      'from events | where attrs.region = "us-east" | summarize count() by level | limit 100',
+    );
+    expect(clearLqlFilterAndGroupStages(query)).toBe("from events | limit 100");
   });
 });

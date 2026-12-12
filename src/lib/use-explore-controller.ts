@@ -89,14 +89,19 @@ export function useExploreController({
   }, [urlQuery, updateActiveTabQuery]);
 
   const refetchRef = useRef(queryResult.refetch);
+  const submittedQueryRef = useRef(submittedQuery);
+  const queryEnabledRef = useRef(queryEnabled);
   useEffect(() => {
     refetchRef.current = queryResult.refetch;
-  }, [queryResult.refetch]);
+    submittedQueryRef.current = submittedQuery;
+    queryEnabledRef.current = queryEnabled;
+  }, [queryResult.refetch, submittedQuery, queryEnabled]);
 
   const executeQuery = useCallback(
     (overrideQuery?: string) => {
       const current = (overrideQuery ?? getActiveQuery()).trim();
       if (!current) {
+        queryEnabledRef.current = false;
         setQueryEnabled(false);
         return;
       }
@@ -105,15 +110,17 @@ export function useExploreController({
       lastSyncedUrlQueryRef.current = current;
       onSyncUrlQuery(current);
 
-      if (current === submittedQuery && queryEnabled) {
-        void refetchRef.current();
+      if (current === submittedQueryRef.current && queryEnabledRef.current) {
+        void refetchRef.current?.();
         return;
       }
 
+      submittedQueryRef.current = current;
+      queryEnabledRef.current = true;
       setSubmittedQuery(current);
       setQueryEnabled(true);
     },
-    [getActiveQuery, onSyncUrlQuery, queryEnabled, submittedQuery],
+    [getActiveQuery, onSyncUrlQuery],
   );
 
   const retryQuery = useCallback(() => {

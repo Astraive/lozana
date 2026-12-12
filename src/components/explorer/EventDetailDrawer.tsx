@@ -30,6 +30,89 @@ interface EventDetailDrawerProps {
   isSelectedForDiff?: boolean;
 }
 
+const CANONICAL_EVENT_KEYS = new Set([
+  "event_id",
+  "timestamp",
+  "received_at",
+  "service",
+  "version",
+  "environment",
+  "release",
+  "deployment_id",
+  "region",
+  "host",
+  "event",
+  "kind",
+  "level",
+  "outcome",
+  "event_state",
+  "message",
+  "error_code",
+  "error_type",
+  "error_message",
+  "error_stack",
+  "duration_ms",
+  "started_at",
+  "finished_at",
+  "request_id",
+  "trace_id",
+  "span_id",
+  "parent_span_id",
+  "incident_id",
+  "method",
+  "path",
+  "route",
+  "status_code",
+  "user_agent",
+  "http_status",
+  "sdk_name",
+  "sdk_version",
+  "schema_version",
+  "event_version",
+  "attrs",
+  "process",
+  "checkpoints",
+  "user",
+  "tenant",
+  "http",
+  "resource",
+]);
+
+const QUERY_ROW_TITLE_KEYS = [
+  "route",
+  "service",
+  "trace_id",
+  "bin",
+  "bin_timestamp",
+  "status_code",
+  "error_type",
+] as const;
+
+function hasNonEmptyValue(val: unknown): boolean {
+  return val !== undefined && val !== null && String(val).trim() !== "";
+}
+
+function formatFieldValue(val: unknown): string {
+  if (val === undefined || val === null) return "";
+  if (typeof val === "object") return JSON.stringify(val);
+  return String(val);
+}
+
+function getQueryRowTitle(row: Record<string, unknown>): string {
+  for (const key of QUERY_ROW_TITLE_KEYS) {
+    if (hasNonEmptyValue(row[key])) {
+      return String(row[key]);
+    }
+  }
+  for (const [key, val] of Object.entries(row)) {
+    if (key === "attrs" || key === "process" || key === "checkpoints") continue;
+    if (val !== undefined && val !== null && typeof val !== "object" && String(val).trim() !== "") {
+      return String(val);
+    }
+  }
+  return "Query Row";
+}
+
 export function EventDetailDrawer({
   event,
   open,
@@ -41,17 +124,22 @@ export function EventDetailDrawer({
 }: EventDetailDrawerProps) {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [attrSearch, setAttrSearch] = useState("");
+  const [activeTab, setActiveTab] = useState<string>("overview");
 
   if (!event) return null;
 
-  const eventId = String(event.event_id || "");
-  const traceId = String(event.trace_id || "");
-  const incidentId = String(event.incident_id || "");
-  const service = String(event.service || "unknown");
-  const level = String(event.level || "info").toLowerCase();
-  const timestamp = String(event.timestamp || "");
-  const durationMs = typeof event.duration_ms === "number" ? event.duration_ms : undefined;
-  const eventName = String(event.event || "");
+  const record = event as Record<string, unknown>;
+  const eventId = hasNonEmptyValue(record.event_id) ? String(record.event_id) : "";
+  const traceId = hasNonEmptyValue(record.trace_id) ? String(record.trace_id) : "";
+  const incidentId = hasNonEmptyValue(record.incident_id) ? String(record.incident_id) : "";
+  const service = hasNonEmptyValue(record.service) ? String(record.service) : "";
+  const level = hasNonEmptyValue(record.level) ? String(record.level).toLowerCase() : "";
+  const timestamp = hasNonEmptyValue(record.timestamp) ? String(record.timestamp) : "";
+  const durationMs = typeof record.duration_ms === "number" ? record.duration_ms : undefined;
+  const eventName = hasNonEmptyValue(record.event) ? String(record.event) : "";
+
+  const isCanonicalEvent = Boolean(eventId || eventName);
+  const cortexTargetId = incidentId || traceId || eventId;
 
   const handleCopy = (text: string, key: string) => {
     writeTextWithFeedback(text, key, navigator.clipboard, {
@@ -66,7 +154,7 @@ export function EventDetailDrawer({
     });
   };
 
-  const attrs = (event.attrs && typeof event.attrs === "object" ? event.attrs : {}) as Record<
+  const attrs = (record.attrs && typeof record.attrs === "object" ? record.attrs : {}) as Record<
     string,
     unknown
   >;
@@ -77,9 +165,79 @@ export function EventDetailDrawer({
       String(v).toLowerCase().includes(attrSearch.toLowerCase())
   );
 
-  const checkpoints = Array.isArray(event.checkpoints) ? event.checkpoints : [];
-  const processSteps = Array.isArray(event.process) ? event.process : [];
-  const hasError = Boolean(event.error_type || event.error_code || event.error_message || event.error_stack);
+  const checkpoints = Array.isArray(record.checkpoints) ? record.checkpoints : [];
+  const processSteps = Array.isArray(record.process) ? record.process : [];
+  const hasError = Boolean(
+    record.error_type || record.error_code || record.error_message || record.error_stack
+  );
+  const hasAttrs = Object.keys(attrs).length > 0;
+  const hasLifecycle = checkpoints.length + processSteps.length > 0;
+
+  const showAttrsTab = isCanonicalEvent || hasAttrs;
+  const showLifecycleTab = isCanonicalEvent || hasLifecycle;
+  const showErrorTab = isCanonicalEvent || hasError;
+
+  const availableTabs = [
+    "overview",
+    ...(showAttrsTab ? ["attributes"] : []),
+    ...(showLifecycleTab ? ["lifecycle"] : []),
+    ...(showErrorTab ? ["errors"] : []),
+    "raw",
+  ];
+  const effectiveTab = availableTabs.includes(activeTab) ? activeTab : "overview";
+
+  const computedFields = Object.entries(record).filter(
+    ([key, val]) => !CANONICAL_EVENT_KEYS.has(key) && val !== undefined && val !== null
+  );
+
+  const queryRowFields = Object.entries(record).filter(([key, val]) => {
+    if (val === undefined || val === null) return false;
+    if (key === "attrs" && hasAttrs) return false;
+    if ((key === "checkpoints" || key === "process") && hasLifecycle) return false;
+    return true;
+  });
+
+  const renderFieldCard = (key: string, val: unknown) => {
+    const formatted = formatFieldValue(val);
+    const isSlowDuration =
+      typeof val === "number" && (key === "duration_ms" || key.endsWith("_duration_ms"));
+    const valueClass = isSlowDuration
+      ? val >= 1000
+        ? "text-red-400 font-semibold"
+        : val >= 300
+        ? "text-amber-300"
+        : "text-foreground"
+      : "text-foreground";
+
+    return (
+      <div
+        key={key}
+        className="bg-card border border-border/70 p-3 rounded-lg space-y-1.5"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-mono text-muted-foreground truncate" title={key}>
+            {key}
+          </span>
+          <button
+            type="button"
+            onClick={() => handleCopy(formatted, `field:${key}`)}
+            title={`Copy ${key}`}
+            aria-label={`Copy ${key}`}
+            className="text-muted-foreground hover:text-foreground p-0.5 shrink-0"
+          >
+            {copiedKey === `field:${key}` ? (
+              <Check className="h-3 w-3 text-emerald-500" />
+            ) : (
+              <Copy className="h-3 w-3" />
+            )}
+          </button>
+        </div>
+        <div className={`font-mono text-xs break-all ${valueClass}`} title={formatted}>
+          {formatted || "—"}
+        </div>
+      </div>
+    );
+  };
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -87,45 +245,62 @@ export function EventDetailDrawer({
         {/* Top Header Banner */}
         <div className="p-6 border-b border-border bg-card/80 sticky top-0 z-20 backdrop-blur">
           <div className="flex items-start justify-between gap-4">
-            <div className="space-y-1">
+            <div className="space-y-1 min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <Badge
-                  variant="outline"
-                  className={`text-xs font-mono uppercase px-2 py-0.5 ${
-                    level === "error" || level === "fatal"
-                      ? "bg-red-500/15 text-red-400 border-red-500/30"
-                      : level === "warn"
-                      ? "bg-amber-500/15 text-amber-400 border-amber-500/30"
-                      : "bg-blue-500/15 text-blue-400 border-blue-500/30"
-                  }`}
-                >
-                  {level}
-                </Badge>
-                <Badge variant="secondary" className="font-mono text-xs">
-                  {service}
-                </Badge>
-                {durationMs !== undefined && (
-                  <Badge variant="outline" className="font-mono text-xs text-emerald-400 border-emerald-500/30">
-                    {durationMs.toFixed(1)}ms
-                  </Badge>
-                )}
-                {Boolean(event.status_code) && (
-                  <Badge variant="outline" className="font-mono text-xs">
-                    HTTP {String(event.status_code)}
+                {isCanonicalEvent ? (
+                  <>
+                    {level && (
+                      <Badge
+                        variant="outline"
+                        className={`text-xs font-mono uppercase px-2 py-0.5 ${
+                          level === "error" || level === "fatal"
+                            ? "bg-red-500/15 text-red-400 border-red-500/30"
+                            : level === "warn"
+                            ? "bg-amber-500/15 text-amber-400 border-amber-500/30"
+                            : "bg-blue-500/15 text-blue-400 border-blue-500/30"
+                        }`}
+                      >
+                        {level}
+                      </Badge>
+                    )}
+                    {service && (
+                      <Badge variant="secondary" className="font-mono text-xs">
+                        {service}
+                      </Badge>
+                    )}
+                    {durationMs !== undefined && (
+                      <Badge variant="outline" className="font-mono text-xs text-emerald-400 border-emerald-500/30">
+                        {durationMs.toFixed(1)}ms
+                      </Badge>
+                    )}
+                    {Boolean(record.status_code) && (
+                      <Badge variant="outline" className="font-mono text-xs">
+                        HTTP {String(record.status_code)}
+                      </Badge>
+                    )}
+                  </>
+                ) : (
+                  <Badge
+                    variant="secondary"
+                    className="text-xs font-medium bg-muted/80 text-muted-foreground border border-border"
+                  >
+                    Query Row
                   </Badge>
                 )}
               </div>
 
               <h2 className="text-base font-bold text-foreground font-mono truncate max-w-md pt-1">
-                {eventName || eventId}
+                {isCanonicalEvent ? eventName || eventId : getQueryRowTitle(record)}
               </h2>
-              <p className="text-xs text-muted-foreground font-mono flex items-center gap-1">
-                <Clock className="h-3 w-3" />
-                {timestamp}
-              </p>
+              {timestamp && (
+                <p className="text-xs text-muted-foreground font-mono flex items-center gap-1">
+                  <Clock className="h-3 w-3" />
+                  {timestamp}
+                </p>
+              )}
             </div>
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5 shrink-0">
               <Button
                 variant="outline"
                 size="sm"
@@ -143,279 +318,326 @@ export function EventDetailDrawer({
           </div>
 
           {/* Quick Action Navigation Bar */}
-          <div className="flex items-center gap-2 pt-4 flex-wrap">
-            {traceId && onViewTrace && (
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => {
-                  onViewTrace(traceId);
-                  onOpenChange(false);
-                }}
-                className="h-7 text-xs gap-1.5"
-              >
-                <GitBranch className="h-3.5 w-3.5 text-primary" />
-                Trace Waterfall
-              </Button>
-            )}
+          {(Boolean(traceId && onViewTrace) ||
+            Boolean(cortexTargetId && onReconstructCortex) ||
+            Boolean(onAddToDiff)) && (
+            <div className="flex items-center gap-2 pt-4 flex-wrap">
+              {traceId && onViewTrace && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    onViewTrace(traceId);
+                    onOpenChange(false);
+                  }}
+                  className="h-7 text-xs gap-1.5"
+                >
+                  <GitBranch className="h-3.5 w-3.5 text-primary" />
+                  Trace Waterfall
+                </Button>
+              )}
 
-            {onReconstructCortex && (
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => {
-                  onReconstructCortex(incidentId || traceId || eventId);
-                  onOpenChange(false);
-                }}
-                className="h-7 text-xs gap-1.5 text-purple-400 bg-purple-500/10 hover:bg-purple-500/20"
-              >
-                <BrainCircuit className="h-3.5 w-3.5" />
-                Reconstruct in Cortex
-              </Button>
-            )}
+              {cortexTargetId && onReconstructCortex && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    onReconstructCortex(cortexTargetId);
+                    onOpenChange(false);
+                  }}
+                  className="h-7 text-xs gap-1.5 text-purple-400 bg-purple-500/10 hover:bg-purple-500/20"
+                >
+                  <BrainCircuit className="h-3.5 w-3.5" />
+                  Reconstruct in Cortex
+                </Button>
+              )}
 
-            {onAddToDiff && (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  const action = onAddToDiff(event);
-                  if (action === "removed") {
-                    toast.info("Removed from comparison diff");
-                  } else {
-                    toast.success("Added to comparison diff");
-                  }
-                }}
-                className="h-7 text-xs gap-1.5"
-              >
-                <Split className="h-3.5 w-3.5" />
-                {isSelectedForDiff ? "Remove from Diff" : "Compare Diff"}
-              </Button>
-            )}
-          </div>
+              {onAddToDiff && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    const action = onAddToDiff(event);
+                    if (action === "removed") {
+                      toast.info("Removed from comparison diff");
+                    } else {
+                      toast.success("Added to comparison diff");
+                    }
+                  }}
+                  className="h-7 text-xs gap-1.5"
+                >
+                  <Split className="h-3.5 w-3.5" />
+                  {isSelectedForDiff ? "Remove from Diff" : "Compare Diff"}
+                </Button>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Tabbed Content Body */}
         <div className="p-6 flex-1">
-          <Tabs defaultValue="overview" className="w-full space-y-4">
-            <TabsList className="grid grid-cols-5 w-full bg-muted/60">
+          <Tabs value={effectiveTab} onValueChange={setActiveTab} className="w-full space-y-4">
+            <TabsList
+              className={`w-full bg-muted/60 ${
+                availableTabs.length === 5
+                  ? "grid grid-cols-5"
+                  : availableTabs.length === 4
+                  ? "grid grid-cols-4"
+                  : availableTabs.length === 3
+                  ? "grid grid-cols-3"
+                  : "grid grid-cols-2"
+              }`}
+            >
               <TabsTrigger value="overview" className="text-xs">Overview</TabsTrigger>
-              <TabsTrigger value="attributes" className="text-xs">
-                Attrs ({Object.keys(attrs).length})
-              </TabsTrigger>
-              <TabsTrigger value="lifecycle" className="text-xs">
-                Lifecycle ({checkpoints.length + processSteps.length})
-              </TabsTrigger>
-              <TabsTrigger value="errors" className="text-xs" disabled={!hasError}>
-                Error {hasError && "(!)"}
-              </TabsTrigger>
+              {showAttrsTab && (
+                <TabsTrigger value="attributes" className="text-xs">
+                  Attrs ({Object.keys(attrs).length})
+                </TabsTrigger>
+              )}
+              {showLifecycleTab && (
+                <TabsTrigger value="lifecycle" className="text-xs">
+                  Lifecycle ({checkpoints.length + processSteps.length})
+                </TabsTrigger>
+              )}
+              {showErrorTab && (
+                <TabsTrigger value="errors" className="text-xs" disabled={!hasError}>
+                  Error {hasError && "(!)"}
+                </TabsTrigger>
+              )}
               <TabsTrigger value="raw" className="text-xs">Raw JSON</TabsTrigger>
             </TabsList>
 
             {/* TAB 1: OVERVIEW */}
             <TabsContent value="overview" className="space-y-4 pt-1">
-              <div className="grid grid-cols-2 gap-3">
-                {[
-                  { label: "Event ID", val: eventId },
-                  { label: "Trace ID", val: traceId },
-                  { label: "Span ID", val: event.span_id ? String(event.span_id) : "" },
-                  { label: "Incident ID", val: incidentId },
-                  { label: "Environment", val: String(event.environment || "") },
-                  { label: "Release", val: String(event.release || "") },
-                  { label: "Region / Host", val: `${event.region || "—"} / ${event.host || "—"}` },
-                  { label: "Outcome / State", val: `${event.outcome || "—"} (${event.event_state || "—"})` },
-                  { label: "HTTP Route", val: String(event.route || event.path || "") },
-                  { label: "HTTP Method", val: String(event.method || "") },
-                ].map(({ label, val }) => (
-                  <div key={label} className="bg-card border border-border/70 p-2.5 rounded-lg space-y-1">
-                    <span className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider block">
-                      {label}
-                    </span>
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="font-mono text-xs truncate" title={val || "—"}>
-                        {val || "—"}
-                      </span>
-                      {val && (
-                        <button
-                          onClick={() => handleCopy(val, label)}
-                          className="text-muted-foreground hover:text-foreground p-0.5"
-                        >
-                          {copiedKey === label ? (
-                            <Check className="h-3 w-3 text-emerald-500" />
-                          ) : (
-                            <Copy className="h-3 w-3" />
+              {isCanonicalEvent ? (
+                <>
+                  <div className="grid grid-cols-2 gap-3">
+                    {[
+                      { label: "Event ID", val: eventId },
+                      { label: "Trace ID", val: traceId },
+                      { label: "Span ID", val: record.span_id ? String(record.span_id) : "" },
+                      { label: "Incident ID", val: incidentId },
+                      { label: "Environment", val: String(record.environment || "") },
+                      { label: "Release", val: String(record.release || "") },
+                      { label: "Region / Host", val: `${record.region || "—"} / ${record.host || "—"}` },
+                      { label: "Outcome / State", val: `${record.outcome || "—"} (${record.event_state || "—"})` },
+                      { label: "HTTP Route", val: String(record.route || record.path || "") },
+                      { label: "HTTP Method", val: String(record.method || "") },
+                    ].map(({ label, val }) => (
+                      <div key={label} className="bg-card border border-border/70 p-2.5 rounded-lg space-y-1">
+                        <span className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider block">
+                          {label}
+                        </span>
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="font-mono text-xs truncate" title={val || "—"}>
+                            {val || "—"}
+                          </span>
+                          {val && (
+                            <button
+                              type="button"
+                              onClick={() => handleCopy(val, label)}
+                              className="text-muted-foreground hover:text-foreground p-0.5"
+                            >
+                              {copiedKey === label ? (
+                                <Check className="h-3 w-3 text-emerald-500" />
+                              ) : (
+                                <Copy className="h-3 w-3" />
+                              )}
+                            </button>
                           )}
-                        </button>
-                      )}
-                    </div>
+                        </div>
+                      </div>
+                    ))}
                   </div>
-                ))}
-              </div>
 
-              {Boolean(event.message) && (
-                <div className="bg-card border border-border/70 p-3 rounded-lg space-y-1">
-                  <span className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider block">
-                    Message
-                  </span>
-                  <p className="text-xs font-mono text-foreground whitespace-pre-wrap">
-                    {String(event.message)}
-                  </p>
+                  {Boolean(record.message) && (
+                    <div className="bg-card border border-border/70 p-3 rounded-lg space-y-1">
+                      <span className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider block">
+                        Message
+                      </span>
+                      <p className="text-xs font-mono text-foreground whitespace-pre-wrap">
+                        {String(record.message)}
+                      </p>
+                    </div>
+                  )}
+
+                  {computedFields.length > 0 && (
+                    <div className="space-y-2 pt-1">
+                      <h4 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                        Computed Fields
+                      </h4>
+                      <div className="grid grid-cols-2 gap-3">
+                        {computedFields.map(([key, val]) => renderFieldCard(key, val))}
+                      </div>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div className="grid grid-cols-2 gap-3">
+                  {queryRowFields.map(([key, val]) => renderFieldCard(key, val))}
                 </div>
               )}
             </TabsContent>
 
             {/* TAB 2: ATTRIBUTES */}
-            <TabsContent value="attributes" className="space-y-3 pt-1">
-              <div className="relative">
-                <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
-                <Input
-                  value={attrSearch}
-                  onChange={(e) => setAttrSearch(e.target.value)}
-                  placeholder="Search custom attributes..."
-                  className="pl-8 text-xs h-8"
-                />
-              </div>
-
-              {filteredAttrs.length === 0 ? (
-                <div className="text-center py-10 text-xs text-muted-foreground">
-                  No custom attributes found.
+            {showAttrsTab && (
+              <TabsContent value="attributes" className="space-y-3 pt-1">
+                <div className="relative">
+                  <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
+                  <Input
+                    value={attrSearch}
+                    onChange={(e) => setAttrSearch(e.target.value)}
+                    placeholder="Search custom attributes..."
+                    className="pl-8 text-xs h-8"
+                  />
                 </div>
-              ) : (
-                <div className="space-y-1.5">
-                  {filteredAttrs.map(([k, v]) => (
-                    <div
-                      key={k}
-                      className="flex items-center justify-between p-2 rounded-md bg-card border border-border/60 text-xs hover:bg-accent/40 transition-colors"
-                    >
-                      <div className="flex items-center gap-2 overflow-hidden mr-2">
-                        <span className="font-mono font-semibold text-primary truncate max-w-[160px]">
-                          {k}
-                        </span>
-                        <Badge variant="secondary" className="text-[9px] h-3.5 px-1 font-mono">
-                          {typeof v}
-                        </Badge>
-                      </div>
 
-                      <div className="flex items-center gap-2 overflow-hidden">
-                        <span className="font-mono text-muted-foreground truncate max-w-[200px]" title={JSON.stringify(v)}>
-                          {typeof v === "object" ? JSON.stringify(v) : String(v)}
-                        </span>
-                        <button
-                          onClick={() => handleCopy(typeof v === "object" ? JSON.stringify(v) : String(v), k)}
-                          className="text-muted-foreground hover:text-foreground p-0.5"
-                        >
-                          {copiedKey === k ? (
-                            <Check className="h-3 w-3 text-emerald-500" />
-                          ) : (
-                            <Copy className="h-3 w-3" />
-                          )}
-                        </button>
+                {filteredAttrs.length === 0 ? (
+                  <div className="text-center py-10 text-xs text-muted-foreground">
+                    No custom attributes found.
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    {filteredAttrs.map(([k, v]) => (
+                      <div
+                        key={k}
+                        className="flex items-center justify-between p-2 rounded-md bg-card border border-border/60 text-xs hover:bg-accent/40 transition-colors"
+                      >
+                        <div className="flex items-center gap-2 overflow-hidden mr-2">
+                          <span className="font-mono font-semibold text-primary truncate max-w-[160px]">
+                            {k}
+                          </span>
+                          <Badge variant="secondary" className="text-[9px] h-3.5 px-1 font-mono">
+                            {typeof v}
+                          </Badge>
+                        </div>
+
+                        <div className="flex items-center gap-2 overflow-hidden">
+                          <span className="font-mono text-muted-foreground truncate max-w-[200px]" title={JSON.stringify(v)}>
+                            {typeof v === "object" ? JSON.stringify(v) : String(v)}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleCopy(typeof v === "object" ? JSON.stringify(v) : String(v), k)}
+                            className="text-muted-foreground hover:text-foreground p-0.5"
+                          >
+                            {copiedKey === k ? (
+                              <Check className="h-3 w-3 text-emerald-500" />
+                            ) : (
+                              <Copy className="h-3 w-3" />
+                            )}
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </TabsContent>
+                    ))}
+                  </div>
+                )}
+              </TabsContent>
+            )}
 
             {/* TAB 3: LIFECYCLE MILESTONES */}
-            <TabsContent value="lifecycle" className="space-y-4 pt-1">
-              {checkpoints.length > 0 && (
-                <div className="space-y-2">
-                  <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider flex items-center gap-1.5">
-                    <Clock className="h-3.5 w-3.5 text-primary" />
-                    Checkpoints Timeline
-                  </h4>
-                  <div className="space-y-2 relative before:absolute before:left-2 before:top-2 before:bottom-2 before:w-0.5 before:bg-border">
-                    {checkpoints.map((cp, idx) => (
-                      <div key={idx} className="flex items-center gap-3 pl-6 relative">
-                        <div className="absolute left-1.5 h-2 w-2 rounded-full bg-primary ring-2 ring-background" />
-                        <div className="flex-1 flex items-center justify-between p-2 rounded bg-card border border-border/60 text-xs">
-                          <span className="font-mono font-medium">{String(cp.name)}</span>
-                          <Badge variant="outline" className="font-mono text-[10px]">
-                            +{cp.at_ms}ms
-                          </Badge>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {processSteps.length > 0 && (
-                <div className="space-y-2">
-                  <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider flex items-center gap-1.5">
-                    <ListTree className="h-3.5 w-3.5 text-primary" />
-                    Process Steps
-                  </h4>
+            {showLifecycleTab && (
+              <TabsContent value="lifecycle" className="space-y-4 pt-1">
+                {checkpoints.length > 0 && (
                   <div className="space-y-2">
-                    {processSteps.map((step, idx) => (
-                      <div key={idx} className="p-2.5 rounded bg-card border border-border/60 space-y-1 text-xs">
-                        <div className="flex items-center justify-between">
-                          <span className="font-mono font-semibold">
-                            Step {step.step || idx + 1}: {String(step.name)}
-                          </span>
-                          <Badge variant="secondary" className="text-[10px] font-mono">
-                            {String(step.status)}
-                          </Badge>
+                    <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider flex items-center gap-1.5">
+                      <Clock className="h-3.5 w-3.5 text-primary" />
+                      Checkpoints Timeline
+                    </h4>
+                    <div className="space-y-2 relative before:absolute before:left-2 before:top-2 before:bottom-2 before:w-0.5 before:bg-border">
+                      {checkpoints.map((cp, idx) => (
+                        <div key={idx} className="flex items-center gap-3 pl-6 relative">
+                          <div className="absolute left-1.5 h-2 w-2 rounded-full bg-primary ring-2 ring-background" />
+                          <div className="flex-1 flex items-center justify-between p-2 rounded bg-card border border-border/60 text-xs">
+                            <span className="font-mono font-medium">{String(cp.name)}</span>
+                            <Badge variant="outline" className="font-mono text-[10px]">
+                              +{cp.at_ms}ms
+                            </Badge>
+                          </div>
                         </div>
-                        {step.duration_ms !== undefined && (
-                          <span className="text-[11px] text-muted-foreground font-mono">
-                            Duration: {step.duration_ms}ms
-                          </span>
-                        )}
-                      </div>
-                    ))}
+                      ))}
+                    </div>
                   </div>
-                </div>
-              )}
+                )}
 
-              {checkpoints.length === 0 && processSteps.length === 0 && (
-                <div className="text-center py-10 text-xs text-muted-foreground">
-                  No intra-span checkpoints or process milestones recorded for this event.
-                </div>
-              )}
-            </TabsContent>
+                {processSteps.length > 0 && (
+                  <div className="space-y-2">
+                    <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider flex items-center gap-1.5">
+                      <ListTree className="h-3.5 w-3.5 text-primary" />
+                      Process Steps
+                    </h4>
+                    <div className="space-y-2">
+                      {processSteps.map((step, idx) => (
+                        <div key={idx} className="p-2.5 rounded bg-card border border-border/60 space-y-1 text-xs">
+                          <div className="flex items-center justify-between">
+                            <span className="font-mono font-semibold">
+                              Step {step.step || idx + 1}: {String(step.name)}
+                            </span>
+                            <Badge variant="secondary" className="text-[10px] font-mono">
+                              {String(step.status)}
+                            </Badge>
+                          </div>
+                          {step.duration_ms !== undefined && (
+                            <span className="text-[11px] text-muted-foreground font-mono">
+                              Duration: {step.duration_ms}ms
+                            </span>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {checkpoints.length === 0 && processSteps.length === 0 && (
+                  <div className="text-center py-10 text-xs text-muted-foreground">
+                    No intra-span checkpoints or process milestones recorded for this event.
+                  </div>
+                )}
+              </TabsContent>
+            )}
 
             {/* TAB 4: ERROR & STACK */}
-            <TabsContent value="errors" className="space-y-3 pt-1">
-              <div className="p-3 rounded-lg bg-red-500/10 border border-red-500/20 space-y-2">
-                <div className="flex items-center gap-2 text-red-400">
-                  <AlertTriangle className="h-4 w-4" />
-                  <span className="font-mono font-bold text-xs">
-                    {String(event.error_type || "Error")} ({String(event.error_code || "UNKNOWN")})
-                  </span>
-                </div>
-                <p className="text-xs text-foreground font-mono">
-                  {String(event.error_message || event.message || "No error message provided")}
-                </p>
-              </div>
-
-              {Boolean(event.error_stack) && (
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                      Stack Trace
+            {showErrorTab && (
+              <TabsContent value="errors" className="space-y-3 pt-1">
+                <div className="p-3 rounded-lg bg-red-500/10 border border-red-500/20 space-y-2">
+                  <div className="flex items-center gap-2 text-red-400">
+                    <AlertTriangle className="h-4 w-4" />
+                    <span className="font-mono font-bold text-xs">
+                      {String(record.error_type || "Error")} ({String(record.error_code || "UNKNOWN")})
                     </span>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => handleCopy(String(event.error_stack), "stack")}
-                      className="h-6 text-xs gap-1"
-                    >
-                      {copiedKey === "stack" ? (
-                        <Check className="h-3 w-3 text-emerald-500" />
-                      ) : (
-                        <Copy className="h-3 w-3" />
-                      )}
-                      Copy Stack
-                    </Button>
                   </div>
-                  <pre className="p-3 rounded bg-muted/70 text-[11px] font-mono overflow-x-auto text-red-300 border border-border/70 leading-relaxed">
-                    {String(event.error_stack)}
-                  </pre>
+                  <p className="text-xs text-foreground font-mono">
+                    {String(record.error_message || record.message || "No error message provided")}
+                  </p>
                 </div>
-              )}
-            </TabsContent>
+
+                {Boolean(record.error_stack) && (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                        Stack Trace
+                      </span>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => handleCopy(String(record.error_stack), "stack")}
+                        className="h-6 text-xs gap-1"
+                      >
+                        {copiedKey === "stack" ? (
+                          <Check className="h-3 w-3 text-emerald-500" />
+                        ) : (
+                          <Copy className="h-3 w-3" />
+                        )}
+                        Copy Stack
+                      </Button>
+                    </div>
+                    <pre className="p-3 rounded bg-muted/70 text-[11px] font-mono overflow-x-auto text-red-300 border border-border/70 leading-relaxed">
+                      {String(record.error_stack)}
+                    </pre>
+                  </div>
+                )}
+              </TabsContent>
+            )}
 
             {/* TAB 5: RAW JSON */}
             <TabsContent value="raw" className="pt-1">
