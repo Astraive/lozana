@@ -3,15 +3,8 @@ import { Link } from "react-router-dom";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
-import { useDashboardStore } from "@/stores/dashboard.store";
+import { SaveQueryDialog } from "@/components/lql/SaveQueryDialog";
+import { useQueryStore, type SavedQuery } from "@/stores/query.store";
 import { cn } from "@/lib/utils";
 import {
   Plus,
@@ -20,42 +13,62 @@ import {
   Bookmark,
   Search,
   BookmarkCheck,
+  Pencil,
 } from "lucide-react";
+import { toast } from "sonner";
 
 /* -- Page ------------------------------------------------------------------ */
 
 export default function QueriesPage() {
   const {
-    getActiveDashboard,
-    addPanelToActiveDashboard,
-    removePanelFromActiveDashboard,
-  } = useDashboardStore();
-  const panels = getActiveDashboard()?.panels ?? [];
-  const [showAdd, setShowAdd] = useState(false);
-  const [newName, setNewName] = useState("");
-  const [newLql, setNewLql] = useState("");
+    savedQueries,
+    addSavedQuery,
+    updateSavedQuery,
+    deleteSavedQuery,
+  } = useQueryStore();
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [editingQuery, setEditingQuery] = useState<SavedQuery | null>(null);
   const [searchFilter, setSearchFilter] = useState("");
 
-  const handleAdd = () => {
-    if (newName.trim() && newLql.trim()) {
-      addPanelToActiveDashboard({
-        title: newName.trim(),
-        type: "table",
-        query: newLql.trim(),
-        position: { x: 0, y: 0, w: 6, h: 4 },
-      });
-      setNewName("");
-      setNewLql("");
-      setShowAdd(false);
+  const handleOpenCreate = () => {
+    setEditingQuery(null);
+    setDialogOpen(true);
+  };
+
+  const handleOpenEdit = (saved: SavedQuery) => {
+    setEditingQuery(saved);
+    setDialogOpen(true);
+  };
+
+  const handleDialogOpenChange = (open: boolean) => {
+    setDialogOpen(open);
+    if (!open) {
+      setEditingQuery(null);
     }
   };
 
-  const filteredPanels = panels.filter((p) => {
+  const handleSave = (values: { name: string; query: string; description?: string }) => {
+    if (editingQuery) {
+      updateSavedQuery(editingQuery.id, values);
+      toast.success(`Updated saved query "${values.name}"`);
+    } else {
+      addSavedQuery(values);
+      toast.success(`Saved query "${values.name}"`);
+    }
+  };
+
+  const handleDelete = (saved: SavedQuery) => {
+    deleteSavedQuery(saved.id);
+    toast.success(`Deleted saved query "${saved.name}"`);
+  };
+
+  const filteredQueries = savedQueries.filter((item) => {
     if (!searchFilter) return true;
     const term = searchFilter.toLowerCase();
     return (
-      p.title.toLowerCase().includes(term) ||
-      p.query.toLowerCase().includes(term)
+      item.name.toLowerCase().includes(term) ||
+      item.query.toLowerCase().includes(term) ||
+      (item.description?.toLowerCase().includes(term) ?? false)
     );
   });
 
@@ -69,55 +82,18 @@ export default function QueriesPage() {
             Reusable LQL queries for quick access
           </p>
         </div>
-        <Dialog open={showAdd} onOpenChange={setShowAdd}>
-          <DialogTrigger className="inline-flex items-center gap-1.5 rounded-md bg-primary text-primary-foreground px-4 py-2 text-sm font-medium hover:bg-primary/90 transition-colors">
-            <Plus className="h-4 w-4" />
-            Save Query
-          </DialogTrigger>
-          <DialogContent className="bg-card border-border">
-            <DialogHeader>
-              <DialogTitle className="flex items-center gap-2">
-                <Bookmark className="h-4 w-4 text-accent" />
-                Save Query
-              </DialogTitle>
-            </DialogHeader>
-            <div className="space-y-4 pt-2">
-              <div className="space-y-2">
-                <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                  Query Name
-                </label>
-                <Input
-                  placeholder="Recent errors"
-                  value={newName}
-                  onChange={(e) => setNewName(e.target.value)}
-                  className="focus-visible:ring-primary/30"
-                />
-              </div>
-              <div className="space-y-2">
-                <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                  LQL Query
-                </label>
-                <Textarea
-                  className="w-full h-24 bg-background border-border font-mono text-sm resize-none focus-visible:ring-primary/30"
-                  placeholder='from events | where level = "error" | limit 10'
-                  value={newLql}
-                  onChange={(e) => setNewLql(e.target.value)}
-                />
-              </div>
-              <Button
-                onClick={handleAdd}
-                disabled={!newName.trim() || !newLql.trim()}
-                className="bg-primary text-primary-foreground hover:bg-primary/90 font-medium w-full"
-              >
-                Save Query
-              </Button>
-            </div>
-          </DialogContent>
-        </Dialog>
+        <Button
+          type="button"
+          onClick={handleOpenCreate}
+          className="inline-flex items-center gap-1.5 rounded-md bg-primary text-primary-foreground px-4 py-2 text-sm font-medium hover:bg-primary/90 transition-colors"
+        >
+          <Plus className="h-4 w-4" />
+          Save Query
+        </Button>
       </div>
 
       {/* -- Search -------------------------------------------------------- */}
-      {panels.length > 0 && (
+      {savedQueries.length > 0 && (
         <div className="relative">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
           <Input
@@ -130,7 +106,7 @@ export default function QueriesPage() {
       )}
 
       {/* -- Queries ------------------------------------------------------- */}
-      {panels.length === 0 ? (
+      {savedQueries.length === 0 ? (
         <Card className="bg-card border-border">
           <CardContent className="flex flex-col items-center justify-center py-20 text-center px-4">
             <div className="h-16 w-16 rounded-full bg-muted/30 flex items-center justify-center mb-4">
@@ -145,7 +121,7 @@ export default function QueriesPage() {
             </p>
           </CardContent>
         </Card>
-      ) : filteredPanels.length === 0 ? (
+      ) : filteredQueries.length === 0 ? (
         <Card className="bg-card border-border">
           <CardContent className="flex flex-col items-center justify-center py-16 text-center">
             <Search className="h-8 w-8 text-muted-foreground/30 mb-3" />
@@ -159,9 +135,9 @@ export default function QueriesPage() {
         </Card>
       ) : (
         <div className="space-y-2">
-          {filteredPanels.map((panel, i) => (
+          {filteredQueries.map((saved, i) => (
             <Card
-              key={panel.id}
+              key={saved.id}
               className={cn(
                 "bg-card border-border hover:border-border/60 transition-all group",
               )}
@@ -180,18 +156,34 @@ export default function QueriesPage() {
                     <div className="flex items-center gap-2 mb-1">
                       <BookmarkCheck className="h-3.5 w-3.5 text-primary shrink-0" />
                       <span className="text-sm font-medium truncate">
-                        {panel.title}
+                        {saved.name}
                       </span>
                     </div>
+                    {saved.description && (
+                      <p className="text-xs text-muted-foreground/80 truncate pl-5 mb-0.5">
+                        {saved.description}
+                      </p>
+                    )}
                     <code className="text-xs font-mono text-muted-foreground block truncate pl-5">
-                      {panel.query}
+                      {saved.query}
                     </code>
                   </div>
 
                   {/* Actions */}
                   <div className="flex items-center gap-1.5 shrink-0">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      aria-label={`Edit ${saved.name}`}
+                      title="Edit query"
+                      className="h-7 text-xs text-muted-foreground hover:text-foreground"
+                      onClick={() => handleOpenEdit(saved)}
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                    </Button>
                     <Link
-                      to={`/explore?q=${encodeURIComponent(panel.query)}`}
+                      to={`/explore?q=${encodeURIComponent(saved.query)}`}
                       className={buttonVariants({
                         variant: "outline",
                         size: "sm",
@@ -202,12 +194,15 @@ export default function QueriesPage() {
                       Run
                     </Link>
                     <Button
+                      type="button"
                       variant="ghost"
                       size="sm"
+                      aria-label={`Delete ${saved.name}`}
+                      title="Delete query"
                       className="h-7 text-xs text-muted-foreground hover:text-destructive hover:bg-destructive/10"
-                      onClick={() => removePanelFromActiveDashboard(panel.id)}
+                      onClick={() => handleDelete(saved)}
                     >
-                      <Trash2 className="h-3 w-3" />
+                      <Trash2 className="h-3.5 w-3.5" />
                     </Button>
                   </div>
                 </div>
@@ -216,6 +211,17 @@ export default function QueriesPage() {
           ))}
         </div>
       )}
+
+      {/* -- Shared Save / Edit Query Dialog ------------------------------- */}
+      <SaveQueryDialog
+        open={dialogOpen}
+        onOpenChange={handleDialogOpenChange}
+        mode={editingQuery ? "edit" : "create"}
+        initialName={editingQuery?.name ?? ""}
+        initialDescription={editingQuery?.description ?? ""}
+        initialQuery={editingQuery?.query ?? ""}
+        onSave={handleSave}
+      />
     </div>
   );
 }

@@ -1,16 +1,16 @@
 import { useState, useCallback, useEffect, useRef } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
-import Editor, { type OnMount } from "@monaco-editor/react";
+import type { OnMount } from "@monaco-editor/react";
 import type * as MonacoType from "monaco-editor";
 import { listDatabaseConnections } from "@/lib/api/events";
 import { shouldSyncUrlQuery, resolveQueryError } from "@/lib/page-logic";
 import { useQueryEvents } from "@/lib/hooks";
 import { useQueryStore } from "@/stores/query.store";
 import { useAppStore } from "@/stores/app.store";
-import { registerLqlLanguage, LQL_LANGUAGE_ID } from "@/lib/lql/monaco-lql";
-import { registerLqlCompletionProvider } from "@/lib/lql/completion-provider";
 import { resolveMetricValue } from "@/lib/timeseries-data";
 import { buildLqlWhere, buildLqlCountBy } from "@/lib/lql/query-contract";
+import { LqlEditor } from "@/components/lql/LqlEditor";
+import { SaveQueryDialog } from "@/components/lql/SaveQueryDialog";
 import { VisualQueryBuilder } from "@/components/lql/VisualQueryBuilder";
 import { QuerySnippetsDrawer } from "@/components/lql/QuerySnippetsDrawer";
 import { QueryHistoryDrawer } from "@/components/lql/QueryHistoryDrawer";
@@ -42,6 +42,7 @@ import {
   Split,
   AlertTriangle,
   RefreshCw,
+  Bookmark,
 } from "lucide-react";
 import { toast } from "sonner";
 import type { LozaEvent } from "@/types/event";
@@ -58,7 +59,7 @@ export default function ExplorePage() {
 function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const [, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
-  const { theme, activeDatabaseConnection, setActiveDatabaseConnection } = useAppStore();
+  const { activeDatabaseConnection, setActiveDatabaseConnection } = useAppStore();
 
   const {
     tabs,
@@ -68,9 +69,11 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     setActiveTabId,
     updateActiveTabQuery,
     addHistoryEntry,
+    addSavedQuery,
     getActiveQuery,
   } = useQueryStore();
 
+  const activeTab = tabs.find((t) => t.id === activeTabId);
   const activeQuery = getActiveQuery();
 
   const initialQuery = urlQuery || activeQuery;
@@ -82,6 +85,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   // Drawers & Modals
   const [snippetsOpen, setSnippetsOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [saveDialogOpen, setSaveDialogOpen] = useState(false);
   const [selectedEvent, setSelectedEvent] = useState<LozaEvent | Record<string, unknown> | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [diffEvents, setDiffEvents] = useState<(LozaEvent | Record<string, unknown>)[]>([]);
@@ -145,8 +149,6 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   // Monaco Editor Mount
   const handleEditorDidMount: OnMount = (editor, monaco) => {
     editorRef.current = editor;
-    registerLqlLanguage(monaco);
-    registerLqlCompletionProvider(monaco);
 
     // Keyboard shortcut: Ctrl+Enter or Cmd+Enter to execute
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
@@ -314,6 +316,16 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
           <Button
             variant="outline"
             size="sm"
+            onClick={() => setSaveDialogOpen(true)}
+            className="h-7 text-xs gap-1.5"
+          >
+            <Bookmark className="h-3.5 w-3.5 text-primary" />
+            Save Query
+          </Button>
+
+          <Button
+            variant="outline"
+            size="sm"
             onClick={() => setSnippetsOpen(true)}
             className="h-7 text-xs gap-1.5"
           >
@@ -363,23 +375,14 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
         <Card className="bg-card border-border shadow-sm flex-shrink-0">
           <CardContent className="p-3 space-y-2">
             <div className="h-28 rounded-md overflow-hidden border border-border/80">
-              <Editor
+              <LqlEditor
                 height="100%"
-                language={LQL_LANGUAGE_ID}
-                theme={theme === "light" ? "lozana-light" : "lozana-dark"}
+                className="h-full w-full"
                 value={activeQuery}
-                onChange={(val) => updateActiveTabQuery(val || "")}
+                onChange={(val) => updateActiveTabQuery(val)}
                 onMount={handleEditorDidMount}
                 options={{
-                  minimap: { enabled: false },
-                  fontSize: 13,
-                  lineNumbers: "on",
-                  lineNumbersMinChars: 3,
-                  scrollBeyondLastLine: false,
-                  wordWrap: "on",
-                  automaticLayout: true,
                   padding: { top: 6, bottom: 6 },
-                  suggestOnTriggerCharacters: true,
                 }}
               />
             </div>
@@ -618,6 +621,18 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
         open={diffModalOpen}
         onOpenChange={setDiffModalOpen}
         onClearDiff={() => setDiffEvents([])}
+      />
+
+      <SaveQueryDialog
+        open={saveDialogOpen}
+        onOpenChange={setSaveDialogOpen}
+        mode="create"
+        initialName={activeTab?.title ?? ""}
+        initialQuery={activeQuery}
+        onSave={(values) => {
+          addSavedQuery(values);
+          toast.success(`Saved query "${values.name}"`);
+        }}
       />
     </div>
   );

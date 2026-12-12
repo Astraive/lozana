@@ -25,6 +25,27 @@ export interface QuerySnippet {
   query: string;
 }
 
+export interface SavedQuery {
+  id: string;
+  name: string;
+  query: string;
+  description?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SavedQueryInput {
+  name: string;
+  query: string;
+  description?: string;
+}
+
+export interface SavedQueryUpdate {
+  name?: string;
+  query?: string;
+  description?: string;
+}
+
 export const PRESET_SNIPPETS: QuerySnippet[] = [
   {
     id: "err-rate-service",
@@ -81,6 +102,7 @@ interface QueryStoreState {
   tabs: QueryTab[];
   activeTabId: string;
   history: QueryHistoryEntry[];
+  savedQueries: SavedQuery[];
 
   // Tab actions
   addTab: (query?: string, title?: string) => string;
@@ -93,6 +115,11 @@ interface QueryStoreState {
   // History actions
   addHistoryEntry: (entry: Omit<QueryHistoryEntry, "id" | "executedAt">) => void;
   clearHistory: () => void;
+
+  // Saved query actions
+  addSavedQuery: (input: SavedQueryInput) => string;
+  updateSavedQuery: (id: string, updates: SavedQueryUpdate) => void;
+  deleteSavedQuery: (id: string) => void;
 
   // Quick getter
   getActiveQuery: () => string;
@@ -111,6 +138,7 @@ export const useQueryStore = create<QueryStoreState>()(
       tabs: [DEFAULT_TAB],
       activeTabId: "tab-1",
       history: [],
+      savedQueries: [],
 
       addTab: (query = "from events | limit 100", title) => {
         const nextId = "tab-" + Math.random().toString(36).substring(2, 9);
@@ -187,6 +215,57 @@ export const useQueryStore = create<QueryStoreState>()(
 
       clearHistory: () => set({ history: [] }),
 
+      addSavedQuery: (input) => {
+        const now = new Date().toISOString();
+        const id = "sq-" + Math.random().toString(36).substring(2, 9);
+        const description = input.description?.trim();
+        const item: SavedQuery = {
+          id,
+          name: input.name.trim(),
+          query: input.query.trim(),
+          ...(description ? { description } : {}),
+          createdAt: now,
+          updatedAt: now,
+        };
+        set((s) => ({
+          savedQueries: [item, ...s.savedQueries],
+        }));
+        return id;
+      },
+
+      updateSavedQuery: (id, updates) => {
+        const now = new Date().toISOString();
+        set((s) => ({
+          savedQueries: s.savedQueries.map((item) => {
+            if (item.id !== id) return item;
+            const nextName = updates.name !== undefined ? updates.name.trim() : item.name;
+            const nextQuery = updates.query !== undefined ? updates.query.trim() : item.query;
+            const nextDescription =
+              updates.description !== undefined
+                ? updates.description.trim() || undefined
+                : item.description;
+            const updated: SavedQuery = {
+              ...item,
+              name: nextName || item.name,
+              query: nextQuery || item.query,
+              updatedAt: now,
+            };
+            if (nextDescription) {
+              updated.description = nextDescription;
+            } else {
+              delete updated.description;
+            }
+            return updated;
+          }),
+        }));
+      },
+
+      deleteSavedQuery: (id) => {
+        set((s) => ({
+          savedQueries: s.savedQueries.filter((item) => item.id !== id),
+        }));
+      },
+
       getActiveQuery: () => {
         const activeTab = get().tabs.find((t) => t.id === get().activeTabId);
         return activeTab?.query || "from events | limit 100";
@@ -198,7 +277,21 @@ export const useQueryStore = create<QueryStoreState>()(
         tabs: state.tabs,
         activeTabId: state.activeTabId,
         history: state.history,
+        savedQueries: state.savedQueries,
       }),
+      merge: (persistedState, currentState) => {
+        const persisted =
+          persistedState && typeof persistedState === "object"
+            ? (persistedState as Partial<QueryStoreState>)
+            : {};
+        return {
+          ...currentState,
+          ...persisted,
+          savedQueries: Array.isArray(persisted.savedQueries)
+            ? persisted.savedQueries
+            : [],
+        };
+      },
     }
   )
 );
