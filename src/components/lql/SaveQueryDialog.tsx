@@ -65,7 +65,6 @@ function SaveQueryForm({
           placeholder="Checkout 5xx Errors by Service"
           value={title}
           onChange={(e) => setTitle(e.target.value)}
-          className="focus-visible:ring-primary/30"
           autoFocus
         />
       </div>
@@ -79,7 +78,7 @@ function SaveQueryForm({
         </label>
         <Textarea
           id="saved-query-lql"
-          className="w-full h-28 bg-background border-border font-mono text-sm resize-none focus-visible:ring-primary/30"
+          className="w-full h-28 bg-background font-mono text-sm resize-none"
           placeholder='from events | where level = "error" | limit 10'
           value={query}
           onChange={(e) => setQuery(e.target.value)}
