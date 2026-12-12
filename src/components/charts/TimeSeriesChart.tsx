@@ -9,15 +9,21 @@ import {
   YAxis,
   CartesianGrid,
   Tooltip,
+  Legend,
 } from "recharts"
 import { cn } from "@/lib/cn"
+import { getSeriesColor, type ChartSeriesDescriptor } from "@/lib/explore-schema"
 
 type TooltipCursor = ComponentProps<typeof Tooltip>["cursor"]
 
-interface TimeSeriesChartProps {
+export type { ChartSeriesDescriptor }
+
+export interface TimeSeriesChartProps {
   data: Record<string, unknown>[]
   xField: string
-  yField: string
+  yField?: string
+  series?: ChartSeriesDescriptor[]
+  showLegend?: boolean
   height?: number
   color?: string
   chartType?: "line" | "area"
@@ -32,6 +38,8 @@ export function TimeSeriesChart({
   data,
   xField,
   yField,
+  series,
+  showLegend,
   height = 300,
   color = "var(--primary)",
   chartType = "line",
@@ -40,6 +48,14 @@ export function TimeSeriesChart({
   tooltipCursor,
 }: TimeSeriesChartProps) {
   const ChartComponent = chartType === "area" ? RechartsAreaChart : RechartsLineChart
+  const resolvedSeries: ChartSeriesDescriptor[] =
+    series && series.length > 0
+      ? series
+      : yField
+        ? [{ key: yField, label: yField, color }]
+        : []
+  const shouldShowLegend = showLegend ?? resolvedSeries.length > 1
+
   return (
     <div className={cn("w-full", className)}>
       <ResponsiveContainer width="100%" height={height}>
@@ -73,27 +89,54 @@ export function TimeSeriesChart({
             itemStyle={{ color: "var(--muted-foreground)" }}
             cursor={tooltipCursor}
           />
-          {chartType === "area" ? (
-            <Area
-              type="monotone"
-              dataKey={yField}
-              stroke={color}
-              strokeWidth={2}
-              fill={color}
-              fillOpacity={0.2}
-              dot={false}
-              activeDot={{ r: 4, fill: color, stroke: "var(--background)", strokeWidth: 2 }}
-            />
-          ) : (
-            <Line
-              type="monotone"
-              dataKey={yField}
-              stroke={color}
-              strokeWidth={2}
-              dot={false}
-              activeDot={{ r: 4, fill: color, stroke: "var(--background)", strokeWidth: 2 }}
+          {shouldShowLegend && (
+            <Legend
+              verticalAlign="bottom"
+              height={32}
+              iconType="circle"
+              iconSize={8}
+              formatter={(value: string) => (
+                <span
+                  style={{
+                    color: "var(--muted-foreground)",
+                    fontSize: "0.75rem",
+                    fontFamily: "var(--font-mono)",
+                  }}
+                >
+                  {value}
+                </span>
+              )}
             />
           )}
+          {resolvedSeries.map((entry, index) => {
+            const strokeColor = entry.color ?? getSeriesColor(index)
+            const displayName = entry.label || entry.key
+            return chartType === "area" ? (
+              <Area
+                key={entry.key}
+                type="monotone"
+                dataKey={entry.key}
+                name={displayName}
+                stroke={strokeColor}
+                strokeWidth={2}
+                fill={strokeColor}
+                fillOpacity={0.2}
+                dot={false}
+                activeDot={{ r: 4, fill: strokeColor, stroke: "var(--background)", strokeWidth: 2 }}
+              />
+            ) : (
+              <Line
+                key={entry.key}
+                type="monotone"
+                dataKey={entry.key}
+                name={displayName}
+                stroke={strokeColor}
+                strokeWidth={2}
+                dot={false}
+                activeDot={{ r: 4, fill: strokeColor, stroke: "var(--background)", strokeWidth: 2 }}
+              />
+            )
+          })}
         </ChartComponent>
       </ResponsiveContainer>
     </div>

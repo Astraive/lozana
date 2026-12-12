@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useRef } from "react";
+import { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import Editor, { type OnMount } from "@monaco-editor/react";
 import type * as MonacoType from "monaco-editor";
@@ -9,12 +9,23 @@ import { useQueryStore } from "@/stores/query.store";
 import { useAppStore } from "@/stores/app.store";
 import { registerLqlLanguage, LQL_LANGUAGE_ID } from "@/lib/lql/monaco-lql";
 import { registerLqlCompletionProvider } from "@/lib/lql/completion-provider";
-import { resolveMetricValue } from "@/lib/timeseries-data";
+import {
+  analyzeQueryResultSchema,
+  buildExploreBarData,
+  buildExplorePieData,
+  buildExploreTimeSeriesData,
+  getDefaultChartConfig,
+  getExploreViewAvailability,
+  reconcileChartConfig,
+  type ExploreChartConfig,
+  type ExploreViewKey,
+} from "@/lib/explore-schema";
 import { buildLqlWhere, buildLqlCountBy } from "@/lib/lql/query-contract";
 import { VisualQueryBuilder } from "@/components/lql/VisualQueryBuilder";
 import { QuerySnippetsDrawer } from "@/components/lql/QuerySnippetsDrawer";
 import { QueryHistoryDrawer } from "@/components/lql/QueryHistoryDrawer";
 import { FacetSidebar } from "@/components/explorer/FacetSidebar";
+import { ExploreChartToolbar } from "@/components/explorer/ExploreChartToolbar";
 import { EventDataGrid } from "@/components/explorer/EventDataGrid";
 import { EventDetailDrawer } from "@/components/explorer/EventDetailDrawer";
 import { EventDiffModal } from "@/components/explorer/EventDiffModal";
@@ -77,7 +88,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const [submittedQuery, setSubmittedQuery] = useState(initialQuery);
   const [queryEnabled, setQueryEnabled] = useState(Boolean(initialQuery));
   const [isVisualMode, setIsVisualMode] = useState(false);
-  const [activeView, setActiveView] = useState<"table" | "timeseries" | "bar" | "pie" | "json">("table");
+  const [activeView, setActiveView] = useState<ExploreViewKey>("table");
 
   // Drawers & Modals
   const [snippetsOpen, setSnippetsOpen] = useState(false);
@@ -154,8 +165,8 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     });
   };
 
-  const rows = queryResult.data?.rows ?? [];
-  const columns = queryResult.data?.columns ?? [];
+  const rows = useMemo(() => queryResult.data?.rows ?? [], [queryResult.data?.rows]);
+  const columns = useMemo(() => queryResult.data?.columns ?? [], [queryResult.data?.columns]);
 
   // Filter injection from Facet Sidebar
   const handleAddFilterFromFacet = (field: string, operator: "=" | "!=", value: string) => {
@@ -238,22 +249,70 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     });
   };
 
-  // Convert row data to chart-friendly format for time series
-  const timeSeriesData = rows.map((r) => ({
-    timestamp: String(r.bin || r.bin_timestamp || r.timestamp || ""),
-    value: resolveMetricValue(r),
-    service: String(r.service || "events"),
+  // Infer result schema and view availability client-side
+  const resultSchema = useMemo(
+    () => analyzeQueryResultSchema(columns, rows),
+    [columns, rows]
+  );
+
+  const viewAvailability = useMemo(
+    () => getExploreViewAvailability(resultSchema),
+    [resultSchema]
+  );
+
+  const [chartConfigState, setChartConfigState] = useState<{
+    signature: string;
+    config: ExploreChartConfig;
+  }>(() => ({
+    signature: resultSchema.signature,
+    config: getDefaultChartConfig(resultSchema),
   }));
 
-  const barData = rows.slice(0, 20).map((r) => ({
-    name: String(r.service || r.route || r.status_code || r.error_type || "Item"),
-    value: Number(r.event_count || r.count_ || r.count || r.duration_ms || 0),
-  }));
+  const chartConfig = useMemo(
+    () => reconcileChartConfig(chartConfigState.config, chartConfigState.signature, resultSchema),
+    [chartConfigState, resultSchema]
+  );
 
-  const pieData = rows.slice(0, 10).map((r) => ({
-    name: String(r.service || r.level || r.status_code || r.outcome || "Category"),
-    value: Number(r.event_count || r.count_ || r.count || 1),
-  }));
+  const handleChartConfigChange = useCallback(
+    (next: ExploreChartConfig) => {
+      setChartConfigState({ signature: resultSchema.signature, config: next });
+    },
+    [resultSchema.signature]
+  );
+
+  // Fall back to Table whenever a new query result invalidates the active chart tab
+  const effectiveView: ExploreViewKey = viewAvailability[activeView].enabled
+    ? activeView
+    : "table";
+
+  const timeSeriesResult = useMemo(
+    () =>
+      buildExploreTimeSeriesData(rows, {
+        xField: chartConfig.timeseries.xField,
+        yFields: chartConfig.timeseries.yFields,
+        seriesField: chartConfig.timeseries.seriesField || undefined,
+      }),
+    [rows, chartConfig.timeseries]
+  );
+
+  const barResult = useMemo(
+    () =>
+      buildExploreBarData(rows, {
+        xField: chartConfig.bar.xField,
+        yFields: chartConfig.bar.yFields,
+      }),
+    [rows, chartConfig.bar]
+  );
+
+  const pieResult = useMemo(
+    () =>
+      buildExplorePieData(rows, {
+        categoryField: chartConfig.pie.categoryField,
+        valueField: chartConfig.pie.valueField,
+        topN: chartConfig.pie.topN,
+      }),
+    [rows, chartConfig.pie]
+  );
 
   const queryErrorDisplay = resolveQueryError(queryResult.error);
 
@@ -474,20 +533,47 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                 { key: "bar" as const, label: "Bar", icon: BarChart2 },
                 { key: "pie" as const, label: "Pie", icon: PieIcon },
                 { key: "json" as const, label: "JSON", icon: FileJson },
-              ].map(({ key, label, icon: Icon }) => (
-                <button
-                  key={key}
-                  onClick={() => setActiveView(key)}
-                  className={`flex items-center gap-1.5 px-2.5 py-1 text-xs rounded font-medium transition-colors ${
-                    activeView === key
-                      ? "bg-background shadow text-foreground"
-                      : "text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  <Icon className="h-3 w-3" />
-                  <span>{label}</span>
-                </button>
-              ))}
+              ].map(({ key, label, icon: Icon }) => {
+                const availability = viewAvailability[key];
+                const isDisabled = !availability.enabled;
+                const isSelected = effectiveView === key;
+
+                return (
+                  <div
+                    key={key}
+                    className="relative group"
+                    title={isDisabled ? availability.reason : undefined}
+                  >
+                    <button
+                      type="button"
+                      disabled={isDisabled}
+                      aria-selected={isSelected}
+                      aria-disabled={isDisabled}
+                      onClick={() => {
+                        if (!isDisabled) setActiveView(key);
+                      }}
+                      className={`flex items-center gap-1.5 px-2.5 py-1 text-xs rounded font-medium transition-colors ${
+                        isDisabled
+                          ? "text-muted-foreground opacity-40 cursor-not-allowed"
+                          : isSelected
+                            ? "bg-primary/15 text-primary border border-primary/30 shadow-xs"
+                            : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      <Icon className="h-3 w-3" />
+                      <span>{label}</span>
+                    </button>
+                    {isDisabled && availability.reason && (
+                      <div
+                        role="tooltip"
+                        className="pointer-events-none hidden group-hover:block group-focus-within:block absolute left-1/2 -translate-x-1/2 top-full mt-1.5 z-30 whitespace-nowrap px-2.5 py-1 rounded bg-popover border border-border text-[11px] text-popover-foreground shadow-lg"
+                      >
+                        {availability.reason}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
 
             {/* Export & Actions */}
@@ -507,9 +593,22 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
             </div>
           </div>
 
+          {/* Inline Chart Column Selector Toolbar */}
+          {(effectiveView === "timeseries" || effectiveView === "bar" || effectiveView === "pie") && (
+            <ExploreChartToolbar
+              activeView={effectiveView}
+              schema={resultSchema}
+              config={chartConfig}
+              onChange={handleChartConfigChange}
+              totalSeriesCount={timeSeriesResult.totalSeriesCount}
+              truncatedSeriesCount={timeSeriesResult.truncatedSeriesCount}
+              pieOtherCount={pieResult.otherCount}
+            />
+          )}
+
           {/* View Content Area */}
           <div className="flex-1 overflow-auto p-2">
-            {activeView === "table" && (
+            {effectiveView === "table" && (
               <EventDataGrid
                 events={rows}
                 columns={columns}
@@ -524,53 +623,46 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
               />
             )}
 
-            {activeView === "timeseries" && (
-              <div className="h-full min-h-[350px] p-4 flex flex-col">
-                <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">
-                  Time Series Chart
-                </h3>
-                <div className="flex-1">
+            {effectiveView === "timeseries" && (
+              <div className="h-full min-h-[340px] p-3 flex flex-col">
+                <div className="flex-1 min-h-[320px]">
                   <TimeSeriesChart
-                    data={timeSeriesData}
-                    xField="timestamp"
-                    yField="value"
-                    height={320}
+                    data={timeSeriesResult.data}
+                    xField={chartConfig.timeseries.xField}
+                    series={timeSeriesResult.series}
+                    showLegend={timeSeriesResult.series.length > 0}
+                    height={340}
                   />
                 </div>
               </div>
             )}
 
-            {activeView === "bar" && (
-              <div className="h-full min-h-[350px] p-4 flex flex-col">
-                <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">
-                  Bar Aggregation Chart
-                </h3>
-                <div className="flex-1">
+            {effectiveView === "bar" && (
+              <div className="h-full min-h-[340px] p-3 flex flex-col">
+                <div className="flex-1 min-h-[320px]">
                   <BarChart
-                    data={barData}
-                    xField="name"
-                    yField="value"
-                    height={320}
+                    data={barResult.data}
+                    xField={chartConfig.bar.xField}
+                    series={barResult.series}
+                    showLegend={barResult.series.length > 1}
+                    height={340}
                   />
                 </div>
               </div>
             )}
 
-            {activeView === "pie" && (
-              <div className="h-full min-h-[350px] p-4 flex flex-col">
-                <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">
-                  Distribution Pie Chart
-                </h3>
-                <div className="flex-1">
+            {effectiveView === "pie" && (
+              <div className="h-full min-h-[340px] p-3 flex flex-col">
+                <div className="flex-1 min-h-[320px]">
                   <PieChart
-                    data={pieData}
-                    height={320}
+                    data={pieResult.data}
+                    height={340}
                   />
                 </div>
               </div>
             )}
 
-            {activeView === "json" && (
+            {effectiveView === "json" && (
               <pre className="p-4 rounded-lg bg-muted/40 font-mono text-xs text-foreground overflow-auto h-full leading-relaxed border border-border">
                 {JSON.stringify(rows, null, 2)}
               </pre>
