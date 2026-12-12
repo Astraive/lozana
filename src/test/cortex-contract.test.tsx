@@ -242,7 +242,13 @@ describe("Cortex backend response contracts", () => {
     expect(screen.getByText("payment-service")).toBeTruthy();
     expect(screen.getByText("checkout-api")).toBeTruthy();
     expect(screen.getByText("caused (92%)")).toBeTruthy();
-    expect(container.querySelectorAll('path[marker-end="url(#causal-arrow)"]').length).toBe(1);
+    const markerId = container
+      .querySelector('marker[id$="causal-arrow"]')
+      ?.getAttribute("id");
+    expect(markerId).toBeTruthy();
+    expect(
+      container.querySelectorAll(`path[marker-end="url(#${markerId})"]`).length,
+    ).toBe(1);
     expect(container.querySelector("circle.animate-ping")).toBeTruthy();
   });
 
