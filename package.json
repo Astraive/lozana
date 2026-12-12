@@ -14,6 +14,9 @@
     "preview": "vite preview",
     "lint": "node scripts/eslint-ts6-loader.cjs src/",
     "test": "vitest --run",
+    "test:e2e": "node scripts/e2e-live-stack.mjs",
+    "test:e2e:proxy": "LOZANA_E2E_MODE=proxy node scripts/e2e-live-stack.mjs",
+    "test:e2e:prod": "LOZANA_E2E_MODE=prod node scripts/e2e-live-stack.mjs",
     "check:env": "node scripts/check-env-vars.mjs",
     "test:ci": "vitest --run --reporter=default --reporter=json --outputFile.json=.vitest-results.json && node scripts/check-test-count.cjs .vitest-results.json"
   },
@@ -42,6 +45,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.66.0",
     "@tailwindcss/postcss": "^4.3.3",
     "@tailwindcss/vite": "^4.3.3",
     "@testing-library/react": "^16.3.3",

@@ -12,6 +12,9 @@ export default defineConfig(({ mode }) => {
 
   return {
     plugins: [react(), tailwindcss()],
+    test: {
+      exclude: ["e2e/**", "node_modules/**", "dist/**"],
+    },
     resolve: {
       alias: {
         "@": `${import.meta.dirname}/src`,
@@ -27,9 +30,12 @@ export default defineConfig(({ mode }) => {
         "/ready": collectorProxy(),
         "/health": collectorProxy(),
         "/tail": collectorProxy(),
+        "/ws/tail": createCollectorProxyConfig(collectorTarget, collectorApiKey, { ws: true }),
         "/events": collectorProxy(),
         "/sinks": collectorProxy(),
         "/schema": collectorProxy(),
+        "/database": collectorProxy(),
+        "/collectors": collectorProxy(),
       },
     },
   };
