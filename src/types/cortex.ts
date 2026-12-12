@@ -151,8 +151,20 @@ export interface CortexGraphEdgeDTO {
 }
 
 export interface CortexGraphViewDTO {
-  nodes: CortexGraphNodeDTO[];
-  edges: CortexGraphEdgeDTO[];
+  nodes: CortexGraphNodeDTO[] | null;
+  edges: CortexGraphEdgeDTO[] | null;
+}
+
+export interface CortexIncidentDTO {
+  id: string;
+  timestamp: string;
+  signature_id?: string;
+  status: string;
+  severity: string;
+  primary_service: string;
+  affected_services: string[] | null;
+  created_at: string;
+  resolved_at?: string | null;
 }
 
 export interface CortexCausalEventDTO {
