@@ -2,6 +2,7 @@ import { useState, useMemo, useRef, useEffect } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
+  SortableTableHead,
   Table,
   TableBody,
   TableCell,
@@ -316,16 +317,16 @@ export function EventDataGrid({
                 <TableHead className="w-8 px-2 text-center text-xs">#</TableHead>
               )}
               {visibleColumns.map((col) => (
-                <TableHead
+                <SortableTableHead
                   key={col}
-                  onClick={() => handleSort(col)}
-                  className="cursor-pointer hover:text-foreground transition-colors text-xs font-semibold select-none"
+                  sortDirection={sortColumn === col ? sortDirection : false}
+                  onSort={() => handleSort(col)}
+                  className="text-xs font-semibold"
+                  buttonClassName="gap-1 hover:text-foreground"
                 >
-                  <div className="flex items-center gap-1">
-                    <span>{col}</span>
-                    <ArrowUpDown className="h-3 w-3 opacity-40" />
-                  </div>
-                </TableHead>
+                  <span>{col}</span>
+                  <ArrowUpDown className="h-3 w-3 opacity-40" aria-hidden="true" />
+                </SortableTableHead>
               ))}
               <TableHead className="w-16 text-right text-xs">Actions</TableHead>
             </TableRow>
@@ -351,8 +352,8 @@ export function EventDataGrid({
                 return (
                   <TableRow
                     key={eventId}
-                    onClick={() => onSelectEvent(evt)}
-                    className={`cursor-pointer transition-colors border-b border-border/40 ${
+                    onActivate={() => onSelectEvent(evt)}
+                    className={`transition-colors border-b border-border/40 ${
                       isSelected
                         ? "bg-primary/10 hover:bg-primary/15"
                         : isDiffSelected
@@ -364,6 +365,7 @@ export function EventDataGrid({
                       <TableCell className="px-2 text-center" onClick={(e) => e.stopPropagation()}>
                         <input
                           type="checkbox"
+                          aria-label="Select event for diff"
                           checked={isDiffSelected}
                           onChange={() => onToggleDiffSelect(evt)}
                           className="rounded text-primary h-3.5 w-3.5 cursor-pointer"
@@ -384,6 +386,7 @@ export function EventDataGrid({
                           size="sm"
                           onClick={(e) => copyEventJson(evt, e, idx)}
                           title="Copy JSON"
+                          aria-label="Copy JSON"
                           className="h-6 w-6 p-0 text-muted-foreground hover:text-foreground"
                         >
                           {copiedId === eventId ? (
@@ -397,6 +400,7 @@ export function EventDataGrid({
                           size="sm"
                           onClick={() => onSelectEvent(evt)}
                           title="Inspect Event"
+                          aria-label="Inspect Event"
                           className="h-6 w-6 p-0 text-muted-foreground hover:text-primary"
                         >
                           <Eye className="h-3 w-3" />

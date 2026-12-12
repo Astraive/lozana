@@ -4,6 +4,7 @@ import {
   createScrollLock,
   getArrowKeyIndex,
   getPublicErrorMessage,
+  handleRowActivationKeyDown,
   isCommandPaletteShortcut,
   shouldResetErrorBoundary,
 } from "@/lib/ui-utils";
@@ -113,5 +114,61 @@ describe("error boundary", () => {
     expect(
       shouldResetErrorBoundary(stableChildren, stableChildren, "/explore", "/explore")
     ).toBe(false);
+  });
+});
+
+describe("table row keyboard activation", () => {
+  it("activates on Enter and Space when the row itself is focused", () => {
+    const row = {} as EventTarget;
+    for (const key of ["Enter", " "]) {
+      const onActivate = vi.fn();
+      const preventDefault = vi.fn();
+      const activated = handleRowActivationKeyDown(
+        { key, target: row, currentTarget: row, preventDefault },
+        onActivate
+      );
+      expect(activated).toBe(true);
+      expect(preventDefault).toHaveBeenCalledOnce();
+      expect(onActivate).toHaveBeenCalledOnce();
+    }
+  });
+
+  it("ignores non-activation keys and already-prevented events", () => {
+    const row = {} as EventTarget;
+    const onActivate = vi.fn();
+    const preventDefault = vi.fn();
+
+    expect(
+      handleRowActivationKeyDown(
+        { key: "Tab", target: row, currentTarget: row, preventDefault },
+        onActivate
+      )
+    ).toBe(false);
+    expect(
+      handleRowActivationKeyDown(
+        { key: "Enter", target: row, currentTarget: row, defaultPrevented: true, preventDefault },
+        onActivate
+      )
+    ).toBe(false);
+    expect(preventDefault).not.toHaveBeenCalled();
+    expect(onActivate).not.toHaveBeenCalled();
+  });
+
+  it("ignores key events originating inside nested interactive descendants", () => {
+    const row = {} as EventTarget;
+    const nestedInput = {
+      closest: () => ({ tagName: "INPUT" }),
+    } as unknown as EventTarget;
+    const onActivate = vi.fn();
+    const preventDefault = vi.fn();
+
+    const activated = handleRowActivationKeyDown(
+      { key: " ", target: nestedInput, currentTarget: row, preventDefault },
+      onActivate
+    );
+
+    expect(activated).toBe(false);
+    expect(preventDefault).not.toHaveBeenCalled();
+    expect(onActivate).not.toHaveBeenCalled();
   });
 });

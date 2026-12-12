@@ -25,8 +25,7 @@ export function TraceWaterfall({
   const [collapsedSpans, setCollapsedSpans] = useState<Record<string, boolean>>({});
   const [highlightCriticalPath, setHighlightCriticalPath] = useState(true);
 
-  const toggleCollapse = (spanId: string, e: React.MouseEvent) => {
-    e.stopPropagation();
+  const toggleCollapse = (spanId: string) => {
     setCollapsedSpans((prev) => ({ ...prev, [spanId]: !prev[spanId] }));
   };
 
@@ -59,8 +58,7 @@ export function TraceWaterfall({
       <div key={span.id} className="flex flex-col">
         {/* Row Item */}
         <div
-          onClick={() => onSelectSpan(span)}
-          className={`flex items-center h-10 border-b border-border/40 hover:bg-accent/40 cursor-pointer transition-colors text-xs select-none ${
+          className={`relative flex items-center h-10 border-b border-border/40 hover:bg-accent/40 transition-colors text-xs select-none ${
             isSelected
               ? "bg-primary/15 hover:bg-primary/20"
               : isCritical
@@ -68,112 +66,122 @@ export function TraceWaterfall({
               : ""
           }`}
         >
-          {/* Left Column: Span Hierarchy & Info */}
-          <div
-            className="w-[45%] flex items-center pr-2 overflow-hidden flex-shrink-0"
-            style={{ paddingLeft: `${Math.max(8, span.depth * 20 + 8)}px` }}
+          {hasChildren && (
+            <button
+              type="button"
+              aria-expanded={!isCollapsed}
+              aria-label={isCollapsed ? `Expand ${span.name} child spans` : `Collapse ${span.name} child spans`}
+              onClick={() => toggleCollapse(span.id)}
+              style={{ left: `${Math.max(8, span.depth * 20 + 8)}px` }}
+              className="absolute z-10 h-5 w-5 rounded flex items-center justify-center text-muted-foreground hover:text-foreground cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              {isCollapsed ? (
+                <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+              ) : (
+                <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => onSelectSpan(span)}
+            className="w-full h-full flex items-center text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           >
-            {hasChildren ? (
-              <button
-                onClick={(e) => toggleCollapse(span.id, e)}
-                className="h-5 w-5 rounded flex items-center justify-center text-muted-foreground hover:text-foreground mr-1 flex-shrink-0"
-              >
-                {isCollapsed ? (
-                  <ChevronRight className="h-3.5 w-3.5" />
-                ) : (
-                  <ChevronDown className="h-3.5 w-3.5" />
-                )}
-              </button>
-            ) : (
-              <div className="w-5 mr-1 flex-shrink-0" />
-            )}
-
-            {/* Service Color Pill */}
+            {/* Left Column: Span Hierarchy & Info */}
             <div
-              className="h-2.5 w-2.5 rounded-full mr-2 flex-shrink-0"
-              style={{ backgroundColor: span.service_color || "#3b82f6" }}
-            />
-
-            <span
-              className="font-mono text-[11px] font-semibold text-foreground truncate mr-2"
-              title={span.name}
+              className="w-[45%] flex items-center pr-2 overflow-hidden flex-shrink-0"
+              style={{ paddingLeft: `${Math.max(8, span.depth * 20 + 8)}px` }}
             >
-              {span.name}
-            </span>
+              <div className="w-5 mr-1 flex-shrink-0" aria-hidden="true" />
 
-            <span className="text-[10px] text-muted-foreground font-mono truncate mr-2">
-              {span.service}
-            </span>
+              {/* Service Color Pill */}
+              <div
+                className="h-2.5 w-2.5 rounded-full mr-2 flex-shrink-0"
+                style={{ backgroundColor: span.service_color || "#3b82f6" }}
+              />
 
-            {span.status_code && (
-              <Badge
-                variant="outline"
-                className={`text-[9px] h-4 px-1 font-mono mr-1.5 ${
-                  span.status_code >= 500
-                    ? "text-red-400 border-red-500/40 bg-red-500/10"
-                    : span.status_code >= 400
-                    ? "text-amber-400 border-amber-500/40 bg-amber-500/10"
-                    : "text-emerald-400 border-emerald-500/40 bg-emerald-500/10"
-                }`}
+              <span
+                className="font-mono text-[11px] font-semibold text-foreground truncate mr-2"
+                title={span.name}
               >
-                {span.status_code}
-              </Badge>
-            )}
-
-            {(span.level === "error" || span.level === "fatal" || span.error_type) && (
-              <AlertTriangle className="h-3.5 w-3.5 text-red-400 flex-shrink-0 mr-1" />
-            )}
-
-            {isCritical && (
-              <span title="Critical Path" className="flex items-center">
-                <Flame className="h-3.5 w-3.5 text-amber-400 flex-shrink-0 mr-1" />
-              </span>
-            )}
-          </div>
-
-          {/* Right Column: Gantt Timeline Bar */}
-          <div className="w-[55%] h-full flex items-center pr-4 pl-2 relative border-l border-border/50">
-            {/* Timeline Bar */}
-            <div
-              className={`h-5 rounded relative flex items-center transition-all shadow-sm ${
-                isCritical ? "ring-2 ring-amber-400 ring-offset-1 ring-offset-background" : ""
-              }`}
-              style={{
-                marginLeft: `${leftPercent}%`,
-                width: `${widthPercent}%`,
-                backgroundColor: span.service_color || "#3b82f6",
-                minWidth: "6px",
-              }}
-              title={`${span.name}: ${span.duration_ms}ms (offset +${span.start_offset_ms}ms)`}
-            >
-              {/* Duration Text label inside or outside bar */}
-              <span className="text-[10px] font-mono font-bold text-white px-1.5 truncate drop-shadow">
-                {span.duration_ms >= 1 ? `${span.duration_ms.toFixed(0)}ms` : "<1ms"}
+                {span.name}
               </span>
 
-              {/* Intra-span Checkpoint Micro-Pills */}
-              {span.checkpoints && span.checkpoints.length > 0 && (
-                <div className="absolute inset-0 flex items-center pointer-events-auto">
-                  {span.checkpoints.map((cp, idx) => {
-                    const cpOffset = Number(cp.at_ms || 0);
-                    const cpPercent = Math.min(
-                      100,
-                      Math.max(0, (cpOffset / (span.duration_ms || 1)) * 100)
-                    );
+              <span className="text-[10px] text-muted-foreground font-mono truncate mr-2">
+                {span.service}
+              </span>
 
-                    return (
-                      <div
-                        key={idx}
-                        className="absolute top-0 bottom-0 w-1 bg-white ring-1 ring-black/40 rounded-full cursor-help hover:w-1.5 hover:bg-amber-300 transition-all z-10"
-                        style={{ left: `${cpPercent}%` }}
-                        title={`Checkpoint: ${cp.name} (+${cp.at_ms}ms)`}
-                      />
-                    );
-                  })}
-                </div>
+              {span.status_code && (
+                <Badge
+                  variant="outline"
+                  className={`text-[9px] h-4 px-1 font-mono mr-1.5 ${
+                    span.status_code >= 500
+                      ? "text-red-400 border-red-500/40 bg-red-500/10"
+                      : span.status_code >= 400
+                      ? "text-amber-400 border-amber-500/40 bg-amber-500/10"
+                      : "text-emerald-400 border-emerald-500/40 bg-emerald-500/10"
+                  }`}
+                >
+                  {span.status_code}
+                </Badge>
+              )}
+
+              {(span.level === "error" || span.level === "fatal" || span.error_type) && (
+                <AlertTriangle className="h-3.5 w-3.5 text-red-400 flex-shrink-0 mr-1" aria-hidden="true" />
+              )}
+
+              {isCritical && (
+                <span title="Critical Path" className="flex items-center">
+                  <Flame className="h-3.5 w-3.5 text-amber-400 flex-shrink-0 mr-1" aria-hidden="true" />
+                </span>
               )}
             </div>
-          </div>
+
+            {/* Right Column: Gantt Timeline Bar */}
+            <div className="w-[55%] h-full flex items-center pr-4 pl-2 relative border-l border-border/50">
+              {/* Timeline Bar */}
+              <div
+                className={`h-5 rounded relative flex items-center transition-all shadow-sm ${
+                  isCritical ? "ring-2 ring-amber-400 ring-offset-1 ring-offset-background" : ""
+                }`}
+                style={{
+                  marginLeft: `${leftPercent}%`,
+                  width: `${widthPercent}%`,
+                  backgroundColor: span.service_color || "#3b82f6",
+                  minWidth: "6px",
+                }}
+                title={`${span.name}: ${span.duration_ms}ms (offset +${span.start_offset_ms}ms)`}
+              >
+                {/* Duration Text label inside or outside bar */}
+                <span className="text-[10px] font-mono font-bold text-white px-1.5 truncate drop-shadow">
+                  {span.duration_ms >= 1 ? `${span.duration_ms.toFixed(0)}ms` : "<1ms"}
+                </span>
+
+                {/* Intra-span Checkpoint Micro-Pills */}
+                {span.checkpoints && span.checkpoints.length > 0 && (
+                  <div className="absolute inset-0 flex items-center pointer-events-auto">
+                    {span.checkpoints.map((cp, idx) => {
+                      const cpOffset = Number(cp.at_ms || 0);
+                      const cpPercent = Math.min(
+                        100,
+                        Math.max(0, (cpOffset / (span.duration_ms || 1)) * 100)
+                      );
+
+                      return (
+                        <div
+                          key={idx}
+                          className="absolute top-0 bottom-0 w-1 bg-white ring-1 ring-black/40 rounded-full cursor-help hover:w-1.5 hover:bg-amber-300 transition-all z-10"
+                          style={{ left: `${cpPercent}%` }}
+                          title={`Checkpoint: ${cp.name} (+${cp.at_ms}ms)`}
+                        />
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          </button>
         </div>
 
         {/* Children Spans */}

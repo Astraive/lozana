@@ -9,10 +9,10 @@ import {
 import { dataTableFeatures } from "@/components/data/data-table-features"
 import { cn } from "@/lib/cn"
 import {
+  SortableTableHead,
   Table,
   TableBody,
   TableCell,
-  TableHead,
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
@@ -70,28 +70,30 @@ export function DataTable<TData extends RowData>({
           <TableHeader>
             {table.getHeaderGroups().map((headerGroup) => (
               <TableRow key={headerGroup.id} className="hover:bg-transparent">
-                {headerGroup.headers.map((header) => (
-                  <TableHead
-                    key={header.id}
-                    className={cn(
-                      "h-11",
-                      header.column.getCanSort() && "cursor-pointer select-none hover:text-primary transition-colors"
-                    )}
-                    onClick={header.column.getToggleSortingHandler()}
-                  >
-                    <div className="flex items-center gap-2">
+                {headerGroup.headers.map((header) => {
+                  const canSort = header.column.getCanSort()
+                  const sortDirection = header.column.getIsSorted()
+                  return (
+                    <SortableTableHead
+                      key={header.id}
+                      sortable={canSort}
+                      sortDirection={sortDirection}
+                      onSort={canSort ? header.column.getToggleSortingHandler() : undefined}
+                      className="h-11"
+                      buttonClassName="gap-2 hover:text-primary"
+                    >
                       {flexRender(
                         header.column.columnDef.header,
                         header.getContext()
                       )}
-                      {header.column.getIsSorted() && (
-                        <span className="text-xs text-primary">
-                          {header.column.getIsSorted() === "asc" ? "\u2191" : "\u2193"}
+                      {sortDirection && (
+                        <span className="text-xs text-primary" aria-hidden="true">
+                          {sortDirection === "asc" ? "\u2191" : "\u2193"}
                         </span>
                       )}
-                    </div>
-                  </TableHead>
-                ))}
+                    </SortableTableHead>
+                  )
+                })}
               </TableRow>
             ))}
           </TableHeader>

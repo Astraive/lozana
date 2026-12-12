@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useId } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import {
@@ -42,6 +42,7 @@ export function FacetSidebar({
   pinnedFacets = ["service", "level", "environment", "kind", "status_code"],
   onTogglePinFacet,
 }: FacetSidebarProps) {
+  const accordionId = useId();
   const [search, setSearch] = useState("");
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
 
@@ -182,22 +183,26 @@ export function FacetSidebar({
             No facets discovered from current results.
           </div>
         ) : (
-          filteredGroups.map((group) => {
+          filteredGroups.map((group, idx) => {
             const isCollapsed = collapsedGroups[group.key];
             const isPinned = pinnedFacets.includes(group.key);
+            const panelId = `${accordionId}-panel-${idx}`;
 
             return (
               <div key={group.key} className="border border-border/50 rounded-md bg-card overflow-hidden">
                 {/* Group Header */}
-                <div
-                  onClick={() => toggleGroup(group.key)}
-                  className="flex items-center justify-between p-2 cursor-pointer hover:bg-accent/40 transition-colors"
-                >
-                  <div className="flex items-center gap-1.5 overflow-hidden">
+                <div className="flex items-center justify-between gap-1 p-2 hover:bg-accent/40 transition-colors">
+                  <button
+                    type="button"
+                    aria-expanded={!isCollapsed}
+                    aria-controls={!isCollapsed ? panelId : undefined}
+                    onClick={() => toggleGroup(group.key)}
+                    className="flex flex-1 min-w-0 items-center gap-1.5 overflow-hidden text-left cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
                     {isCollapsed ? (
-                      <ChevronRight className="h-3.5 w-3.5 text-muted-foreground flex-shrink-0" />
+                      <ChevronRight className="h-3.5 w-3.5 text-muted-foreground flex-shrink-0" aria-hidden="true" />
                     ) : (
-                      <ChevronDown className="h-3.5 w-3.5 text-muted-foreground flex-shrink-0" />
+                      <ChevronDown className="h-3.5 w-3.5 text-muted-foreground flex-shrink-0" aria-hidden="true" />
                     )}
                     <span className="text-xs font-medium text-foreground truncate">
                       {group.label}
@@ -207,27 +212,31 @@ export function FacetSidebar({
                         attr
                       </Badge>
                     )}
-                  </div>
+                  </button>
 
-                  <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+                  <div className="flex items-center gap-1 flex-shrink-0">
                     {onGroupBy && (
                       <button
+                        type="button"
                         title={`Group by ${group.key}`}
+                        aria-label={`Group by ${group.key}`}
                         onClick={() => onGroupBy(group.key)}
-                        className="text-muted-foreground hover:text-primary p-0.5 rounded hover:bg-muted"
+                        className="text-muted-foreground hover:text-primary p-0.5 rounded hover:bg-muted cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       >
-                        <LayoutGrid className="h-3 w-3" />
+                        <LayoutGrid className="h-3 w-3" aria-hidden="true" />
                       </button>
                     )}
                     {onTogglePinFacet && (
                       <button
+                        type="button"
                         title={isPinned ? "Unpin facet" : "Pin facet"}
+                        aria-label={isPinned ? `Unpin ${group.label} facet` : `Pin ${group.label} facet`}
                         onClick={() => onTogglePinFacet(group.key)}
-                        className={`p-0.5 rounded hover:bg-muted ${
+                        className={`p-0.5 rounded hover:bg-muted cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                           isPinned ? "text-primary" : "text-muted-foreground"
                         }`}
                       >
-                        <Pin className="h-3 w-3" />
+                        <Pin className="h-3 w-3" aria-hidden="true" />
                       </button>
                     )}
                   </div>
@@ -235,7 +244,7 @@ export function FacetSidebar({
 
                 {/* Values List */}
                 {!isCollapsed && (
-                  <div className="px-2 pb-2 pt-0.5 space-y-1">
+                  <div id={panelId} className="px-2 pb-2 pt-0.5 space-y-1">
                     {group.values.map((val) => (
                       <div
                         key={val.value}
@@ -257,20 +266,24 @@ export function FacetSidebar({
                           </span>
 
                           {/* Quick Filter Actions */}
-                          <div className="opacity-0 group-hover:opacity-100 flex items-center gap-0.5 transition-opacity ml-1">
+                          <div className="opacity-0 group-hover:opacity-100 focus-within:opacity-100 flex items-center gap-0.5 transition-opacity ml-1">
                             <button
+                              type="button"
                               title="Filter include"
+                              aria-label={`Include ${group.label} = ${val.value}`}
                               onClick={() => onAddFilter(group.key, "=", val.value)}
-                              className="h-4 w-4 rounded bg-primary/20 hover:bg-primary text-primary hover:text-primary-foreground flex items-center justify-center text-[10px]"
+                              className="h-4 w-4 rounded bg-primary/20 hover:bg-primary text-primary hover:text-primary-foreground flex items-center justify-center text-[10px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                             >
-                              <Plus className="h-2.5 w-2.5" />
+                              <Plus className="h-2.5 w-2.5" aria-hidden="true" />
                             </button>
                             <button
+                              type="button"
                               title="Filter exclude"
+                              aria-label={`Exclude ${group.label} = ${val.value}`}
                               onClick={() => onAddFilter(group.key, "!=", val.value)}
-                              className="h-4 w-4 rounded bg-destructive/20 hover:bg-destructive text-destructive hover:text-destructive-foreground flex items-center justify-center text-[10px]"
+                              className="h-4 w-4 rounded bg-destructive/20 hover:bg-destructive text-destructive hover:text-destructive-foreground flex items-center justify-center text-[10px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                             >
-                              <Minus className="h-2.5 w-2.5" />
+                              <Minus className="h-2.5 w-2.5" aria-hidden="true" />
                             </button>
                           </div>
                         </div>

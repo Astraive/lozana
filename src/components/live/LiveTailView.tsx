@@ -308,13 +308,14 @@ export function LiveTailView() {
               JSON.stringify(evt).toLowerCase().includes(highlightKeyword.toLowerCase());
 
             return (
-              <div
+              <button
                 key={evt.event_id || idx}
+                type="button"
                 onClick={() => {
                   setSelectedEvent(evt);
                   setDrawerOpen(true);
                 }}
-                className={`flex items-center gap-2 py-1 px-2 rounded cursor-pointer transition-colors hover:bg-white/10 ${
+                className={`w-full text-left flex items-center gap-2 py-1 px-2 rounded cursor-pointer transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                   isHighlighted
                     ? "bg-amber-500/20 text-amber-200 border-l-2 border-amber-400"
                     : level === "error" || level === "fatal"
@@ -358,7 +359,7 @@ export function LiveTailView() {
                     {dur.toFixed(0)}ms
                   </Badge>
                 )}
-              </div>
+              </button>
             );
           })
         )}

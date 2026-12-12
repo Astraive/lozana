@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useId } from "react";
 import { useNavigate } from "react-router-dom";
 import { useErrorEvents } from "@/lib/hooks";
 import { errorMessage } from "@/lib/page-logic";
@@ -37,6 +37,7 @@ const EMPTY_ROWS: Record<string, unknown>[] = [];
 
 export default function ErrorsPage() {
   const navigate = useNavigate();
+  const accordionId = useId();
   const [search, setSearch] = useState("");
   const [expandedFingerprint, setExpandedFingerprint] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -192,9 +193,10 @@ export default function ErrorsPage() {
           </div>
         ) : (
           <div className="space-y-3">
-            {filteredGroups.map((group) => {
+            {filteredGroups.map((group, idx) => {
               const isExpanded = expandedFingerprint === group.fingerprint;
               const sample = group.sample_event;
+              const panelId = `${accordionId}-panel-${idx}`;
 
               return (
                 <Card
@@ -202,18 +204,21 @@ export default function ErrorsPage() {
                   className="bg-card border-border/80 hover:border-border transition-all overflow-hidden shadow-sm"
                 >
                   {/* Group Header Row */}
-                  <div
-                    onClick={() => toggleExpand(group.fingerprint)}
-                    className="p-4 flex items-center justify-between gap-4 cursor-pointer hover:bg-accent/30 transition-colors"
-                  >
-                    <div className="flex items-center gap-3 overflow-hidden">
-                      <button className="text-muted-foreground p-0.5">
+                  <div className="p-4 flex items-center justify-between gap-4 hover:bg-accent/30 transition-colors">
+                    <button
+                      type="button"
+                      aria-expanded={isExpanded}
+                      aria-controls={isExpanded ? panelId : undefined}
+                      onClick={() => toggleExpand(group.fingerprint)}
+                      className="flex flex-1 min-w-0 items-center gap-3 overflow-hidden text-left cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                    >
+                      <span className="text-muted-foreground p-0.5 flex-shrink-0" aria-hidden="true">
                         {isExpanded ? (
                           <ChevronDown className="h-4 w-4" />
                         ) : (
                           <ChevronRight className="h-4 w-4" />
                         )}
-                      </button>
+                      </span>
 
                       <div className="space-y-1 overflow-hidden">
                         <div className="flex items-center gap-2 flex-wrap">
@@ -232,7 +237,7 @@ export default function ErrorsPage() {
                           {group.message_pattern}
                         </p>
                       </div>
-                    </div>
+                    </button>
 
                     <div className="flex items-center gap-3 flex-shrink-0">
                       <div className="text-right">
@@ -246,12 +251,11 @@ export default function ErrorsPage() {
 
                       <Button
                         size="sm"
-                        onClick={(e) => {
-                          e.stopPropagation();
+                        onClick={() =>
                           navigate(
                             `/incidents?incident_id=${encodeURIComponent(String(sample.incident_id || sample.trace_id || group.fingerprint))}`
-                          );
-                        }}
+                          )
+                        }
                         className="h-8 text-xs gap-1.5 bg-purple-600 hover:bg-purple-700 text-white"
                       >
                         <BrainCircuit className="h-3.5 w-3.5" />
@@ -262,7 +266,7 @@ export default function ErrorsPage() {
 
                   {/* Expanded Details: Stack Trace & Sample Events */}
                   {isExpanded && (
-                    <div className="p-4 pt-0 border-t border-border/50 bg-muted/15 space-y-3">
+                    <div id={panelId} className="p-4 pt-0 border-t border-border/50 bg-muted/15 space-y-3">
                       {Boolean(sample.error_stack) && (
                         <div className="space-y-1.5 pt-3">
                           <div className="flex items-center justify-between">
