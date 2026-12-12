@@ -156,7 +156,7 @@ export function LiveTailView() {
               </span>
             </div>
 
-            <Badge variant="outline" className="text-xs font-mono text-emerald-400 border-emerald-500/30 gap-1">
+            <Badge variant="outline" className="text-xs font-mono text-log-duration border-log-duration/30 gap-1">
               <Zap className="h-3 w-3" />
               {stats.eventsPerSecond} events/sec
             </Badge>
@@ -247,7 +247,7 @@ export function LiveTailView() {
           </div>
 
           <div className="relative">
-            <Highlighter className="absolute left-2 top-2 h-3 w-3 text-amber-400" />
+            <Highlighter className="absolute left-2 top-2 h-3 w-3 text-warning" />
             <Input
               value={highlightKeyword}
               onChange={(e) => setHighlightKeyword(e.target.value)}
@@ -285,7 +285,7 @@ export function LiveTailView() {
       {/* Real-time Streaming Event Log Stream Table */}
       <div
         ref={listRef}
-        className="flex-1 overflow-y-auto font-mono text-[11px] p-2 bg-black/40 space-y-0.5"
+        className="flex-1 overflow-y-auto font-mono text-[11px] p-2 bg-log-surface space-y-0.5"
       >
         {displayEvents.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-full text-center space-y-2 text-muted-foreground py-20">
@@ -314,17 +314,17 @@ export function LiveTailView() {
                   setSelectedEvent(evt);
                   setDrawerOpen(true);
                 }}
-                className={`flex items-center gap-2 py-1 px-2 rounded cursor-pointer transition-colors hover:bg-white/10 ${
+                className={`flex items-center gap-2 py-1 px-2 rounded cursor-pointer transition-colors hover:bg-log-row-hover ${
                   isHighlighted
-                    ? "bg-amber-500/20 text-amber-200 border-l-2 border-amber-400"
+                    ? "bg-log-highlight-bg text-log-highlight border-l-2 border-warning"
                     : level === "error" || level === "fatal"
-                    ? "bg-red-500/10 text-red-300"
+                    ? "bg-log-error-bg text-log-error"
                     : level === "warn"
-                    ? "bg-amber-500/5 text-amber-300"
+                    ? "bg-log-warn-bg text-log-warn"
                     : "text-foreground/90"
                 }`}
               >
-                <span className="text-muted-foreground/60 text-[10px] select-none flex-shrink-0 w-16">
+                <span className="text-muted-foreground text-[10px] select-none flex-shrink-0 w-16">
                   {time}
                 </span>
 
@@ -332,16 +332,16 @@ export function LiveTailView() {
                   variant="outline"
                   className={`text-[9px] uppercase px-1 py-0 flex-shrink-0 ${
                     level === "error" || level === "fatal"
-                      ? "text-red-400 border-red-500/30 bg-red-500/10"
+                      ? "text-log-error border-log-error/30 bg-log-error-bg"
                       : level === "warn"
-                      ? "text-amber-400 border-amber-500/30 bg-amber-500/10"
-                      : "text-blue-400 border-blue-500/30 bg-blue-500/10"
+                      ? "text-log-warn border-log-warn/30 bg-log-warn-bg"
+                      : "text-log-info border-log-info/30 bg-log-info-bg"
                   }`}
                 >
                   {level}
                 </Badge>
 
-                <span className="text-purple-400 font-semibold truncate flex-shrink-0 w-28">
+                <span className="text-log-service font-semibold truncate flex-shrink-0 w-28">
                   {service}
                 </span>
 
@@ -354,7 +354,7 @@ export function LiveTailView() {
                 )}
 
                 {dur !== undefined && (
-                  <Badge variant="outline" className="text-[9px] font-mono text-emerald-400 flex-shrink-0">
+                  <Badge variant="outline" className="text-[9px] font-mono text-log-duration flex-shrink-0">
                     {dur.toFixed(0)}ms
                   </Badge>
                 )}

@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import type { LozaEvent } from "@/types/event";
 import { isLqlIdentifier } from "@/lib/lql/query-contract";
+import { cn } from "@/lib/utils";
 
 interface FacetValue {
   value: string;
@@ -33,6 +34,7 @@ interface FacetSidebarProps {
   onGroupBy?: (field: string) => void;
   pinnedFacets?: string[];
   onTogglePinFacet?: (facetKey: string) => void;
+  className?: string;
 }
 
 export function FacetSidebar({
@@ -41,6 +43,7 @@ export function FacetSidebar({
   onGroupBy,
   pinnedFacets = ["service", "level", "environment", "kind", "status_code"],
   onTogglePinFacet,
+  className,
 }: FacetSidebarProps) {
   const [search, setSearch] = useState("");
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
@@ -151,7 +154,12 @@ export function FacetSidebar({
   }, [facetGroups, search]);
 
   return (
-    <div className="w-64 border-r border-border bg-card/60 flex flex-col h-full overflow-hidden select-none">
+    <div
+      className={cn(
+        "w-64 border-r border-border bg-card/60 flex flex-col h-full overflow-hidden select-none",
+        className
+      )}
+    >
       {/* Header */}
       <div className="p-3 border-b border-border space-y-2">
         <div className="flex items-center justify-between">
