@@ -400,7 +400,7 @@ export function IncidentWorkbench({
                 <p className="text-[11px] text-muted-foreground leading-relaxed">
                   {hist.resolution_summary}
                 </p>
-                <span className="text-[10px] text-muted-foreground/60 font-mono block">
+                <span className="text-[10px] text-muted-foreground font-mono block">
                   Resolved: {hist.resolved_at}
                 </span>
               </div>

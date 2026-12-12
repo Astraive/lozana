@@ -107,7 +107,7 @@ describe("SettingsPage redirect guidance and save flow", () => {
 
     const banner = screen
       .getAllByRole("status")
-      .find((el) => el.textContent?.includes("Collector API key required"));
+      .find((el) => el.textContent?.includes("Connect your Loza Collector to continue"));
     expect(banner).toBeTruthy();
     expect(banner?.textContent).toContain("/traces?limit=50");
     expect(banner?.textContent).toContain("browser session");
@@ -168,7 +168,7 @@ describe("SettingsPage redirect guidance and save flow", () => {
     expect(
       screen
         .queryAllByRole("status")
-        .find((el) => el.textContent?.includes("Collector API key required"))
+        .find((el) => el.textContent?.includes("Connect your Loza Collector to continue"))
     ).toBeUndefined();
     const saveButton = screen.getByRole("button", { name: /Save Changes/i });
     fireEvent.click(saveButton);
@@ -197,7 +197,7 @@ describe("SettingsPage redirect guidance and save flow", () => {
 
     const banner = screen
       .getAllByRole("status")
-      .find((el) => el.textContent?.includes("Collector API key required"));
+      .find((el) => el.textContent?.includes("Connect your Loza Collector to continue"));
     expect(banner).toBeTruthy();
     expect(banner?.textContent).not.toContain("evil.example");
     const saveButton = screen.getByRole("button", { name: /Save Changes/i });
@@ -223,7 +223,7 @@ describe("SettingsPage redirect guidance and save flow", () => {
 
     const banner = screen
       .getAllByRole("status")
-      .find((el) => el.textContent?.includes("Collector API key required"));
+      .find((el) => el.textContent?.includes("Connect your Loza Collector to continue"));
     expect(banner).toBeTruthy();
     expect(banner?.textContent).toContain("/traces?service=api&limit=50#span-1");
 

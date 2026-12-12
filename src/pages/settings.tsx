@@ -8,9 +8,14 @@ import { FormField } from "@/components/ui/form-field";
 import { LiveStatus } from "@/components/ui/live-status";
 import { useTheme } from "@/components/layout/theme-provider";
 import { useAppStore } from "@/stores/app.store";
-import { extractRedirectFrom } from "@/lib/auth/redirect";
 import { testCollectorConnection, testCortexConnection } from "@/lib/api/client";
 import { validateEndpointUrl, type EndpointPurpose } from "@/lib/api/endpoint-policy";
+import {
+  clearRedirectTarget,
+  readRedirectTarget,
+  readRedirectTargetFromState,
+  saveRedirectTarget,
+} from "@/lib/auth/redirect";
 import {
   listDatabaseConnections,
   testDatabaseConnection,
@@ -29,6 +34,7 @@ import {
   Layers,
   RotateCcw,
   RefreshCw,
+  X,
   Zap,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -41,6 +47,7 @@ interface ConnectionTestState {
   latencyMs: number;
   status: number;
   error?: string;
+  draftKeyVerified?: boolean;
 }
 
 interface EndpointFieldErrors {
@@ -97,9 +104,18 @@ export default function SettingsPage() {
   const location = useLocation();
   const navigate = useNavigate();
 
-  const redirectFrom = extractRedirectFrom(location.state);
-  const showAuthBanner = Boolean(redirectFrom) || !store.apiKey;
+  const redirectFromState = readRedirectTargetFromState(location.state);
+  const redirectTarget = readRedirectTarget(location.state);
+  const [bannerDismissed, setBannerDismissed] = useState(false);
   const apiKeyInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (redirectFromState) {
+      saveRedirectTarget(redirectFromState);
+    }
+  }, [redirectFromState]);
+
+  const showOnboardingBanner = (!store.apiKey || Boolean(redirectTarget)) && !bannerDismissed;
 
   const [collectorUrl, setCollectorUrl] = useSynchronizedDraft(store.collectorUrl);
   const [cortexUrl, setCortexUrl] = useSynchronizedDraft(store.cortexUrl);
@@ -112,10 +128,10 @@ export default function SettingsPage() {
   const [endpointErrors, setEndpointErrors] = useState<EndpointFieldErrors>({});
 
   useEffect(() => {
-    if (redirectFrom) {
+    if (redirectTarget) {
       apiKeyInputRef.current?.focus();
     }
-  }, [redirectFrom]);
+  }, [redirectTarget]);
 
   const [collectorTest, setCollectorTest] = useState<ConnectionTestState>({
     testing: false,
@@ -156,8 +172,15 @@ export default function SettingsPage() {
 
 
   const handleTestCollector = async () => {
-    setCollectorTest((s) => ({ ...s, testing: true, tested: false }));
-    const result = await testCollectorConnection(collectorUrl);
+    setCollectorTest((s) => ({ ...s, testing: true, tested: false, draftKeyVerified: false }));
+    const trimmedDraftKey = apiKey.trim();
+    const isDraftKey = trimmedDraftKey.length > 0 && trimmedDraftKey !== store.apiKey;
+    const result = await testCollectorConnection({
+      url: collectorUrl,
+      apiKey,
+      activeCollector,
+      activeEnvironment,
+    });
     setCollectorTest({
       testing: false,
       tested: true,
@@ -165,6 +188,7 @@ export default function SettingsPage() {
       latencyMs: result.latencyMs,
       status: result.status,
       error: result.error,
+      draftKeyVerified: result.ok && isDraftKey,
     });
     if (result.ok) {
       toast.success(`Collector online (${result.latencyMs}ms)`);
@@ -175,7 +199,10 @@ export default function SettingsPage() {
 
   const handleTestCortex = async () => {
     setCortexTest((s) => ({ ...s, testing: true, tested: false }));
-    const result = await testCortexConnection(cortexUrl);
+    const result = await testCortexConnection({
+      url: cortexUrl,
+      apiKey: cortexApiKey,
+    });
     setCortexTest({
       testing: false,
       tested: true,
@@ -226,25 +253,28 @@ export default function SettingsPage() {
   };
 
   const handleSave = () => {
-    const requireTls = Boolean(store.apiKey);
+    const trimmedApiKey = apiKey.trim();
+    const trimmedCortexKey = cortexApiKey.trim();
+    const requireCollectorTls = Boolean(trimmedApiKey);
+    const requireCortexTls = Boolean(trimmedApiKey) || Boolean(trimmedCortexKey);
     const nextErrors: EndpointFieldErrors = {
       collectorUrl: validateSettingsEndpoint(
         collectorUrl,
         "http",
         "http://localhost:9308",
-        requireTls
+        requireCollectorTls
       ),
       cortexUrl: validateSettingsEndpoint(
         cortexUrl,
         "http",
         "http://localhost:9312",
-        requireTls
+        requireCortexTls
       ),
       wsUrl: validateSettingsEndpoint(
         wsUrl,
         "websocket",
         "ws://localhost:9308/ws/tail",
-        requireTls
+        requireCollectorTls
       ),
     };
 
@@ -256,6 +286,9 @@ export default function SettingsPage() {
 
     setEndpointErrors({});
     try {
+      validateEndpointUrl(collectorUrl, { purpose: "http", requireTls: requireCollectorTls });
+      validateEndpointUrl(cortexUrl, { purpose: "http", requireTls: requireCortexTls });
+      validateEndpointUrl(wsUrl, { purpose: "websocket", requireTls: requireCollectorTls });
       store.setCollectorUrl(collectorUrl);
       store.setCortexUrl(cortexUrl);
       store.setWsUrl(wsUrl);
@@ -263,19 +296,19 @@ export default function SettingsPage() {
       toast.error(error instanceof Error ? error.message : "Invalid endpoint URL");
       return;
     }
-    const trimmedApiKey = apiKey.trim();
     store.setApiKey(apiKey);
     store.setCortexApiKey(cortexApiKey);
     store.setActiveCollector(activeCollector);
     store.setActiveEnvironment(activeEnvironment);
     store.setAutoRefreshInterval(autoRefreshInterval);
 
-    if (redirectFrom) {
+    if (redirectTarget) {
       if (trimmedApiKey) {
+        clearRedirectTarget();
         toast.success("Settings saved successfully");
-        navigate(redirectFrom, { replace: true });
+        navigate(redirectTarget, { replace: true });
       } else {
-        toast.info(`Settings saved. Enter a Collector API key to open ${redirectFrom}.`);
+        toast.info(`Settings saved. Enter a Collector API key to open ${redirectTarget}.`);
         apiKeyInputRef.current?.focus();
       }
       return;
@@ -315,37 +348,49 @@ export default function SettingsPage() {
           </Button>
           <Button size="sm" onClick={handleSave} className="gap-1.5">
             <Save className="h-3.5 w-3.5" />
-            {redirectFrom ? "Save & Continue" : "Save Changes"}
+            {redirectTarget ? "Save & Continue" : "Save Changes"}
           </Button>
         </div>
       </div>
 
-      {/* Contextual Auth Redirect / Missing Key Banner */}
-      {showAuthBanner && (
-        <div
-          role="status"
-          className="flex items-start sm:items-center gap-3 rounded-lg border border-primary/30 bg-primary/10 px-4 py-3 text-sm text-foreground"
+      {showOnboardingBanner && (
+        <section
+          aria-label="Collector Connection Onboarding"
+          className="w-full rounded-lg bg-violet-500/10 dark:bg-violet-950/25 border border-violet-500/30 px-4 py-3.5 flex items-center justify-between gap-3.5"
         >
-          <div className="mt-0.5 sm:mt-0 flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-primary/30 bg-primary/15 text-primary">
-            <Key className="h-3.5 w-3.5" />
+          <div role="status" className="flex items-start sm:items-center gap-3.5 min-w-0">
+            <div className="mt-0.5 sm:mt-0 h-8 w-8 rounded-md bg-violet-600/20 border border-violet-500/30 flex items-center justify-center text-violet-500 dark:text-violet-400 shrink-0">
+              <Key className="h-4 w-4" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-sm font-semibold text-foreground">
+                Connect your Loza Collector to continue
+              </h2>
+              <p className="text-xs text-muted-foreground mt-0.5 break-words">
+                {redirectTarget ? (
+                  <>
+                    A collector API key is required for this browser session. Enter your token below and save to return to{" "}
+                    <code className="font-mono text-violet-600 dark:text-violet-300 break-all">
+                      {redirectTarget}
+                    </code>
+                  </>
+                ) : (
+                  "A collector API key is required for this browser session to query events, inspect traces, and view dashboards."
+                )}
+              </p>
+            </div>
           </div>
-          <p className="leading-snug min-w-0 break-words">
-            {redirectFrom ? (
-              <>
-                Collector API key required to open{" "}
-                <code className="rounded border border-primary/30 bg-primary/20 px-1.5 py-0.5 font-mono text-xs font-medium text-foreground">
-                  {redirectFrom}
-                </code>
-                . Enter your key for this browser session below and save to return automatically.
-              </>
-            ) : (
-              <>
-                Collector API key required for this browser session to access operational routes.
-                Enter your key below and save to continue.
-              </>
-            )}
-          </p>
-        </div>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            onClick={() => setBannerDismissed(true)}
+            aria-label="Dismiss onboarding banner"
+            className="h-7 w-7 shrink-0 text-muted-foreground hover:text-foreground"
+          >
+            <X className="h-3.5 w-3.5" />
+          </Button>
+        </section>
       )}
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -380,14 +425,14 @@ export default function SettingsPage() {
                   value={apiKey}
                   onChange={(e) => setApiKey(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter" && redirectFrom) {
+                    if (e.key === "Enter" && redirectTarget) {
                       e.preventDefault();
                       handleSave();
                     }
                   }}
                   placeholder="lz_secret_••••••••••••"
                   className={
-                    redirectFrom && !store.apiKey
+                    redirectTarget && !store.apiKey
                       ? "font-mono text-sm border-primary ring-2 ring-primary/25"
                       : "font-mono text-sm"
                   }
@@ -420,9 +465,9 @@ export default function SettingsPage() {
         {/* Row 1 Right: Collector Connection Card */}
         <Card className="bg-card border-border flex flex-col">
           <CardHeader className="pb-3">
-            <div className="flex items-center justify-between">
-              <CardTitle className="text-base font-semibold flex items-center gap-2">
-                <div className="h-7 w-7 rounded-md bg-primary/10 flex items-center justify-center text-primary">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <CardTitle className="text-base font-semibold flex items-center gap-2 whitespace-nowrap">
+                <div className="h-7 w-7 rounded-md bg-primary/10 flex items-center justify-center text-primary shrink-0">
                   <Server className="h-4 w-4" />
                 </div>
                 Loza Collector (:9308)
@@ -437,16 +482,20 @@ export default function SettingsPage() {
                 )}
                 {collectorTest.tested && (
                   collectorTest.ok ? (
-                    <Badge variant="default" className="text-xs rounded-full gap-1.5">
-                      <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-current" />
-                      {collectorTest.latencyMs}ms
-                    </Badge>
-                  ) : (
                     <Badge
                       variant="outline"
-                      className="text-xs rounded-full gap-1.5 bg-destructive/15 text-destructive border-destructive/30"
+                      className="gap-1.5 rounded-full text-[11px] font-medium whitespace-nowrap shrink-0 bg-emerald-500/15 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-400 border-emerald-500/30"
                     >
-                      <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-destructive" />
+                      <span
+                        aria-hidden="true"
+                        className="h-1.5 w-1.5 rounded-full bg-emerald-500 dark:bg-emerald-400 shrink-0"
+                      />
+                      {collectorTest.draftKeyVerified
+                        ? `${collectorTest.latencyMs}ms · Draft key verified`
+                        : `${collectorTest.latencyMs}ms`}
+                    </Badge>
+                  ) : (
+                    <Badge variant="destructive" className="text-xs whitespace-nowrap shrink-0">
                       Offline
                     </Badge>
                   )

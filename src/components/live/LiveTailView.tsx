@@ -204,7 +204,7 @@ export function LiveTailView() {
               </span>
             </LiveStatus>
 
-            <Badge variant="outline" className="text-xs font-mono text-emerald-400 border-emerald-500/30 gap-1">
+            <Badge variant="outline" className="text-xs font-mono text-emerald-700 dark:text-emerald-400 border-emerald-500/30 gap-1">
               <Zap aria-hidden="true" className="h-3 w-3" />
               {stats.eventsPerSecond} events/sec
             </Badge>
@@ -377,7 +377,7 @@ export function LiveTailView() {
       {/* Real-time Streaming Event Log Stream Table */}
       <div
         ref={listRef}
-        className="flex-1 overflow-y-auto font-mono text-[11px] p-2 bg-black/40 space-y-0.5"
+        className="flex-1 overflow-y-auto font-mono text-[11px] p-2 bg-background dark:bg-black/40 space-y-0.5"
       >
         {displayEvents.length === 0 ? (
           isErrorState ? (
@@ -396,7 +396,7 @@ export function LiveTailView() {
                   {connectionError ||
                     "Unable to connect to Collector stream. Verify the Collector is running or review your endpoint settings."}
                 </p>
-                <div className="font-mono text-[11px] text-foreground/80 bg-black/40 border border-red-900/30 rounded-md px-3 py-1.5 mb-5 inline-block max-w-full break-all">
+                <div className="font-mono text-[11px] text-foreground/80 bg-muted/50 dark:bg-black/40 border border-red-900/30 rounded-md px-3 py-1.5 mb-5 inline-block max-w-full break-all">
                   Endpoint: {wsUrl} (WebSocket)
                 </div>
                 <div className="flex items-center justify-center gap-2.5">
@@ -430,7 +430,7 @@ export function LiveTailView() {
                 <p className="text-xs text-muted-foreground leading-relaxed mb-4">
                   {connectionError || "The live tail stream is currently disconnected."}
                 </p>
-                <div className="font-mono text-[11px] text-muted-foreground bg-black/40 border border-border rounded-md px-3 py-1.5 mb-5 inline-block max-w-full break-all">
+                <div className="font-mono text-[11px] text-muted-foreground bg-muted/50 dark:bg-black/40 border border-border rounded-md px-3 py-1.5 mb-5 inline-block max-w-full break-all">
                   Endpoint: {wsUrl} (WebSocket)
                 </div>
                 <div className="flex items-center justify-center gap-2.5">
@@ -453,7 +453,7 @@ export function LiveTailView() {
             <div className="flex flex-col items-center justify-center h-full text-center space-y-2 text-muted-foreground py-20">
               <Activity className="h-8 w-8 animate-pulse text-amber-400/70" />
               <p className="text-xs">Connecting to Collector stream...</p>
-              <span className="text-[10px] text-muted-foreground/60 font-mono">
+              <span className="text-[10px] text-muted-foreground font-mono">
                 Endpoint: {wsUrl} (WebSocket)
               </span>
             </div>
@@ -461,7 +461,7 @@ export function LiveTailView() {
             <div className="flex flex-col items-center justify-center h-full text-center space-y-2 text-muted-foreground py-20">
               <Search className="h-7 w-7 text-muted-foreground/50" />
               <p className="text-xs">No buffered events match the active filters.</p>
-              <span className="text-[10px] text-muted-foreground/60 font-mono">
+              <span className="text-[10px] text-muted-foreground font-mono">
                 Endpoint: {wsUrl} (WebSocket)
               </span>
             </div>
@@ -469,7 +469,7 @@ export function LiveTailView() {
             <div className="flex flex-col items-center justify-center h-full text-center space-y-2 text-muted-foreground py-20">
               <Activity className="h-8 w-8 animate-pulse text-muted-foreground/50" />
               <p className="text-xs">Waiting for live wide events to stream...</p>
-              <span className="text-[10px] text-muted-foreground/60 font-mono">
+              <span className="text-[10px] text-muted-foreground font-mono">
                 Endpoint: {wsUrl} (WebSocket)
               </span>
             </div>
@@ -503,7 +503,7 @@ export function LiveTailView() {
                     : "text-foreground/90"
                 }`}
               >
-                <span className="text-muted-foreground/60 text-[10px] select-none flex-shrink-0 w-16">
+                <span className="text-muted-foreground text-[10px] select-none flex-shrink-0 w-16">
                   {time}
                 </span>
 
