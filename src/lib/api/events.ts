@@ -167,6 +167,14 @@ export async function getTopErrors(limit = 10): Promise<QueryResult> {
   );
 }
 
+export async function getErrorSummary(): Promise<QueryResult> {
+  return queryLqlEvents(
+    `from events | where level = "error" or level = "fatal" | summarize event_count = count()`,
+    {},
+    1,
+  );
+}
+
 export async function getDistinctServices(): Promise<string[]> {
   const res = await queryLqlEvents("from events | distinct service | take 100");
   return res.rows.map((r) => String(r.service || r.distinct_service || "")).filter(Boolean);
