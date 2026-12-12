@@ -1,5 +1,5 @@
-import { lazy, Suspense, type ReactNode } from "react";
-import { Navigate, Outlet, Route, Routes, useLocation } from "react-router-dom";
+import { lazy, Suspense, useState, type ReactNode } from "react";
+import { Navigate, Outlet, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { Providers } from "./providers";
 import { AppShell } from "@/components/layout/app-shell";
 import { ThemeProvider } from "@/components/layout/theme-provider";
@@ -33,7 +33,22 @@ function PageLoader() {
 // the boundary actually clears when the user changes routes.
 function RoutedErrorBoundary({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
-  return <ErrorBoundary resetKey={pathname}>{children}</ErrorBoundary>;
+  const navigate = useNavigate();
+  const [resetCount, setResetCount] = useState(0);
+  return (
+    <ErrorBoundary
+      resetKey={`${pathname}:${resetCount}`}
+      onReturnHome={() => {
+        if (pathname === "/") {
+          setResetCount((count) => count + 1);
+        } else {
+          navigate("/");
+        }
+      }}
+    >
+      {children}
+    </ErrorBoundary>
+  );
 }
 
 /**
