@@ -1,6 +1,7 @@
 import * as React from "react"
 import { cn } from "@/lib/cn"
 import { getHeatmapValueRange, isFiniteHeatmapPoint } from "@/lib/panel-math"
+import { HeatmapGrid } from "@/components/charts/HeatmapGrid"
 
 // A delimiter-free, unambiguous key for an (x, y) cell. Using a plain
 // `${x}:${y}` concatenation collides whenever a label contains the delimiter
@@ -13,11 +14,13 @@ interface HeatmapDataPoint {
   value: number
 }
 
-interface HeatmapChartProps {
+export interface HeatmapChartProps {
   data: HeatmapDataPoint[]
   colorScale?: [string, string]
   className?: string
   cellSize?: number
+  title?: string
+  showValueLabels?: boolean
 }
 
 /**
@@ -39,30 +42,12 @@ export function computeValueRange(data: readonly HeatmapDataPoint[]): { min: num
   return { min, max }
 }
 
-function interpolateColor(minColor: string, maxColor: string, ratio: number): string {
-  const parseHex = (hex: string) => {
-    const h = hex.replace("#", "")
-    return [
-      parseInt(h.substring(0, 2), 16),
-      parseInt(h.substring(2, 4), 16),
-      parseInt(h.substring(4, 6), 16),
-    ]
-  }
-
-  const [r1, g1, b1] = parseHex(minColor)
-  const [r2, g2, b2] = parseHex(maxColor)
-  const r = Math.round(r1 + (r2 - r1) * ratio)
-  const g = Math.round(g1 + (g2 - g1) * ratio)
-  const b = Math.round(b1 + (b2 - b1) * ratio)
-
-  return `rgb(${r}, ${g}, ${b})`
-}
-
 export function HeatmapChart({
   data,
-  colorScale = ["#081417", "#6F00FF"],
   className,
-  cellSize = 16,
+  cellSize = 24,
+  title = "Heatmap chart",
+  showValueLabels = false,
 }: HeatmapChartProps) {
   // Drop malformed points so one bad row cannot blank the chart or produce NaN colors.
   const validData = React.useMemo(() => data.filter(isFiniteHeatmapPoint), [data])
@@ -77,65 +62,24 @@ export function HeatmapChart({
     return map
   }, [validData])
 
-  const getColor = (value: number) => {
-    if (valueRange.max === valueRange.min) return colorScale[0]
-    const ratio = (value - valueRange.min) / (valueRange.max - valueRange.min)
-    return interpolateColor(colorScale[0], colorScale[1], ratio)
-  }
+  const getValue = React.useCallback(
+    (x: string, y: string) => dataMap.get(cellKey(x, y)) ?? 0,
+    [dataMap],
+  )
 
   return (
-    <div className={cn("inline-block", className)}>
-      <div className="flex">
-        <div className="flex flex-col justify-end pr-2">
-          {yLabels.map((label) => (
-            <div
-              key={label}
-              className="flex items-center justify-end text-xs text-muted-foreground font-mono"
-              style={{ height: cellSize + 2, marginRight: 4 }}
-            >
-              {label}
-            </div>
-          ))}
-        </div>
-        <div>
-          <div className="flex mb-1">
-            {xLabels.map((label) => (
-              <div
-                key={label}
-                className="text-xs text-muted-foreground text-center font-mono"
-                style={{ width: cellSize + 2 }}
-              >
-                {label}
-              </div>
-            ))}
-          </div>
-          <div
-            className="grid gap-px"
-            style={{
-              gridTemplateColumns: `repeat(${xLabels.length}, ${cellSize}px)`,
-              gridTemplateRows: `repeat(${yLabels.length}, ${cellSize}px)`,
-            }}
-          >
-            {yLabels.map((y) =>
-              xLabels.map((x) => {
-                const value = dataMap.get(cellKey(x, y)) ?? 0
-                return (
-                  <div
-                    key={cellKey(x, y)}
-                    className="rounded-sm cursor-default transition-all duration-150 hover:ring-1 hover:ring-primary hover:ring-offset-1 hover:ring-offset-background"
-                    style={{
-                      backgroundColor: getColor(value),
-                      width: cellSize,
-                      height: cellSize,
-                    }}
-                    title={`${x}, ${y}: ${value}`}
-                  />
-                )
-              })
-            )}
-          </div>
-        </div>
-      </div>
+    <div className={cn("inline-block max-w-full", className)}>
+      <HeatmapGrid
+        xLabels={xLabels}
+        yLabels={yLabels}
+        getValue={getValue}
+        minValue={valueRange.min}
+        maxValue={valueRange.max}
+        cellSize={cellSize}
+        ariaLabel={title}
+        showValueLabels={showValueLabels}
+        formatCellTitle={(x, y, value) => `${x}, ${y}: ${value ?? 0}`}
+      />
     </div>
   )
 }
