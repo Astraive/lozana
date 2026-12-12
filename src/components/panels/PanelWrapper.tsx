@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useQueryEvents } from "@/lib/hooks";
+import { useAppStore } from "@/stores/app.store";
 import { useDashboardStore } from "@/stores/dashboard.store";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -47,7 +48,12 @@ export function PanelWrapper({
 }: PanelWrapperProps) {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const finalQuery = useDashboardStore((s) => s.interpolateQuery(panel.query));
-  const isEditingLayout = useDashboardStore((s) => s.isEditingLayout);
+  const autoRefreshInterval = useAppStore((s) => s.autoRefreshInterval);
+  const effectiveRefetchInterval =
+    refetchInterval ??
+    (Number.isFinite(autoRefreshInterval) && autoRefreshInterval > 0
+      ? autoRefreshInterval * 1000
+      : false);
 
   const queryResult = useQueryEvents(
     finalQuery,
@@ -55,7 +61,7 @@ export function PanelWrapper({
     500,
     isPanelQueryEnabled(panel, enabled),
     undefined,
-    refetchInterval,
+    effectiveRefetchInterval,
   );
 
   const toggleFullscreen = () => {
@@ -68,7 +74,7 @@ export function PanelWrapper({
         isFullscreen
           ? "fixed inset-4 z-50 shadow-2xl ring-2 ring-primary bg-card/95 backdrop-blur"
           : "h-full w-full"
-      } ${isEditingLayout ? "ring-1 ring-primary/40" : ""}`}
+      }`}
     >
       <CardHeader className="p-3 pb-2 flex-shrink-0 flex flex-row items-center justify-between border-b border-border/50 bg-card/50">
         <div className="flex items-center gap-2 overflow-hidden mr-2">

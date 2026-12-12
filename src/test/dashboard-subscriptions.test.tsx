@@ -150,7 +150,6 @@ describe("scoped dashboard store subscriptions", () => {
       dashboards: [dashboard],
       activeDashboardId: dashboard.id,
       variableValues: { service: "all", environment: "prod" },
-      isEditingLayout: false,
     });
 
     render(<DashboardGrid dashboard={dashboard} />);
