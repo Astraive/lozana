@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { Link } from "react-router-dom";
-import { useServiceGraph } from "@/lib/hooks";
+import { Link, useNavigate } from "react-router-dom";
+import { useDistinctServices, useServiceGraph } from "@/lib/hooks";
 import { ServiceTopologyGraph } from "@/components/topology/ServiceTopologyGraph";
 import { buildServiceExploreHref } from "@/lib/lql/explore-links";
 import { Card, CardContent } from "@/components/ui/card";
@@ -17,16 +17,28 @@ import {
 } from "lucide-react";
 
 export default function ServicesPage() {
+  const navigate = useNavigate();
   const [search, setSearch] = useState("");
   const [serviceRootInput, setServiceRootInput] = useState("");
   const [serviceRoot, setServiceRoot] = useState("");
   const [activeTab, setActiveTab] = useState<"topology" | "grid">("topology");
+
+  const distinctServicesQuery = useDistinctServices();
+  const discoveredServices = distinctServicesQuery.data ?? [];
+  const filteredDiscoveredServices = discoveredServices.filter((name) =>
+    name.toLowerCase().includes(search.toLowerCase())
+  );
 
   const graphQuery = useServiceGraph(serviceRoot);
   const graph = graphQuery.data;
   const filteredServices = (graph?.nodes ?? []).filter((service) =>
     service.name.toLowerCase().includes(search.toLowerCase())
   );
+
+  const handleSelectServiceRoot = (serviceName: string) => {
+    setServiceRootInput(serviceName);
+    setServiceRoot(serviceName);
+  };
 
   return (
     <div className="space-y-6 pb-16">
@@ -97,14 +109,122 @@ export default function ServicesPage() {
 
       {!serviceRoot ? (
         <Card className="min-h-[420px] bg-card border-border">
-          <CardContent className="h-full min-h-[420px] flex flex-col items-center justify-center gap-3 text-center">
-            <Network className="h-8 w-8 text-muted-foreground" />
-            <div>
-              <p className="text-sm font-semibold">Choose a topology root</p>
-              <p className="mt-1 max-w-md text-xs text-muted-foreground">
-                Cortex returns a graph rooted at one service. Enter a service name above to load its dependencies.
+          <CardContent className="p-5 flex flex-col gap-5">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-border/70">
+              <h2 className="text-sm font-semibold tracking-tight">
+                {distinctServicesQuery.isLoading
+                  ? "Discovered Services"
+                  : `Discovered Services (${filteredDiscoveredServices.length})`}
+              </h2>
+              <p className="text-xs text-muted-foreground">
+                Select a service to load its Cortex dependency topology
               </p>
             </div>
+
+            {distinctServicesQuery.isLoading ? (
+              <div
+                role="status"
+                aria-label="Discovering active services"
+                className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"
+              >
+                {Array.from({ length: 6 }).map((_, idx) => (
+                  <div
+                    key={idx}
+                    className="rounded-lg border border-border/70 bg-muted/20 p-4 space-y-4 animate-pulse"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="h-4 w-32 rounded bg-muted" />
+                      <div className="h-5 w-16 rounded-full bg-muted" />
+                    </div>
+                    <div className="flex items-center justify-between pt-2 border-t border-border/50">
+                      <div className="h-3.5 w-20 rounded bg-muted" />
+                      <div className="h-3.5 w-16 rounded bg-muted" />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : distinctServicesQuery.isError ? (
+              <div className="min-h-[300px] flex flex-col items-center justify-center gap-3 text-center">
+                <AlertCircle className="h-7 w-7 text-destructive" />
+                <div>
+                  <p className="text-sm font-semibold">Service discovery unavailable</p>
+                  <p className="mt-1 max-w-md text-xs text-muted-foreground">
+                    Could not load active services from the collector. You can still enter a root service name above to query Cortex directly.
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => distinctServicesQuery.refetch()}
+                  className="gap-1.5"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  Retry
+                </Button>
+              </div>
+            ) : discoveredServices.length === 0 ? (
+              <div className="min-h-[300px] flex flex-col items-center justify-center gap-3 text-center">
+                <Network className="h-8 w-8 text-muted-foreground" />
+                <div>
+                  <p className="text-sm font-semibold">No services discovered yet</p>
+                  <p className="mt-1 max-w-md text-xs text-muted-foreground">
+                    Cortex returns a graph rooted at one service. Enter a service name above to load its dependencies.
+                  </p>
+                </div>
+              </div>
+            ) : filteredDiscoveredServices.length === 0 ? (
+              <div className="min-h-[300px] flex flex-col items-center justify-center gap-2 text-center text-sm text-muted-foreground">
+                <p>No discovered service matches “{search}”.</p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                {filteredDiscoveredServices.map((serviceName) => (
+                  <Card
+                    key={serviceName}
+                    className="bg-card/80 border-border hover:border-primary/60 transition-colors cursor-pointer group shadow-sm"
+                    onClick={() => handleSelectServiceRoot(serviceName)}
+                  >
+                    <CardContent className="p-4 flex flex-col justify-between gap-4">
+                      <div className="flex items-start justify-between gap-2">
+                        <h3 className="text-sm font-semibold font-mono text-foreground group-hover:text-primary transition-colors truncate">
+                          {serviceName}
+                        </h3>
+                        <Badge
+                          variant="outline"
+                          className="text-[10px] font-mono text-muted-foreground shrink-0"
+                        >
+                          Active
+                        </Badge>
+                      </div>
+
+                      <div className="flex items-center justify-between pt-3 border-t border-border/60 text-xs">
+                        <button
+                          type="button"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            handleSelectServiceRoot(serviceName);
+                          }}
+                          className="font-medium text-primary hover:underline cursor-pointer"
+                        >
+                          Load topology
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            navigate(`/traces?service=${encodeURIComponent(serviceName)}`);
+                          }}
+                          className="text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+                        >
+                          View traces
+                        </button>
+                      </div>
+                    </CardContent>
+                  </Card>
+                ))}
+              </div>
+            )}
           </CardContent>
         </Card>
       ) : graphQuery.isLoading ? (

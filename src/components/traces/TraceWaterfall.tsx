@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -11,19 +11,51 @@ import {
 } from "lucide-react";
 import type { TraceTree, TraceSpan } from "@/lib/traces/trace-builder";
 
+const ROW_HEIGHT = 40; // Matches h-10 (2.5rem = 40px)
+const DEFAULT_VIEWPORT_HEIGHT = 600;
+const OVERSCAN = 10;
+
 interface TraceWaterfallProps {
   traceTree: TraceTree;
   selectedSpanId?: string;
   onSelectSpan: (span: TraceSpan) => void;
 }
 
-export function TraceWaterfall({
+export const TraceWaterfall = memo(function TraceWaterfall({
   traceTree,
   selectedSpanId,
   onSelectSpan,
 }: TraceWaterfallProps) {
   const [collapsedSpans, setCollapsedSpans] = useState<Record<string, boolean>>({});
+  const [prevTraceId, setPrevTraceId] = useState(traceTree.trace_id);
   const [highlightCriticalPath, setHighlightCriticalPath] = useState(true);
+  const [scrollTop, setScrollTop] = useState(0);
+  const [viewportHeight, setViewportHeight] = useState(DEFAULT_VIEWPORT_HEIGHT);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+
+  if (prevTraceId !== traceTree.trace_id) {
+    setPrevTraceId(traceTree.trace_id);
+    setCollapsedSpans({});
+    setScrollTop(0);
+  }
+
+  useEffect(() => {
+    if (scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTop = 0;
+    }
+  }, [traceTree.trace_id]);
+
+  useEffect(() => {
+    const el = scrollContainerRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+
+    const observer = new ResizeObserver(() => {
+      const nextHeight = el.clientHeight > 0 ? el.clientHeight : DEFAULT_VIEWPORT_HEIGHT;
+      setViewportHeight((prev) => (prev === nextHeight ? prev : nextHeight));
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
   const toggleCollapse = (spanId: string) => {
     setCollapsedSpans((prev) => ({ ...prev, [spanId]: !prev[spanId] }));
@@ -40,7 +72,44 @@ export function TraceWaterfall({
 
   const totalDuration = Math.max(1, traceTree.total_duration_ms);
 
-  // Recursive flat rendering of visible spans
+  // Iteratively flatten visible spans in pre-order DFS with cycle protection
+  const visibleSpans = useMemo(() => {
+    const result: TraceSpan[] = [];
+    const visited = new Set<string>();
+    const stack: TraceSpan[] = [];
+
+    for (let i = traceTree.root_spans.length - 1; i >= 0; i--) {
+      stack.push(traceTree.root_spans[i]);
+    }
+
+    while (stack.length > 0) {
+      const span = stack.pop()!;
+      if (visited.has(span.id)) continue;
+      visited.add(span.id);
+      result.push(span);
+
+      if (!collapsedSpans[span.id] && span.children.length > 0) {
+        for (let i = span.children.length - 1; i >= 0; i--) {
+          stack.push(span.children[i]);
+        }
+      }
+    }
+
+    return result;
+  }, [traceTree.root_spans, collapsedSpans]);
+
+  const totalHeight = visibleSpans.length * ROW_HEIGHT;
+  const effectiveViewportHeight =
+    viewportHeight > 0 ? viewportHeight : DEFAULT_VIEWPORT_HEIGHT;
+  const maxScrollTop = Math.max(0, totalHeight - effectiveViewportHeight);
+  const clampedScrollTop = Math.min(scrollTop, maxScrollTop);
+
+  const startIndex = Math.max(0, Math.floor(clampedScrollTop / ROW_HEIGHT) - OVERSCAN);
+  const visibleCount = Math.ceil(effectiveViewportHeight / ROW_HEIGHT) + OVERSCAN * 2;
+  const endIndex = Math.min(visibleSpans.length, startIndex + visibleCount);
+  const renderedSpans = visibleSpans.slice(startIndex, endIndex);
+  const offsetY = startIndex * ROW_HEIGHT;
+
   const renderSpanRow = (span: TraceSpan) => {
     const isCollapsed = collapsedSpans[span.id];
     const isSelected = selectedSpanId === span.id;
@@ -55,39 +124,39 @@ export function TraceWaterfall({
     );
 
     return (
-      <div key={span.id} className="flex flex-col">
-        {/* Row Item */}
-        <div
-          className={`relative flex items-center h-10 border-b border-border/40 hover:bg-accent/40 transition-colors text-xs select-none ${
-            isSelected
-              ? "bg-primary/15 hover:bg-primary/20"
-              : isCritical
-              ? "bg-amber-500/5 dark:bg-amber-500/10"
-              : ""
-          }`}
-        >
-          {hasChildren && (
-            <button
-              type="button"
-              aria-expanded={!isCollapsed}
-              aria-label={isCollapsed ? `Expand ${span.name} child spans` : `Collapse ${span.name} child spans`}
-              onClick={() => toggleCollapse(span.id)}
-              style={{ left: `${Math.max(8, span.depth * 20 + 8)}px` }}
-              className="absolute z-10 h-5 w-5 rounded flex items-center justify-center text-muted-foreground hover:text-foreground cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              {isCollapsed ? (
-                <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
-              ) : (
-                <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
-              )}
-            </button>
-          )}
-
+      <div
+        key={span.id}
+        data-span-id={span.id}
+        className={`relative flex items-center h-10 border-b border-border/40 hover:bg-accent/40 transition-colors text-xs select-none ${
+          isSelected
+            ? "bg-primary/15 hover:bg-primary/20"
+            : isCritical
+            ? "bg-amber-500/5 dark:bg-amber-500/10"
+            : ""
+        }`}
+      >
+        {hasChildren && (
           <button
             type="button"
-            onClick={() => onSelectSpan(span)}
-            className="w-full h-full flex items-center text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            aria-expanded={!isCollapsed}
+            aria-label={isCollapsed ? `Expand ${span.name} child spans` : `Collapse ${span.name} child spans`}
+            onClick={() => toggleCollapse(span.id)}
+            style={{ left: `${Math.max(8, span.depth * 20 + 8)}px` }}
+            className="absolute z-10 h-5 w-5 rounded flex items-center justify-center text-muted-foreground hover:text-foreground cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
+            {isCollapsed ? (
+              <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+            ) : (
+              <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+          </button>
+        )}
+
+        <button
+          type="button"
+          onClick={() => onSelectSpan(span)}
+          className="w-full h-full flex items-center text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        >
             {/* Left Column: Span Hierarchy & Info */}
             <div
               className="w-[45%] flex items-center pr-2 overflow-hidden flex-shrink-0"
@@ -137,7 +206,6 @@ export function TraceWaterfall({
                 </span>
               )}
             </div>
-
             {/* Right Column: Gantt Timeline Bar */}
             <div className="w-[55%] h-full flex items-center pr-4 pl-2 relative border-l border-border/50">
               {/* Timeline Bar */}
@@ -182,10 +250,6 @@ export function TraceWaterfall({
               </div>
             </div>
           </button>
-        </div>
-
-        {/* Children Spans */}
-        {!isCollapsed && span.children.map((child) => renderSpanRow(child))}
       </div>
     );
   };
@@ -277,9 +341,18 @@ export function TraceWaterfall({
       </div>
 
       {/* Waterfall Spans Scrollable Container */}
-      <div className="flex-1 overflow-y-auto">
-        {traceTree.root_spans.map((root) => renderSpanRow(root))}
+      <div
+        ref={scrollContainerRef}
+        onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
+        className="flex-1 overflow-y-auto"
+        data-testid="trace-waterfall-scroll"
+      >
+        <div style={{ height: `${totalHeight}px`, position: "relative" }}>
+          <div style={{ transform: `translateY(${offsetY}px)` }}>
+            {renderedSpans.map((span) => renderSpanRow(span))}
+          </div>
+        </div>
       </div>
     </div>
   );
-}
+});

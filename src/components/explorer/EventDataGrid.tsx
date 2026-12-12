@@ -26,6 +26,7 @@ import {
   ArrowUpDown,
   Split,
   Eye,
+  RotateCcw,
 } from "lucide-react";
 import { toast } from "sonner";
 import { writeTextWithFeedback } from "@/lib/clipboard";
@@ -53,6 +54,69 @@ const DEFAULT_VISIBLE_COLUMNS = [
   "trace_id",
 ];
 
+const CANONICAL_COLUMN_SET = new Set([
+  "event_id",
+  "timestamp",
+  "received_at",
+  "service",
+  "version",
+  "environment",
+  "release",
+  "deployment_id",
+  "region",
+  "host",
+  "event",
+  "kind",
+  "level",
+  "outcome",
+  "event_state",
+  "message",
+  "error_code",
+  "error_type",
+  "error_message",
+  "error_stack",
+  "duration_ms",
+  "started_at",
+  "finished_at",
+  "request_id",
+  "trace_id",
+  "span_id",
+  "parent_span_id",
+  "incident_id",
+  "method",
+  "path",
+  "route",
+  "status_code",
+  "user_agent",
+  "http_status",
+  "sdk_name",
+  "sdk_version",
+  "schema_version",
+  "event_version",
+  "attrs",
+  "process",
+  "checkpoints",
+  "user",
+  "tenant",
+  "http",
+  "resource",
+]);
+
+function serializeStableValue(val: unknown, seen = new WeakSet<object>()): string {
+  if (val === null) return "null";
+  if (val === undefined) return "undefined";
+  if (typeof val !== "object") return JSON.stringify(val);
+  if (seen.has(val)) return '"[Circular]"';
+  seen.add(val);
+  if (Array.isArray(val)) {
+    return `[${val.map((item) => serializeStableValue(item, seen)).join(",")}]`;
+  }
+  const entries = Object.entries(val as Record<string, unknown>).sort(([a], [b]) =>
+    a.localeCompare(b),
+  );
+  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${serializeStableValue(v, seen)}`).join(",")}}`;
+}
+
 /**
  * Stable identifier for a grid row. Both the row's rendered identity and the
  * copy-success feedback use this so they always agree, including for events
@@ -63,6 +127,41 @@ export function getEventRowId(
   index: number,
 ): string {
   return String(event.event_id || index);
+}
+
+/**
+ * Deterministic selection/diff key for any query row. Uses `event_id` when
+ * present, or a canonicalized content key when `event_id` is absent so rows
+ * without `event_id` (e.g. `summarize` / `project`) do not collide and remain
+ * stable across sorting.
+ */
+export function getStableRowKey(
+  event: LozaEvent | Record<string, unknown>,
+): string {
+  const rawId = event.event_id;
+  if (rawId !== undefined && rawId !== null && String(rawId).trim() !== "") {
+    return String(rawId);
+  }
+  return `row:${serializeStableValue(event)}`;
+}
+
+function resolveDefaultVisibleColumns(allColumns: string[]): string[] {
+  if (allColumns.length === 0) {
+    return DEFAULT_VISIBLE_COLUMNS;
+  }
+  if (allColumns.length <= 8) {
+    return allColumns;
+  }
+  const presentDefaults = DEFAULT_VISIBLE_COLUMNS.filter((col) =>
+    allColumns.includes(col),
+  );
+  if (presentDefaults.length >= 4) {
+    const computedExtras = allColumns.filter(
+      (col) => !CANONICAL_COLUMN_SET.has(col) && !presentDefaults.includes(col),
+    );
+    return [...presentDefaults, ...computedExtras.slice(0, 4)];
+  }
+  return allColumns.slice(0, 8);
 }
 
 export function EventDataGrid({
@@ -79,6 +178,9 @@ export function EventDataGrid({
   const copyRequestId = useRef(0);
   const [sortColumn, setSortColumn] = useState<string>("timestamp");
   const [sortDirection, setSortDirection] = useState<"asc" | "desc">("desc");
+  const [columnOverridesBySchema, setColumnOverridesBySchema] = useState<
+    Record<string, string[]>
+  >({});
 
   useEffect(
     () => () => {
@@ -102,26 +204,65 @@ export function EventDataGrid({
     return Array.from(cols);
   }, [events, providedColumns]);
 
-  // Visible columns state
-  const [visibleColumns, setVisibleColumns] = useState<string[]>(() => {
-    if (providedColumns && providedColumns.length > 0) {
-      return providedColumns.slice(0, 8);
+  const schemaSignature = useMemo(() => allColumns.join("\0"), [allColumns]);
+
+  const defaultVisibleColumns = useMemo(
+    () => resolveDefaultVisibleColumns(allColumns),
+    [allColumns],
+  );
+
+  const visibleColumns = useMemo(() => {
+    const override = schemaSignature
+      ? columnOverridesBySchema[schemaSignature]
+      : undefined;
+    if (override) {
+      const valid = override.filter((col) => allColumns.includes(col));
+      return valid.length > 0 ? valid : defaultVisibleColumns;
     }
-    return DEFAULT_VISIBLE_COLUMNS;
-  });
+    return defaultVisibleColumns;
+  }, [schemaSignature, columnOverridesBySchema, allColumns, defaultVisibleColumns]);
+
+  const hasCustomColumns = useMemo(() => {
+    if (visibleColumns.length !== defaultVisibleColumns.length) return true;
+    return visibleColumns.some((col, idx) => col !== defaultVisibleColumns[idx]);
+  }, [visibleColumns, defaultVisibleColumns]);
 
   const toggleColumn = (col: string) => {
-    setVisibleColumns((prev) =>
-      prev.includes(col) ? prev.filter((c) => c !== col) : [...prev, col]
-    );
+    if (!schemaSignature) return;
+    setColumnOverridesBySchema((prev) => {
+      const current = prev[schemaSignature] ?? defaultVisibleColumns;
+      const next = current.includes(col)
+        ? current.filter((c) => c !== col)
+        : [...current, col];
+      return {
+        ...prev,
+        [schemaSignature]: next,
+      };
+    });
   };
+
+  const resetColumns = () => {
+    if (!schemaSignature) return;
+    setColumnOverridesBySchema((prev) => {
+      const next = { ...prev };
+      delete next[schemaSignature];
+      return next;
+    });
+  };
+
+  const effectiveSortColumn = useMemo(() => {
+    if (allColumns.length === 0) return sortColumn;
+    if (sortColumn && allColumns.includes(sortColumn)) return sortColumn;
+    if (allColumns.includes("timestamp")) return "timestamp";
+    return allColumns[0] ?? "";
+  }, [allColumns, sortColumn]);
 
   // Sort events
   const sortedEvents = useMemo(() => {
-    if (!sortColumn) return events;
+    if (!effectiveSortColumn) return events;
     return [...events].sort((a, b) => {
-      const aVal = (a as Record<string, unknown>)[sortColumn];
-      const bVal = (b as Record<string, unknown>)[sortColumn];
+      const aVal = (a as Record<string, unknown>)[effectiveSortColumn];
+      const bVal = (b as Record<string, unknown>)[effectiveSortColumn];
       if (aVal === bVal) return 0;
       if (aVal === undefined || aVal === null) return 1;
       if (bVal === undefined || bVal === null) return -1;
@@ -133,10 +274,10 @@ export function EventDataGrid({
         ? String(aVal).localeCompare(String(bVal))
         : String(bVal).localeCompare(String(aVal));
     });
-  }, [events, sortColumn, sortDirection]);
+  }, [events, effectiveSortColumn, sortDirection]);
 
   const handleSort = (col: string) => {
-    if (sortColumn === col) {
+    if (effectiveSortColumn === col) {
       setSortDirection((prev) => (prev === "asc" ? "desc" : "asc"));
     } else {
       setSortColumn(col);
@@ -192,14 +333,17 @@ export function EventDataGrid({
       );
     }
 
-    if (col === "duration_ms" && typeof val === "number") {
+    if ((col === "duration_ms" || col.endsWith("_duration_ms")) && typeof val === "number") {
       let colorClass = "text-emerald-400";
       if (val >= 1000) colorClass = "text-red-400 font-semibold";
       else if (val >= 300) colorClass = "text-amber-400";
 
+      const formatted =
+        val < 10 ? val.toFixed(2) : Number.isInteger(val) ? val.toFixed(0) : val.toFixed(1);
+
       return (
         <span className={`font-mono text-xs ${colorClass}`}>
-          {val.toFixed(val < 10 ? 2 : 0)}ms
+          {formatted}ms
         </span>
       );
     }
@@ -285,6 +429,21 @@ export function EventDataGrid({
             <DropdownMenuContent align="end" className="w-56 max-h-80 overflow-y-auto">
               <DropdownMenuLabel className="text-xs">Toggle Columns</DropdownMenuLabel>
               <DropdownMenuSeparator />
+              {hasCustomColumns && (
+                <>
+                  <DropdownMenuItem
+                    onClick={(e) => {
+                      e.preventDefault();
+                      resetColumns();
+                    }}
+                    className="text-xs flex items-center gap-1.5 text-primary cursor-pointer"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    <span>Reset columns</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                </>
+              )}
               {allColumns.map((col) => (
                 <DropdownMenuItem
                   key={col}
@@ -319,13 +478,18 @@ export function EventDataGrid({
               {visibleColumns.map((col) => (
                 <SortableTableHead
                   key={col}
-                  sortDirection={sortColumn === col ? sortDirection : false}
+                  sortDirection={effectiveSortColumn === col ? sortDirection : false}
                   onSort={() => handleSort(col)}
                   className="text-xs font-semibold"
                   buttonClassName="gap-1 hover:text-foreground"
                 >
                   <span>{col}</span>
-                  <ArrowUpDown className="h-3 w-3 opacity-40" aria-hidden="true" />
+                  <ArrowUpDown
+                    className={`h-3 w-3 ${
+                      effectiveSortColumn === col ? "opacity-90 text-primary" : "opacity-40"
+                    }`}
+                    aria-hidden="true"
+                  />
                 </SortableTableHead>
               ))}
               <TableHead className="w-16 text-right text-xs">Actions</TableHead>
@@ -344,14 +508,15 @@ export function EventDataGrid({
             ) : (
               sortedEvents.map((evt, idx) => {
                 const eventId = getEventRowId(evt, idx);
-                const isSelected = selectedEventId === eventId;
+                const rowKey = getStableRowKey(evt);
+                const isSelected = Boolean(selectedEventId) && selectedEventId === rowKey;
                 const isDiffSelected = selectedForDiff.some(
-                  (d) => String(d.event_id || "") === eventId
+                  (d) => getStableRowKey(d) === rowKey
                 );
 
                 return (
                   <TableRow
-                    key={eventId}
+                    key={`${rowKey}:${idx}`}
                     onActivate={() => onSelectEvent(evt)}
                     className={`transition-colors border-b border-border/40 ${
                       isSelected

@@ -3,197 +3,201 @@ import * as React from "react"
 import { cn } from "@/lib/cn"
 import { chainEventHandlers, handleRowActivationKeyDown } from "@/lib/ui-utils"
 
-const Table = React.forwardRef<
-  HTMLTableElement,
-  React.HTMLAttributes<HTMLTableElement>
->(({ className, ...props }, ref) => (
-  <div
-    tabIndex={0}
-    className="relative w-full overflow-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
-  >
-    <table
+function Table({ className, ref, ...props }: React.ComponentProps<"table">) {
+  return (
+    <div
+      tabIndex={0}
+      className="relative w-full overflow-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+    >
+      <table
+        ref={ref}
+        className={cn("w-full caption-bottom text-sm font-mono", className)}
+        {...props}
+      />
+    </div>
+  )
+}
+
+function TableHeader({
+  className,
+  ref,
+  ...props
+}: React.ComponentProps<"thead">) {
+  return (
+    <thead ref={ref} className={cn("[&_tr]:border-b", className)} {...props} />
+  )
+}
+
+function TableBody({
+  className,
+  ref,
+  ...props
+}: React.ComponentProps<"tbody">) {
+  return (
+    <tbody
       ref={ref}
-      className={cn("w-full caption-bottom text-sm font-mono", className)}
+      className={cn("[&_tr:last-child]:border-0", className)}
       {...props}
     />
-  </div>
-))
-Table.displayName = "Table"
+  )
+}
 
-const TableHeader = React.forwardRef<
-  HTMLTableSectionElement,
-  React.HTMLAttributes<HTMLTableSectionElement>
->(({ className, ...props }, ref) => (
-  <thead ref={ref} className={cn("[&_tr]:border-b", className)} {...props} />
-))
-TableHeader.displayName = "TableHeader"
+function TableFooter({
+  className,
+  ref,
+  ...props
+}: React.ComponentProps<"tfoot">) {
+  return (
+    <tfoot
+      ref={ref}
+      className={cn(
+        "border-t bg-muted/30 font-medium [&>tr]:last:border-b-0",
+        className
+      )}
+      {...props}
+    />
+  )
+}
 
-const TableBody = React.forwardRef<
-  HTMLTableSectionElement,
-  React.HTMLAttributes<HTMLTableSectionElement>
->(({ className, ...props }, ref) => (
-  <tbody
-    ref={ref}
-    className={cn("[&_tr:last-child]:border-0", className)}
-    {...props}
-  />
-))
-TableBody.displayName = "TableBody"
-
-const TableFooter = React.forwardRef<
-  HTMLTableSectionElement,
-  React.HTMLAttributes<HTMLTableSectionElement>
->(({ className, ...props }, ref) => (
-  <tfoot
-    ref={ref}
-    className={cn(
-      "border-t bg-muted/30 font-medium [&>tr]:last:border-b-0",
-      className
-    )}
-    {...props}
-  />
-))
-TableFooter.displayName = "TableFooter"
-
-interface TableRowProps extends React.HTMLAttributes<HTMLTableRowElement> {
+interface TableRowProps extends React.ComponentProps<"tr"> {
   onActivate?: () => void
 }
 
-const TableRow = React.forwardRef<HTMLTableRowElement, TableRowProps>(
-  ({ className, onActivate, onClick, onKeyDown, tabIndex, ...props }, ref) => {
-    const isInteractive = Boolean(onActivate)
-    const handleClick = isInteractive
-      ? chainEventHandlers(onClick, () => onActivate!())
-      : onClick
-    const handleKeyDown = isInteractive
-      ? chainEventHandlers(
-          onKeyDown,
-          (event: React.KeyboardEvent<HTMLTableRowElement>) => {
-            handleRowActivationKeyDown(event, onActivate!)
-          }
-        )
-      : onKeyDown
+function TableRow({
+  className,
+  onActivate,
+  onClick,
+  onKeyDown,
+  tabIndex,
+  ref,
+  ...props
+}: TableRowProps) {
+  const isInteractive = Boolean(onActivate)
+  const handleClick = isInteractive
+    ? chainEventHandlers(onClick, () => onActivate!())
+    : onClick
+  const handleKeyDown = isInteractive
+    ? chainEventHandlers(
+        onKeyDown,
+        (event: React.KeyboardEvent<HTMLTableRowElement>) => {
+          handleRowActivationKeyDown(event, onActivate!)
+        }
+      )
+    : onKeyDown
 
-    return (
-      <tr
-        ref={ref}
-        tabIndex={tabIndex ?? (isInteractive ? 0 : undefined)}
-        onClick={handleClick}
-        onKeyDown={handleKeyDown}
-        className={cn(
-          "border-b border-border/50 transition-colors hover:bg-primary/5 data-[state=selected]:bg-primary/10",
-          isInteractive &&
-            "cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-          className
-        )}
-        {...props}
-      />
-    )
-  }
-)
-TableRow.displayName = "TableRow"
+  return (
+    <tr
+      ref={ref}
+      tabIndex={tabIndex ?? (isInteractive ? 0 : undefined)}
+      onClick={handleClick}
+      onKeyDown={handleKeyDown}
+      className={cn(
+        "border-b border-border/50 transition-colors hover:bg-primary/5 data-[state=selected]:bg-primary/10",
+        isInteractive &&
+          "cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+        className
+      )}
+      {...props}
+    />
+  )
+}
 
-const TableHead = React.forwardRef<
-  HTMLTableCellElement,
-  React.ThHTMLAttributes<HTMLTableCellElement>
->(({ className, scope = "col", ...props }, ref) => (
-  <th
-    ref={ref}
-    scope={scope}
-    className={cn(
-      "h-10 px-2 text-left align-middle font-semibold text-muted-foreground uppercase tracking-wider text-xs [&:has([role=checkbox])]:pr-0 [&>[role=checkbox]]:translate-y-[2px]",
-      className
-    )}
-    {...props}
-  />
-))
-TableHead.displayName = "TableHead"
+function TableHead({
+  className,
+  scope = "col",
+  ref,
+  ...props
+}: React.ComponentProps<"th">) {
+  return (
+    <th
+      ref={ref}
+      scope={scope}
+      className={cn(
+        "h-10 px-2 text-left align-middle font-semibold text-muted-foreground uppercase tracking-wider text-xs [&:has([role=checkbox])]:pr-0 [&>[role=checkbox]]:translate-y-[2px]",
+        className
+      )}
+      {...props}
+    />
+  )
+}
 
 export type TableSortDirection = "asc" | "desc" | false | null | undefined
 
 interface SortableTableHeadProps
-  extends Omit<React.ThHTMLAttributes<HTMLTableCellElement>, "onClick"> {
+  extends Omit<React.ComponentProps<"th">, "onClick"> {
   sortable?: boolean
   sortDirection?: TableSortDirection
   onSort?: React.MouseEventHandler<HTMLButtonElement>
   buttonClassName?: string
 }
 
-const SortableTableHead = React.forwardRef<
-  HTMLTableCellElement,
-  SortableTableHeadProps
->(
-  (
-    {
-      className,
-      buttonClassName,
-      children,
-      sortable = true,
-      sortDirection,
-      onSort,
-      ...props
-    },
-    ref
-  ) => {
-    if (!sortable) {
-      return (
-        <TableHead ref={ref} className={className} {...props}>
-          {children}
-        </TableHead>
-      )
-    }
-
-    const ariaSort: React.AriaAttributes["aria-sort"] =
-      sortDirection === "asc"
-        ? "ascending"
-        : sortDirection === "desc"
-        ? "descending"
-        : "none"
-
+function SortableTableHead({
+  className,
+  buttonClassName,
+  children,
+  sortable = true,
+  sortDirection,
+  onSort,
+  ref,
+  ...props
+}: SortableTableHeadProps) {
+  if (!sortable) {
     return (
-      <TableHead ref={ref} aria-sort={ariaSort} className={className} {...props}>
-        <button
-          type="button"
-          onClick={onSort}
-          className={cn(
-            "inline-flex w-full items-center gap-1.5 text-left uppercase tracking-wider cursor-pointer select-none rounded-sm hover:text-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background",
-            buttonClassName
-          )}
-        >
-          {children}
-        </button>
+      <TableHead ref={ref} className={className} {...props}>
+        {children}
       </TableHead>
     )
   }
-)
-SortableTableHead.displayName = "SortableTableHead"
 
-const TableCell = React.forwardRef<
-  HTMLTableCellElement,
-  React.TdHTMLAttributes<HTMLTableCellElement>
->(({ className, ...props }, ref) => (
-  <td
-    ref={ref}
-    className={cn(
-      "p-2 align-middle [&:has([role=checkbox])]:pr-0 [&>[role=checkbox]]:translate-y-[2px]",
-      className
-    )}
-    {...props}
-  />
-))
-TableCell.displayName = "TableCell"
+  const ariaSort: React.AriaAttributes["aria-sort"] =
+    sortDirection === "asc"
+      ? "ascending"
+      : sortDirection === "desc"
+      ? "descending"
+      : "none"
 
-const TableCaption = React.forwardRef<
-  HTMLTableCaptionElement,
-  React.HTMLAttributes<HTMLTableCaptionElement>
->(({ className, ...props }, ref) => (
-  <caption
-    ref={ref}
-    className={cn("mt-4 text-sm text-muted-foreground", className)}
-    {...props}
-  />
-))
-TableCaption.displayName = "TableCaption"
+  return (
+    <TableHead ref={ref} aria-sort={ariaSort} className={className} {...props}>
+      <button
+        type="button"
+        onClick={onSort}
+        className={cn(
+          "inline-flex w-full items-center gap-1.5 text-left uppercase tracking-wider cursor-pointer select-none rounded-sm hover:text-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background",
+          buttonClassName
+        )}
+      >
+        {children}
+      </button>
+    </TableHead>
+  )
+}
+
+function TableCell({ className, ref, ...props }: React.ComponentProps<"td">) {
+  return (
+    <td
+      ref={ref}
+      className={cn(
+        "p-2 align-middle [&:has([role=checkbox])]:pr-0 [&>[role=checkbox]]:translate-y-[2px]",
+        className
+      )}
+      {...props}
+    />
+  )
+}
+
+function TableCaption({
+  className,
+  ref,
+  ...props
+}: React.ComponentProps<"caption">) {
+  return (
+    <caption
+      ref={ref}
+      className={cn("mt-4 text-sm text-muted-foreground", className)}
+      {...props}
+    />
+  )
+}
 
 export {
   Table,
