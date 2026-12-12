@@ -350,7 +350,7 @@ export default function QueriesPage() {
             onChange={(e) => setSearchFilter(e.target.value)}
             placeholder="Filter saved queries..."
             aria-label="Filter saved queries"
-            className="h-10 text-sm bg-card border-border pl-9 focus-visible:ring-primary/30"
+            className="h-10 text-sm bg-card pl-9"
           />
         </div>
       )}
@@ -390,7 +390,7 @@ export default function QueriesPage() {
             <p className="text-sm font-medium text-muted-foreground mb-1">
               No matching queries
             </p>
-            <p className="text-xs text-muted-foreground/60">
+            <p className="text-xs text-muted-foreground">
               Try adjusting your search filter
             </p>
           </CardContent>
