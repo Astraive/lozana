@@ -80,6 +80,19 @@ vi.mock("@/lib/hooks", () => ({
       ],
     },
   }),
+  useDistinctServices: () => ({
+    isLoading: false,
+    isError: false,
+    error: null,
+    data: ["api", "payments"],
+  }),
+  useIncidentsList: () => ({
+    isLoading: false,
+    isError: false,
+    error: null,
+    refetch: vi.fn(),
+    data: { incidents: [] },
+  }),
   useServiceGraph: (root: string) => ({
     isLoading: false,
     error: null,
@@ -322,15 +335,23 @@ describe("Page heading outlines and dynamic titles", () => {
   });
 
   it("SettingsPage exposes one h1 and sequential h2 section cards", async () => {
-    const { container } = render(<SettingsPage />);
+    const { container } = render(
+      <MemoryRouter initialEntries={["/settings"]}>
+        <SettingsPage />
+      </MemoryRouter>,
+    );
     await waitFor(() => {
-      expect(container.querySelectorAll("h2")).toHaveLength(5);
+      expect(container.querySelectorAll("h2")).toHaveLength(6);
     });
     assertValidHeadingOutline(container);
   });
 
   it("CollectorPage exposes one h1 and sequential h2 cards on health tab", async () => {
-    const { container } = render(<CollectorPage />);
+    const { container } = render(
+      <MemoryRouter initialEntries={["/collector"]}>
+        <CollectorPage />
+      </MemoryRouter>,
+    );
     assertValidHeadingOutline(container);
 
     fireEvent.click(screen.getByRole("button", { name: /Pipeline & Sinks/i }));
@@ -488,7 +509,11 @@ describe("Page heading outlines and dynamic titles", () => {
     cleanup();
 
     // Alerts
-    const alertsRender = render(<AlertsPage />);
+    const alertsRender = render(
+      <MemoryRouter initialEntries={["/alerts"]}>
+        <AlertsPage />
+      </MemoryRouter>,
+    );
     assertValidHeadingOutline(alertsRender.container);
     cleanup();
 

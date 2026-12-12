@@ -1,5 +1,5 @@
-import { lazy, Suspense, useEffect, type ReactNode } from "react";
-import { Navigate, Outlet, Route, Routes, useLocation } from "react-router-dom";
+import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
+import { Navigate, Outlet, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { Providers } from "./providers";
 import { AppShell } from "@/components/layout/app-shell";
 import { ThemeProvider } from "@/components/layout/theme-provider";
@@ -16,7 +16,6 @@ const ErrorsPage = lazy(() => import("@/pages/errors"));
 const ServicesPage = lazy(() => import("@/pages/services"));
 const DashboardsPage = lazy(() => import("@/pages/dashboards"));
 const QueriesPage = lazy(() => import("@/pages/queries"));
-const AlertsPage = lazy(() => import("@/pages/alerts"));
 const CollectorPage = lazy(() => import("@/pages/collector"));
 const IncidentsPage = lazy(() => import("@/pages/incidents"));
 const SettingsPage = lazy(() => import("@/pages/settings"));
@@ -35,7 +34,22 @@ function PageLoader() {
 // the boundary actually clears when the user changes routes.
 function RoutedErrorBoundary({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
-  return <ErrorBoundary resetKey={pathname}>{children}</ErrorBoundary>;
+  const navigate = useNavigate();
+  const [resetCount, setResetCount] = useState(0);
+  return (
+    <ErrorBoundary
+      resetKey={`${pathname}:${resetCount}`}
+      onReturnHome={() => {
+        if (pathname === "/") {
+          setResetCount((count) => count + 1);
+        } else {
+          navigate("/");
+        }
+      }}
+    >
+      {children}
+    </ErrorBoundary>
+  );
 }
 
 /**
@@ -44,13 +58,14 @@ function RoutedErrorBoundary({ children }: { children: ReactNode }) {
  * configured a collector credential. Settings stays public so a credential
  * can be entered there. Cortex is a separate trust domain with its own key.
  */
-function RequireAuth() {
+export function RequireAuth() {
   // Subscribe to the credential so the guard re-evaluates when it changes.
   const apiKey = useAppStore((state) => state.apiKey);
   const location = useLocation();
 
   if (!apiKey || !isAuthenticated()) {
-    return <Navigate to="/settings" replace state={{ from: location.pathname }} />;
+    const from = `${location.pathname}${location.search}${location.hash}`;
+    return <Navigate to="/settings" replace state={{ from }} />;
   }
 
   return <Outlet />;
@@ -85,7 +100,7 @@ export default function App() {
                   <Route path="/services" element={<ServicesPage />} />
                   <Route path="/dashboards" element={<DashboardsPage />} />
                   <Route path="/queries" element={<QueriesPage />} />
-                  <Route path="/alerts" element={<AlertsPage />} />
+                  <Route path="/alerts" element={<Navigate to="/" replace />} />
                   <Route path="/collector" element={<CollectorPage />} />
                   <Route path="/incidents" element={<IncidentsPage />} />
                 </Route>
