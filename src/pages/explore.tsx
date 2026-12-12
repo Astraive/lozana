@@ -15,6 +15,7 @@ import { buildLqlWhere, buildLqlCountBy } from "@/lib/lql/query-contract";
 import { VisualQueryBuilder } from "@/components/lql/VisualQueryBuilder";
 import { QuerySnippetsDrawer } from "@/components/lql/QuerySnippetsDrawer";
 import { QueryHistoryDrawer } from "@/components/lql/QueryHistoryDrawer";
+import { SaveQueryDialog } from "@/components/lql/SaveQueryDialog";
 import { FacetSidebar } from "@/components/explorer/FacetSidebar";
 import { EventDataGrid } from "@/components/explorer/EventDataGrid";
 import { EventDetailDrawer } from "@/components/explorer/EventDetailDrawer";
@@ -30,6 +31,7 @@ import {
   Zap,
   History,
   Sparkles,
+  Bookmark,
   Table as TableIcon,
   LineChart,
   BarChart2,
@@ -69,6 +71,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     setActiveTabId,
     updateActiveTabQuery,
     addHistoryEntry,
+    saveQuery,
     getActiveQuery,
   } = useQueryStore();
 
@@ -83,6 +86,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   // Drawers & Modals
   const [snippetsOpen, setSnippetsOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [saveDialogOpen, setSaveDialogOpen] = useState(false);
   const [selectedEvent, setSelectedEvent] = useState<LozaEvent | Record<string, unknown> | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [diffEvents, setDiffEvents] = useState<(LozaEvent | Record<string, unknown>)[]>([]);
@@ -340,6 +344,16 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
           >
             <History className="h-3.5 w-3.5" />
             History
+          </Button>
+
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setSaveDialogOpen(true)}
+            className="h-7 text-xs gap-1.5 border-primary/40 text-primary hover:bg-primary/10"
+          >
+            <Bookmark className="h-3.5 w-3.5" />
+            Save Query
           </Button>
 
           {diffEvents.length > 0 && (
@@ -629,6 +643,19 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
         open={diffModalOpen}
         onOpenChange={setDiffModalOpen}
         onClearDiff={() => setDiffEvents([])}
+      />
+
+      <SaveQueryDialog
+        open={saveDialogOpen}
+        onOpenChange={setSaveDialogOpen}
+        mode="create"
+        initialQuery={activeQuery}
+        onSave={(title, query) => {
+          const saved = saveQuery({ title, query });
+          if (saved) {
+            toast.success(`Saved query "${saved.title}"`);
+          }
+        }}
       />
     </div>
   );

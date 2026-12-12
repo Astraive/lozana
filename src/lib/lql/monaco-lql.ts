@@ -3,7 +3,10 @@ import { LQL_CATALOG } from "./wasm-client";
 
 export const LQL_LANGUAGE_ID = "lql";
 
-export const LQL_KEYWORDS: readonly string[] = LQL_CATALOG.keywords;
+// Include "nulls" (sort ... nulls first/last) until the vendored LQL catalog includes it.
+export const LQL_KEYWORDS: readonly string[] = LQL_CATALOG.keywords.includes("nulls")
+  ? LQL_CATALOG.keywords
+  : [...LQL_CATALOG.keywords, "nulls"];
 export const LQL_AGGREGATES: readonly string[] = LQL_CATALOG.aggregates;
 export const LQL_OPERATORS: readonly string[] = LQL_CATALOG.operators;
 export const LQL_COMPARISON_OPERATORS: readonly string[] = LQL_CATALOG.comparison_operators;

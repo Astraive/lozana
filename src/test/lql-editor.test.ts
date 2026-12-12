@@ -40,12 +40,13 @@ const EXPECTED_SCALAR_FUNCTIONS = [
 
 describe("Monaco LQL Grammar & Tokens", () => {
   it("defines all essential LQL pipeline keywords from generated catalog", () => {
-    expect(LQL_KEYWORDS).toEqual(LQL_CATALOG.keywords);
+    expect(LQL_KEYWORDS).toEqual(expect.arrayContaining(LQL_CATALOG.keywords));
     expect(LQL_KEYWORDS).toContain("from");
     expect(LQL_KEYWORDS).toContain("where");
     expect(LQL_KEYWORDS).toContain("summarize");
     expect(LQL_KEYWORDS).toContain("by");
     expect(LQL_KEYWORDS).toContain("sort");
+    expect(LQL_KEYWORDS).toContain("nulls");
     expect(LQL_KEYWORDS).toContain("take");
     expect(LQL_KEYWORDS).toContain("distinct");
     expect(LQL_KEYWORDS).toContain("project");
