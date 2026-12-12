@@ -1,33 +1,14 @@
 import * as React from "react"
-import { createPortal } from "react-dom"
+import { Menu, mergeProps } from "@base-ui/react"
 import { cn } from "@/lib/cn"
-import { chainEventHandlers, getArrowKeyIndex } from "@/lib/ui-utils"
 
-interface DropdownMenuContextValue {
-  open: boolean
-  setOpen: (open: boolean) => void
-  triggerRef: React.RefObject<HTMLElement | null>
-}
+const TRIGGER_FOCUS_CLASS =
+  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
 
-const DropdownMenuContext = React.createContext<DropdownMenuContextValue>({
-  open: false,
-  setOpen: () => {},
-  triggerRef: { current: null },
-})
+type DropdownMenuProps = React.ComponentPropsWithoutRef<typeof Menu.Root>
 
-interface DropdownMenuProps {
-  children: React.ReactNode
-}
-
-function DropdownMenu({ children }: DropdownMenuProps) {
-  const [open, setOpen] = React.useState(false)
-  const triggerRef = React.useRef<HTMLElement | null>(null)
-
-  return (
-    <DropdownMenuContext.Provider value={{ open, setOpen, triggerRef }}>
-      <div className="relative inline-block">{children}</div>
-    </DropdownMenuContext.Provider>
-  )
+function DropdownMenu({ children, ...props }: DropdownMenuProps) {
+  return <Menu.Root {...props}>{children}</Menu.Root>
 }
 
 interface DropdownMenuTriggerProps extends React.ComponentProps<"button"> {
@@ -65,190 +46,167 @@ function DropdownMenuTrigger({
   ref,
   ...props
 }: DropdownMenuTriggerProps) {
-  const { open, setOpen, triggerRef } = React.useContext(DropdownMenuContext)
-  const mergedRef = React.useCallback(
-    (node: HTMLButtonElement | null) => {
-      triggerRef.current = node
-      if (typeof ref === "function") ref(node)
-      else if (ref) ref.current = node
-    },
-    [ref, triggerRef]
-  )
-
   if (asChild && React.isValidElement(children)) {
     const child = children as React.ReactElement<{
-      onClick?: (e: React.MouseEvent) => void
+      onClick?: React.MouseEventHandler<HTMLButtonElement>
       ref?: React.Ref<HTMLButtonElement>
-    }>
-    const childProps = child.props as typeof child.props & {
       className?: string
       "aria-haspopup"?: React.AriaAttributes["aria-haspopup"]
       type?: React.ButtonHTMLAttributes<HTMLButtonElement>["type"]
-    }
-    const childPropsToClone: Record<string, unknown> = {
-      ...props,
-      type: props.type ?? childProps.type ?? "button",
-      className: cn(
-        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
-        childProps.className,
-        className,
-      ),
-      "aria-haspopup": props["aria-haspopup"] ?? childProps["aria-haspopup"] ?? "menu",
-      "aria-expanded": props["aria-expanded"] ?? open,
-      ref: (node: HTMLButtonElement | null) => {
-        mergedRef(node)
-        applyRef(child.props.ref, node)
-      },
-      onClick: composeTriggerClick(
-        (event) => {
-          child.props.onClick?.(event)
-          onClick?.(event)
-        },
-        () => setOpen(!open)
-      ),
-    }
-    return React.cloneElement(child, childPropsToClone)
+      [key: string]: unknown
+    }>
+    const {
+      onClick: childOnClick,
+      ref: childRef,
+      className: childClassName,
+      ...restChildProps
+    } = child.props
+
+    return (
+      <Menu.Trigger
+        {...props}
+        render={(triggerProps) => {
+          const {
+            className: triggerClassName,
+            ref: baseUiRef,
+            onClick: baseUiOnClick,
+            ...restTriggerProps
+          } = triggerProps as React.ButtonHTMLAttributes<HTMLButtonElement> & {
+            ref?: React.Ref<HTMLButtonElement>
+          }
+
+          const merged = mergeProps(restTriggerProps, restChildProps)
+
+          return React.cloneElement(child, {
+            ...merged,
+            type: props.type ?? child.props.type ?? "button",
+            className: cn(
+              TRIGGER_FOCUS_CLASS,
+              triggerClassName,
+              childClassName,
+              className,
+            ),
+            "aria-haspopup": props["aria-haspopup"] ?? child.props["aria-haspopup"] ?? "menu",
+            "aria-expanded": props["aria-expanded"] ?? restTriggerProps["aria-expanded"],
+            ref: (node: HTMLButtonElement | null) => {
+              applyRef(baseUiRef, node)
+              applyRef(ref, node)
+              applyRef(childRef, node)
+            },
+            onClick: (event: React.MouseEvent<HTMLButtonElement>) => {
+              composeTriggerClick(
+                (e) => {
+                  childOnClick?.(e)
+                  onClick?.(e)
+                },
+                () => baseUiOnClick?.(event),
+              )(event)
+            },
+          })
+        }}
+      />
+    )
   }
 
   return (
-    <button
-      ref={mergedRef}
-      type="button"
-      aria-haspopup="menu"
-      aria-expanded={open}
-      className={cn("focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background", className)}
-      onClick={composeTriggerClick(onClick, () => setOpen(!open))}
+    <Menu.Trigger
+      ref={ref}
       {...props}
-    >
-      {children}
-    </button>
-  )
-}
-
-interface DropdownMenuContentProps extends React.HTMLAttributes<HTMLDivElement> {
-  align?: "start" | "center" | "end"
-}
-
-function DropdownMenuContent({ className, align = "center", children, ...props }: DropdownMenuContentProps) {
-  const { open, setOpen, triggerRef } = React.useContext(DropdownMenuContext)
-  const contentRef = React.useRef<HTMLDivElement>(null)
-  const [position, setPosition] = React.useState({ top: 0, left: 0 })
-
-  React.useEffect(() => {
-    if (open && triggerRef.current) {
-      const rect = triggerRef.current.getBoundingClientRect()
-      let left = rect.left
-      if (align === "center") left = rect.left + rect.width / 2
-      else if (align === "end") left = rect.right
-
-      setPosition({
-        top: rect.bottom + 4,
-        left,
-      })
-    }
-  }, [open, align, triggerRef])
-
-  React.useEffect(() => {
-    function handleClickOutside(e: MouseEvent) {
-      if (
-        contentRef.current &&
-        !contentRef.current.contains(e.target as Node) &&
-        triggerRef.current &&
-        !triggerRef.current.contains(e.target as Node)
-      ) {
-        setOpen(false)
-      }
-    }
-    function handleKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape") {
-        setOpen(false)
-        triggerRef.current?.focus()
-        return
-      }
-      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-        e.preventDefault()
-        if (!contentRef.current) return
-        const items = Array.from(contentRef.current.querySelectorAll('[role="menuitem"]')) as HTMLElement[]
-        if (items.length === 0) return
-        const currentIndex = items.indexOf(document.activeElement as HTMLElement)
-        items[getArrowKeyIndex(e.key, currentIndex, items.length)]?.focus()
-      }
-    }
-    if (open) {
-      document.addEventListener("mousedown", handleClickOutside)
-      document.addEventListener("keydown", handleKeyDown)
-      // Focus first menu item when opened
-      requestAnimationFrame(() => {
-        const firstItem = contentRef.current?.querySelector('[role="menuitem"]') as HTMLElement | null
-        firstItem?.focus()
-      })
-      return () => {
-        document.removeEventListener("mousedown", handleClickOutside)
-        document.removeEventListener("keydown", handleKeyDown)
-      }
-    }
-  }, [open, setOpen, triggerRef])
-
-  if (!open) return null
-
-  return createPortal(
-    <div
-      ref={contentRef}
-      role="menu"
-      aria-orientation="vertical"
-      className={cn(
-        "fixed z-50 min-w-[8rem] overflow-hidden rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-md shadow-primary/5 animate-in fade-in-0 zoom-in-95",
-        className
-      )}
-      style={{
-        top: position.top,
-        left: position.left,
-        transform: align === "center" ? "translateX(-50%)" : align === "end" ? "translateX(-100%)" : undefined,
+      type={props.type ?? "button"}
+      className={cn(TRIGGER_FOCUS_CLASS, className)}
+      onClick={(event) => {
+        onClick?.(event)
+        if (event.defaultPrevented) {
+          event.preventBaseUIHandler()
+        }
       }}
-      {...props}
     >
       {children}
-    </div>,
-    document.body
+    </Menu.Trigger>
   )
 }
 
-interface DropdownMenuItemProps extends React.HTMLAttributes<HTMLDivElement> {
+interface DropdownMenuContentProps extends React.ComponentProps<"div"> {
+  align?: "start" | "center" | "end"
+  sideOffset?: number
+  finalFocus?: React.ComponentPropsWithoutRef<typeof Menu.Popup>["finalFocus"]
+}
+
+function DropdownMenuContent({
+  className,
+  align = "center",
+  sideOffset = 4,
+  finalFocus,
+  children,
+  ref,
+  ...props
+}: DropdownMenuContentProps) {
+  return (
+    <Menu.Portal>
+      <Menu.Positioner align={align} sideOffset={sideOffset} className="z-50">
+        <Menu.Popup
+          ref={ref}
+          finalFocus={finalFocus}
+          className={cn(
+            "z-50 min-w-[8rem] overflow-hidden rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-md shadow-primary/5 outline-none data-[open]:animate-in data-[closed]:animate-out data-[closed]:fade-out-0 data-[open]:fade-in-0 data-[closed]:zoom-out-95 data-[open]:zoom-in-95",
+            className
+          )}
+          {...props}
+        >
+          <Menu.Group>{children}</Menu.Group>
+        </Menu.Popup>
+      </Menu.Positioner>
+    </Menu.Portal>
+  )
+}
+
+interface DropdownMenuItemProps
+  extends Omit<React.ComponentProps<typeof Menu.Item>, "className"> {
+  className?: string
   inset?: boolean
 }
 
-function DropdownMenuItem({ className, inset, children, onClick, onKeyDown, ...props }: DropdownMenuItemProps) {
-  const { setOpen } = React.useContext(DropdownMenuContext)
-
+function DropdownMenuItem({
+  className,
+  inset,
+  children,
+  ref,
+  ...props
+}: DropdownMenuItemProps) {
   return (
-    <div
+    <Menu.Item
+      ref={ref}
       className={cn(
-        "relative flex cursor-pointer select-none items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-none transition-colors hover:bg-primary/10 hover:text-primary focus-visible:bg-primary/10 focus-visible:text-primary focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset [&>svg]:size-4 [&>svg]:shrink-0",
+        "relative flex cursor-pointer select-none items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-none transition-colors hover:bg-primary/10 hover:text-primary data-[highlighted]:bg-primary/10 data-[highlighted]:text-primary focus-visible:bg-primary/10 focus-visible:text-primary focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&>svg]:size-4 [&>svg]:shrink-0",
         inset && "pl-8",
         className
       )}
-      role="menuitem"
-      tabIndex={0}
-      onClick={chainEventHandlers(onClick, () => setOpen(false))}
-      onKeyDown={chainEventHandlers(onKeyDown, (e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault()
-          setOpen(false)
-        }
-      })}
       {...props}
     >
       {children}
-    </div>
+    </Menu.Item>
   )
 }
 
 function DropdownMenuSeparator({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
-  return <div className={cn("-mx-1 my-1 h-px bg-border", className)} {...props} />
+  return <Menu.Separator className={cn("-mx-1 my-1 h-px bg-border", className)} {...props} />
 }
 
-function DropdownMenuLabel({ className, inset, ...props }: React.HTMLAttributes<HTMLDivElement> & { inset?: boolean }) {
-  return <div className={cn("px-2 py-1.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground", inset && "pl-8", className)} {...props} />
+function DropdownMenuLabel({
+  className,
+  inset,
+  ...props
+}: React.HTMLAttributes<HTMLDivElement> & { inset?: boolean }) {
+  return (
+    <Menu.GroupLabel
+      className={cn(
+        "px-2 py-1.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground",
+        inset && "pl-8",
+        className
+      )}
+      {...props}
+    />
+  )
 }
 
 export {
