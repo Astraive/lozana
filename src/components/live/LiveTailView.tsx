@@ -426,7 +426,7 @@ export function LiveTailView() {
             <div className="flex flex-col items-center justify-center h-full text-center space-y-2 text-muted-foreground py-20">
               <Activity className="h-8 w-8 animate-pulse text-amber-400/70" />
               <p className="text-xs">Connecting to Collector stream...</p>
-              <span className="text-[10px] text-muted-foreground/60 font-mono">
+              <span className="text-[10px] text-muted-foreground font-mono">
                 Endpoint: {wsUrl} (WebSocket)
               </span>
             </div>
@@ -434,7 +434,7 @@ export function LiveTailView() {
             <div className="flex flex-col items-center justify-center h-full text-center space-y-2 text-muted-foreground py-20">
               <Search className="h-7 w-7 text-muted-foreground/50" />
               <p className="text-xs">No buffered events match the active filters.</p>
-              <span className="text-[10px] text-muted-foreground/60 font-mono">
+              <span className="text-[10px] text-muted-foreground font-mono">
                 Endpoint: {wsUrl} (WebSocket)
               </span>
             </div>
@@ -442,7 +442,7 @@ export function LiveTailView() {
             <div className="flex flex-col items-center justify-center h-full text-center space-y-2 text-muted-foreground py-20">
               <Activity className="h-8 w-8 animate-pulse text-muted-foreground/50" />
               <p className="text-xs">Waiting for live wide events to stream...</p>
-              <span className="text-[10px] text-muted-foreground/60 font-mono">
+              <span className="text-[10px] text-muted-foreground font-mono">
                 Endpoint: {wsUrl} (WebSocket)
               </span>
             </div>
