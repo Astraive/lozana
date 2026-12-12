@@ -2,6 +2,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 
 const toastMocks = vi.hoisted(() => ({
   success: vi.fn(),
@@ -49,6 +50,14 @@ function resetStore() {
   });
 }
 
+function renderSettingsPage() {
+  return render(
+    <MemoryRouter initialEntries={["/settings"]}>
+      <SettingsPage />
+    </MemoryRouter>
+  );
+}
+
 describe("SettingsPage", () => {
   beforeEach(() => {
     (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT =
@@ -82,7 +91,7 @@ describe("SettingsPage", () => {
       return { ok: true, status: 200, json: async () => ({ status: "ok" }) } as Response;
     });
 
-    render(<SettingsPage />);
+    renderSettingsPage();
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
 
     const collectorInput = screen.getByPlaceholderText("http://localhost:9308");
@@ -130,7 +139,7 @@ describe("SettingsPage", () => {
       return { ok: false, status } as Response;
     });
 
-    render(<SettingsPage />);
+    renderSettingsPage();
     fireEvent.click(screen.getByRole("button", { name: "Test Collector Ping" }));
 
     expect(await screen.findByText("Unauthorized")).toBeTruthy();
@@ -146,7 +155,7 @@ describe("SettingsPage", () => {
       json: async () => ({ connections: [] }),
     } as Response);
 
-    render(<SettingsPage />);
+    renderSettingsPage();
     await screen.findByText("No configured database connections.");
 
     const collectorInput = screen.getByPlaceholderText("http://localhost:9308");
@@ -177,7 +186,7 @@ describe("SettingsPage", () => {
       json: async () => ({ connections: [] }),
     } as Response);
 
-    render(<SettingsPage />);
+    renderSettingsPage();
     await screen.findByText("No configured database connections.");
 
     const collectorInput = screen.getByPlaceholderText("http://localhost:9308");
@@ -224,7 +233,7 @@ describe("SettingsPage", () => {
       } as Response;
     });
 
-    render(<SettingsPage />);
+    renderSettingsPage();
 
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("Failed to load database connections");
@@ -266,7 +275,7 @@ describe("SettingsPage", () => {
       } as Response;
     });
 
-    render(<SettingsPage />);
+    renderSettingsPage();
 
     expect(await screen.findByRole("alert")).toBeTruthy();
 
@@ -289,7 +298,7 @@ describe("SettingsPage", () => {
     useAppStore.getState().setAutoRefreshInterval(30);
     expect(useAppStore.getState().autoRefreshInterval).toBe(30);
 
-    render(<SettingsPage />);
+    renderSettingsPage();
     await screen.findByText("No configured database connections.");
     fireEvent.click(screen.getByRole("button", { name: "Reset Defaults" }));
 
