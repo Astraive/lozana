@@ -30,6 +30,7 @@ import {
   Zap,
   History,
   Sparkles,
+  Bookmark,
   Table as TableIcon,
   LineChart,
   BarChart2,
@@ -43,7 +44,6 @@ import {
   Split,
   AlertTriangle,
   RefreshCw,
-  Bookmark,
 } from "lucide-react";
 import { toast } from "sonner";
 import type { LozaEvent } from "@/types/event";
