@@ -1,4 +1,5 @@
 import type * as MonacoType from "monaco-editor";
+import { formatLql } from "./format-lql";
 
 export const LQL_LANGUAGE_ID = "lql";
 
@@ -165,12 +166,11 @@ export const LQL_CANONICAL_FIELDS = [
 ];
 
 let isRegistered = false;
+let isFormatterRegistered = false;
 
 export function registerLqlLanguage(monaco: typeof MonacoType): void {
-  if (isRegistered) return;
-  isRegistered = true;
-
-  monaco.languages.register({ id: LQL_LANGUAGE_ID });
+  if (!isRegistered) {
+    monaco.languages.register({ id: LQL_LANGUAGE_ID });
 
   monaco.languages.setMonarchTokensProvider(LQL_LANGUAGE_ID, {
     defaultToken: "",
@@ -310,4 +310,26 @@ export function registerLqlLanguage(monaco: typeof MonacoType): void {
       "editorIndentGuide.background": "#e2e8f0",
     },
   });
+
+    isRegistered = true;
+  }
+
+  if (!isFormatterRegistered) {
+    monaco.languages.registerDocumentFormattingEditProvider(LQL_LANGUAGE_ID, {
+      provideDocumentFormattingEdits: (model) => {
+        const source = model.getValue();
+        const formatted = formatLql(source);
+        if (formatted === source) {
+          return [];
+        }
+        return [
+          {
+            range: model.getFullModelRange(),
+            text: formatted,
+          },
+        ];
+      },
+    });
+    isFormatterRegistered = true;
+  }
 }
