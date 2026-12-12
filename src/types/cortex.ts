@@ -124,9 +124,20 @@ export interface SchemaField {
   cardinality_hint?: "low" | "medium" | "high";
 }
 
+export interface SchemaRegistryEntry {
+  schema_version: string;
+  event_version: string;
+  required_fields: string[];
+}
+
 export interface CollectorSchema {
   fields: SchemaField[];
   custom_attributes: string[];
+  mode?: string;
+  schema_version?: string;
+  event_version?: string;
+  registry?: SchemaRegistryEntry[];
+  quarantine_path?: string;
 }
 
 /** JSON response DTOs emitted by Astraive/loza/cortex. */

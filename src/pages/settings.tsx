@@ -329,7 +329,9 @@ export default function SettingsPage() {
                   <Badge variant={connection.health === "healthy" ? "default" : "secondary"}>{connection.health}</Badge>
                   {test?.tested && (
                     <span className="text-xs text-muted-foreground">
-                      {test.ok ? `${test.latencyMs}ms` : test.error || `HTTP ${test.status}`}
+                      {test.ok
+                        ? `${test.latencyMs}ms`
+                        : `${test.error || `HTTP ${test.status}`} (${test.latencyMs}ms)`}
                     </span>
                   )}
                   <Button size="sm" variant="secondary" onClick={() => handleTestDatabase(connection.name)} disabled={test?.testing}>
