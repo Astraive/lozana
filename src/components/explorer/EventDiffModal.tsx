@@ -3,6 +3,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } f
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Split, ArrowLeftRight, Trash2 } from "lucide-react";
+import { getStableRowKey } from "@/components/explorer/EventDataGrid";
 import type { LozaEvent } from "@/types/event";
 
 interface EventDiffModalProps {
@@ -10,6 +11,46 @@ interface EventDiffModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onClearDiff?: () => void;
+}
+
+const PRIMARY_LABEL_KEYS = [
+  "event",
+  "event_id",
+  "route",
+  "service",
+  "trace_id",
+  "bin",
+  "bin_timestamp",
+  "status_code",
+] as const;
+
+function getRowDisplayLabel(
+  row: LozaEvent | Record<string, unknown>,
+  fallback: string,
+): string {
+  const record = row as Record<string, unknown>;
+  for (const key of PRIMARY_LABEL_KEYS) {
+    const val = record[key];
+    if (val !== undefined && val !== null && String(val).trim() !== "") {
+      return String(val);
+    }
+  }
+  for (const [key, val] of Object.entries(record)) {
+    if (key === "attrs" || key === "process" || key === "checkpoints") continue;
+    if (val !== undefined && val !== null && typeof val !== "object" && String(val).trim() !== "") {
+      return String(val);
+    }
+  }
+  const stableKey = getStableRowKey(row);
+  return stableKey || fallback;
+}
+
+function isCanonicalDiffRow(row: LozaEvent | Record<string, unknown>): boolean {
+  const record = row as Record<string, unknown>;
+  return Boolean(
+    (record.event_id !== undefined && record.event_id !== null && String(record.event_id).trim() !== "") ||
+      (record.event !== undefined && record.event !== null && String(record.event).trim() !== ""),
+  );
 }
 
 export function EventDiffModal({
@@ -25,6 +66,15 @@ export function EventDiffModal({
 
   const left = swapped ? events[1] : events[0];
   const right = swapped ? events[0] : events[1];
+
+  const leftIsCanonical = isCanonicalDiffRow(left);
+  const rightIsCanonical = isCanonicalDiffRow(right);
+  const leftLabel = getRowDisplayLabel(left, "Row A");
+  const rightLabel = getRowDisplayLabel(right, "Row B");
+  const leftService = left.service !== undefined && left.service !== null && String(left.service).trim() !== "" ? String(left.service) : "";
+  const leftLevel = left.level !== undefined && left.level !== null && String(left.level).trim() !== "" ? String(left.level) : "";
+  const rightService = right.service !== undefined && right.service !== null && String(right.service).trim() !== "" ? String(right.service) : "";
+  const rightLevel = right.level !== undefined && right.level !== null && String(right.level).trim() !== "" ? String(right.level) : "";
 
   // Collect all distinct keys
   const allKeys = Array.from(
@@ -81,39 +131,49 @@ export function EventDiffModal({
             </div>
           </div>
           <DialogDescription className="text-xs">
-            Comparing event <code>{String(left.event_id || "A")}</code> against <code>{String(right.event_id || "B")}</code>
+            Comparing {leftIsCanonical && rightIsCanonical ? "event" : "row"}{" "}
+            <code>{left.event_id ? String(left.event_id) : leftLabel}</code> against{" "}
+            <code>{right.event_id ? String(right.event_id) : rightLabel}</code>
           </DialogDescription>
         </DialogHeader>
 
         {/* Side-by-side header cards */}
         <div className="grid grid-cols-2 gap-4 pt-2">
           <div className="p-3 bg-muted/40 rounded-lg border border-border/70 space-y-1">
-            <Badge variant="outline" className="text-[10px] font-mono">Event A (Left)</Badge>
-            <h4 className="text-xs font-bold font-mono truncate">{String(left.event || left.event_id || "Event A")}</h4>
-            <div className="flex items-center gap-2 text-[11px] text-muted-foreground font-mono">
-              <span>{String(left.service || "unknown")}</span>
-              <span>•</span>
-              <span className="uppercase text-[10px]">{String(left.level || "info")}</span>
-            </div>
+            <Badge variant="outline" className="text-[10px] font-mono">
+              {leftIsCanonical ? "Event A (Left)" : "Row A (Left)"}
+            </Badge>
+            <h4 className="text-xs font-bold font-mono truncate">{leftLabel}</h4>
+            {(leftService || leftLevel) && (
+              <div className="flex items-center gap-2 text-[11px] text-muted-foreground font-mono">
+                {leftService && <span>{leftService}</span>}
+                {leftService && leftLevel && <span>•</span>}
+                {leftLevel && <span className="uppercase text-[10px]">{leftLevel}</span>}
+              </div>
+            )}
           </div>
 
           <div className="p-3 bg-muted/40 rounded-lg border border-border/70 space-y-1">
-            <Badge variant="outline" className="text-[10px] font-mono">Event B (Right)</Badge>
-            <h4 className="text-xs font-bold font-mono truncate">{String(right.event || right.event_id || "Event B")}</h4>
-            <div className="flex items-center gap-2 text-[11px] text-muted-foreground font-mono">
-              <span>{String(right.service || "unknown")}</span>
-              <span>•</span>
-              <span className="uppercase text-[10px]">{String(right.level || "info")}</span>
-            </div>
+            <Badge variant="outline" className="text-[10px] font-mono">
+              {rightIsCanonical ? "Event B (Right)" : "Row B (Right)"}
+            </Badge>
+            <h4 className="text-xs font-bold font-mono truncate">{rightLabel}</h4>
+            {(rightService || rightLevel) && (
+              <div className="flex items-center gap-2 text-[11px] text-muted-foreground font-mono">
+                {rightService && <span>{rightService}</span>}
+                {rightService && rightLevel && <span>•</span>}
+                {rightLevel && <span className="uppercase text-[10px]">{rightLevel}</span>}
+              </div>
+            )}
           </div>
         </div>
 
         {/* Comparison Table */}
         <div className="space-y-4 pt-2">
-          {/* Canonical Fields */}
+          {/* Canonical / Row Fields */}
           <div className="space-y-2">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-              Canonical Attributes
+              {leftIsCanonical || rightIsCanonical ? "Canonical Attributes" : "Row Fields"}
             </span>
             <div className="border border-border/70 rounded-lg overflow-hidden divide-y divide-border/50">
               {allKeys

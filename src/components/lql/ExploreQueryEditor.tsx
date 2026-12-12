@@ -12,7 +12,7 @@ import { registerLqlLanguage, LQL_LANGUAGE_ID } from "@/lib/lql/monaco-lql";
 import { registerLqlCompletionProvider } from "@/lib/lql/completion-provider";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Play, RefreshCw, Zap } from "lucide-react";
+import { AlignLeft, Play, RefreshCw, Zap } from "lucide-react";
 
 export interface ExploreQueryEditorHandle {
   getDraft: () => string;
@@ -156,6 +156,10 @@ export const ExploreQueryEditor = memo(
       onExecuteRef.current(current);
     }, [flushDraft]);
 
+    const handleFormat = useCallback(() => {
+      void editorRef.current?.getAction("editor.action.formatDocument")?.run();
+    }, []);
+
     const handleEditorDidMount: OnMount = useCallback(
       (editor, monaco) => {
         editorRef.current = editor;
@@ -232,6 +236,17 @@ export const ExploreQueryEditor = memo(
                   <Play className="h-3.5 w-3.5 fill-current" />
                 )}
                 {isLoading ? "Running..." : "Run LQL"}
+              </Button>
+
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleFormat}
+                title="Format LQL (Shift+Alt+F)"
+                className="h-8 gap-1.5 text-xs"
+              >
+                <AlignLeft className="h-3.5 w-3.5" />
+                Format
               </Button>
 
               <span className="text-[11px] text-muted-foreground flex items-center gap-1">

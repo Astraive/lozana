@@ -6,7 +6,14 @@ import { useQueryEvents } from "@/lib/hooks";
 import { useQueryStore } from "@/stores/query.store";
 import { useAppStore } from "@/stores/app.store";
 import { resolveMetricValue } from "@/lib/timeseries-data";
-import { buildLqlWhere, buildLqlCountBy } from "@/lib/lql/query-contract";
+import {
+  buildLqlWhere,
+  insertLqlWhereStage,
+  applyLqlGroupByStage,
+  extractLqlQueryChips,
+  removeLqlStageAt,
+  clearLqlFilterAndGroupStages,
+} from "@/lib/lql/query-contract";
 import {
   ExploreQueryEditor,
   type ExploreQueryEditorHandle,
@@ -16,7 +23,7 @@ import { QuerySnippetsDrawer } from "@/components/lql/QuerySnippetsDrawer";
 import { QueryHistoryDrawer } from "@/components/lql/QueryHistoryDrawer";
 import { SaveQueryDialog } from "@/components/lql/SaveQueryDialog";
 import { FacetSidebar } from "@/components/explorer/FacetSidebar";
-import { EventDataGrid } from "@/components/explorer/EventDataGrid";
+import { EventDataGrid, getStableRowKey } from "@/components/explorer/EventDataGrid";
 import { EventDetailDrawer } from "@/components/explorer/EventDetailDrawer";
 import { EventDiffModal } from "@/components/explorer/EventDiffModal";
 import { VirtualizedJsonView } from "@/components/explorer/VirtualizedJsonView";
@@ -90,8 +97,24 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const [saveDialogOpen, setSaveDialogOpen] = useState(false);
   const [selectedEvent, setSelectedEvent] = useState<LozaEvent | Record<string, unknown> | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [diffEvents, setDiffEvents] = useState<(LozaEvent | Record<string, unknown>)[]>([]);
-  const [diffModalOpen, setDiffModalOpen] = useState(false);
+  const [diffState, setDiffState] = useState<{
+    query: string;
+    events: (LozaEvent | Record<string, unknown>)[];
+  }>({ query: initialQuery, events: [] });
+  const [diffModalState, setDiffModalState] = useState<{
+    query: string;
+    open: boolean;
+  }>({ query: initialQuery, open: false });
+
+  const diffEvents = useMemo(
+    () => (diffState.query === submittedQuery ? diffState.events : EMPTY_ROWS),
+    [diffState, submittedQuery],
+  );
+  const diffModalOpen = diffModalState.query === submittedQuery && diffModalState.open;
+  const setDiffModalOpen = useCallback(
+    (open: boolean) => setDiffModalState({ query: submittedQuery, open }),
+    [submittedQuery],
+  );
 
   const editorHandleRef = useRef<ExploreQueryEditorHandle | null>(null);
 
@@ -118,7 +141,8 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     setQueryEnabled(true);
   }, [urlQuery, updateActiveTabQuery]);
 
-  // Execute query handler
+  // Execute query handler — accepts an optional query override to avoid
+  // racing Zustand state reads immediately after updateActiveTabQuery().
   const handleExecute = useCallback(
     (explicitQuery?: string) => {
       const raw =
@@ -162,6 +186,8 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const rows = queryResult.data?.rows ?? EMPTY_ROWS;
   const columns = queryResult.data?.columns ?? EMPTY_COLUMNS;
 
+  const activeQueryChips = useMemo(() => extractLqlQueryChips(activeQuery), [activeQuery]);
+
   // Filter injection from Facet Sidebar
   const handleAddFilterFromFacet = useCallback(
     (field: string, operator: "=" | "!=", value: string) => {
@@ -172,36 +198,60 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
         toast.error(`Cannot add filter: ${error instanceof Error ? error.message : "invalid field"}`);
         return;
       }
-      const baseQuery = (
-        editorHandleRef.current?.getDraft() ?? useQueryStore.getState().getActiveQuery()
-      ).trim();
-      const newQuery = `${baseQuery} | ${filterClause}`;
-      updateActiveTabQuery(newQuery);
-      editorHandleRef.current?.setDraft(newQuery);
+      const baseQuery =
+        editorHandleRef.current?.getDraft() ?? useQueryStore.getState().getActiveQuery();
+      const newQuery = insertLqlWhereStage(baseQuery, filterClause);
+      handleExecute(newQuery);
       toast.success(`Filter added: ${filterClause}`);
     },
-    [updateActiveTabQuery],
+    [handleExecute],
   );
 
   const handleGroupByFromFacet = useCallback(
     (field: string) => {
-      let groupByStage: string;
+      const previousQuery =
+        editorHandleRef.current?.getDraft() ?? useQueryStore.getState().getActiveQuery();
+      let rewritten: { query: string; replacedSummarize: boolean };
       try {
-        groupByStage = buildLqlCountBy(field);
+        rewritten = applyLqlGroupByStage(previousQuery, field);
       } catch (error) {
         toast.error(`Cannot group by: ${error instanceof Error ? error.message : "invalid field"}`);
         return;
       }
-      const baseQuery = (
-        editorHandleRef.current?.getDraft() ?? useQueryStore.getState().getActiveQuery()
-      ).trim();
-      const newQuery = `${baseQuery} | ${groupByStage}`;
-      updateActiveTabQuery(newQuery);
-      editorHandleRef.current?.setDraft(newQuery);
-      toast.success(`Grouped by ${field}`);
+      handleExecute(rewritten.query);
+      if (rewritten.replacedSummarize) {
+        toast.success(`Grouped by ${field}`, {
+          description: "Replaced existing aggregation stage.",
+          action: {
+            label: "Undo",
+            onClick: () => {
+              handleExecute(previousQuery);
+            },
+          },
+        });
+      } else {
+        toast.success(`Grouped by ${field}`);
+      }
     },
-    [updateActiveTabQuery],
+    [handleExecute],
   );
+
+  const handleRemoveQueryChip = useCallback(
+    (stageIndex: number) => {
+      const baseQuery =
+        editorHandleRef.current?.getDraft() ?? useQueryStore.getState().getActiveQuery();
+      const nextQuery = removeLqlStageAt(baseQuery, stageIndex);
+      handleExecute(nextQuery);
+    },
+    [handleExecute],
+  );
+
+  const handleClearAllQueryChips = useCallback(() => {
+    const baseQuery =
+      editorHandleRef.current?.getDraft() ?? useQueryStore.getState().getActiveQuery();
+    const nextQuery = clearLqlFilterAndGroupStages(baseQuery);
+    handleExecute(nextQuery);
+  }, [handleExecute]);
 
   const handleExportCsv = useCallback(() => {
     if (rows.length === 0) return;
@@ -257,22 +307,35 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   );
 
   const handleClearDiff = useCallback(() => {
-    setDiffEvents([]);
-  }, []);
+    setDiffState({ query: submittedQuery, events: [] });
+  }, [submittedQuery]);
 
-  const handleToggleDiff = useCallback((event: LozaEvent | Record<string, unknown>) => {
-    const eventId = String(event.event_id || "");
-    setDiffEvents((prev) => {
-      const exists = prev.some((e) => String(e.event_id || "") === eventId);
-      if (exists) {
-        return prev.filter((e) => String(e.event_id || "") !== eventId);
-      }
-      if (prev.length >= 2) {
-        return [prev[1], event];
-      }
-      return [...prev, event];
-    });
-  }, []);
+  const handleToggleDiff = useCallback(
+    (event: LozaEvent | Record<string, unknown>) => {
+      const rowKey = getStableRowKey(event);
+      setDiffState((prev) => {
+        const current = prev.query === submittedQuery ? prev.events : [];
+        const exists = current.some((e) => getStableRowKey(e) === rowKey);
+        if (exists) {
+          return {
+            query: submittedQuery,
+            events: current.filter((e) => getStableRowKey(e) !== rowKey),
+          };
+        }
+        if (current.length >= 2) {
+          return {
+            query: submittedQuery,
+            events: [current[1], event],
+          };
+        }
+        return {
+          query: submittedQuery,
+          events: [...current, event],
+        };
+      });
+    },
+    [submittedQuery],
+  );
 
   const handleSwitchTab = useCallback(
     (tabId: string) => {
@@ -480,6 +543,44 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
 
         {/* Center Results Container */}
         <div className="flex-1 flex flex-col overflow-hidden bg-card border border-border rounded-lg shadow-sm">
+          {/* Active Filters & Grouping Chip Strip */}
+          {activeQueryChips.length > 0 && (
+            <div
+              data-testid="active-query-chips"
+              className="px-3 py-1.5 bg-muted/30 border-b border-border flex items-center justify-between gap-2 flex-shrink-0"
+            >
+              <div className="flex items-center gap-2 flex-wrap min-w-0">
+                <span className="text-[11px] font-medium text-muted-foreground shrink-0">
+                  Active Filters:
+                </span>
+                {activeQueryChips.map((chip) => (
+                  <button
+                    key={`${chip.stageIndex}-${chip.rawStage}`}
+                    type="button"
+                    title={`Remove ${chip.rawStage}`}
+                    aria-label={`Remove ${chip.label}`}
+                    onClick={() => handleRemoveQueryChip(chip.stageIndex)}
+                    className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded border text-[11px] font-mono transition-colors ${
+                      chip.kind === "group"
+                        ? "bg-amber-500/15 border-amber-500/40 text-amber-700 dark:text-amber-200 hover:border-amber-400"
+                        : "bg-primary/15 border-primary/40 text-foreground dark:text-violet-200 hover:border-primary/80"
+                    }`}
+                  >
+                    <span className="truncate max-w-[260px]">{chip.label}</span>
+                    <X className="h-3 w-3 opacity-70 hover:opacity-100 shrink-0" />
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={handleClearAllQueryChips}
+                className="text-[11px] text-muted-foreground hover:text-foreground transition-colors shrink-0"
+              >
+                Clear all
+              </button>
+            </div>
+          )}
+
           {/* Result Toolbar */}
           <div className="flex items-center justify-between p-2 border-b border-border bg-card/60 flex-shrink-0">
             {/* View switcher */}
@@ -531,7 +632,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                 columns={columns}
                 onSelectEvent={handleSelectEvent}
                 onViewTrace={handleViewTrace}
-                selectedEventId={selectedEvent ? String(selectedEvent.event_id || "") : undefined}
+                selectedEventId={selectedEvent ? getStableRowKey(selectedEvent) : undefined}
                 selectedForDiff={diffEvents}
                 onToggleDiffSelect={handleToggleDiff}
               />
@@ -539,15 +640,14 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
 
             {activeView === "timeseries" && (
               <div className="h-full min-h-[350px] p-4 flex flex-col">
-                <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">
-                  Time Series Chart
-                </h3>
                 <div className="flex-1">
                   <TimeSeriesChart
                     data={timeSeriesData}
                     xField="timestamp"
                     yField="value"
                     height={320}
+                    title="Time Series Chart"
+                    enableTableToggle
                   />
                 </div>
               </div>
@@ -555,15 +655,14 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
 
             {activeView === "bar" && (
               <div className="h-full min-h-[350px] p-4 flex flex-col">
-                <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">
-                  Bar Aggregation Chart
-                </h3>
                 <div className="flex-1">
                   <BarChart
                     data={barData}
                     xField="name"
                     yField="value"
                     height={320}
+                    title="Bar Aggregation Chart"
+                    enableTableToggle
                   />
                 </div>
               </div>
@@ -571,13 +670,12 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
 
             {activeView === "pie" && (
               <div className="h-full min-h-[350px] p-4 flex flex-col">
-                <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">
-                  Distribution Pie Chart
-                </h3>
                 <div className="flex-1">
                   <PieChart
                     data={pieData}
                     height={320}
+                    title="Distribution Pie Chart"
+                    enableTableToggle
                   />
                 </div>
               </div>

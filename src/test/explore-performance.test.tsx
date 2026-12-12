@@ -55,6 +55,7 @@ vi.mock("@monaco-editor/react", () => ({
                 register: vi.fn(),
                 setMonarchTokensProvider: vi.fn(),
                 setLanguageConfiguration: vi.fn(),
+                registerDocumentFormattingEditProvider: vi.fn(() => ({ dispose: () => {} })),
                 registerCompletionItemProvider: vi.fn(() => ({ dispose: () => {} })),
                 registerHoverProvider: vi.fn(() => ({ dispose: () => {} })),
                 CompletionItemKind: { Keyword: 1, Function: 2, Field: 3, Operator: 4, Snippet: 5 },
