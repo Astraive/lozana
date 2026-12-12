@@ -1,18 +1,91 @@
-import { useState, useMemo } from "react";
+import { useId, useState, useMemo } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import {
   Activity,
+  AlertOctagon,
+  AlertTriangle,
+  CheckCircle2,
+  HelpCircle,
   Search,
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { buildServiceExploreHref } from "@/lib/lql/explore-links";
+import { useSvgGraphKeyboard } from "@/lib/use-svg-graph-keyboard";
+import { ViewModeToggle } from "@/components/charts/ChartDataTable";
 import type { ServiceGraph, ServiceNode } from "@/types/cortex";
 
 interface ServiceTopologyGraphProps {
   graph: ServiceGraph;
   onSelectService?: (service: ServiceNode) => void;
+}
+
+const GRAPH_LIST_OPTIONS = [
+  { value: "graph", label: "Graph" },
+  { value: "list", label: "List" },
+] as const;
+
+function HealthStatusIcon({ health }: { health: ServiceNode["health"] }) {
+  switch (health) {
+    case "healthy":
+      return <CheckCircle2 className="h-3 w-3 shrink-0" aria-hidden="true" />;
+    case "degraded":
+      return <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden="true" />;
+    case "failing":
+      return <AlertOctagon className="h-3 w-3 shrink-0" aria-hidden="true" />;
+    default:
+      return <HelpCircle className="h-3 w-3 shrink-0" aria-hidden="true" />;
+  }
+}
+
+function SvgHealthGlyph({ health }: { health: ServiceNode["health"] }) {
+  switch (health) {
+    case "healthy":
+      return (
+        <path
+          d="M 11 -14 L 13 -12 L 17 -16"
+          fill="none"
+          stroke="#ffffff"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          pointerEvents="none"
+        />
+      );
+    case "degraded":
+      return (
+        <g pointerEvents="none">
+          <line x1="14" y1="-17" x2="14" y2="-13.5" stroke="#050D10" strokeWidth="1.8" strokeLinecap="round" />
+          <circle cx="14" cy="-11.5" r="0.9" fill="#050D10" />
+        </g>
+      );
+    case "failing":
+      return (
+        <path
+          d="M 11.5 -16.5 L 16.5 -11.5 M 16.5 -16.5 L 11.5 -11.5"
+          fill="none"
+          stroke="#ffffff"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          pointerEvents="none"
+        />
+      );
+    default:
+      return (
+        <text
+          x="14"
+          y="-11.5"
+          textAnchor="middle"
+          fill="#ffffff"
+          fontSize="8"
+          fontWeight="bold"
+          pointerEvents="none"
+        >
+          ?
+        </text>
+      );
+  }
 }
 
 export function ServiceTopologyGraph({
@@ -21,6 +94,11 @@ export function ServiceTopologyGraph({
 }: ServiceTopologyGraphProps) {
   const navigate = useNavigate();
   const [selectedNode, setSelectedNode] = useState<ServiceNode | null>(null);
+  const [viewMode, setViewMode] = useState<"graph" | "list">("graph");
+  const svgId = useId();
+  const titleId = `${svgId}-title`;
+  const descId = `${svgId}-desc`;
+  const arrowId = `${svgId.replace(/[^a-zA-Z0-9_-]/g, "")}-arrowhead`;
 
   // Compute 2D node coordinates in a clean radial/layered layout
   const layoutNodes = useMemo(() => {
@@ -42,6 +120,8 @@ export function ServiceTopologyGraph({
       };
     });
   }, [graph.nodes]);
+
+  const { focusedIndex, setNodeRef, getNodeA11yProps } = useSvgGraphKeyboard(layoutNodes.length);
 
   const nodeMap = useMemo(() => {
     const map = new Map<string, typeof layoutNodes[0]>();
@@ -78,126 +158,238 @@ export function ServiceTopologyGraph({
     }
   };
 
+  const healthCounts = useMemo(() => {
+    const counts = { healthy: 0, degraded: 0, failing: 0 };
+    for (const node of graph.nodes) {
+      if (node.health === "healthy") counts.healthy++;
+      else if (node.health === "degraded") counts.degraded++;
+      else if (node.health === "failing") counts.failing++;
+    }
+    return counts;
+  }, [graph.nodes]);
+
   return (
     <div className="flex flex-col lg:flex-row gap-4 h-full">
-      {/* SVG Canvas */}
-      <div className="flex-1 bg-card border border-border rounded-xl p-4 flex flex-col items-center justify-center relative min-h-[420px] overflow-hidden shadow-sm">
-        <div className="absolute top-3 left-3 flex items-center gap-2 text-xs text-muted-foreground z-10">
-          <Badge variant="outline" className="text-[10px] font-mono gap-1">
-            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
-            {graph.nodes.length} services
-          </Badge>
-          <Badge variant="outline" className="text-[10px] font-mono">
-            {graph.edges.length} dependencies
-          </Badge>
+      {/* SVG Canvas / Accessible List */}
+      <div className="flex-1 bg-card border border-border rounded-xl p-4 flex flex-col relative min-h-[420px] overflow-hidden shadow-sm">
+        <div className="flex items-center justify-between gap-2 mb-3 z-10">
+          <div className="flex items-center gap-2 text-xs text-muted-foreground flex-wrap">
+            <Badge variant="outline" className="text-[10px] font-mono gap-1">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" aria-hidden="true" />
+              {graph.nodes.length} services
+            </Badge>
+            <Badge variant="outline" className="text-[10px] font-mono">
+              {graph.edges.length} dependencies
+            </Badge>
+          </div>
+
+          <ViewModeToggle
+            value={viewMode}
+            onChange={setViewMode}
+            options={GRAPH_LIST_OPTIONS}
+            ariaLabel="Service topology view mode"
+          />
         </div>
 
-        <svg className="w-full h-full max-w-[700px] max-h-[440px] select-none" viewBox="0 0 700 440">
-          <defs>
-            <marker
-              id="arrowhead"
-              markerWidth="8"
-              markerHeight="6"
-              refX="18"
-              refY="3"
-              orient="auto"
+        {viewMode === "list" ? (
+          <div className="flex-1 overflow-auto">
+            {layoutNodes.length === 0 ? (
+              <div className="flex-1 flex items-center justify-center p-6 text-xs text-muted-foreground">
+                No services in topology.
+              </div>
+            ) : (
+              <ul aria-label="Service topology list" className="space-y-2">
+                {layoutNodes.map((node) => {
+                  const isSelected = activeNode?.id === node.id;
+                  const healthColor = getHealthColor(node.health);
+                  const callers = graph.edges.filter((e) => e.target === node.id || e.target === node.name);
+                  const callees = graph.edges.filter((e) => e.source === node.id || e.source === node.name);
+                  return (
+                    <li key={node.id}>
+                      <button
+                        type="button"
+                        aria-pressed={isSelected}
+                        onClick={() => handleNodeClick(node)}
+                        className={`w-full text-left p-3 rounded-lg border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                          isSelected
+                            ? "border-primary bg-primary/10"
+                            : "border-border bg-background/50 hover:bg-muted/30"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-xs font-semibold text-foreground">
+                            {node.name}
+                          </span>
+                          <span
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-mono capitalize"
+                            style={{ color: healthColor, borderColor: healthColor }}
+                          >
+                            <HealthStatusIcon health={node.health} />
+                            {node.health}
+                          </span>
+                        </div>
+                        <div className="mt-1.5 flex flex-wrap items-center gap-3 text-[11px] font-mono text-muted-foreground">
+                          <span>{node.request_rate} req/s</span>
+                          <span>p95 {node.p95_latency_ms}ms</span>
+                          <span>{node.error_rate}% errors</span>
+                          <span>
+                            {callers.length} inbound • {callees.length} outbound
+                          </span>
+                        </div>
+                        {callees.length > 0 && (
+                          <div className="mt-1 text-[10px] font-mono text-muted-foreground">
+                            Calls: {callees.map((e) => `${e.target} (${e.call_rate} req/s)`).join(", ")}
+                          </div>
+                        )}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+        ) : (
+          <div className="flex-1 flex items-center justify-center">
+            <svg
+              role="group"
+              aria-labelledby={titleId}
+              aria-describedby={descId}
+              className="w-full h-full max-w-[700px] max-h-[440px] select-none"
+              viewBox="0 0 700 440"
             >
-              <polygon points="0 0, 8 3, 0 6" fill="var(--topology-arrow)" />
-            </marker>
-          </defs>
-
-          {/* Directed Edges */}
-          {graph.edges.map((edge, idx) => {
-            const src = nodeMap.get(edge.source);
-            const tgt = nodeMap.get(edge.target);
-            if (!src || !tgt) return null;
-
-            const isHighlighted =
-              activeNode &&
-              (src.id === activeNode.id || tgt.id === activeNode.id);
-
-            return (
-              <g key={idx}>
-                <line
-                  x1={src.x}
-                  y1={src.y}
-                  x2={tgt.x}
-                  y2={tgt.y}
-                  stroke={isHighlighted ? "var(--topology-edge-active)" : "var(--topology-edge)"}
-                  strokeWidth={isHighlighted ? 2.5 : Math.max(1.2, Math.min(3, edge.call_rate / 20))}
-                  strokeDasharray={edge.error_rate > 5 ? "4 3" : undefined}
-                  markerEnd="url(#arrowhead)"
-                  className="transition-colors duration-300"
-                />
-              </g>
-            );
-          })}
-
-          {/* Nodes */}
-          {layoutNodes.map((node) => {
-            const isSelected = activeNode?.id === node.id;
-            const healthColor = getHealthColor(node.health);
-
-            return (
-              <g
-                key={node.id}
-                transform={`translate(${node.x}, ${node.y})`}
-                onClick={() => handleNodeClick(node)}
-                className="cursor-pointer group"
-              >
-                {/* Glow ring when selected */}
-                {isSelected && (
-                  <circle
-                    r="30"
-                    fill="none"
-                    stroke={healthColor}
-                    strokeWidth="2"
-                    strokeOpacity="0.4"
-                    className="animate-ping"
-                  />
-                )}
-
-                {/* Node Circle */}
-                <circle
-                  r="22"
-                  fill="var(--topology-node-fill)"
-                  stroke={healthColor}
-                  strokeWidth={isSelected ? 3 : 2}
-                  className="transition-all group-hover:scale-110 duration-200"
-                />
-
-                {/* Status Dot */}
-                <circle cx="12" cy="-12" r="4" fill={healthColor} />
-
-                {/* Service Icon Text */}
-                <text
-                  textAnchor="middle"
-                  dy="4"
-                  fill="var(--topology-node-text)"
-                  fontSize="10"
-                  fontFamily="monospace"
-                  fontWeight="bold"
-                  pointerEvents="none"
+              <title id={titleId}>Service Dependency Topology Graph</title>
+              <desc id={descId}>
+                Interactive topology showing {graph.nodes.length} services ({healthCounts.healthy} healthy, {healthCounts.degraded} degraded, {healthCounts.failing} failing) and {graph.edges.length} directed dependencies. Use Tab to enter the graph, arrow keys to move between services, and Enter or Space to select a service.
+              </desc>
+              <defs>
+                <marker
+                  id={arrowId}
+                  markerWidth="8"
+                  markerHeight="6"
+                  refX="18"
+                  refY="3"
+                  orient="auto"
                 >
-                  {node.name.substring(0, 3).toUpperCase()}
-                </text>
+                  <polygon points="0 0, 8 3, 0 6" fill="var(--graph-edge)" />
+                </marker>
+              </defs>
 
-                {/* Service Label under node */}
-                <text
-                  textAnchor="middle"
-                  dy="36"
-                  fill="var(--topology-label)"
-                  fontSize="11"
-                  fontFamily="sans-serif"
-                  fontWeight="500"
-                  className="group-hover:fill-foreground transition-colors"
-                >
-                  {node.name}
-                </text>
-              </g>
-            );
-          })}
-        </svg>
+              {/* Directed Edges */}
+              {graph.edges.map((edge, idx) => {
+                const src = nodeMap.get(edge.source);
+                const tgt = nodeMap.get(edge.target);
+                if (!src || !tgt) return null;
+
+                const isHighlighted =
+                  activeNode &&
+                  (src.id === activeNode.id || tgt.id === activeNode.id);
+
+                return (
+                  <g key={idx}>
+                    <line
+                      x1={src.x}
+                      y1={src.y}
+                      x2={tgt.x}
+                      y2={tgt.y}
+                      stroke={isHighlighted ? "var(--topology-edge-active)" : "var(--graph-edge)"}
+                      strokeWidth={isHighlighted ? 2.5 : Math.max(1.5, Math.min(3, edge.call_rate / 20))}
+                      strokeDasharray={edge.error_rate > 5 ? "4 3" : undefined}
+                      markerEnd={`url(#${arrowId})`}
+                      className="transition-colors duration-300"
+                    />
+                  </g>
+                );
+              })}
+
+              {/* Nodes */}
+              {layoutNodes.map((node, idx) => {
+                const isSelected = activeNode?.id === node.id;
+                const isFocused = focusedIndex === idx;
+                const healthColor = getHealthColor(node.health);
+                const nodeLabel = `${node.name}, status ${node.health}, ${node.request_rate} requests per second, p95 latency ${node.p95_latency_ms}ms, error rate ${node.error_rate}%`;
+
+                return (
+                  <g
+                    key={node.id}
+                    ref={setNodeRef(idx)}
+                    transform={`translate(${node.x}, ${node.y})`}
+                    onClick={() => handleNodeClick(node)}
+                    className="cursor-pointer group focus:outline-none"
+                    {...getNodeA11yProps(idx, {
+                      label: nodeLabel,
+                      pressed: isSelected,
+                      onSelect: () => handleNodeClick(node),
+                    })}
+                  >
+                    <title>{nodeLabel}</title>
+
+                    {/* High-contrast keyboard focus ring (WCAG 2.4.7) */}
+                    {isFocused && (
+                      <circle
+                        r="28"
+                        fill="none"
+                        stroke="var(--graph-focus-ring)"
+                        strokeWidth="3"
+                        data-focus-ring="true"
+                      />
+                    )}
+
+                    {/* Glow ring when selected */}
+                    {isSelected && (
+                      <circle
+                        r="30"
+                        fill="none"
+                        stroke={healthColor}
+                        strokeWidth="2"
+                        strokeOpacity="0.4"
+                        className="animate-ping"
+                      />
+                    )}
+
+                    {/* Node Circle */}
+                    <circle
+                      r="22"
+                      fill="var(--topology-node-fill)"
+                      stroke={healthColor}
+                      strokeWidth={isSelected ? 3 : 2}
+                      className="transition-all group-hover:scale-110 duration-200"
+                    />
+
+                    {/* Non-color Health Status Badge + Icon */}
+                    <circle cx="14" cy="-14" r="6.5" fill={healthColor} stroke="var(--card)" strokeWidth="1.5" />
+                    <SvgHealthGlyph health={node.health} />
+
+                    {/* Service Icon Text */}
+                    <text
+                      textAnchor="middle"
+                      dy="4"
+                      fill="var(--topology-node-text)"
+                      fontSize="10"
+                      fontFamily="monospace"
+                      fontWeight="bold"
+                      pointerEvents="none"
+                    >
+                      {node.name.substring(0, 3).toUpperCase()}
+                    </text>
+
+                    {/* Service Label under node */}
+                    <text
+                      textAnchor="middle"
+                      dy="36"
+                      fill="var(--topology-label)"
+                      fontSize="11"
+                      fontFamily="sans-serif"
+                      fontWeight="500"
+                      className="group-hover:fill-foreground transition-colors"
+                    >
+                      {node.name}
+                    </text>
+                  </g>
+                );
+              })}
+            </svg>
+          </div>
+        )}
       </div>
 
       {/* Service Details Card (Right Sidebar) */}
@@ -211,12 +403,13 @@ export function ServiceTopologyGraph({
                     <h3 className="text-sm font-bold font-mono">{activeNode.name}</h3>
                     <Badge
                       variant="outline"
-                      className="text-[10px] capitalize font-mono"
+                      className="text-[10px] capitalize font-mono gap-1"
                       style={{
                         color: getHealthColor(activeNode.health),
                         borderColor: getHealthColor(activeNode.health),
                       }}
                     >
+                      <HealthStatusIcon health={activeNode.health} />
                       {activeNode.health}
                     </Badge>
                   </div>
