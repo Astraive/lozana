@@ -2,15 +2,142 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { reconstructIncident, getIncidentGraph } from "@/lib/api/cortex";
 import { isAbortError } from "@/lib/api/errors";
+import { useIncidentsList } from "@/lib/hooks";
 import { isLatestRequest } from "@/lib/page-logic";
 import { IncidentWorkbench } from "@/components/cortex/IncidentWorkbench";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent } from "@/components/ui/card";
-import { AlertCircle, BrainCircuit, RefreshCw, Search } from "lucide-react";
+import { AlertCircle, ArrowRight, BrainCircuit, RefreshCw, Search, Server } from "lucide-react";
 import { toast } from "sonner";
 import { RequestGuard } from "@/lib/incident-request-guard";
 import type { CortexReconstruction, IncidentGraph } from "@/types/cortex";
+
+function severityBadgeClass(severity: CortexReconstruction["severity"] | string | undefined): string {
+  switch (severity) {
+    case "critical":
+      return "text-red-400 border-red-500/30 bg-red-500/10";
+    case "high":
+      return "text-orange-400 border-orange-500/30 bg-orange-500/10";
+    case "medium":
+      return "text-amber-400 border-amber-500/30 bg-amber-500/10";
+    case "low":
+      return "text-sky-400 border-sky-500/30 bg-sky-500/10";
+    default:
+      return "text-muted-foreground";
+  }
+}
+
+function RecentIncidentsPicker({
+  onSelectIncident,
+}: {
+  onSelectIncident: (incidentId: string) => void;
+}) {
+  const incidentsQuery = useIncidentsList(20);
+  const incidents = incidentsQuery.data?.incidents ?? [];
+
+  return (
+    <Card className="min-h-[420px] bg-card border-border">
+      <CardContent className="p-5 flex flex-col gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-border/70">
+          <h2 className="text-sm font-semibold tracking-tight">
+            {incidentsQuery.isLoading
+              ? "Recent Incidents"
+              : `Recent Incidents (${incidents.length})`}
+          </h2>
+          <p className="text-xs text-muted-foreground">
+            Select an incident to reconstruct its causal graph in Cortex
+          </p>
+        </div>
+
+        {incidentsQuery.isLoading ? (
+          <div
+            role="status"
+            aria-label="Loading recent incidents"
+            className="min-h-[300px] flex flex-col items-center justify-center gap-3 text-muted-foreground"
+          >
+            <RefreshCw className="h-5 w-5 animate-spin" />
+            <p className="text-xs">Loading recent incidents from Cortex…</p>
+          </div>
+        ) : incidentsQuery.isError ? (
+          <div className="min-h-[300px] flex flex-col items-center justify-center gap-3 text-center">
+            <AlertCircle className="h-7 w-7 text-destructive" />
+            <div>
+              <p className="text-sm font-semibold">Recent incidents unavailable</p>
+              <p className="mt-1 max-w-md text-xs text-muted-foreground">
+                Could not load recent incidents from Cortex. You can still enter an incident or trace ID above to reconstruct directly.
+              </p>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => incidentsQuery.refetch()}
+              className="gap-1.5"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              Retry
+            </Button>
+          </div>
+        ) : incidents.length === 0 ? (
+          <div className="min-h-[300px] flex flex-col items-center justify-center gap-3 text-center">
+            <Search className="h-8 w-8 text-muted-foreground" />
+            <div>
+              <p className="text-sm font-semibold">Choose an incident to reconstruct</p>
+              <p className="mt-1 max-w-md text-xs text-muted-foreground">
+                No recent incidents reported by Cortex yet. Enter a real incident or trace ID above to reconstruct.
+              </p>
+            </div>
+          </div>
+        ) : (
+          <div className="divide-y divide-border/60 rounded-lg border border-border/70 overflow-hidden">
+            {incidents.map((incident) => {
+              const severity = incident.severity || "unknown";
+              const title = incident.title || `Incident ${incident.incident_id}`;
+              const rootCauseService = incident.root_cause_service || "Unknown service";
+
+              return (
+                <button
+                  key={incident.incident_id}
+                  type="button"
+                  onClick={() => onSelectIncident(incident.incident_id)}
+                  className="w-full text-left p-4 bg-card hover:bg-accent/40 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-3 group cursor-pointer"
+                >
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-mono text-xs font-semibold text-primary">
+                        {incident.incident_id}
+                      </span>
+                      <Badge
+                        variant="outline"
+                        className={`text-[10px] capitalize font-mono ${severityBadgeClass(severity)}`}
+                      >
+                        {severity}
+                      </Badge>
+                      <span className="inline-flex items-center gap-1 text-xs font-mono text-muted-foreground">
+                        <Server className="h-3 w-3" aria-hidden="true" />
+                        {rootCauseService}
+                      </span>
+                    </div>
+                    <p className="text-sm font-medium text-foreground truncate">
+                      {title}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 text-xs font-medium text-primary shrink-0">
+                    <span>Reconstruct</span>
+                    <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
 
 export default function IncidentsPage() {
   const [searchParams] = useSearchParams();
@@ -197,17 +324,9 @@ function IncidentWorkbenchPage({
           incidentGraph={graph}
         />
       ) : (
-        <Card className="min-h-[420px] bg-card border-border">
-          <CardContent className="min-h-[420px] flex flex-col items-center justify-center gap-3 text-center">
-            <Search className="h-8 w-8 text-muted-foreground" />
-            <div>
-              <p className="text-sm font-semibold">Choose an incident to reconstruct</p>
-              <p className="mt-1 max-w-md text-xs text-muted-foreground">
-                Enter a real incident or trace ID. Results appear only when Cortex returns reconstruction evidence.
-              </p>
-            </div>
-          </CardContent>
-        </Card>
+        <RecentIncidentsPicker
+          onSelectIncident={(incidentId) => setSearchParams({ incident_id: incidentId })}
+        />
       )}
     </div>
   );

@@ -266,7 +266,11 @@ describe("Pages abort in-flight requests on unmount without error banners or toa
       pending.mockImpl(signal)
     );
 
-    const { unmount } = render(<SettingsPage />);
+    const { unmount } = render(
+      <MemoryRouter initialEntries={["/settings"]}>
+        <SettingsPage />
+      </MemoryRouter>
+    );
     await waitFor(() => expect(mocks.listDatabaseConnections).toHaveBeenCalledTimes(1));
     expect(pending.getSignal()?.aborted).toBe(false);
 

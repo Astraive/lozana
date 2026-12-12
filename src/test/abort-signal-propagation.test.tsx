@@ -6,7 +6,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { postJSON, postCortexJSON } from "@/lib/api/client";
 import {
-  queryEvents,
   queryLqlEvents,
   listDatabaseConnections,
   testDatabaseConnection,
@@ -48,6 +47,8 @@ import {
   useTraceEvents,
   useCollectorHealth,
   useCollectorVersion,
+  useDistinctServices,
+  useIncidentsList,
   useServiceGraph,
   useLqlQuery,
 } from "@/lib/hooks";
@@ -158,7 +159,6 @@ describe("API wrappers forward AbortSignal", () => {
   });
 
   const wrapperCases: Array<[string, (signal: AbortSignal) => Promise<unknown>]> = [
-    ["queryEvents", (signal) => queryEvents("SELECT 1", signal)],
     ["queryLqlEvents", (signal) => queryLqlEvents("from events | take 1", {}, 10, undefined, signal)],
     ["listDatabaseConnections", (signal) => listDatabaseConnections(signal)],
     ["testDatabaseConnection", (signal) => testDatabaseConnection("primary", signal)],
@@ -251,6 +251,8 @@ describe("TanStack Query hooks and scope switch cancellation", () => {
     ["useTraceEvents", () => { useTraceEvents("trace-123"); }],
     ["useCollectorHealth", () => { useCollectorHealth(); }],
     ["useCollectorVersion", () => { useCollectorVersion(); }],
+    ["useDistinctServices", () => { useDistinctServices(); }],
+    ["useIncidentsList", () => { useIncidentsList(10); }],
     ["useServiceGraph", () => { useServiceGraph("checkout", 2); }],
   ];
 

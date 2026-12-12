@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="../assets/branding/loza.svg" alt="Loza" width="150" height="150">
+  <img src="docs/assets/loza.svg" alt="Loza" width="150" height="150">
   <h1 align="center">Lozana</h1>
   <p align="center">
     <a href="https://github.com/astraive/loza/actions/workflows/lozana-ci.yml"><img src="https://github.com/astraive/loza/actions/workflows/lozana-ci.yml/badge.svg" alt="Lozana CI"></a>
@@ -185,4 +185,4 @@ src/
 
 ## License
 
-[MIT](../LICENSE)
+[MIT](LICENSE)
