@@ -25,6 +25,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import {
   Play,
+  AlignLeft,
   Terminal,
   Zap,
   History,
@@ -141,6 +142,11 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
       });
     }
   }, [queryResult.data, queryResult.isSuccess, queryResult.isError, queryResult.error, submittedQuery, addHistoryEntry]);
+
+  // Format query handler (triggers Monaco DocumentFormattingEditProvider)
+  const handleFormat = useCallback(() => {
+    void editorRef.current?.getAction("editor.action.formatDocument")?.run();
+  }, []);
 
   // Monaco Editor Mount
   const handleEditorDidMount: OnMount = (editor, monaco) => {
@@ -411,6 +417,17 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                     <Play className="h-3.5 w-3.5 fill-current" />
                   )}
                   {queryResult.isLoading ? "Running..." : "Run LQL"}
+                </Button>
+
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={handleFormat}
+                  title="Format LQL (Shift+Alt+F)"
+                  className="h-8 gap-1.5 text-xs"
+                >
+                  <AlignLeft className="h-3.5 w-3.5" />
+                  Format
                 </Button>
 
                 <span className="text-[11px] text-muted-foreground flex items-center gap-1">
