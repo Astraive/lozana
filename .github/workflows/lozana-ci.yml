@@ -87,16 +87,29 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
+      - name: Resolve Astraive/loza ref
+        id: loza-ref
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+        run: |
+          if [ -n "$HEAD_REF" ] && git ls-remote --exit-code --heads https://github.com/Astraive/loza.git "$HEAD_REF" >/dev/null 2>&1; then
+            echo "ref=$HEAD_REF" >> "$GITHUB_OUTPUT"
+          else
+            echo "ref=main" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Checkout Astraive/loza collector
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: Astraive/loza
+          ref: ${{ steps.loza-ref.outputs.ref }}
           path: _loza
 
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.26.11"
+          cache: false
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
@@ -110,11 +123,9 @@ jobs:
 
       - name: Install pinned LQL compiler (v0.5.1)
         run: |
-          curl -fsSL "https://github.com/Astraive/lql/releases/download/v0.5.1/lql-linux-x86_64.tar.gz" -o /tmp/lql.tar.gz
-          echo "3e8eb6d42ea3cf864ca9af50dab37834ba8363e4a89253898e214746d047bd89  /tmp/lql.tar.gz" | sha256sum -c -
-          tar -xzf /tmp/lql.tar.gz -C /tmp lql
+          curl -fsSL "https://github.com/Astraive/lql/releases/download/v0.5.1/lql-linux-x64" -o /tmp/lql
+          echo "3e8eb6d42ea3cf864ca9af50dab37834ba8363e4a89253898e214746d047bd89  /tmp/lql" | sha256sum -c -
           chmod +x /tmp/lql
-          rm -f /tmp/lql.tar.gz
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
