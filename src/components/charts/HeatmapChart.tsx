@@ -5,10 +5,7 @@ import {
   isFiniteHeatmapPoint,
   MAX_HEATMAP_AXIS_LABELS,
 } from "@/lib/panel-math"
-
-type RgbTuple = readonly [number, number, number]
-
-const DEFAULT_COLOR_SCALE: [string, string] = ["#081417", "#6F00FF"]
+import { HeatmapGrid } from "@/components/charts/HeatmapGrid"
 
 interface HeatmapDataPoint {
   x: string
@@ -16,11 +13,13 @@ interface HeatmapDataPoint {
   value: number
 }
 
-interface HeatmapChartProps {
+export interface HeatmapChartProps {
   data: HeatmapDataPoint[]
   colorScale?: [string, string]
   className?: string
   cellSize?: number
+  title?: string
+  showValueLabels?: boolean
 }
 
 /**
@@ -42,29 +41,13 @@ export function computeValueRange(data: readonly HeatmapDataPoint[]): { min: num
   return { min, max }
 }
 
-function parseHex(hex: string): RgbTuple {
-  const h = hex.replace("#", "")
-  return [
-    parseInt(h.substring(0, 2), 16),
-    parseInt(h.substring(2, 4), 16),
-    parseInt(h.substring(4, 6), 16),
-  ]
-}
-
-function interpolateRgb(minRgb: RgbTuple, maxRgb: RgbTuple, ratio: number): string {
-  const r = Math.round(minRgb[0] + (maxRgb[0] - minRgb[0]) * ratio)
-  const g = Math.round(minRgb[1] + (maxRgb[1] - minRgb[1]) * ratio)
-  const b = Math.round(minRgb[2] + (maxRgb[2] - minRgb[2]) * ratio)
-  return `rgb(${r}, ${g}, ${b})`
-}
-
 export function HeatmapChart({
   data,
-  colorScale = DEFAULT_COLOR_SCALE,
   className,
-  cellSize = 16,
+  cellSize = 24,
+  title = "Heatmap chart",
+  showValueLabels = false,
 }: HeatmapChartProps) {
-  const [minColor, maxColor] = colorScale
 
   // Drop malformed points so one bad row cannot blank the chart or produce NaN colors.
   const validData = React.useMemo(() => data.filter(isFiniteHeatmapPoint), [data])
@@ -98,71 +81,24 @@ export function HeatmapChart({
     return map
   }, [validData])
 
-  const parsedColors = React.useMemo(
-    () => [parseHex(minColor), parseHex(maxColor)] as const,
-    [minColor, maxColor]
+  const getValue = React.useCallback(
+    (x: string, y: string) => dataMap.get(y)?.get(x) ?? 0,
+    [dataMap],
   )
 
-  const getColor = (value: number) => {
-    if (valueRange.max === valueRange.min) return minColor
-    const ratio = (value - valueRange.min) / (valueRange.max - valueRange.min)
-    return interpolateRgb(parsedColors[0], parsedColors[1], ratio)
-  }
-
   return (
-    <div className={cn("inline-block", className)}>
-      <div className="flex">
-        <div className="flex flex-col justify-end pr-2">
-          {renderedYLabels.map((label) => (
-            <div
-              key={label}
-              className="flex items-center justify-end text-xs text-muted-foreground font-mono"
-              style={{ height: cellSize + 2, marginRight: 4 }}
-            >
-              {label}
-            </div>
-          ))}
-        </div>
-        <div>
-          <div className="flex mb-1">
-            {renderedXLabels.map((label) => (
-              <div
-                key={label}
-                className="text-xs text-muted-foreground text-center font-mono"
-                style={{ width: cellSize + 2 }}
-              >
-                {label}
-              </div>
-            ))}
-          </div>
-          <div
-            className="grid gap-px"
-            style={{
-              gridTemplateColumns: `repeat(${renderedXLabels.length}, ${cellSize}px)`,
-              gridTemplateRows: `repeat(${renderedYLabels.length}, ${cellSize}px)`,
-            }}
-          >
-            {renderedYLabels.map((y, yIndex) => {
-              const row = dataMap.get(y)
-              return renderedXLabels.map((x, xIndex) => {
-                const value = row?.get(x) ?? 0
-                return (
-                  <div
-                    key={`${yIndex}:${xIndex}`}
-                    className="rounded-sm cursor-default hover:ring-1 hover:ring-primary hover:ring-offset-1 hover:ring-offset-background"
-                    style={{
-                      backgroundColor: getColor(value),
-                      width: cellSize,
-                      height: cellSize,
-                    }}
-                    title={`${x}, ${y}: ${value}`}
-                  />
-                )
-              })
-            })}
-          </div>
-        </div>
-      </div>
+    <div className={cn("inline-block max-w-full", className)}>
+      <HeatmapGrid
+        xLabels={renderedXLabels}
+        yLabels={renderedYLabels}
+        getValue={getValue}
+        minValue={valueRange.min}
+        maxValue={valueRange.max}
+        cellSize={cellSize}
+        ariaLabel={title}
+        showValueLabels={showValueLabels}
+        formatCellTitle={(x, y, value) => `${x}, ${y}: ${value ?? 0}`}
+      />
       {isTruncated && (
         <p className="mt-2 text-[10px] text-muted-foreground font-mono">
           Showing {renderedXLabels.length} of {xLabels.length} X labels and {renderedYLabels.length} of {yLabels.length} Y labels (capped at {MAX_HEATMAP_AXIS_LABELS} per axis).
