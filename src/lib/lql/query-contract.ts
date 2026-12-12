@@ -129,6 +129,56 @@ export function buildLqlCountBy(field: string): string {
   return `summarize count() by ${requireIdentifier(field)}`;
 }
 
+const TRAILING_POST_STAGE = /^(?:sort|limit|take)\b/i;
+
+function stripLeadingComments(stage: string): string {
+  return stage.replace(/^\/\/.*$/gm, "").trim();
+}
+
+function insertStageBeforeTrailingPostStages(query: string, stage: string): string {
+  const trimmed = query.trim();
+  const stages = trimmed
+    ? splitTopLevel(trimmed, "|")
+        .map((segment) => segment.trim())
+        .filter((segment) => segment.length > 0)
+    : ["from events"];
+
+  if (stages.length === 0) {
+    stages.push("from events");
+  }
+
+  let insertIndex = stages.length;
+  while (insertIndex > 1 && TRAILING_POST_STAGE.test(stripLeadingComments(stages[insertIndex - 1]))) {
+    insertIndex -= 1;
+  }
+
+  return [...stages.slice(0, insertIndex), stage, ...stages.slice(insertIndex)].join(" | ");
+}
+
+/**
+ * Insert a validated `where` stage before any trailing `sort`, `limit`, or
+ * `take` stages so facet filters filter the full stream rather than the
+ * already-truncated output.
+ */
+export function insertLqlWhereStage(
+  query: string,
+  field: string,
+  operator: QueryOperator,
+  value: string,
+): string {
+  const whereStage = buildLqlWhere(field, operator, value);
+  return insertStageBeforeTrailingPostStages(query, whereStage);
+}
+
+/**
+ * Insert a validated `summarize count() by <field>` stage before any trailing
+ * `sort`, `limit`, or `take` stages.
+ */
+export function insertLqlSummarizeStage(query: string, field: string): string {
+  const summarizeStage = buildLqlCountBy(field);
+  return insertStageBeforeTrailingPostStages(query, summarizeStage);
+}
+
 /**
  * Build a `where service = <literal>` clause with an escaped service name.
  */

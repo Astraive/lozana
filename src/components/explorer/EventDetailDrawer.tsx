@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import type { LozaEvent } from "@/types/event";
+import type { DiffToggleAction } from "@/lib/explore-state";
 import { writeTextWithFeedback } from "@/lib/clipboard";
 
 interface EventDetailDrawerProps {
@@ -25,7 +26,8 @@ interface EventDetailDrawerProps {
   onOpenChange: (open: boolean) => void;
   onViewTrace?: (traceId: string) => void;
   onReconstructCortex?: (incidentOrTraceId: string) => void;
-  onAddToDiff?: (event: LozaEvent | Record<string, unknown>) => void;
+  onAddToDiff?: (event: LozaEvent | Record<string, unknown>) => DiffToggleAction | void;
+  isSelectedForDiff?: boolean;
 }
 
 export function EventDetailDrawer({
@@ -35,6 +37,7 @@ export function EventDetailDrawer({
   onViewTrace,
   onReconstructCortex,
   onAddToDiff,
+  isSelectedForDiff = false,
 }: EventDetailDrawerProps) {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [attrSearch, setAttrSearch] = useState("");
@@ -176,13 +179,17 @@ export function EventDetailDrawer({
                 variant="outline"
                 size="sm"
                 onClick={() => {
-                  onAddToDiff(event);
-                  toast.success("Added to comparison diff");
+                  const action = onAddToDiff(event);
+                  if (action === "removed") {
+                    toast.info("Removed from comparison diff");
+                  } else {
+                    toast.success("Added to comparison diff");
+                  }
                 }}
                 className="h-7 text-xs gap-1.5"
               >
                 <Split className="h-3.5 w-3.5" />
-                Compare Diff
+                {isSelectedForDiff ? "Remove from Diff" : "Compare Diff"}
               </Button>
             )}
           </div>

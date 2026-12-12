@@ -323,15 +323,24 @@ export function VisualQueryBuilder({
                       onChange={(e) => updateAggregate(agg.id, { field: e.target.value })}
                       className="h-7 rounded bg-background border border-input px-2 text-xs flex-1"
                     >
-                      <option value="duration_ms">duration_ms</option>
-                      <option value="status_code">status_code</option>
-                      {allFields
-                        .filter((f) => f.includes("duration") || f.includes("ms") || f.includes("count") || f.includes("bytes") || f.includes("size"))
-                        .map((f) => (
-                          <option key={f} value={f}>
-                            {f}
-                          </option>
-                        ))}
+                      {Array.from(
+                        new Set([
+                          "duration_ms",
+                          "status_code",
+                          ...allFields.filter(
+                            (f) =>
+                              f.includes("duration") ||
+                              f.includes("ms") ||
+                              f.includes("count") ||
+                              f.includes("bytes") ||
+                              f.includes("size"),
+                          ),
+                        ]),
+                      ).map((f) => (
+                        <option key={f} value={f}>
+                          {f}
+                        </option>
+                      ))}
                     </select>
                   )}
 

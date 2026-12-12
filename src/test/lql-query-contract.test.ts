@@ -5,6 +5,8 @@ import {
   buildLqlCountBy,
   buildLqlServiceFilter,
   buildLqlWhere,
+  insertLqlSummarizeStage,
+  insertLqlWhereStage,
   isLqlIdentifier,
   lqlStringLiteral,
   parseVisualLql,
@@ -282,5 +284,39 @@ describe("LQL clause builders reject injection payloads", () => {
     expect(clause).toBe('where message = "a\\\\b\\"c"');
     expect(clause.startsWith('where message = "')).toBe(true);
     expect(clause.endsWith('"')).toBe(true);
+  });
+});
+
+describe("stage-aware LQL insertion helpers", () => {
+  it("inserts where stages before trailing limit, take, and sort stages", () => {
+    expect(insertLqlWhereStage("from events | limit 100", "service", "=", "checkout-api")).toBe(
+      'from events | where service = "checkout-api" | limit 100',
+    );
+    expect(
+      insertLqlWhereStage(
+        "from events | sort timestamp desc | take 50",
+        "level",
+        "!=",
+        "debug",
+      ),
+    ).toBe('from events | where level != "debug" | sort timestamp desc | take 50');
+  });
+
+  it("inserts summarize stages before trailing sort, limit, or take stages", () => {
+    expect(insertLqlSummarizeStage("from events | limit 100", "service")).toBe(
+      "from events | summarize count() by service | limit 100",
+    );
+    expect(
+      insertLqlSummarizeStage('from events | where message = "a | limit 1" | take 25', "level"),
+    ).toBe('from events | where message = "a | limit 1" | summarize count() by level | take 25');
+  });
+
+  it("still rejects invalid field identifiers during stage insertion", () => {
+    expect(() => insertLqlWhereStage("from events | limit 100", "service | take 1", "=", "api")).toThrow(
+      "invalid LQL identifier",
+    );
+    expect(() => insertLqlSummarizeStage("from events | limit 100", "service | take 1")).toThrow(
+      "invalid LQL identifier",
+    );
   });
 });

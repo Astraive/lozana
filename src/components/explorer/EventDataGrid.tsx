@@ -25,9 +25,19 @@ import {
   ArrowUpDown,
   Split,
   Eye,
+  AlertTriangle,
+  RefreshCw,
 } from "lucide-react";
 import { toast } from "sonner";
 import { writeTextWithFeedback } from "@/lib/clipboard";
+import {
+  computeColumnSchemaSignature,
+  getExploreRowKey,
+  isAggregateColumnSchema,
+  isEventInDiff,
+  resolveSortColumn,
+  resolveVisibleColumnsForSchema,
+} from "@/lib/explore-state";
 import type { LozaEvent } from "@/types/event";
 
 interface EventDataGridProps {
@@ -37,8 +47,14 @@ interface EventDataGridProps {
   onViewTrace?: (traceId: string) => void;
   onFilterByValue?: (field: string, value: string) => void;
   selectedEventId?: string;
+  selectedEventKey?: string;
   selectedForDiff?: (LozaEvent | Record<string, unknown>)[];
   onToggleDiffSelect?: (event: LozaEvent | Record<string, unknown>) => void;
+  onClearDiff?: () => void;
+  isLoading?: boolean;
+  isError?: boolean;
+  errorMessage?: string;
+  onRetry?: () => void;
 }
 
 const DEFAULT_VISIBLE_COLUMNS = [
@@ -70,8 +86,14 @@ export function EventDataGrid({
   onSelectEvent,
   onViewTrace,
   selectedEventId,
+  selectedEventKey,
   selectedForDiff = [],
   onToggleDiffSelect,
+  onClearDiff,
+  isLoading = false,
+  isError = false,
+  errorMessage,
+  onRetry,
 }: EventDataGridProps) {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const copiedResetTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -101,26 +123,56 @@ export function EventDataGrid({
     return Array.from(cols);
   }, [events, providedColumns]);
 
-  // Visible columns state
-  const [visibleColumns, setVisibleColumns] = useState<string[]>(() => {
-    if (providedColumns && providedColumns.length > 0) {
-      return providedColumns.slice(0, 8);
-    }
-    return DEFAULT_VISIBLE_COLUMNS;
-  });
+  const schemaSignature = useMemo(
+    () => computeColumnSchemaSignature(allColumns),
+    [allColumns],
+  );
+
+  const defaultColumnsForSchema = useMemo(
+    () => resolveVisibleColumnsForSchema(allColumns, DEFAULT_VISIBLE_COLUMNS),
+    [allColumns],
+  );
+
+  // Visible columns state scoped to the active column schema signature so
+  // schema changes (e.g. raw -> summarize) sync immediately while user column
+  // toggles persist across reruns with the same schema.
+  const [columnVisibilityState, setColumnVisibilityState] = useState<{
+    signature: string;
+    columns: string[];
+  }>(() => ({
+    signature: schemaSignature,
+    columns: defaultColumnsForSchema,
+  }));
+
+  const visibleColumns =
+    columnVisibilityState.signature === schemaSignature
+      ? columnVisibilityState.columns
+      : defaultColumnsForSchema;
 
   const toggleColumn = (col: string) => {
-    setVisibleColumns((prev) =>
-      prev.includes(col) ? prev.filter((c) => c !== col) : [...prev, col]
-    );
+    setColumnVisibilityState((prev) => {
+      const base = prev.signature === schemaSignature ? prev.columns : defaultColumnsForSchema;
+      const next = base.includes(col) ? base.filter((c) => c !== col) : [...base, col];
+      return { signature: schemaSignature, columns: next };
+    });
   };
+
+  const effectiveSortColumn = useMemo(
+    () => resolveSortColumn(sortColumn, allColumns),
+    [sortColumn, allColumns],
+  );
+
+  const isAggregateResult = useMemo(
+    () => !isError && isAggregateColumnSchema(allColumns),
+    [allColumns, isError],
+  );
 
   // Sort events
   const sortedEvents = useMemo(() => {
-    if (!sortColumn) return events;
+    if (!effectiveSortColumn) return events;
     return [...events].sort((a, b) => {
-      const aVal = (a as Record<string, unknown>)[sortColumn];
-      const bVal = (b as Record<string, unknown>)[sortColumn];
+      const aVal = (a as Record<string, unknown>)[effectiveSortColumn];
+      const bVal = (b as Record<string, unknown>)[effectiveSortColumn];
       if (aVal === bVal) return 0;
       if (aVal === undefined || aVal === null) return 1;
       if (bVal === undefined || bVal === null) return -1;
@@ -132,10 +184,10 @@ export function EventDataGrid({
         ? String(aVal).localeCompare(String(bVal))
         : String(bVal).localeCompare(String(aVal));
     });
-  }, [events, sortColumn, sortDirection]);
+  }, [events, effectiveSortColumn, sortDirection]);
 
   const handleSort = (col: string) => {
-    if (sortColumn === col) {
+    if (effectiveSortColumn === col) {
       setSortDirection((prev) => (prev === "asc" ? "desc" : "asc"));
     } else {
       setSortColumn(col);
@@ -260,19 +312,44 @@ export function EventDataGrid({
     <div className="flex flex-col h-full overflow-hidden bg-card border border-border rounded-lg shadow-sm">
       {/* Table Action Bar */}
       <div className="flex items-center justify-between p-2.5 border-b border-border bg-card/70">
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
           <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-            Data Grid ({events.length} rows)
+            {isError
+              ? "Data Grid (Query failed)"
+              : isLoading && events.length === 0
+              ? "Data Grid (Loading...)"
+              : `Data Grid (${events.length} rows)`}
           </span>
           {selectedForDiff.length > 0 && (
-            <Badge variant="secondary" className="text-xs gap-1 bg-purple-500/15 text-purple-400 border border-purple-500/30">
-              <Split className="h-3 w-3" />
-              {selectedForDiff.length} selected for Diff
-            </Badge>
+            <div className="flex items-center gap-2">
+              <Badge variant="secondary" className="text-xs gap-1 bg-purple-500/15 text-purple-400 border border-purple-500/30">
+                <Split className="h-3 w-3" />
+                {selectedForDiff.length}/2 selected for diff
+              </Badge>
+              {selectedForDiff.length === 1 && (
+                <span className="text-[11px] text-muted-foreground">
+                  Select 1 more row to compare
+                </span>
+              )}
+              {onClearDiff && (
+                <button
+                  type="button"
+                  onClick={onClearDiff}
+                  className="text-[11px] text-muted-foreground hover:text-foreground underline underline-offset-2"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
           )}
         </div>
 
         <div className="flex items-center gap-2">
+          {isAggregateResult && (
+            <Badge variant="secondary" className="text-[11px] font-medium px-2 py-0.5">
+              Aggregate
+            </Badge>
+          )}
           {/* Column Visibility Selector */}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -323,7 +400,13 @@ export function EventDataGrid({
                 >
                   <div className="flex items-center gap-1">
                     <span>{col}</span>
-                    <ArrowUpDown className="h-3 w-3 opacity-40" />
+                    {effectiveSortColumn === col ? (
+                      <span className="text-primary text-[10px]" aria-hidden="true">
+                        {sortDirection === "asc" ? "↑" : "↓"}
+                      </span>
+                    ) : (
+                      <ArrowUpDown className="h-3 w-3 opacity-40" />
+                    )}
                   </div>
                 </TableHead>
               ))}
@@ -331,10 +414,45 @@ export function EventDataGrid({
             </TableRow>
           </TableHeader>
           <TableBody>
-            {sortedEvents.length === 0 ? (
+            {isError ? (
               <TableRow>
                 <TableCell
-                  colSpan={visibleColumns.length + 2}
+                  colSpan={visibleColumns.length + (onToggleDiffSelect ? 2 : 1)}
+                  className="text-center py-12"
+                >
+                  <div className="flex flex-col items-center gap-2 text-xs">
+                    <div className="flex items-center gap-1.5 text-red-400 font-semibold">
+                      <AlertTriangle className="h-4 w-4" />
+                      <span>Query failed</span>
+                    </div>
+                    <p className="font-mono text-muted-foreground max-w-lg">
+                      {errorMessage || "Unable to load query results. Check the query and retry."}
+                    </p>
+                    {onRetry && (
+                      <Button variant="outline" size="sm" onClick={onRetry} className="h-7 text-xs gap-1.5 mt-1">
+                        <RefreshCw className="h-3 w-3" />
+                        Retry query
+                      </Button>
+                    )}
+                  </div>
+                </TableCell>
+              </TableRow>
+            ) : isLoading && sortedEvents.length === 0 ? (
+              <TableRow>
+                <TableCell
+                  colSpan={visibleColumns.length + (onToggleDiffSelect ? 2 : 1)}
+                  className="text-center py-12 text-xs text-muted-foreground"
+                >
+                  <div className="inline-flex items-center gap-2">
+                    <RefreshCw className="h-3.5 w-3.5 animate-spin text-primary" />
+                    <span>Running query...</span>
+                  </div>
+                </TableCell>
+              </TableRow>
+            ) : sortedEvents.length === 0 ? (
+              <TableRow>
+                <TableCell
+                  colSpan={visibleColumns.length + (onToggleDiffSelect ? 2 : 1)}
                   className="text-center py-12 text-xs text-muted-foreground"
                 >
                   No events found matching current query.
@@ -343,14 +461,15 @@ export function EventDataGrid({
             ) : (
               sortedEvents.map((evt, idx) => {
                 const eventId = getEventRowId(evt, idx);
-                const isSelected = selectedEventId === eventId;
-                const isDiffSelected = selectedForDiff.some(
-                  (d) => String(d.event_id || "") === eventId
-                );
+                const rowKey = getExploreRowKey(evt);
+                const isSelected = selectedEventKey
+                  ? selectedEventKey === rowKey
+                  : Boolean(selectedEventId && selectedEventId === eventId);
+                const isDiffSelected = isEventInDiff(selectedForDiff, evt);
 
                 return (
                   <TableRow
-                    key={eventId}
+                    key={`${rowKey}:${idx}`}
                     onClick={() => onSelectEvent(evt)}
                     className={`cursor-pointer transition-colors border-b border-border/40 ${
                       isSelected
@@ -364,6 +483,7 @@ export function EventDataGrid({
                       <TableCell className="px-2 text-center" onClick={(e) => e.stopPropagation()}>
                         <input
                           type="checkbox"
+                          aria-label={`Select row ${idx + 1} for diff`}
                           checked={isDiffSelected}
                           onChange={() => onToggleDiffSelect(evt)}
                           className="rounded text-primary h-3.5 w-3.5 cursor-pointer"

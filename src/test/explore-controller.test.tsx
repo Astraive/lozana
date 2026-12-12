@@ -1,0 +1,301 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter } from "react-router-dom";
+import type { QueryResult } from "@/types/event";
+
+const { queryLqlEventsMock, listDatabaseConnectionsMock, toastMock } = vi.hoisted(() => ({
+  queryLqlEventsMock: vi.fn(),
+  listDatabaseConnectionsMock: vi.fn(),
+  toastMock: {
+    success: vi.fn(),
+    info: vi.fn(),
+    error: vi.fn(),
+  },
+}));
+
+vi.mock("@/lib/api/events", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/api/events")>("@/lib/api/events");
+  return {
+    ...actual,
+    queryLqlEvents: queryLqlEventsMock,
+    listDatabaseConnections: listDatabaseConnectionsMock,
+  };
+});
+
+vi.mock("sonner", () => ({
+  toast: toastMock,
+}));
+
+vi.mock("@monaco-editor/react", () => ({
+  default: ({
+    value,
+    onChange,
+  }: {
+    value?: string;
+    onChange?: (val: string) => void;
+  }) => (
+    <textarea
+      aria-label="LQL Editor"
+      value={value ?? ""}
+      onChange={(e) => onChange?.(e.target.value)}
+    />
+  ),
+}));
+
+import ExplorePage from "@/pages/explore";
+import { EventDataGrid } from "@/components/explorer/EventDataGrid";
+import { EventDetailDrawer } from "@/components/explorer/EventDetailDrawer";
+import { useQueryStore } from "@/stores/query.store";
+
+function renderExplore(initialUrl = "/explore") {
+  const queryClient = new QueryClient({
+    defaultOptions: {
+      queries: {
+        retry: false,
+      },
+    },
+  });
+
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter initialEntries={[initialUrl]}>
+        <ExplorePage />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+beforeEach(() => {
+  queryLqlEventsMock.mockReset();
+  listDatabaseConnectionsMock.mockReset();
+  listDatabaseConnectionsMock.mockResolvedValue([]);
+  toastMock.success.mockReset();
+  toastMock.info.mockReset();
+  toastMock.error.mockReset();
+  useQueryStore.setState({
+    tabs: [{ id: "tab-1", title: "Query 1", query: "from events | limit 100" }],
+    activeTabId: "tab-1",
+    history: [],
+  });
+});
+
+afterEach(() => {
+  cleanup();
+});
+
+describe("Explore unified query controller & UI regressions", () => {
+  it("syncs EventDataGrid columns on aggregate summarize schema change while preserving same-schema toggles", () => {
+    const rawRows = [
+      {
+        event_id: "evt-1",
+        timestamp: "2026-12-11T10:00:00Z",
+        service: "checkout-api",
+        level: "info",
+        duration_ms: 42,
+      },
+    ];
+    const aggRows = [
+      { service: "checkout-api", event_count: 1420, p95_duration_ms: 248 },
+      { service: "auth-service", event_count: 980, p95_duration_ms: 112 },
+    ];
+
+    const { rerender } = render(
+      <EventDataGrid
+        events={rawRows}
+        columns={["timestamp", "service", "level", "duration_ms"]}
+        onSelectEvent={() => {}}
+      />,
+    );
+
+    expect(screen.getByText("timestamp")).toBeTruthy();
+
+    rerender(
+      <EventDataGrid
+        events={aggRows}
+        columns={["service", "event_count", "p95_duration_ms"]}
+        onSelectEvent={() => {}}
+      />,
+    );
+
+    expect(screen.getByText("service")).toBeTruthy();
+    expect(screen.getByText("event_count")).toBeTruthy();
+    expect(screen.getByText("p95_duration_ms")).toBeTruthy();
+    expect(screen.getByText("Aggregate")).toBeTruthy();
+    expect(screen.getByText("Columns (3)")).toBeTruthy();
+  });
+
+  it("refetches live POST /lql/query when Run LQL is clicked on an unchanged query and disables Run LQL while fetching", async () => {
+    let resolveSecond!: (val: QueryResult) => void;
+    queryLqlEventsMock
+      .mockResolvedValueOnce({
+        columns: ["service", "event_count", "p95_duration_ms"],
+        rows: [{ service: "checkout-api", event_count: 10, p95_duration_ms: 120 }],
+        duration_ms: 14,
+      })
+      .mockImplementationOnce(
+        () =>
+          new Promise<QueryResult>((resolve) => {
+            resolveSecond = resolve;
+          }),
+      );
+
+    renderExplore();
+
+    await waitFor(() => {
+      expect(queryLqlEventsMock).toHaveBeenCalledTimes(1);
+      expect(screen.getAllByText("1 rows").length).toBeGreaterThan(0);
+    });
+
+    const runButton = screen.getByRole("button", { name: /Run LQL/i });
+    fireEvent.click(runButton);
+
+    await waitFor(() => {
+      expect(queryLqlEventsMock).toHaveBeenCalledTimes(2);
+      const runningBtn = screen.getByRole("button", { name: /Running/i }) as HTMLButtonElement;
+      expect(runningBtn.disabled).toBe(true);
+    });
+
+    resolveSecond({
+      columns: ["service", "event_count", "p95_duration_ms"],
+      rows: [
+        { service: "checkout-api", event_count: 12, p95_duration_ms: 135 },
+        { service: "auth-service", event_count: 7, p95_duration_ms: 90 },
+      ],
+      duration_ms: 18,
+    });
+
+    await waitFor(() => {
+      expect(screen.getAllByText("2 rows").length).toBeGreaterThan(0);
+    });
+  });
+
+  it("inserts facet filter and group-by stages before limit 100 and executes immediately", async () => {
+    queryLqlEventsMock.mockResolvedValue({
+      columns: ["event_id", "timestamp", "service", "level"],
+      rows: [
+        { event_id: "evt-1", timestamp: "2026-12-11T10:00:00Z", service: "checkout-api", level: "error" },
+      ],
+      duration_ms: 11,
+    });
+
+    renderExplore();
+
+    await waitFor(() => {
+      expect(queryLqlEventsMock).toHaveBeenCalledTimes(1);
+    });
+
+    const includeButtons = await screen.findAllByTitle("Filter include");
+    fireEvent.click(includeButtons[0]);
+
+    await waitFor(() => {
+      expect(queryLqlEventsMock).toHaveBeenCalledTimes(2);
+      expect(queryLqlEventsMock).toHaveBeenLastCalledWith(
+        'from events | where service = "checkout-api" | limit 100',
+        {},
+        1000,
+        undefined,
+      );
+    });
+
+    const groupByBtn = await screen.findByTitle("Group by service");
+    fireEvent.click(groupByBtn);
+
+    await waitFor(() => {
+      expect(queryLqlEventsMock).toHaveBeenCalledTimes(3);
+      expect(queryLqlEventsMock).toHaveBeenLastCalledWith(
+        'from events | where service = "checkout-api" | summarize count() by service | limit 100',
+        {},
+        1000,
+        undefined,
+      );
+    });
+  });
+
+  it("supports diff selection on rows without event_id, disables Compare (1/2), and opens EventDiffModal at 2/2", async () => {
+    queryLqlEventsMock.mockResolvedValue({
+      columns: ["service", "event_count", "p95_duration_ms"],
+      rows: [
+        { service: "checkout-api", event_count: 1420, p95_duration_ms: 248 },
+        { service: "auth-service", event_count: 980, p95_duration_ms: 112 },
+      ],
+      duration_ms: 18,
+    });
+
+    renderExplore();
+
+    const row1Checkbox = await screen.findByLabelText("Select row 1 for diff");
+    const row2Checkbox = await screen.findByLabelText("Select row 2 for diff");
+
+    fireEvent.click(row1Checkbox);
+
+    const compareOne = screen.getByRole("button", { name: /Compare \(1\/2\)/i }) as HTMLButtonElement;
+    expect(compareOne.disabled).toBe(true);
+    expect(screen.getByText(/Select 1 more row to compare/i)).toBeTruthy();
+
+    fireEvent.click(row2Checkbox);
+
+    const compareTwo = screen.getByRole("button", { name: /Compare \(2\/2\)/i }) as HTMLButtonElement;
+    expect(compareTwo.disabled).toBe(false);
+    expect(screen.getByText("2/2 selected for diff")).toBeTruthy();
+
+    fireEvent.click(compareTwo);
+    expect(await screen.findByText("Event Comparison Diff")).toBeTruthy();
+  });
+
+  it("toasts Added or Removed from comparison diff in EventDetailDrawer based on toggle outcome", () => {
+    let selected = false;
+    const toggle = vi.fn(() => {
+      selected = !selected;
+      return selected ? ("added" as const) : ("removed" as const);
+    });
+
+    const row = { service: "checkout-api", event_count: 1420 };
+    const { rerender } = render(
+      <EventDetailDrawer
+        event={row}
+        open={true}
+        onOpenChange={() => {}}
+        onAddToDiff={toggle}
+        isSelectedForDiff={false}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Compare Diff/i }));
+    expect(toastMock.success).toHaveBeenCalledWith("Added to comparison diff");
+
+    rerender(
+      <EventDetailDrawer
+        event={row}
+        open={true}
+        onOpenChange={() => {}}
+        onAddToDiff={toggle}
+        isSelectedForDiff={true}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Remove from Diff/i }));
+    expect(toastMock.info).toHaveBeenCalledWith("Removed from comparison diff");
+  });
+
+  it("renders explicit error states across toolbar, EventDataGrid, and FacetSidebar and disables exports", async () => {
+    queryLqlEventsMock.mockRejectedValue(new Error("syntax error near unexpected token"));
+
+    renderExplore();
+
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toBeTruthy();
+      expect(screen.getByText("Data Grid (Query failed)")).toBeTruthy();
+      expect(screen.getByText("Facets unavailable")).toBeTruthy();
+    });
+
+    expect(screen.queryByText("0 rows")).toBeNull();
+    expect(screen.queryByText("No events found matching current query.")).toBeNull();
+    expect(screen.queryByText("No facets discovered from current results.")).toBeNull();
+
+    const exportButtons = screen.getAllByTitle("Export unavailable while query has errors") as HTMLButtonElement[];
+    expect(exportButtons).toHaveLength(2);
+    expect(exportButtons.every((btn) => btn.disabled)).toBe(true);
+  });
+});
