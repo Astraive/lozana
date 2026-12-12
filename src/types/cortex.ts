@@ -154,7 +154,7 @@ export interface CortexGraphViewDTO {
   edges: CortexGraphEdgeDTO[] | null;
 }
 
-export interface CortexIncidentSummaryDTO {
+export interface CortexIncidentDTO {
   id: string;
   timestamp: string;
   signature_id?: string;
