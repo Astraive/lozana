@@ -99,6 +99,7 @@ describe("Monaco LQL Grammar & Tokens", () => {
         setLanguageConfiguration: vi.fn((_id: string, config: MonacoType.languages.LanguageConfiguration) => {
           capturedLanguageConfig = config;
         }),
+        registerDocumentFormattingEditProvider: vi.fn(),
       },
       editor: {
         defineTheme: vi.fn(),
