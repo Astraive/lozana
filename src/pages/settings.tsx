@@ -10,6 +10,7 @@ import {
   listDatabaseConnections,
   testDatabaseConnection,
 } from "@/lib/api/events";
+import { isAbortError } from "@/lib/api/errors";
 import type { DatabaseConnectionSummary } from "@/types/api";
 import {
   Key,
@@ -75,20 +76,21 @@ export default function SettingsPage() {
   const [databaseLoading, setDatabaseLoading] = useState(false);
   const [databaseTest, setDatabaseTest] = useState<Record<string, ConnectionTestState>>({});
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
     setDatabaseLoading(true);
-    listDatabaseConnections()
+    listDatabaseConnections(controller.signal)
       .then((connections) => {
-        if (!cancelled) setDatabaseConnections(connections);
+        if (!controller.signal.aborted) setDatabaseConnections(connections);
       })
-      .catch(() => {
-        if (!cancelled) setDatabaseConnections([]);
+      .catch((error: unknown) => {
+        if (controller.signal.aborted || isAbortError(error)) return;
+        setDatabaseConnections([]);
       })
       .finally(() => {
-        if (!cancelled) setDatabaseLoading(false);
+        if (!controller.signal.aborted) setDatabaseLoading(false);
       });
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [store.collectorUrl, store.activeCollector, store.activeEnvironment]);
 
