@@ -7,7 +7,8 @@ import {
   resolveCollectorEnvironment,
   fetchJSON,
 } from "./client";
-import { validateEndpointUrl } from "./endpoint-policy";
+import { EndpointValidationError, validateEndpointUrl } from "./endpoint-policy";
+import { useAppStore } from "@/stores/app.store";
 import type { LozaEvent } from "@/types/event";
 import { compileSafeRegex, testRegexSafely } from "./safe-regex";
 
@@ -449,10 +450,16 @@ export class LiveStreamClient {
     const collector = getActiveCollector();
     const environment = getActiveEnvironment();
     const credential = getApiKey();
+    let configuredUrl: string;
+    try {
+      configuredUrl = useAppStore.getState().wsUrl?.trim() || getWebSocketUrl();
+    } catch {
+      configuredUrl = getWebSocketUrl();
+    }
 
     try {
       const url = buildTailWebSocketUrl(
-        getWebSocketUrl(),
+        configuredUrl,
         collector,
         environment,
         this.filters
@@ -460,15 +467,9 @@ export class LiveStreamClient {
 
       // Authenticated WebSocket tails exchange the bearer API key for a
       // short-lived, single-use ticket over HTTP(S) and send only that ticket
-      // in Sec-WebSocket-Protocol over a TLS-protected wss:// connection.
-      if (credential && new URL(url).protocol !== "wss:") {
-        this.setStatus(
-          "error",
-          "Authenticated WebSocket tails require a TLS-protected (wss://) endpoint"
-        );
-        return;
-      }
-
+      // in Sec-WebSocket-Protocol. Transport TLS enforcement (wss:// on
+      // non-loopback hosts, ws:// allowed on loopback) is handled above by
+      // validateEndpointUrl.
       const openSocket = (ticket?: string) => {
         const socket = new WebSocket(url, buildWebSocketProtocols(ticket));
         this.ws = socket;
@@ -537,7 +538,9 @@ export class LiveStreamClient {
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "WebSocket initialization error";
       this.setStatus("error", msg);
-      this.scheduleReconnect();
+      if (!(err instanceof EndpointValidationError)) {
+        this.scheduleReconnect();
+      }
     }
   }
 
