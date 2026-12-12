@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useRef } from "react";
+import { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import Editor, { type OnMount } from "@monaco-editor/react";
 import type * as MonacoType from "monaco-editor";
@@ -10,12 +10,12 @@ import { useAppStore } from "@/stores/app.store";
 import { registerLqlLanguage, LQL_LANGUAGE_ID } from "@/lib/lql/monaco-lql";
 import { registerLqlCompletionProvider } from "@/lib/lql/completion-provider";
 import { resolveMetricValue } from "@/lib/timeseries-data";
-import { buildLqlWhere, buildLqlCountBy } from "@/lib/lql/query-contract";
+import { insertLqlFilter, applyLqlGroupBy } from "@/lib/lql/query-contract";
 import { VisualQueryBuilder } from "@/components/lql/VisualQueryBuilder";
 import { QuerySnippetsDrawer } from "@/components/lql/QuerySnippetsDrawer";
 import { QueryHistoryDrawer } from "@/components/lql/QueryHistoryDrawer";
 import { FacetSidebar } from "@/components/explorer/FacetSidebar";
-import { EventDataGrid } from "@/components/explorer/EventDataGrid";
+import { EventDataGrid, getEventRowId } from "@/components/explorer/EventDataGrid";
 import { EventDetailDrawer } from "@/components/explorer/EventDetailDrawer";
 import { EventDiffModal } from "@/components/explorer/EventDiffModal";
 import { TimeSeriesChart } from "@/components/charts/TimeSeriesChart";
@@ -63,10 +63,12 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const {
     tabs,
     activeTabId,
+    pinnedFacets,
     addTab,
     closeTab,
     setActiveTabId,
     updateActiveTabQuery,
+    togglePinFacet,
     addHistoryEntry,
     getActiveQuery,
   } = useQueryStore();
@@ -86,6 +88,19 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [diffEvents, setDiffEvents] = useState<(LozaEvent | Record<string, unknown>)[]>([]);
   const [diffModalOpen, setDiffModalOpen] = useState(false);
+  const [isDesktopViewport, setIsDesktopViewport] = useState(() =>
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia("(min-width: 1024px)").matches
+      : true
+  );
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mediaQuery = window.matchMedia("(min-width: 1024px)");
+    const updateViewport = (event: MediaQueryListEvent) => setIsDesktopViewport(event.matches);
+    mediaQuery.addEventListener("change", updateViewport);
+    return () => mediaQuery.removeEventListener("change", updateViewport);
+  }, []);
 
   const editorRef = useRef<MonacoType.editor.IStandaloneCodeEditor | null>(null);
 
@@ -154,41 +169,74 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     });
   };
 
-  const rows = queryResult.data?.rows ?? [];
+  const rows = useMemo(() => queryResult.data?.rows ?? [], [queryResult.data?.rows]);
   const columns = queryResult.data?.columns ?? [];
 
-  // Filter injection from Facet Sidebar
-  const handleAddFilterFromFacet = (field: string, operator: "=" | "!=", value: string) => {
-    let filterClause: string;
-    try {
-      filterClause = buildLqlWhere(field, operator, value);
-    } catch (error) {
-      toast.error(`Cannot add filter: ${error instanceof Error ? error.message : "invalid field"}`);
-      return;
-    }
-    const newQuery = `${activeQuery.trim()} | ${filterClause}`;
-    updateActiveTabQuery(newQuery);
-    if (editorRef.current) {
-      editorRef.current.setValue(newQuery);
-    }
-    toast.success(`Filter added: ${filterClause}`);
-  };
+  const selectedEventIndex = selectedEvent
+    ? rows.findIndex((row, idx) => {
+        if (row === selectedEvent) return true;
+        const selectedId = selectedEvent.event_id ? String(selectedEvent.event_id) : "";
+        return selectedId !== "" && getEventRowId(row, idx) === selectedId;
+      })
+    : -1;
 
-  const handleGroupByFromFacet = (field: string) => {
-    let groupByStage: string;
-    try {
-      groupByStage = buildLqlCountBy(field);
-    } catch (error) {
-      toast.error(`Cannot group by: ${error instanceof Error ? error.message : "invalid field"}`);
-      return;
+  const selectedEventId =
+    selectedEvent && selectedEventIndex >= 0
+      ? getEventRowId(selectedEvent, selectedEventIndex)
+      : selectedEvent?.event_id
+      ? String(selectedEvent.event_id)
+      : undefined;
+
+  const handleSelectPreviousEvent = useCallback(() => {
+    if (selectedEventIndex > 0) {
+      setSelectedEvent(rows[selectedEventIndex - 1]);
     }
-    const newQuery = `${activeQuery.trim()} | ${groupByStage}`;
-    updateActiveTabQuery(newQuery);
-    if (editorRef.current) {
-      editorRef.current.setValue(newQuery);
+  }, [rows, selectedEventIndex]);
+
+  const handleSelectNextEvent = useCallback(() => {
+    if (selectedEventIndex >= 0 && selectedEventIndex < rows.length - 1) {
+      setSelectedEvent(rows[selectedEventIndex + 1]);
     }
-    toast.success(`Grouped by ${field}`);
-  };
+  }, [rows, selectedEventIndex]);
+
+  // Filter injection from Facet Sidebar, EventDataGrid cells, and EventDetailDrawer fields
+  const handleAddFilterFromFacet = useCallback(
+    (field: string, operator: "=" | "!=", value: string) => {
+      let newQuery: string;
+      try {
+        newQuery = insertLqlFilter(getActiveQuery(), field, operator, value);
+      } catch (error) {
+        toast.error(`Cannot add filter: ${error instanceof Error ? error.message : "invalid field"}`);
+        return;
+      }
+      updateActiveTabQuery(newQuery);
+      if (editorRef.current) {
+        editorRef.current.setValue(newQuery);
+      }
+      handleExecute();
+      toast.success(`Filter applied: ${field} ${operator} ${value}`);
+    },
+    [getActiveQuery, updateActiveTabQuery, handleExecute]
+  );
+
+  const handleGroupByFromFacet = useCallback(
+    (field: string) => {
+      let newQuery: string;
+      try {
+        newQuery = applyLqlGroupBy(getActiveQuery(), field);
+      } catch (error) {
+        toast.error(`Cannot group by: ${error instanceof Error ? error.message : "invalid field"}`);
+        return;
+      }
+      updateActiveTabQuery(newQuery);
+      if (editorRef.current) {
+        editorRef.current.setValue(newQuery);
+      }
+      handleExecute();
+      toast.success(`Grouped by ${field}`);
+    },
+    [getActiveQuery, updateActiveTabQuery, handleExecute]
+  );
 
   const handleExportCsv = () => {
     if (rows.length === 0) return;
@@ -453,19 +501,21 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
         </div>
       )}
 
-      {/* Results Workspace: Facet Sidebar + Visualizations */}
-      <div className="flex-1 flex gap-3 overflow-hidden">
+      {/* Results Workspace: Facet Sidebar + Visualizations + Docked Inspector */}
+      <div className="flex-1 flex gap-3 min-h-0 overflow-hidden">
         {/* Facet Discovery Sidebar */}
         <FacetSidebar
           events={rows}
           onAddFilter={handleAddFilterFromFacet}
           onGroupBy={handleGroupByFromFacet}
+          pinnedFacets={pinnedFacets}
+          onTogglePinFacet={togglePinFacet}
         />
 
         {/* Center Results Container */}
-        <div className="flex-1 flex flex-col overflow-hidden bg-card border border-border rounded-lg shadow-sm">
+        <div className="flex-1 min-w-0 flex flex-col overflow-hidden bg-card border border-border rounded-lg shadow-sm">
           {/* Result Toolbar */}
-          <div className="flex items-center justify-between p-2 border-b border-border bg-card/60 flex-shrink-0">
+          <div className="flex flex-wrap items-center justify-between gap-2 p-2 border-b border-border bg-card/60 flex-shrink-0">
             {/* View switcher */}
             <div className="flex items-center gap-1 bg-muted p-0.5 rounded-md">
               {[
@@ -478,7 +528,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                 <button
                   key={key}
                   onClick={() => setActiveView(key)}
-                  className={`flex items-center gap-1.5 px-2.5 py-1 text-xs rounded font-medium transition-colors ${
+                  className={`flex items-center gap-1.5 px-2.5 py-1 text-xs rounded font-medium whitespace-nowrap transition-colors ${
                     activeView === key
                       ? "bg-background shadow text-foreground"
                       : "text-muted-foreground hover:text-foreground"
@@ -518,7 +568,8 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                   setDrawerOpen(true);
                 }}
                 onViewTrace={(traceId) => navigate(`/traces?trace_id=${encodeURIComponent(traceId)}`)}
-                selectedEventId={selectedEvent ? String(selectedEvent.event_id || "") : undefined}
+                onFilterByValue={handleAddFilterFromFacet}
+                selectedEventId={selectedEventId}
                 selectedForDiff={diffEvents}
                 onToggleDiffSelect={handleToggleDiff}
               />
@@ -577,6 +628,24 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
             )}
           </div>
         </div>
+
+        {/* Docked Event Inspector (Desktop >= 1024px) */}
+        {isDesktopViewport && (
+          <EventDetailDrawer
+            event={selectedEvent}
+            open={drawerOpen}
+            onOpenChange={setDrawerOpen}
+            mode="docked"
+            currentIndex={selectedEventIndex >= 0 ? selectedEventIndex : undefined}
+            totalCount={rows.length}
+            onPrevious={handleSelectPreviousEvent}
+            onNext={handleSelectNextEvent}
+            onFilterByField={handleAddFilterFromFacet}
+            onViewTrace={(traceId) => navigate(`/traces?trace_id=${encodeURIComponent(traceId)}`)}
+            onReconstructCortex={(id) => navigate(`/incidents?incident_id=${encodeURIComponent(id)}`)}
+            onAddToDiff={handleToggleDiff}
+          />
+        )}
       </div>
 
       {/* Drawers and Modals */}
@@ -604,14 +673,22 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
         }}
       />
 
-      <EventDetailDrawer
-        event={selectedEvent}
-        open={drawerOpen}
-        onOpenChange={setDrawerOpen}
-        onViewTrace={(traceId) => navigate(`/traces?trace_id=${encodeURIComponent(traceId)}`)}
-        onReconstructCortex={(id) => navigate(`/incidents?incident_id=${encodeURIComponent(id)}`)}
-        onAddToDiff={handleToggleDiff}
-      />
+      {!isDesktopViewport && (
+        <EventDetailDrawer
+          event={selectedEvent}
+          open={drawerOpen}
+          onOpenChange={setDrawerOpen}
+          mode="sheet"
+          currentIndex={selectedEventIndex >= 0 ? selectedEventIndex : undefined}
+          totalCount={rows.length}
+          onPrevious={handleSelectPreviousEvent}
+          onNext={handleSelectNextEvent}
+          onFilterByField={handleAddFilterFromFacet}
+          onViewTrace={(traceId) => navigate(`/traces?trace_id=${encodeURIComponent(traceId)}`)}
+          onReconstructCortex={(id) => navigate(`/incidents?incident_id=${encodeURIComponent(id)}`)}
+          onAddToDiff={handleToggleDiff}
+        />
+      )}
 
       <EventDiffModal
         events={diffEvents}

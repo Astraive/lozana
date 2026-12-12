@@ -136,6 +136,89 @@ export function buildLqlServiceFilter(service: string): string {
   return `where service = ${lqlStringLiteral(service)}`;
 }
 
+const FILTER_BOUNDARY_STAGE = /^(?:summarize|sort|take|limit)\b/i;
+const TRAILING_POST_AGGREGATE_STAGE = /^(?:sort|take|limit)\b/i;
+const SUMMARIZE_STAGE = /^summarize\b/i;
+
+function normalizeStageKeyword(stage: string): string {
+  return stage.replace(/^\/\/.*$/gm, "").trim();
+}
+
+function splitPipelineStages(query: string): string[] {
+  return splitTopLevel(query, "|")
+    .map((stage) => stage.trim())
+    .filter((stage) => stage.length > 0);
+}
+
+/**
+ * Insert a `where <field> <operator> <value>` stage before the first
+ * `summarize`, `sort`, `take`, or `limit` stage so facet, grid, and inspector
+ * filters evaluate against the full dataset instead of truncated results.
+ */
+export function insertLqlFilter(
+  query: string,
+  field: string,
+  operator: QueryOperator,
+  value: string,
+): string {
+  const filterStage = buildLqlWhere(field, operator, value);
+  const stages = splitPipelineStages(query);
+  if (stages.length === 0) {
+    return `from events | ${filterStage}`;
+  }
+
+  const boundaryIndex = stages.findIndex((stage) =>
+    FILTER_BOUNDARY_STAGE.test(normalizeStageKeyword(stage)),
+  );
+  if (boundaryIndex === -1) {
+    return [...stages, filterStage].join(" | ");
+  }
+
+  return [
+    ...stages.slice(0, boundaryIndex),
+    filterStage,
+    ...stages.slice(boundaryIndex),
+  ].join(" | ");
+}
+
+/**
+ * Apply a `summarize count() by <field>` stage before any trailing `sort`,
+ * `take`, or `limit` stages (replacing an existing `summarize` stage if one is
+ * already present).
+ */
+export function applyLqlGroupBy(query: string, field: string): string {
+  const groupByStage = buildLqlCountBy(field);
+  const stages = splitPipelineStages(query);
+  if (stages.length === 0) {
+    return `from events | ${groupByStage}`;
+  }
+
+  const existingSummarizeIndex = stages.findIndex((stage) =>
+    SUMMARIZE_STAGE.test(normalizeStageKeyword(stage)),
+  );
+  if (existingSummarizeIndex !== -1) {
+    return [
+      ...stages.slice(0, existingSummarizeIndex),
+      groupByStage,
+      ...stages.slice(existingSummarizeIndex + 1),
+    ].join(" | ");
+  }
+
+  let insertIndex = stages.length;
+  while (
+    insertIndex > 0 &&
+    TRAILING_POST_AGGREGATE_STAGE.test(normalizeStageKeyword(stages[insertIndex - 1]))
+  ) {
+    insertIndex -= 1;
+  }
+
+  return [
+    ...stages.slice(0, insertIndex),
+    groupByStage,
+    ...stages.slice(insertIndex),
+  ].join(" | ");
+}
+
 export function buildVisualLql(state: VisualQueryState): string {
   const parts = [`from ${requireIdentifier(state.source)}`];
   if (state.timePreset && state.timePreset !== "all") {

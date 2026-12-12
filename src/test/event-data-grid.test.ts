@@ -142,3 +142,43 @@ describe("EventDataGrid copy-success timer", () => {
     expect(container.querySelector(".lucide-check")).toBeNull();
   });
 });
+
+describe("EventDataGrid inline cell filters", () => {
+  it("invokes onFilterByValue with include and exclude operators without selecting the row", () => {
+    const onSelectEvent = vi.fn();
+    const onFilterByValue = vi.fn();
+
+    render(
+      createElement(EventDataGrid, {
+        events: [
+          {
+            event_id: "evt-1",
+            timestamp: "2026-12-11T14:22:09.412Z",
+            service: "checkout-api",
+            level: "error",
+            status_code: 500,
+            attrs: { nested: true },
+          },
+        ],
+        columns: ["service", "status_code", "attrs"],
+        onSelectEvent,
+        onFilterByValue,
+      }),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Include service = checkout-api" }));
+    expect(onFilterByValue).toHaveBeenCalledWith("service", "=", "checkout-api");
+    expect(onSelectEvent).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Exclude status_code != 500" }));
+    expect(onFilterByValue).toHaveBeenCalledWith("status_code", "!=", "500");
+    expect(onSelectEvent).not.toHaveBeenCalled();
+
+    // Non-scalar object columns must not render filter buttons
+    expect(screen.queryByRole("button", { name: /Include attrs/ })).toBeNull();
+
+    // Clicking the row itself still selects the event
+    fireEvent.click(screen.getByText("checkout-api"));
+    expect(onSelectEvent).toHaveBeenCalledTimes(1);
+  });
+});
