@@ -36,7 +36,7 @@ beforeEach(() => {
 });
 
 describe("ErrorsPage triage hardening", () => {
-  it("renders dash placeholders in all three KPI cards while loading and on error", () => {
+  it("renders skeleton and dash placeholders in all three KPI cards while loading and on error", () => {
     useErrorEventsMock.mockReturnValue({
       data: undefined,
       isLoading: true,
@@ -45,7 +45,9 @@ describe("ErrorsPage triage hardening", () => {
     });
 
     const { rerender } = render(<ErrorsPage />);
-    expect(screen.getAllByText("\u2014")).toHaveLength(3);
+    expect(screen.getByLabelText("Loading total error events")).toBeTruthy();
+    expect(screen.getByLabelText("Loading distinct error signatures")).toBeTruthy();
+    expect(screen.getByLabelText("Loading failing services")).toBeTruthy();
     expect(screen.getByText("Error Groups (\u2014)")).toBeTruthy();
 
     useErrorEventsMock.mockReturnValue({
@@ -56,7 +58,8 @@ describe("ErrorsPage triage hardening", () => {
     });
 
     rerender(<ErrorsPage />);
-    expect(screen.getAllByText("\u2014")).toHaveLength(3);
+    expect(screen.getAllByText("--")).toHaveLength(3);
+    expect(screen.getByText("Error Groups (\u2014)")).toBeTruthy();
     expect(screen.getByText("collector unavailable")).toBeTruthy();
   });
 

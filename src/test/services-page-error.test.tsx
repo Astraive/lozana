@@ -4,11 +4,13 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ServicesPage from "@/pages/services";
 
-const { useServiceGraphMock } = vi.hoisted(() => ({
+const { useDistinctServicesMock, useServiceGraphMock } = vi.hoisted(() => ({
+  useDistinctServicesMock: vi.fn(),
   useServiceGraphMock: vi.fn(),
 }));
 
 vi.mock("@/lib/hooks", () => ({
+  useDistinctServices: useDistinctServicesMock,
   useServiceGraph: useServiceGraphMock,
 }));
 
@@ -18,6 +20,12 @@ afterEach(() => {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  useDistinctServicesMock.mockReturnValue({
+    data: [],
+    isLoading: false,
+    isError: false,
+    refetch: vi.fn(),
+  });
 });
 
 describe("ServicesPage error reporting", () => {
