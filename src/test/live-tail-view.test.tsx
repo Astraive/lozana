@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { LiveTailView } from "@/components/live/LiveTailView";
 import { useAppStore } from "@/stores/app.store";
 
@@ -65,13 +66,29 @@ function createControlledNdjsonResponse() {
   return { response, pushLine, close };
 }
 
+const DEFAULTS = {
+  collectorUrl: "http://localhost:9308",
+  cortexUrl: "http://localhost:9312",
+  wsUrl: "ws://localhost:9308/ws/tail",
+  apiKey: "",
+  activeCollector: "",
+  activeEnvironment: "all" as const,
+};
+
+function renderLiveTail() {
+  return render(
+    <MemoryRouter>
+      <LiveTailView />
+    </MemoryRouter>
+  );
+}
+
 describe("LiveTailView", () => {
   beforeEach(() => {
+    (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     useAppStore.setState({
-      collectorUrl: "http://localhost:9308",
-      wsUrl: "ws://localhost:9308/ws/tail",
+      ...DEFAULTS,
       apiKey: "lz_sec_live_kadmin_testsecret",
-      activeCollector: "",
       activeEnvironment: "production",
     });
   });
@@ -80,13 +97,7 @@ describe("LiveTailView", () => {
     cleanup();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
-    useAppStore.setState({
-      collectorUrl: "http://localhost:9308",
-      wsUrl: "ws://localhost:9308/ws/tail",
-      apiKey: "",
-      activeCollector: "",
-      activeEnvironment: "all",
-    });
+    useAppStore.setState({ ...DEFAULTS });
   });
 
   it("defaults to NDJSON /tail, shows /tail (NDJSON) endpoint, and streams events", async () => {
@@ -94,13 +105,15 @@ describe("LiveTailView", () => {
     const fetchMock = vi.fn(async () => stream.response);
     vi.stubGlobal("fetch", fetchMock);
 
-    render(<LiveTailView />);
+    renderLiveTail();
 
     await waitFor(() => {
       expect(screen.getByText("connected")).toBeTruthy();
     });
 
+    expect(screen.getByText("Waiting for live wide events to stream...")).toBeTruthy();
     expect(screen.getByText("Endpoint: /tail (NDJSON)")).toBeTruthy();
+    expect(screen.queryByText(/:9308/)).toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe("http://localhost:9308/tail");
@@ -131,7 +144,7 @@ describe("LiveTailView", () => {
     const stream = createControlledNdjsonResponse();
     vi.stubGlobal("fetch", vi.fn(async () => stream.response));
 
-    render(<LiveTailView />);
+    renderLiveTail();
 
     await waitFor(() => {
       expect(screen.getByText("connected")).toBeTruthy();
@@ -185,7 +198,7 @@ describe("LiveTailView", () => {
     stream.close();
   });
 
-  it("displays an inline role=alert error banner on 401 and clears it after Reconnect succeeds", async () => {
+  it("displays an error panel on 401 with Reconnect and Settings link, and clears it after Reconnect succeeds", async () => {
     const stream = createControlledNdjsonResponse();
     const fetchMock = vi
       .fn()
@@ -197,16 +210,21 @@ describe("LiveTailView", () => {
       .mockResolvedValueOnce(stream.response);
     vi.stubGlobal("fetch", fetchMock);
 
-    render(<LiveTailView />);
+    renderLiveTail();
 
     await waitFor(() => {
       expect(screen.getByText("error")).toBeTruthy();
       const alert = screen.getByRole("alert");
-      expect(alert.textContent).toContain("HTTP 401: Unauthorized");
+      expect(within(alert).getByText("Live tail connection failed")).toBeTruthy();
+      expect(within(alert).getByText("HTTP 401: Unauthorized")).toBeTruthy();
+      expect(within(alert).getByText("Endpoint: /tail (NDJSON)")).toBeTruthy();
+      expect(within(alert).getByRole("link", { name: /check settings/i }).getAttribute("href")).toBe(
+        "/settings"
+      );
     });
 
-    const reconnectButton = screen.getByRole("button", { name: /reconnect/i });
-    fireEvent.click(reconnectButton);
+    const alert = screen.getByRole("alert");
+    fireEvent.click(within(alert).getByRole("button", { name: /reconnect/i }));
 
     await waitFor(() => {
       expect(screen.getByText("connected")).toBeTruthy();
@@ -216,7 +234,7 @@ describe("LiveTailView", () => {
     stream.close();
   });
 
-  it("displays an inline role=alert error banner on 403 and network failures", async () => {
+  it("displays an error panel on 403 and network failures", async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce({
@@ -227,18 +245,103 @@ describe("LiveTailView", () => {
       .mockRejectedValueOnce(new TypeError("Failed to fetch"));
     vi.stubGlobal("fetch", fetchMock);
 
-    render(<LiveTailView />);
+    renderLiveTail();
 
     await waitFor(() => {
       expect(screen.getByText("error")).toBeTruthy();
       expect(screen.getByRole("alert").textContent).toContain("HTTP 403: Forbidden");
     });
 
-    fireEvent.click(screen.getByRole("button", { name: /reconnect/i }));
+    fireEvent.click(within(screen.getByRole("alert")).getByRole("button", { name: /reconnect/i }));
 
     await waitFor(() => {
       expect(screen.getByText("error")).toBeTruthy();
       expect(screen.getByRole("alert").textContent).toContain("Failed to fetch");
     });
+  });
+
+  it("displays the exact TLS validation error for non-loopback http:// endpoints with an API key", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    useAppStore.setState({
+      collectorUrl: "http://collector.example.com",
+      apiKey: "lz_remote_key",
+    });
+
+    renderLiveTail();
+
+    await waitFor(() => {
+      const alert = screen.getByRole("alert");
+      expect(within(alert).getByText("Live tail connection failed")).toBeTruthy();
+      expect(
+        within(alert).getByText(
+          "Plaintext endpoints are only allowed on localhost; use https:// or wss:// for collector.example.com"
+        )
+      ).toBeTruthy();
+      expect(within(alert).getByText("Endpoint: /tail (NDJSON)")).toBeTruthy();
+      expect(within(alert).getByRole("button", { name: /reconnect/i })).toBeTruthy();
+      expect(within(alert).getByRole("link", { name: /check settings/i }).getAttribute("href")).toBe(
+        "/settings"
+      );
+    });
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(screen.queryByText(/Waiting for live wide events/i)).toBeNull();
+  });
+
+  it("keeps buffered events visible and shows a dismissible inline error banner when stream errors mid-session", async () => {
+    const stream = createControlledNdjsonResponse();
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(stream.response)
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 401,
+        statusText: "Unauthorized",
+      } as unknown as Response);
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderLiveTail();
+
+    await waitFor(() => {
+      expect(screen.getByText("connected")).toBeTruthy();
+    });
+
+    stream.pushLine(
+      JSON.stringify({
+        event_id: "evt-buffered-1",
+        timestamp: "2026-12-11T21:45:00Z",
+        level: "info",
+        service: "checkout",
+        message: "order.created",
+      })
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("order.created")).toBeTruthy();
+    });
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    // Trigger a reconnect that fails with 401 while buffered events are present.
+    fireEvent.change(screen.getByPlaceholderText("Filter by service..."), {
+      target: { value: "checkout" },
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText("order.created")).toBeTruthy();
+      const banner = screen.getByRole("alert");
+      expect(within(banner).getByText("HTTP 401: Unauthorized")).toBeTruthy();
+      expect(within(banner).getByRole("button", { name: /reconnect/i })).toBeTruthy();
+      expect(within(banner).getByRole("link", { name: /check settings/i }).getAttribute("href")).toBe(
+        "/settings"
+      );
+    });
+
+    // Dismissing the banner hides it while keeping buffered events visible.
+    fireEvent.click(within(screen.getByRole("alert")).getByRole("button", { name: /dismiss error/i }));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText("order.created")).toBeTruthy();
+
+    stream.close();
   });
 });

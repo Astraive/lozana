@@ -62,6 +62,22 @@ vi.mock("react", async (importOriginal) => {
         if (typeof cleanup === "function") harness.cleanups.push(cleanup);
       }
     },
+    useMemo<T>(factory: () => T, deps?: readonly unknown[]): T {
+      const i = harness.index++;
+      const prev = harness.states[i];
+      const changed =
+        !prev ||
+        !prev.deps ||
+        !deps ||
+        deps.length !== prev.deps.length ||
+        deps.some((d, j) => !Object.is(d, prev.deps![j]));
+      if (changed) {
+        const value = factory();
+        harness.states[i] = { value, deps };
+        return value;
+      }
+      return prev.value as T;
+    },
   };
 });
 
