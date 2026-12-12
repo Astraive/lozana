@@ -1,6 +1,10 @@
 import { ApiError } from "./errors";
 import { readStoredValue } from "../storage";
-import { validateEndpointUrl, type EndpointPurpose } from "./endpoint-policy";
+import {
+  isRootRelativePath,
+  validateEndpointUrl,
+  type EndpointPurpose,
+} from "./endpoint-policy";
 import { useAppStore } from "@/stores/app.store";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -65,7 +69,14 @@ export function validateBaseUrl(rawUrl: string): URL {
   if (typeof rawUrl !== "string" || !rawUrl.trim()) {
     throw new Error("Endpoint URL is required");
   }
-  const url = new URL(rawUrl.trim());
+  const trimmed = rawUrl.trim();
+  if (trimmed.startsWith("//") || trimmed.startsWith("/\\")) {
+    throw new Error("Protocol-relative endpoint URLs are not allowed");
+  }
+  if (isRootRelativePath(trimmed)) {
+    return validateEndpointUrl(trimmed, { purpose: "http" });
+  }
+  const url = new URL(trimmed);
   if (!HTTP_PROTOCOLS.has(url.protocol)) {
     throw new Error(`Endpoint URL must use http or https; received ${url.protocol}`);
   }
@@ -93,8 +104,8 @@ function resolveEndpoint(
     if (!candidate) continue;
     const url = candidate.trim();
     try {
-      validateEndpointUrl(url, { purpose, requireTls });
-      return url;
+      const validated = validateEndpointUrl(url, { purpose, requireTls });
+      return isRootRelativePath(url) ? validated.toString().replace(/\/+$/, "") : url;
     } catch {
       // Reject unsafe or malformed configuration.
     }
@@ -105,7 +116,11 @@ function resolveEndpoint(
 /** Bearer credentials may only be sent over TLS or to a local loopback host. */
 export function isCredentialSafeTarget(baseUrl: string): boolean {
   try {
-    const url = new URL(baseUrl);
+    const trimmed = baseUrl.trim();
+    if (trimmed.startsWith("//") || trimmed.startsWith("/\\")) return false;
+    const url = isRootRelativePath(trimmed)
+      ? validateEndpointUrl(trimmed, { purpose: "http" })
+      : new URL(trimmed);
     return url.protocol === "https:" || (url.protocol === "http:" && isLoopbackHost(url.hostname));
   } catch {
     return false;
@@ -253,27 +268,55 @@ function buildBaseHeaders(init?: RequestInit): Headers {
   return headers;
 }
 
+export interface CollectorConnectionTestOptions {
+  url?: string;
+  apiKey?: string;
+  activeCollector?: string;
+  activeEnvironment?: string;
+}
+
+export interface CortexConnectionTestOptions {
+  url?: string;
+  apiKey?: string;
+}
+
 /**
  * Collector-scoped headers. Only these may carry the collector API key and
  * the collector tenancy headers, and only to a validated collector target.
  */
-function buildCollectorHeaders(init?: RequestInit): Headers {
+function buildCollectorHeaders(
+  init?: RequestInit,
+  overrides?: CollectorConnectionTestOptions
+): Headers {
   const headers = buildBaseHeaders(init);
-  const key = getApiKey();
-  if (key) {
+  const effectiveKey =
+    overrides?.apiKey !== undefined ? overrides.apiKey.trim() : getApiKey();
+  const effectiveUrl = overrides?.url?.trim() || getCollectorUrl();
+  if (effectiveKey) {
     // A bearer credential must never be attached to a plaintext remote URL.
-    validateEndpointUrl(getCollectorUrl(), { purpose: "http", requireTls: true });
-    validateEndpointUrl(getCortexUrl(), { purpose: "http", requireTls: true });
-    validateEndpointUrl(getWebSocketUrl(), { purpose: "websocket", requireTls: true });
-    headers.set("Authorization", `Bearer ${key}`);
+    validateEndpointUrl(effectiveUrl, {
+      purpose: "http",
+      requireTls: Boolean(effectiveKey),
+    });
+    if (overrides?.url === undefined) {
+      validateEndpointUrl(getCortexUrl(), { purpose: "http", requireTls: true });
+      validateEndpointUrl(getWebSocketUrl(), { purpose: "websocket", requireTls: true });
+    }
+    headers.set("Authorization", `Bearer ${effectiveKey}`);
   }
 
-  const env = getActiveEnvironment();
+  const env =
+    overrides?.activeEnvironment !== undefined
+      ? overrides.activeEnvironment
+      : getActiveEnvironment();
   if (env && env !== "all") {
     headers.set("X-Loza-Env", env);
   }
 
-  const collector = getActiveCollector();
+  const collector =
+    overrides?.activeCollector !== undefined
+      ? overrides.activeCollector.trim()
+      : getActiveCollector();
   if (collector) {
     headers.set("X-Loza-Collector", collector);
   }
@@ -285,14 +328,23 @@ function buildCollectorHeaders(init?: RequestInit): Headers {
  * Cortex-scoped headers. Cortex is a different trust domain: the collector key
  * and collector tenancy headers MUST NOT be forwarded to it.
  */
-function buildCortexHeaders(init?: RequestInit): Headers {
+function buildCortexHeaders(
+  init?: RequestInit,
+  overrides?: CortexConnectionTestOptions
+): Headers {
   const headers = buildBaseHeaders(init);
   // A credential meant for the collector must never travel to Cortex.
   headers.delete("Authorization");
 
-  const key = getCortexApiKey();
-  if (key) {
-    headers.set("Authorization", `Bearer ${key}`);
+  const effectiveKey =
+    overrides?.apiKey !== undefined ? overrides.apiKey.trim() : getCortexApiKey();
+  const effectiveUrl = overrides?.url?.trim() || getCortexUrl();
+  if (effectiveKey) {
+    validateEndpointUrl(effectiveUrl, {
+      purpose: "http",
+      requireTls: Boolean(effectiveKey),
+    });
+    headers.set("Authorization", `Bearer ${effectiveKey}`);
   }
 
   return headers;
@@ -386,15 +438,9 @@ export async function postCortexJSON<T>(path: string, body: unknown): Promise<T>
   });
 }
 
-export interface CollectorConnectionTestOptions {
-  apiKey?: string;
-  activeCollector?: string;
-  activeEnvironment?: string;
-}
-
 export async function testCollectorConnection(
-  urlOverride?: string,
-  options?: CollectorConnectionTestOptions
+  optionsOrUrl?: string | CollectorConnectionTestOptions,
+  extraOptions?: CollectorConnectionTestOptions
 ): Promise<{
   ok: boolean;
   status: number;
@@ -402,27 +448,20 @@ export async function testCollectorConnection(
   error?: string;
 }> {
   const start = performance.now();
+  const options: CollectorConnectionTestOptions =
+    typeof optionsOrUrl === "string"
+      ? { ...extraOptions, url: optionsOrUrl }
+      : (optionsOrUrl ?? {});
   // An explicit (unsaved draft) URL takes precedence over the saved setting.
-  const baseUrl = (urlOverride?.trim() || getCollectorUrl()).replace(/\/+$/, "");
-  const key = options?.apiKey !== undefined ? options.apiKey.trim() : getApiKey();
+  const baseUrl = (options.url?.trim() || getCollectorUrl()).replace(/\/+$/, "");
   const collector =
-    options?.activeCollector !== undefined ? options.activeCollector.trim() : getActiveCollector();
-  const env =
-    options?.activeEnvironment !== undefined ? options.activeEnvironment : getActiveEnvironment();
+    options.activeCollector !== undefined ? options.activeCollector.trim() : getActiveCollector();
   const resolvedPath = resolveCollectorPath("/status", collector);
   try {
-    const headers = buildBaseHeaders();
-    if (key) {
-      // A bearer credential must never be attached to a plaintext remote URL.
-      validateEndpointUrl(baseUrl, { purpose: "http", requireTls: true });
-      headers.set("Authorization", `Bearer ${key}`);
-    }
-    if (env && env !== "all") {
-      headers.set("X-Loza-Env", env);
-    }
-    if (collector) {
-      headers.set("X-Loza-Collector", collector);
-    }
+    const headers = buildCollectorHeaders(undefined, {
+      ...options,
+      url: baseUrl,
+    });
     const res = await fetch(`${baseUrl}${resolvedPath}`, {
       method: "GET",
       headers,
@@ -446,20 +485,28 @@ export async function testCollectorConnection(
   }
 }
 
-export async function testCortexConnection(urlOverride?: string): Promise<{
+export async function testCortexConnection(
+  optionsOrUrl?: string | CortexConnectionTestOptions
+): Promise<{
   ok: boolean;
   status: number;
   latencyMs: number;
   error?: string;
 }> {
   const start = performance.now();
+  const options: CortexConnectionTestOptions =
+    typeof optionsOrUrl === "string" ? { url: optionsOrUrl } : (optionsOrUrl ?? {});
   // An explicit (unsaved draft) URL takes precedence over the saved setting.
-  const baseUrl = (urlOverride?.trim() || getCortexUrl()).replace(/\/+$/, "");
+  const baseUrl = (options.url?.trim() || getCortexUrl()).replace(/\/+$/, "");
   try {
+    const headers = buildCortexHeaders(undefined, {
+      ...options,
+      url: baseUrl,
+    });
     // Try healthz or root
     const res = await fetch(`${baseUrl}/healthz`, {
       method: "GET",
-      headers: buildCortexHeaders(),
+      headers,
       signal: AbortSignal.timeout(5000),
     });
     const latencyMs = Math.round(performance.now() - start);

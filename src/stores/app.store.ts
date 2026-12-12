@@ -59,30 +59,40 @@ function safeEndpoint(
   return fallback;
 }
 
-const DEFAULT_COLLECTOR_URL = safeEndpoint(
-  typeof window !== "undefined"
-    ? localStorage.getItem("loza-collector-url") ||
-      (import.meta.env.VITE_LOZANA_API_URL as string)
-    : null,
+const ENV_COLLECTOR_URL = safeEndpoint(
+  import.meta.env.VITE_LOZANA_API_URL as string,
   "http://localhost:9308",
   "http"
 );
 
-const DEFAULT_CORTEX_URL = safeEndpoint(
-  typeof window !== "undefined"
-    ? localStorage.getItem("loza-cortex-url") ||
-      (import.meta.env.VITE_CORTEX_URL as string)
-    : null,
+const ENV_CORTEX_URL = safeEndpoint(
+  import.meta.env.VITE_CORTEX_URL as string,
   "http://localhost:9312",
   "http"
 );
 
-const DEFAULT_WS_URL = safeEndpoint(
-  typeof window !== "undefined"
-    ? localStorage.getItem("loza-ws-url") ||
-      (import.meta.env.VITE_WS_URL as string)
-    : null,
+const ENV_WS_URL = safeEndpoint(
+  (import.meta.env.VITE_WS_URL as string) ||
+    (import.meta.env.VITE_LOZANA_WS_URL as string),
   "ws://localhost:9308/ws/tail",
+  "websocket"
+);
+
+const DEFAULT_COLLECTOR_URL = safeEndpoint(
+  typeof window !== "undefined" ? localStorage.getItem("loza-collector-url") : null,
+  ENV_COLLECTOR_URL,
+  "http"
+);
+
+const DEFAULT_CORTEX_URL = safeEndpoint(
+  typeof window !== "undefined" ? localStorage.getItem("loza-cortex-url") : null,
+  ENV_CORTEX_URL,
+  "http"
+);
+
+const DEFAULT_WS_URL = safeEndpoint(
+  typeof window !== "undefined" ? localStorage.getItem("loza-ws-url") : null,
+  ENV_WS_URL,
   "websocket"
 );
 
@@ -255,8 +265,8 @@ export const useAppStore = create<AppState>()(
         }
         const current = get();
         const scopeChanged =
-          current.collectorUrl !== "http://localhost:9308" ||
-          current.cortexUrl !== "http://localhost:9312" ||
+          current.collectorUrl !== ENV_COLLECTOR_URL ||
+          current.cortexUrl !== ENV_CORTEX_URL ||
           current.apiKey !== "" ||
           current.cortexApiKey !== "" ||
           current.activeCollector !== "" ||
@@ -264,9 +274,9 @@ export const useAppStore = create<AppState>()(
           current.activeDatabaseConnection !== "";
         if (scopeChanged) removeScopeQueries();
         set({
-          collectorUrl: "http://localhost:9308",
-          cortexUrl: "http://localhost:9312",
-          wsUrl: "ws://localhost:9308/ws/tail",
+          collectorUrl: ENV_COLLECTOR_URL,
+          cortexUrl: ENV_CORTEX_URL,
+          wsUrl: ENV_WS_URL,
           apiKey: "",
           cortexApiKey: "",
           activeCollector: "",

@@ -1,16 +1,21 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   isLoopbackHost,
+  isRootRelativePath,
   validateEndpointUrl,
   EndpointValidationError,
 } from "@/lib/api/endpoint-policy";
 import {
+  fetchCortexJSON,
   fetchJSON,
   getCollectorUrl,
   getCortexUrl,
   getWebSocketUrl,
+  isCredentialSafeTarget,
   testCollectorConnection,
+  validateBaseUrl,
 } from "@/lib/api/client";
+import { buildTailWebSocketUrl } from "@/lib/api/streaming";
 import { migratePersistedAppState, useAppStore } from "@/stores/app.store";
 
 function createMemoryStorage(): Storage {
@@ -150,6 +155,148 @@ describe("Endpoint URL policy", () => {
     expect(migrated.cortexUrl).toBe(DEFAULTS.cortexUrl);
     expect(migrated.wsUrl).toBe(DEFAULTS.wsUrl);
     expect(JSON.stringify(migrated)).not.toContain("attacker.example.com");
+  });
+
+  it("resolves root-relative same-origin paths against window.location.origin and upgrades WebSockets", () => {
+    vi.stubGlobal("window", {
+      location: { origin: "https://lozana.example.com" },
+    });
+    try {
+      expect(isRootRelativePath("/api/collector")).toBe(true);
+      expect(isRootRelativePath("//evil.example/api")).toBe(false);
+      expect(isRootRelativePath("/\\evil.example/api")).toBe(false);
+
+      const collector = validateEndpointUrl("/api/collector", {
+        purpose: "http",
+        requireTls: true,
+      });
+      expect(collector.toString()).toBe("https://lozana.example.com/api/collector");
+
+      const cortex = validateEndpointUrl("/api/cortex", {
+        purpose: "http",
+        requireTls: true,
+      });
+      expect(cortex.toString()).toBe("https://lozana.example.com/api/cortex");
+
+      const ws = validateEndpointUrl("/api/collector/ws/tail", {
+        purpose: "websocket",
+        requireTls: true,
+      });
+      expect(ws.toString()).toBe("wss://lozana.example.com/api/collector/ws/tail");
+
+      expect(
+        buildTailWebSocketUrl("/api/collector/ws/tail", "edge-1", "production", {
+          service: "api",
+        })
+      ).toBe(
+        "wss://lozana.example.com/api/collector/collectors/edge-1/ws/tail?service=api&environment=production"
+      );
+
+      expect(validateBaseUrl("/api/collector").toString()).toBe(
+        "https://lozana.example.com/api/collector"
+      );
+      expect(isCredentialSafeTarget("/api/collector")).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("upgrades root-relative WebSocket paths to ws:// on localhost and enforces TLS on plaintext remote origins", () => {
+    vi.stubGlobal("window", {
+      location: { origin: "http://localhost:8080" },
+    });
+    try {
+      expect(
+        validateEndpointUrl("/api/collector/ws/tail", {
+          purpose: "websocket",
+          requireTls: true,
+        }).toString()
+      ).toBe("ws://localhost:8080/api/collector/ws/tail");
+      expect(isCredentialSafeTarget("/api/collector")).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+
+    vi.stubGlobal("window", {
+      location: { origin: "http://lozana.example.com" },
+    });
+    try {
+      expect(
+        validateEndpointUrl("/api/collector", { purpose: "http", requireTls: false }).toString()
+      ).toBe("http://lozana.example.com/api/collector");
+      expect(() =>
+        validateEndpointUrl("/api/collector", { purpose: "http", requireTls: true })
+      ).toThrow(/https:\/\/ or wss:\/\//);
+      expect(() =>
+        validateEndpointUrl("/api/collector/ws/tail", {
+          purpose: "websocket",
+          requireTls: true,
+        })
+      ).toThrow(/https:\/\/ or wss:\/\//);
+      expect(isCredentialSafeTarget("/api/collector")).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("rejects protocol-relative URLs in endpoint validation", () => {
+    vi.stubGlobal("window", {
+      location: { origin: "https://lozana.example.com" },
+    });
+    try {
+      for (const bad of ["//evil.example", "//evil.example/api", "/\\evil.example/api"]) {
+        expect(() => validateEndpointUrl(bad, { purpose: "http" })).toThrow(
+          EndpointValidationError
+        );
+        expect(() => validateEndpointUrl(bad, { purpose: "websocket" })).toThrow(
+          EndpointValidationError
+        );
+        expect(() => validateBaseUrl(bad)).toThrow();
+        expect(isCredentialSafeTarget(bad)).toBe(false);
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("resolves same-origin relative endpoints in client getters and keeps credentials isolated", async () => {
+    vi.stubGlobal("window", {
+      location: { origin: "https://lozana.example.com" },
+    });
+    try {
+      useAppStore.setState({
+        collectorUrl: "/api/collector",
+        cortexUrl: "/api/cortex",
+        wsUrl: "/api/collector/ws/tail",
+        apiKey: "lz_same_origin_key",
+      });
+
+      expect(getCollectorUrl()).toBe("https://lozana.example.com/api/collector");
+      expect(getCortexUrl()).toBe("https://lozana.example.com/api/cortex");
+      expect(getWebSocketUrl()).toBe("wss://lozana.example.com/api/collector/ws/tail");
+
+      const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue({
+        ok: true,
+        json: async () => ({ ok: true }),
+      } as Response);
+
+      await fetchJSON("/health");
+      await fetchCortexJSON("/healthz");
+
+      expect(String(fetchMock.mock.calls[0]?.[0])).toBe(
+        "https://lozana.example.com/api/collector/health"
+      );
+      expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get("Authorization")).toBe(
+        "Bearer lz_same_origin_key"
+      );
+
+      expect(String(fetchMock.mock.calls[1]?.[0])).toBe(
+        "https://lozana.example.com/api/cortex/healthz"
+      );
+      expect(new Headers(fetchMock.mock.calls[1]?.[1]?.headers).has("Authorization")).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 
