@@ -66,6 +66,17 @@
   --sidebar-accent-foreground: #B784FF;
   --sidebar-border: rgba(255,255,255,0.08);
   --sidebar-ring: #B784FF;
+  --chart-grid: #5C6E82;
+  --chart-track: #64748B;
+  --graph-edge: #7A8FA6;
+  --graph-node-border: #8A9FB5;
+  --graph-focus-ring: #E9B3FB;
+  --heatmap-border: #64748B;
+  --heatmap-0: #132329;
+  --heatmap-1: #6E56CF;
+  --heatmap-2: #8E6BF5;
+  --heatmap-3: #B392FF;
+  --heatmap-4: #DFC9FF;
 }
 
 .light {
@@ -96,6 +107,17 @@
   --sidebar-accent-foreground: #3B0270;
   --sidebar-border: rgba(0,0,0,0.1);
   --sidebar-ring: #3B0270;
+  --chart-grid: #7A8694;
+  --chart-track: #73808E;
+  --graph-edge: #5B6775;
+  --graph-node-border: #475569;
+  --graph-focus-ring: #3B0270;
+  --heatmap-border: #64748B;
+  --heatmap-0: #F1F5F9;
+  --heatmap-1: #906EE0;
+  --heatmap-2: #7344D4;
+  --heatmap-3: #571BC1;
+  --heatmap-4: #3B0270;
 }
 
 @layer base {
