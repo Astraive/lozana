@@ -41,7 +41,6 @@ function normalizePositive(value: number, fallback: number, max: number): number
   return Math.min(Math.max(1, value || fallback), max);
 }
 
-
 export async function queryLqlEvents(
   query: string,
   parameters: Record<string, LqlQueryValue> = {},
