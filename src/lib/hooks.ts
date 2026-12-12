@@ -1,8 +1,8 @@
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { queryLqlEvents, getTraceEvents, getRecentEvents, getEventsOverTime, getTopServices, getTopErrors, getErrorEvents, getEventById } from "@/lib/api/events";
+import { queryLqlEvents, getTraceEvents, getRecentEvents, getEventsOverTime, getTopServices, getTopErrors, getErrorEvents, getEventById, getDistinctServices } from "@/lib/api/events";
 import { getCollectorHealth, getCollectorVersion } from "@/lib/api/collector";
-import { getServiceGraph } from "@/lib/api/cortex";
-import type { ServiceGraph } from "@/types/cortex";
+import { getIncidentsList, getServiceGraph } from "@/lib/api/cortex";
+import type { CortexReconstruction, ServiceGraph } from "@/types/cortex";
 import type { QueryResult, CollectorHealth } from "@/types/event";
 import { scopedQueryKey } from "@/lib/query-client";
 import { resolveAutoRefreshInterval } from "@/lib/time-range";
@@ -13,7 +13,11 @@ function useScopedQueryKey(...parts: readonly unknown[]): readonly unknown[] {
   return scopedQueryKey(scopeRevision, ...parts);
 }
 
-function useGlobalRefetchInterval(override?: number | false): number | false {
+export function toRefetchInterval(seconds: number): number | false {
+  return Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : false;
+}
+
+export function useAutoRefreshInterval(override?: number | false): number | false {
   const autoRefreshInterval = useAppStore((state) => state.autoRefreshInterval);
   const timeRange = useAppStore((state) => state.timeRange);
   return resolveAutoRefreshInterval(autoRefreshInterval, timeRange, override);
@@ -30,7 +34,7 @@ export function useQueryEvents(
   refetchInterval?: number | false,
 ) {
   const queryKey = useScopedQueryKey("events", "lql", query, parameters, limit, connection);
-  const effectiveRefetchInterval = useGlobalRefetchInterval(refetchInterval);
+  const effectiveRefetchInterval = useAutoRefreshInterval(refetchInterval);
   return useQuery<QueryResult>({
     queryKey,
     queryFn: () => queryLqlEvents(query, parameters, limit, connection),
@@ -42,7 +46,7 @@ export function useQueryEvents(
 
 export function useRecentEvents(limit = 50) {
   const queryKey = useScopedQueryKey("events", "recent", limit);
-  const refetchInterval = useGlobalRefetchInterval();
+  const refetchInterval = useAutoRefreshInterval();
   return useQuery<QueryResult>({
     queryKey,
     queryFn: () => getRecentEvents(limit),
@@ -53,7 +57,7 @@ export function useRecentEvents(limit = 50) {
 
 export function useEventsOverTime(intervalMinutes = 5, hours = 24) {
   const queryKey = useScopedQueryKey("events", "over-time", intervalMinutes, hours);
-  const refetchInterval = useGlobalRefetchInterval();
+  const refetchInterval = useAutoRefreshInterval();
   return useQuery<QueryResult>({
     queryKey,
     queryFn: () => getEventsOverTime(intervalMinutes, hours),
@@ -64,7 +68,7 @@ export function useEventsOverTime(intervalMinutes = 5, hours = 24) {
 
 export function useTopServices(limit = 10) {
   const queryKey = useScopedQueryKey("events", "top-services", limit);
-  const refetchInterval = useGlobalRefetchInterval();
+  const refetchInterval = useAutoRefreshInterval();
   return useQuery<QueryResult>({
     queryKey,
     queryFn: () => getTopServices(limit),
@@ -75,7 +79,7 @@ export function useTopServices(limit = 10) {
 
 export function useTopErrors(limit = 10) {
   const queryKey = useScopedQueryKey("events", "top-errors", limit);
-  const refetchInterval = useGlobalRefetchInterval();
+  const refetchInterval = useAutoRefreshInterval();
   return useQuery<QueryResult>({
     queryKey,
     queryFn: () => getTopErrors(limit),
@@ -86,7 +90,7 @@ export function useTopErrors(limit = 10) {
 
 export function useErrorEvents(limit = 100) {
   const queryKey = useScopedQueryKey("events", "errors", limit);
-  const refetchInterval = useGlobalRefetchInterval();
+  const refetchInterval = useAutoRefreshInterval();
   return useQuery<QueryResult>({
     queryKey,
     queryFn: () => getErrorEvents(limit),
@@ -102,6 +106,15 @@ export function useEventById(eventId: string) {
     queryFn: () => getEventById(eventId),
     enabled: eventId.length > 0,
     staleTime: 60_000,
+  });
+}
+
+export function useDistinctServices() {
+  const queryKey = useScopedQueryKey("events", "distinct-services");
+  return useQuery<string[]>({
+    queryKey,
+    queryFn: getDistinctServices,
+    staleTime: 30_000,
   });
 }
 
@@ -146,6 +159,16 @@ export function useServiceGraph(service: string, depth = 2) {
     queryKey,
     queryFn: () => getServiceGraph(service, depth),
     enabled: Boolean(service),
+    staleTime: 30_000,
+  });
+}
+
+export function useIncidentsList(limit = 20, enabled = true) {
+  const queryKey = useScopedQueryKey("cortex", "incidents", limit);
+  return useQuery<{ incidents: CortexReconstruction[] }>({
+    queryKey,
+    queryFn: () => getIncidentsList(limit),
+    enabled,
     staleTime: 30_000,
   });
 }
