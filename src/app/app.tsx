@@ -42,13 +42,14 @@ function RoutedErrorBoundary({ children }: { children: ReactNode }) {
  * configured a collector credential. Settings stays public so a credential
  * can be entered there. Cortex is a separate trust domain with its own key.
  */
-function RequireAuth() {
+export function RequireAuth() {
   // Subscribe to the credential so the guard re-evaluates when it changes.
   const apiKey = useAppStore((state) => state.apiKey);
   const location = useLocation();
 
   if (!apiKey || !isAuthenticated()) {
-    return <Navigate to="/settings" replace state={{ from: location.pathname }} />;
+    const from = `${location.pathname}${location.search}${location.hash}`;
+    return <Navigate to="/settings" replace state={{ from }} />;
   }
 
   return <Outlet />;
