@@ -10,6 +10,7 @@ export const LQL_KEYWORDS = [
   "sort",
   "asc",
   "desc",
+  "nulls",
   "take",
   "limit",
   "offset",
