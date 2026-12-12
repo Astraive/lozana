@@ -374,4 +374,4 @@ RECOMMENDATION: ship-after-fixes
 
 ## License
 
-See [LICENSE](LICENSE) file.
+See [LICENSE](../LICENSE) file.
