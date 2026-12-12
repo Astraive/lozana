@@ -219,8 +219,9 @@ export function getCortexApiKey(): string {
  * If activeCollector is "edge-1" and path is "/lql/query", returns "/collectors/edge-1/lql/query".
  * If path already starts with "/collectors/" or is unscoped/global like "/health", leaves it as is.
  */
-export function resolveCollectorPath(path: string): string {
-  const collector = getActiveCollector();
+export function resolveCollectorPath(path: string, collectorOverride?: string): string {
+  const collector =
+    collectorOverride !== undefined ? collectorOverride.trim() : getActiveCollector();
   if (!collector) {
     return path;
   }
@@ -385,7 +386,16 @@ export async function postCortexJSON<T>(path: string, body: unknown): Promise<T>
   });
 }
 
-export async function testCollectorConnection(urlOverride?: string): Promise<{
+export interface CollectorConnectionTestOptions {
+  apiKey?: string;
+  activeCollector?: string;
+  activeEnvironment?: string;
+}
+
+export async function testCollectorConnection(
+  urlOverride?: string,
+  options?: CollectorConnectionTestOptions
+): Promise<{
   ok: boolean;
   status: number;
   latencyMs: number;
@@ -394,10 +404,28 @@ export async function testCollectorConnection(urlOverride?: string): Promise<{
   const start = performance.now();
   // An explicit (unsaved draft) URL takes precedence over the saved setting.
   const baseUrl = (urlOverride?.trim() || getCollectorUrl()).replace(/\/+$/, "");
+  const key = options?.apiKey !== undefined ? options.apiKey.trim() : getApiKey();
+  const collector =
+    options?.activeCollector !== undefined ? options.activeCollector.trim() : getActiveCollector();
+  const env =
+    options?.activeEnvironment !== undefined ? options.activeEnvironment : getActiveEnvironment();
+  const resolvedPath = resolveCollectorPath("/status", collector);
   try {
-    const res = await fetch(`${baseUrl}/health`, {
+    const headers = buildBaseHeaders();
+    if (key) {
+      // A bearer credential must never be attached to a plaintext remote URL.
+      validateEndpointUrl(baseUrl, { purpose: "http", requireTls: true });
+      headers.set("Authorization", `Bearer ${key}`);
+    }
+    if (env && env !== "all") {
+      headers.set("X-Loza-Env", env);
+    }
+    if (collector) {
+      headers.set("X-Loza-Collector", collector);
+    }
+    const res = await fetch(`${baseUrl}${resolvedPath}`, {
       method: "GET",
-      headers: buildCollectorHeaders(),
+      headers,
       signal: AbortSignal.timeout(5000),
     });
     const latencyMs = Math.round(performance.now() - start);
