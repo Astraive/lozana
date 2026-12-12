@@ -1,10 +1,12 @@
 import { useState, useCallback, useEffect, useRef } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import Editor, { type OnMount } from "@monaco-editor/react";
 import type * as MonacoType from "monaco-editor";
 import { listDatabaseConnections } from "@/lib/api/events";
+import { isAbortError } from "@/lib/api/errors";
 import { shouldSyncUrlQuery, resolveQueryError } from "@/lib/page-logic";
-import { useQueryEvents } from "@/lib/hooks";
+import { queryEventsKey, useQueryEvents } from "@/lib/hooks";
 import { useQueryStore } from "@/stores/query.store";
 import { useAppStore } from "@/stores/app.store";
 import { registerLqlLanguage, LQL_LANGUAGE_ID } from "@/lib/lql/monaco-lql";
@@ -42,9 +44,12 @@ import {
   Split,
   AlertTriangle,
   RefreshCw,
+  Square,
 } from "lucide-react";
 import { toast } from "sonner";
 import type { LozaEvent } from "@/types/event";
+
+const EMPTY_QUERY_PARAMS: Record<string, { type?: string; value: unknown }> = {};
 
 export default function ExplorePage() {
   const [searchParams] = useSearchParams();
@@ -58,7 +63,8 @@ export default function ExplorePage() {
 function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const [, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
-  const { theme, activeDatabaseConnection, setActiveDatabaseConnection } = useAppStore();
+  const queryClient = useQueryClient();
+  const { theme, activeDatabaseConnection, setActiveDatabaseConnection, queryScopeRevision } = useAppStore();
 
   const {
     tabs,
@@ -73,7 +79,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
 
   const activeQuery = getActiveQuery();
 
-  const initialQuery = urlQuery || activeQuery;
+  const initialQuery = (urlQuery || activeQuery).trim();
   const [submittedQuery, setSubmittedQuery] = useState(initialQuery);
   const [queryEnabled, setQueryEnabled] = useState(Boolean(initialQuery));
   const [isVisualMode, setIsVisualMode] = useState(false);
@@ -93,13 +99,16 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   useEffect(() => {
     listDatabaseConnections().then(setDatabaseConnections).catch(() => setDatabaseConnections([]));
   }, []);
+  const activeConnection = activeDatabaseConnection || undefined;
   const queryResult = useQueryEvents(
     submittedQuery,
-    {},
+    EMPTY_QUERY_PARAMS,
     1000,
     queryEnabled,
-    activeDatabaseConnection || undefined
+    activeConnection
   );
+  const { refetch } = queryResult;
+
   // Keep the active tab aligned with a query supplied by navigation, but only
   // when the URL actually changes. Reacting to activeQuery here clobbers a
   // newly switched/created tab with the stale URL value.
@@ -108,9 +117,23 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     if (!shouldSyncUrlQuery(urlQuery, lastSyncedUrlQueryRef.current)) return;
     lastSyncedUrlQueryRef.current = urlQuery;
     updateActiveTabQuery(urlQuery);
-    setSubmittedQuery(urlQuery);
+    setSubmittedQuery(urlQuery.trim());
     setQueryEnabled(true);
   }, [urlQuery, updateActiveTabQuery]);
+
+  const handleCancel = useCallback(() => {
+    if (!submittedQuery.trim()) return;
+    void queryClient.cancelQueries({
+      queryKey: queryEventsKey(
+        queryScopeRevision,
+        submittedQuery,
+        EMPTY_QUERY_PARAMS,
+        1000,
+        activeConnection
+      ),
+      exact: true,
+    });
+  }, [queryClient, queryScopeRevision, submittedQuery, activeConnection]);
 
   // Execute query handler
   const handleExecute = useCallback(() => {
@@ -119,10 +142,42 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
       setQueryEnabled(false);
       return;
     }
-    setSubmittedQuery(current);
-    setQueryEnabled(true);
+
+    if (current === submittedQuery.trim() && queryEnabled) {
+      void refetch({ cancelRefetch: true });
+    } else {
+      if (submittedQuery.trim()) {
+        void queryClient.cancelQueries({
+          queryKey: queryEventsKey(
+            queryScopeRevision,
+            submittedQuery,
+            EMPTY_QUERY_PARAMS,
+            1000,
+            activeConnection
+          ),
+          exact: true,
+        });
+      }
+      setSubmittedQuery(current);
+      setQueryEnabled(true);
+    }
+
     setSearchParams({ q: current });
-  }, [getActiveQuery, setSearchParams]);
+  }, [
+    getActiveQuery,
+    submittedQuery,
+    queryEnabled,
+    refetch,
+    queryClient,
+    queryScopeRevision,
+    activeConnection,
+    setSearchParams,
+  ]);
+
+  const handleExecuteRef = useRef(handleExecute);
+  useEffect(() => {
+    handleExecuteRef.current = handleExecute;
+  }, [handleExecute]);
 
   // Record history on successful/failed query result
   useEffect(() => {
@@ -132,7 +187,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
         durationMs: queryResult.data.duration_ms || 0,
         rowCount: queryResult.data.rows?.length || 0,
       });
-    } else if (queryResult.isError) {
+    } else if (queryResult.isError && !isAbortError(queryResult.error)) {
       addHistoryEntry({
         query: submittedQuery,
         durationMs: 0,
@@ -150,7 +205,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
 
     // Keyboard shortcut: Ctrl+Enter or Cmd+Enter to execute
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
-      handleExecute();
+      handleExecuteRef.current();
     });
   };
 
@@ -398,22 +453,35 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                     </option>
                   ))}
                 </select>
-              <div className="flex items-center gap-3">
+              <div className="flex items-center gap-2.5">
                 <Button
                   onClick={handleExecute}
-                  disabled={queryResult.isLoading}
+                  disabled={queryResult.isFetching}
                   size="sm"
                   className="h-8 gap-1.5 bg-primary text-primary-foreground font-semibold"
                 >
-                  {queryResult.isLoading ? (
+                  {queryResult.isFetching ? (
                     <RefreshCw className="h-3.5 w-3.5 animate-spin" />
                   ) : (
                     <Play className="h-3.5 w-3.5 fill-current" />
                   )}
-                  {queryResult.isLoading ? "Running..." : "Run LQL"}
+                  {queryResult.isFetching ? "Running..." : "Run LQL"}
                 </Button>
 
-                <span className="text-[11px] text-muted-foreground flex items-center gap-1">
+                {queryResult.isFetching && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={handleCancel}
+                    className="h-8 gap-1.5 border-destructive/40 bg-destructive/10 text-destructive hover:bg-destructive/20 hover:border-destructive/60 hover:text-destructive font-medium"
+                  >
+                    <Square className="h-3 w-3 fill-current" />
+                    Cancel
+                  </Button>
+                )}
+
+                <span className="text-[11px] text-muted-foreground flex items-center gap-1 ml-0.5">
                   <kbd className="px-1.5 py-0.5 rounded border border-border bg-muted/60 text-[10px] font-mono">
                     Ctrl
                   </kbd>
@@ -508,72 +576,122 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
           </div>
 
           {/* View Content Area */}
-          <div className="flex-1 overflow-auto p-2">
-            {activeView === "table" && (
-              <EventDataGrid
-                events={rows}
-                columns={columns}
-                onSelectEvent={(evt) => {
-                  setSelectedEvent(evt);
-                  setDrawerOpen(true);
-                }}
-                onViewTrace={(traceId) => navigate(`/traces?trace_id=${encodeURIComponent(traceId)}`)}
-                selectedEventId={selectedEvent ? String(selectedEvent.event_id || "") : undefined}
-                selectedForDiff={diffEvents}
-                onToggleDiffSelect={handleToggleDiff}
-              />
-            )}
-
-            {activeView === "timeseries" && (
-              <div className="h-full min-h-[350px] p-4 flex flex-col">
-                <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">
-                  Time Series Chart
-                </h3>
-                <div className="flex-1">
-                  <TimeSeriesChart
-                    data={timeSeriesData}
-                    xField="timestamp"
-                    yField="value"
-                    height={320}
-                  />
-                </div>
+          <div className="relative flex-1 min-h-0 overflow-hidden">
+            {queryResult.isFetching && (
+              <div
+                role="progressbar"
+                aria-label="Running LQL query"
+                className="absolute top-0 left-0 right-0 h-[2px] bg-primary/20 z-30 overflow-hidden"
+              >
+                <div className="h-full w-1/2 bg-gradient-to-r from-purple-600 via-fuchsia-400 to-purple-500 animate-progress-indeterminate" />
               </div>
             )}
 
-            {activeView === "bar" && (
-              <div className="h-full min-h-[350px] p-4 flex flex-col">
-                <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">
-                  Bar Aggregation Chart
-                </h3>
-                <div className="flex-1">
-                  <BarChart
-                    data={barData}
-                    xField="name"
-                    yField="value"
-                    height={320}
-                  />
+            {queryResult.isFetching && rows.length === 0 ? (
+              <div
+                role="status"
+                aria-live="polite"
+                data-testid="results-loading-empty"
+                className="h-full flex items-center justify-center p-6"
+              >
+                <div className="flex items-center gap-3 px-4 py-2.5 rounded-lg bg-card/95 border border-primary/25 shadow-lg">
+                  <RefreshCw className="h-4 w-4 text-primary animate-spin" />
+                  <span className="text-xs font-medium text-foreground tracking-wide">
+                    Running LQL query...
+                  </span>
                 </div>
               </div>
-            )}
+            ) : (
+              <>
+                <div
+                  className={`h-full overflow-auto p-2 transition-opacity duration-200 ${
+                    queryResult.isFetching ? "opacity-45 select-none" : ""
+                  }`}
+                >
+                  {activeView === "table" && (
+                    <EventDataGrid
+                      events={rows}
+                      columns={columns}
+                      onSelectEvent={(evt) => {
+                        setSelectedEvent(evt);
+                        setDrawerOpen(true);
+                      }}
+                      onViewTrace={(traceId) => navigate(`/traces?trace_id=${encodeURIComponent(traceId)}`)}
+                      selectedEventId={selectedEvent ? String(selectedEvent.event_id || "") : undefined}
+                      selectedForDiff={diffEvents}
+                      onToggleDiffSelect={handleToggleDiff}
+                    />
+                  )}
 
-            {activeView === "pie" && (
-              <div className="h-full min-h-[350px] p-4 flex flex-col">
-                <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">
-                  Distribution Pie Chart
-                </h3>
-                <div className="flex-1">
-                  <PieChart
-                    data={pieData}
-                    height={320}
-                  />
+                  {activeView === "timeseries" && (
+                    <div className="h-full min-h-[350px] p-4 flex flex-col">
+                      <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">
+                        Time Series Chart
+                      </h3>
+                      <div className="flex-1">
+                        <TimeSeriesChart
+                          data={timeSeriesData}
+                          xField="timestamp"
+                          yField="value"
+                          height={320}
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {activeView === "bar" && (
+                    <div className="h-full min-h-[350px] p-4 flex flex-col">
+                      <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">
+                        Bar Aggregation Chart
+                      </h3>
+                      <div className="flex-1">
+                        <BarChart
+                          data={barData}
+                          xField="name"
+                          yField="value"
+                          height={320}
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {activeView === "pie" && (
+                    <div className="h-full min-h-[350px] p-4 flex flex-col">
+                      <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">
+                        Distribution Pie Chart
+                      </h3>
+                      <div className="flex-1">
+                        <PieChart
+                          data={pieData}
+                          height={320}
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {activeView === "json" && (
+                    <pre className="p-4 rounded-lg bg-muted/40 font-mono text-xs text-foreground overflow-auto h-full leading-relaxed border border-border">
+                      {JSON.stringify(rows, null, 2)}
+                    </pre>
+                  )}
                 </div>
-              </div>
-            )}
 
-            {activeView === "json" && (
-              <pre className="p-4 rounded-lg bg-muted/40 font-mono text-xs text-foreground overflow-auto h-full leading-relaxed border border-border">
-                {JSON.stringify(rows, null, 2)}
-              </pre>
+                {queryResult.isFetching && (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    data-testid="results-loading-overlay"
+                    className="absolute inset-0 z-20 flex items-center justify-center bg-background/35 backdrop-blur-[1px] pointer-events-none"
+                  >
+                    <div className="flex items-center gap-3 px-4 py-2.5 rounded-lg bg-card/95 border border-primary/25 shadow-xl">
+                      <RefreshCw className="h-4 w-4 text-primary animate-spin" />
+                      <span className="text-xs font-medium text-foreground tracking-wide">
+                        Running LQL query...
+                      </span>
+                    </div>
+                  </div>
+                )}
+              </>
             )}
           </div>
         </div>

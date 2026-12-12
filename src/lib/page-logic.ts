@@ -1,4 +1,4 @@
-import { LqlQueryError } from "@/lib/api/events";
+import { LqlQueryError, isAbortError } from "@/lib/api/errors";
 
 /**
  * Pure, DOM-free helpers shared by the page components.
@@ -32,6 +32,7 @@ export function shouldSyncUrlQuery(
  */
 export function resolveQueryError(error: unknown): QueryErrorDisplay | null {
   if (error == null) return null;
+  if (isAbortError(error)) return null;
 
   if (error instanceof LqlQueryError) {
     const diagnostics = error.diagnostics ?? [];

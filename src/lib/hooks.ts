@@ -4,7 +4,7 @@ import { getCollectorHealth, getCollectorVersion } from "@/lib/api/collector";
 import { getServiceGraph } from "@/lib/api/cortex";
 import type { ServiceGraph } from "@/types/cortex";
 import type { QueryResult, CollectorHealth } from "@/types/event";
-import { scopedQueryKey } from "@/lib/query-client";
+import { scopedQueryKey, shouldRetryQuery } from "@/lib/query-client";
 import { useAppStore } from "@/stores/app.store";
 
 function useScopedQueryKey(...parts: readonly unknown[]): readonly unknown[] {
@@ -14,6 +14,16 @@ function useScopedQueryKey(...parts: readonly unknown[]): readonly unknown[] {
 
 // ── Events ─────────────────────────────────────────────────────────────────
 
+export function queryEventsKey(
+  scopeRevision: number,
+  query: string,
+  parameters: Record<string, { type?: string; value: unknown }> = {},
+  limit = 1000,
+  connection?: string,
+): readonly unknown[] {
+  return scopedQueryKey(scopeRevision, "events", "lql", query, parameters, limit, connection);
+}
+
 export function useQueryEvents(
   query: string,
   parameters: Record<string, { type?: string; value: unknown }> = {},
@@ -22,13 +32,15 @@ export function useQueryEvents(
   connection?: string,
   refetchInterval: number | false = false,
 ) {
-  const queryKey = useScopedQueryKey("events", "lql", query, parameters, limit, connection);
+  const scopeRevision = useAppStore((state) => state.queryScopeRevision);
+  const queryKey = queryEventsKey(scopeRevision, query, parameters, limit, connection);
   return useQuery<QueryResult>({
     queryKey,
-    queryFn: () => queryLqlEvents(query, parameters, limit, connection),
+    queryFn: ({ signal }) => queryLqlEvents(query, parameters, limit, connection, signal),
     enabled: enabled && query.trim().length > 0,
     staleTime: 30_000,
     refetchInterval,
+    retry: shouldRetryQuery,
   });
 }
 

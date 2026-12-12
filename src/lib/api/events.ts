@@ -1,5 +1,5 @@
 import { postJSON, fetchJSON } from "./client";
-import { ApiError } from "./errors";
+import { ApiError, LqlQueryError, type LqlDiagnostic } from "./errors";
 import type { QueryResult } from "@/types/event";
 import type {
   DatabaseConnectionSummary,
@@ -8,29 +8,11 @@ import type {
 } from "@/types/api";
 import { lqlStringLiteral } from "@/lib/lql/query-contract";
 
+export { LqlQueryError, type LqlDiagnostic };
+
 export interface LqlQueryValue {
   type?: string;
   value: unknown;
-}
-
-export interface LqlDiagnostic {
-  code?: string;
-  severity?: string;
-  message: string;
-  primary_span?: unknown;
-  labels?: unknown[];
-}
-
-export class LqlQueryError extends Error {
-  status: number;
-  diagnostics: LqlDiagnostic[];
-
-  constructor(message: string, status: number, diagnostics: LqlDiagnostic[] = []) {
-    super(message);
-    this.name = "LqlQueryError";
-    this.status = status;
-    this.diagnostics = diagnostics;
-  }
 }
 
 function normalizeLimit(value: number, fallback = 100): number {
@@ -59,6 +41,7 @@ export async function queryLqlEvents(
   parameters: Record<string, LqlQueryValue> = {},
   limit = 1000,
   connection?: string,
+  signal?: AbortSignal,
 ): Promise<QueryResult> {
   try {
     const body: Record<string, unknown> = {
@@ -69,7 +52,8 @@ export async function queryLqlEvents(
     if (connection) body.connection = connection;
     const result = await postJSON<{ columns?: string[]; rows?: Record<string, unknown>[]; duration_ms?: number }>(
       "/lql/query",
-      body
+      body,
+      signal ? { signal } : undefined
     );
     return {
       columns: result.columns || [],

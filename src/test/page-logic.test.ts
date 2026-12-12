@@ -9,6 +9,7 @@ import {
   isLatestRequest,
 } from "@/lib/page-logic";
 import { LqlQueryError } from "@/lib/api/events";
+import { shouldRetryQuery } from "@/lib/query-client";
 import { testCollectorConnection, testCortexConnection } from "@/lib/api/client";
 import { useAppStore } from "@/stores/app.store";
 
@@ -63,6 +64,22 @@ describe("Query failures are user-visible (LOZ-BUG-003)", () => {
   it("always returns a visible message for unknown failures and none for no error", () => {
     expect(resolveQueryError({})?.messages[0]).toBeTruthy();
     expect(resolveQueryError(null)).toBeNull();
+  });
+
+  it("suppresses error banners for AbortError cancellations", () => {
+    expect(resolveQueryError(new DOMException("The operation was aborted.", "AbortError"))).toBeNull();
+    const abortErr = new Error("Aborted");
+    abortErr.name = "AbortError";
+    expect(resolveQueryError(abortErr)).toBeNull();
+  });
+
+  it("disables automatic retries for 4xx LqlQueryError and AbortError while retrying transient errors", () => {
+    expect(shouldRetryQuery(0, new LqlQueryError("bad syntax", 400))).toBe(false);
+    expect(shouldRetryQuery(0, new LqlQueryError("unprocessable", 422))).toBe(false);
+    expect(shouldRetryQuery(0, new DOMException("Aborted", "AbortError"))).toBe(false);
+    expect(shouldRetryQuery(0, new LqlQueryError("server error", 500))).toBe(true);
+    expect(shouldRetryQuery(1, new Error("network failure"))).toBe(true);
+    expect(shouldRetryQuery(2, new Error("network failure"))).toBe(false);
   });
 
   it("formats unknown async error messages for page banners", () => {
