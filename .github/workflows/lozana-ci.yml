@@ -17,6 +17,7 @@ on:
       - "nginx/**"
       - ".env.example"
       - "README.md"
+      - "CLAUDE.md"
       - "docs/**"
       - "scripts/**"
       - "Dockerfile"
@@ -37,6 +38,7 @@ on:
       - "nginx/**"
       - ".env.example"
       - "README.md"
+      - "CLAUDE.md"
       - "docs/**"
       - "scripts/**"
       - "Dockerfile"
@@ -59,6 +61,9 @@ jobs:
 
       - name: Check env var docs/code agreement
         run: bun run check:env
+
+      - name: Check documentation consistency
+        run: bun run check:docs
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
