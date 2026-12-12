@@ -168,7 +168,37 @@ describe("WebSocket tail contract", () => {
   it.each([
     ["ws://localhost:9308/ws/tail"],
     ["http://localhost:9308/ws/tail"],
-  ])("refuses to send the API key over an unencrypted tail (%s)", (wsUrl) => {
+  ])("allows loopback plaintext tail connections when an API key is configured (%s)", (wsUrl) => {
+    vi.stubGlobal("window", {
+      setInterval: vi.fn(() => 1),
+      clearInterval: vi.fn(),
+      setTimeout: vi.fn(() => 1),
+      clearTimeout: vi.fn(),
+    });
+    vi.stubGlobal("WebSocket", FakeWebSocket);
+    useAppStore.setState({
+      wsUrl,
+      apiKey: "lz_sec_live_key",
+      activeCollector: "local",
+      activeEnvironment: "all",
+    });
+    const client = new LiveStreamClient();
+
+    client.connect(true);
+
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    const socket = FakeWebSocket.instances[0];
+    expect(socket.url).toBe("ws://localhost:9308/collectors/local/ws/tail");
+    expect(socket.protocols).toEqual(["loza.tail.v1"]);
+    expect(socket.protocols.join(" ")).not.toContain("lz_sec_live_key");
+    expect(client.getStatus()).toBe("connecting");
+    client.disconnect();
+  });
+
+  it.each([
+    ["ws://collector.example.com/ws/tail"],
+    ["http://collector.example.com/ws/tail"],
+  ])("refuses non-loopback plaintext tail connections when an API key is configured (%s)", (wsUrl) => {
     vi.stubGlobal("window", {
       setInterval: vi.fn(() => 1),
       clearInterval: vi.fn(),
@@ -190,10 +220,10 @@ describe("WebSocket tail contract", () => {
 
     client.connect(true);
 
-    // No socket may be opened, so the credential never reaches the wire.
+    // No socket may be opened for plaintext non-loopback endpoints with a key.
     expect(FakeWebSocket.instances).toHaveLength(0);
     expect(client.getStatus()).toBe("error");
-    expect(errors[0]).toMatch(/wss|tls/i);
+    expect(errors[0]).toMatch(/https:\/\/ or wss:\/\//);
   });
 
   it("keeps credentials out of subprotocols even on a TLS-protected (wss://) tail", () => {
