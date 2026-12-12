@@ -14,6 +14,7 @@ describe("Monaco LQL Grammar & Tokens", () => {
     expect(LQL_KEYWORDS).toContain("summarize");
     expect(LQL_KEYWORDS).toContain("by");
     expect(LQL_KEYWORDS).toContain("sort");
+    expect(LQL_KEYWORDS).toContain("nulls");
     expect(LQL_KEYWORDS).toContain("take");
     expect(LQL_KEYWORDS).toContain("distinct");
     expect(LQL_KEYWORDS).toContain("project");
