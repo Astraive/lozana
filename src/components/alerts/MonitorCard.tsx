@@ -101,7 +101,7 @@ export function MonitorCard({
               className={cn(
                 "h-4 w-4",
                 isCritical && "text-destructive",
-                isWarning && "text-amber-400",
+                isWarning && "text-amber-700 dark:text-amber-400",
                 !isCritical && !isWarning && "text-primary",
               )}
             />
@@ -134,10 +134,10 @@ export function MonitorCard({
               isCritical &&
                 "bg-destructive/15 text-destructive border-destructive/25",
               isWarning &&
-                "bg-amber-500/10 text-amber-300 border-amber-500/25",
+                "bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/25",
               !isCritical &&
                 !isWarning &&
-                "bg-primary/15 text-accent border-primary/30",
+                "bg-primary/15 text-primary border-primary/30",
             )}
           >
             {monitor.severity}
@@ -180,7 +180,7 @@ export function MonitorCard({
                     "text-[11px] font-medium px-2 py-0.5 rounded-full border",
                     evaluation.status === "breaching"
                       ? "bg-destructive/15 text-destructive border-destructive/30"
-                      : "bg-emerald-500/15 text-emerald-400 border-emerald-500/30",
+                      : "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/30",
                   )}
                 >
                   {evaluation.status === "breaching" ? "Breaching" : "OK"}
@@ -206,7 +206,7 @@ export function MonitorCard({
           )}
 
           {(!evaluation || evaluation.status === "idle") && (
-            <span className="text-muted-foreground/70">Not tested yet</span>
+            <span className="text-muted-foreground">Not tested yet</span>
           )}
         </div>
       </div>
