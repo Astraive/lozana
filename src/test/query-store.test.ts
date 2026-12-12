@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useQueryStore } from "@/stores/query.store";
+import { useDashboardStore } from "@/stores/dashboard.store";
 
 const initialState = {
   tabs: [{ id: "tab-1", title: "Query 1", query: "from events" }],
@@ -8,6 +9,8 @@ const initialState = {
   history: [],
   savedQueries: [],
 };
+
+const initialDashboardState = useDashboardStore.getState();
 
 describe("Query store tab titles", () => {
   beforeEach(() => {
@@ -33,10 +36,12 @@ describe("Query store tab titles", () => {
 describe("Query store savedQueries", () => {
   beforeEach(() => {
     useQueryStore.setState(initialState);
+    useDashboardStore.setState(initialDashboardState, true);
   });
 
   afterEach(() => {
     useQueryStore.setState(initialState);
+    useDashboardStore.setState(initialDashboardState, true);
     vi.useRealTimers();
   });
 
@@ -151,5 +156,54 @@ describe("Query store savedQueries", () => {
     expect(state.history).toHaveLength(1);
     expect(state.savedQueries).toEqual([]);
     localStorage.removeItem("loza-query-store");
+  });
+
+  it("normalizes persisted savedQueries using legacy title field into name", async () => {
+    const snapshotWithTitle = JSON.stringify({
+      state: {
+        tabs: [{ id: "tab-1", title: "Query 1", query: "from events" }],
+        activeTabId: "tab-1",
+        history: [],
+        savedQueries: [
+          {
+            id: "sq-legacy-1",
+            title: "Checkout 5xx",
+            query: 'from events | where service = "checkout"',
+            createdAt: "2026-05-01T09:00:00.000Z",
+            updatedAt: "2026-05-01T09:30:00.000Z",
+          },
+        ],
+      },
+      version: 0,
+    });
+
+    localStorage.setItem("loza-query-store", snapshotWithTitle);
+    await useQueryStore.persist.rehydrate();
+
+    expect(useQueryStore.getState().savedQueries).toEqual([
+      {
+        id: "sq-legacy-1",
+        name: "Checkout 5xx",
+        query: 'from events | where service = "checkout"',
+        createdAt: "2026-05-01T09:00:00.000Z",
+        updatedAt: "2026-05-01T09:30:00.000Z",
+      },
+    ]);
+    localStorage.removeItem("loza-query-store");
+  });
+
+  it("never mutates useDashboardStore during saved query CRUD operations", () => {
+    const dashboardsBefore = structuredClone(useDashboardStore.getState().dashboards);
+
+    const id = useQueryStore.getState().addSavedQuery({
+      name: "Auth failures",
+      query: 'from events | where service = "auth" and level = "error"',
+    });
+    useQueryStore.getState().updateSavedQuery(id, {
+      name: "Auth token failures",
+    });
+    useQueryStore.getState().deleteSavedQuery(id);
+
+    expect(useDashboardStore.getState().dashboards).toEqual(dashboardsBefore);
   });
 });

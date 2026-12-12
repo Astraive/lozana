@@ -14,6 +14,7 @@ import {
   Search,
   BookmarkCheck,
   Pencil,
+  Compass,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -63,8 +64,8 @@ export default function QueriesPage() {
   };
 
   const filteredQueries = savedQueries.filter((item) => {
-    if (!searchFilter) return true;
-    const term = searchFilter.toLowerCase();
+    if (!searchFilter.trim()) return true;
+    const term = searchFilter.trim().toLowerCase();
     return (
       item.name.toLowerCase().includes(term) ||
       item.query.toLowerCase().includes(term) ||
@@ -75,17 +76,17 @@ export default function QueriesPage() {
   return (
     <div className="space-y-6">
       {/* -- Header -------------------------------------------------------- */}
-      <div className="flex items-center justify-between">
+      <div className="flex items-start justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Saved Queries</h1>
-          <p className="text-sm text-muted-foreground">
-            Reusable LQL queries for quick access
+          <p className="text-sm text-muted-foreground mt-1">
+            Personal LQL queries saved locally from Explore or Queries — independent of dashboards
           </p>
         </div>
         <Button
           type="button"
           onClick={handleOpenCreate}
-          className="inline-flex items-center gap-1.5 rounded-md bg-primary text-primary-foreground px-4 py-2 text-sm font-medium hover:bg-primary/90 transition-colors"
+          className="shrink-0 inline-flex items-center gap-1.5 rounded-md bg-primary text-primary-foreground px-4 py-2 text-sm font-medium hover:bg-primary/90 transition-colors"
         >
           <Plus className="h-4 w-4" />
           Save Query
@@ -100,6 +101,7 @@ export default function QueriesPage() {
             value={searchFilter}
             onChange={(e) => setSearchFilter(e.target.value)}
             placeholder="Filter saved queries..."
+            aria-label="Filter saved queries"
             className="h-9 text-sm bg-card border-border pl-9 focus-visible:ring-primary/30"
           />
         </div>
@@ -112,13 +114,25 @@ export default function QueriesPage() {
             <div className="h-16 w-16 rounded-full bg-muted/30 flex items-center justify-center mb-4">
               <Bookmark className="h-7 w-7 text-muted-foreground/40" />
             </div>
-            <p className="text-sm font-medium text-muted-foreground mb-1">
+            <p className="text-sm font-medium text-foreground mb-1">
               No saved queries yet
             </p>
-            <p className="text-xs text-muted-foreground/60 max-w-sm">
-              Save frequently-used LQL queries from the Explore page for quick
-              access. Your queries are stored locally in your browser.
+            <p className="text-xs text-muted-foreground max-w-md mb-6">
+              Save frequently-used LQL queries from Explore or create one here.
+              Saved queries are stored locally in your browser and stay completely
+              independent from your dashboards.
             </p>
+            <Link
+              to="/explore"
+              className={buttonVariants({
+                variant: "outline",
+                size: "sm",
+                className: "gap-1.5",
+              })}
+            >
+              <Compass className="h-3.5 w-3.5" />
+              Open Explore
+            </Link>
           </CardContent>
         </Card>
       ) : filteredQueries.length === 0 ? (
@@ -139,7 +153,7 @@ export default function QueriesPage() {
             <Card
               key={saved.id}
               className={cn(
-                "bg-card border-border hover:border-border/60 transition-all group",
+                "bg-card border-border hover:border-border/80 transition-colors group",
               )}
             >
               <CardContent className="p-4">
@@ -187,10 +201,11 @@ export default function QueriesPage() {
                       className={buttonVariants({
                         variant: "outline",
                         size: "sm",
-                        className: "h-7 text-xs border-primary/30 text-primary hover:bg-primary/10",
+                        className:
+                          "h-7 text-xs border-primary/40 text-primary hover:bg-primary/10 gap-1.5",
                       })}
                     >
-                      <Play className="h-3 w-3 mr-1" />
+                      <Play className="h-3 w-3" />
                       Run
                     </Link>
                     <Button

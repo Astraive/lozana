@@ -284,12 +284,31 @@ export const useQueryStore = create<QueryStoreState>()(
           persistedState && typeof persistedState === "object"
             ? (persistedState as Partial<QueryStoreState>)
             : {};
+        const rawSavedQueries = Array.isArray(persisted.savedQueries)
+          ? persisted.savedQueries
+          : [];
+        const savedQueries: SavedQuery[] = rawSavedQueries.flatMap((entry) => {
+          if (!entry || typeof entry !== "object") return [];
+          const record = entry as Partial<SavedQuery> & { title?: string };
+          const name = (record.name ?? record.title ?? "").trim();
+          const query = (record.query ?? "").trim();
+          if (!record.id || !name || !query) return [];
+          const description = record.description?.trim();
+          return [
+            {
+              id: record.id,
+              name,
+              query,
+              ...(description ? { description } : {}),
+              createdAt: record.createdAt ?? new Date().toISOString(),
+              updatedAt: record.updatedAt ?? record.createdAt ?? new Date().toISOString(),
+            },
+          ];
+        });
         return {
           ...currentState,
           ...persisted,
-          savedQueries: Array.isArray(persisted.savedQueries)
-            ? persisted.savedQueries
-            : [],
+          savedQueries,
         };
       },
     }
