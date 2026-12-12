@@ -4,8 +4,13 @@ import Editor, { type OnMount } from "@monaco-editor/react";
 import type * as MonacoType from "monaco-editor";
 import { listDatabaseConnections } from "@/lib/api/events";
 import { shouldSyncUrlQuery, resolveQueryError } from "@/lib/page-logic";
-import { useQueryEvents } from "@/lib/hooks";
-import { useQueryStore } from "@/stores/query.store";
+import {
+  useQueryStore,
+  orderTabs,
+  getTabRuntime,
+  isTabResultStale,
+  type QueryTab,
+} from "@/stores/query.store";
 import { useAppStore } from "@/stores/app.store";
 import { registerLqlLanguage, LQL_LANGUAGE_ID } from "@/lib/lql/monaco-lql";
 import { registerLqlCompletionProvider } from "@/lib/lql/completion-provider";
@@ -23,6 +28,13 @@ import { BarChart } from "@/components/charts/BarChart";
 import { PieChart } from "@/components/charts/PieChart";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+} from "@/components/ui/dropdown-menu";
 import {
   Play,
   Terminal,
@@ -42,9 +54,14 @@ import {
   Split,
   AlertTriangle,
   RefreshCw,
+  MoreHorizontal,
 } from "lucide-react";
 import { toast } from "sonner";
 import type { LozaEvent } from "@/types/event";
+
+function buildExportFilename(ext: "csv" | "json"): string {
+  return `loza-query-export-${Date.now()}.${ext}`;
+}
 
 export default function ExplorePage() {
   const [searchParams] = useSearchParams();
@@ -58,33 +75,44 @@ export default function ExplorePage() {
 function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const [, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
-  const { theme, activeDatabaseConnection, setActiveDatabaseConnection } = useAppStore();
+  const { theme, activeDatabaseConnection } = useAppStore();
 
   const {
     tabs,
     activeTabId,
+    tabRuntimes,
     addTab,
     closeTab,
     setActiveTabId,
     updateActiveTabQuery,
-    addHistoryEntry,
-    getActiveQuery,
+    updateActiveTabView,
+    updateActiveTabConnection,
+    renameTab,
+    pinTab,
+    executeTabQuery,
+    setTabSelectedEvent,
+    toggleTabDiffEvent,
+    clearTabDiffEvents,
   } = useQueryStore();
 
-  const activeQuery = getActiveQuery();
+  const orderedTabs = orderTabs(tabs);
+  const activeTab = tabs.find((t) => t.id === activeTabId) ?? tabs[0];
+  const activeRuntime = getTabRuntime(tabRuntimes, activeTab.id);
 
-  const initialQuery = urlQuery || activeQuery;
-  const [submittedQuery, setSubmittedQuery] = useState(initialQuery);
-  const [queryEnabled, setQueryEnabled] = useState(Boolean(initialQuery));
+  const activeQuery = activeTab.query;
+  const activeView = activeTab.activeView ?? "table";
+  const activeConnection = activeTab.connection ?? activeDatabaseConnection ?? "";
+
   const [isVisualMode, setIsVisualMode] = useState(false);
-  const [activeView, setActiveView] = useState<"table" | "timeseries" | "bar" | "pie" | "json">("table");
+
+  // Inline tab rename state
+  const [editingTabId, setEditingTabId] = useState<string | null>(null);
+  const [editingTitle, setEditingTitle] = useState("");
 
   // Drawers & Modals
   const [snippetsOpen, setSnippetsOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [selectedEvent, setSelectedEvent] = useState<LozaEvent | Record<string, unknown> | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [diffEvents, setDiffEvents] = useState<(LozaEvent | Record<string, unknown>)[]>([]);
   const [diffModalOpen, setDiffModalOpen] = useState(false);
 
   const editorRef = useRef<MonacoType.editor.IStandaloneCodeEditor | null>(null);
@@ -93,54 +121,83 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   useEffect(() => {
     listDatabaseConnections().then(setDatabaseConnections).catch(() => setDatabaseConnections([]));
   }, []);
-  const queryResult = useQueryEvents(
-    submittedQuery,
-    {},
-    1000,
-    queryEnabled,
-    activeDatabaseConnection || undefined
+
+  const lastSyncedUrlQueryRef = useRef<string | null>(null);
+
+  const runTabQueryImperative = useCallback(
+    (tabId: string, queryText: string, connectionName: string) => {
+      const trimmed = queryText.trim();
+      if (!trimmed) return;
+      lastSyncedUrlQueryRef.current = trimmed;
+      setSearchParams({ q: trimmed });
+      void executeTabQuery(tabId, trimmed, connectionName);
+    },
+    [executeTabQuery, setSearchParams]
   );
+
   // Keep the active tab aligned with a query supplied by navigation, but only
   // when the URL actually changes. Reacting to activeQuery here clobbers a
   // newly switched/created tab with the stale URL value.
-  const lastSyncedUrlQueryRef = useRef<string | null>(null);
   useEffect(() => {
     if (!shouldSyncUrlQuery(urlQuery, lastSyncedUrlQueryRef.current)) return;
     lastSyncedUrlQueryRef.current = urlQuery;
-    updateActiveTabQuery(urlQuery);
-    setSubmittedQuery(urlQuery);
-    setQueryEnabled(true);
-  }, [urlQuery, updateActiveTabQuery]);
+    const state = useQueryStore.getState();
+    const currentTab = state.tabs.find((t) => t.id === state.activeTabId) ?? state.tabs[0];
+    const currentRuntime = getTabRuntime(state.tabRuntimes, currentTab.id);
+    const trimmedUrlQuery = urlQuery.trim();
+    const effectiveConnection =
+      currentTab.connection ?? useAppStore.getState().activeDatabaseConnection ?? "";
 
-  // Execute query handler
-  const handleExecute = useCallback(() => {
-    const current = getActiveQuery().trim();
-    if (!current) {
-      setQueryEnabled(false);
+    if (currentTab.query !== urlQuery) {
+      updateActiveTabQuery(urlQuery);
+    }
+    if (
+      currentRuntime.submittedQuery === trimmedUrlQuery &&
+      currentRuntime.submittedConnection === effectiveConnection.trim()
+    ) {
       return;
     }
-    setSubmittedQuery(current);
-    setQueryEnabled(true);
-    setSearchParams({ q: current });
-  }, [getActiveQuery, setSearchParams]);
+    void executeTabQuery(currentTab.id, trimmedUrlQuery, effectiveConnection);
+  }, [urlQuery, updateActiveTabQuery, executeTabQuery]);
 
-  // Record history on successful/failed query result
-  useEffect(() => {
-    if (queryResult.isSuccess && queryResult.data) {
-      addHistoryEntry({
-        query: submittedQuery,
-        durationMs: queryResult.data.duration_ms || 0,
-        rowCount: queryResult.data.rows?.length || 0,
-      });
-    } else if (queryResult.isError) {
-      addHistoryEntry({
-        query: submittedQuery,
-        durationMs: 0,
-        rowCount: 0,
-        error: queryResult.error?.message || "Execution error",
-      });
+  // Execute query handler (reads live store state so Monaco's Ctrl+Enter closure is never stale)
+  const handleExecute = useCallback(() => {
+    const state = useQueryStore.getState();
+    const currentTab = state.tabs.find((t) => t.id === state.activeTabId) ?? state.tabs[0];
+    const currentQuery = currentTab.query.trim();
+    if (!currentQuery) {
+      return;
     }
-  }, [queryResult.data, queryResult.isSuccess, queryResult.isError, queryResult.error, submittedQuery, addHistoryEntry]);
+    const effectiveConnection =
+      currentTab.connection ?? useAppStore.getState().activeDatabaseConnection ?? "";
+    runTabQueryImperative(currentTab.id, currentQuery, effectiveConnection);
+  }, [runTabQueryImperative]);
+
+  const handleSelectTab = (tabId: string) => {
+    if (tabId !== activeTab.id) {
+      setDrawerOpen(false);
+      setDiffModalOpen(false);
+    }
+    setActiveTabId(tabId);
+  };
+
+  const startRenamingTab = (tab: QueryTab) => {
+    setEditingTabId(tab.id);
+    setEditingTitle(tab.title);
+  };
+
+  const commitRename = () => {
+    if (editingTabId) {
+      renameTab(editingTabId, editingTitle);
+    }
+    setEditingTabId(null);
+    setEditingTitle("");
+  };
+
+  const cancelRename = () => {
+    setEditingTabId(null);
+    setEditingTitle("");
+  };
 
   // Monaco Editor Mount
   const handleEditorDidMount: OnMount = (editor, monaco) => {
@@ -154,8 +211,14 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     });
   };
 
-  const rows = queryResult.data?.rows ?? [];
-  const columns = queryResult.data?.columns ?? [];
+  const rows = activeRuntime.rows;
+  const columns = activeRuntime.columns;
+  const selectedEvent = activeRuntime.selectedEvent;
+  const diffEvents = activeRuntime.diffEvents;
+  const isStale = isTabResultStale(activeTab, activeRuntime, activeDatabaseConnection);
+  const queryChanged =
+    activeRuntime.submittedQuery !== null &&
+    activeQuery.trim() !== activeRuntime.submittedQuery;
 
   // Filter injection from Facet Sidebar
   const handleAddFilterFromFacet = (field: string, operator: "=" | "!=", value: string) => {
@@ -200,7 +263,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `loza-query-export-${Date.now()}.csv`;
+    a.download = buildExportFilename("csv");
     a.click();
     URL.revokeObjectURL(url);
     toast.success("Exported results to CSV");
@@ -212,7 +275,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `loza-query-export-${Date.now()}.json`;
+    a.download = buildExportFilename("json");
     a.click();
     URL.revokeObjectURL(url);
     toast.success("Exported results to JSON");
@@ -225,17 +288,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   };
 
   const handleToggleDiff = (event: LozaEvent | Record<string, unknown>) => {
-    const eventId = String(event.event_id || "");
-    setDiffEvents((prev) => {
-      const exists = prev.some((e) => String(e.event_id || "") === eventId);
-      if (exists) {
-        return prev.filter((e) => String(e.event_id || "") !== eventId);
-      }
-      if (prev.length >= 2) {
-        return [prev[1], event];
-      }
-      return [...prev, event];
-    });
+    toggleTabDiffEvent(activeTab.id, event);
   };
 
   // Convert row data to chart-friendly format for time series
@@ -255,52 +308,158 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     value: Number(r.event_count || r.count_ || r.count || 1),
   }));
 
-  const queryErrorDisplay = resolveQueryError(queryResult.error);
+  const queryErrorDisplay = resolveQueryError(activeRuntime.error);
 
   return (
     <div className="flex flex-col h-[calc(100vh-4rem)] space-y-3">
       {/* Top Header & Tab Bar */}
       <div className="flex items-center justify-between border-b border-border pb-2 px-1">
         <div className="flex items-center gap-1.5 overflow-x-auto flex-1 mr-4">
-          {tabs.map((t) => (
-            <div
-              key={t.id}
-              onClick={() => setActiveTabId(t.id)}
-              className={`flex items-center gap-2 px-3 py-1.5 rounded-t-md text-xs font-medium cursor-pointer border border-b-0 transition-colors ${
-                t.id === activeTabId
-                  ? "bg-card text-foreground border-border shadow-sm"
-                  : "bg-muted/40 text-muted-foreground border-transparent hover:bg-muted/70"
-              }`}
-            >
-              <Terminal className="h-3 w-3 text-primary" />
-              <span>{t.title}</span>
-              {t.isPinned && <Pin className="h-2.5 w-2.5 text-primary" />}
-              {tabs.length > 1 && (
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    closeTab(t.id);
-                  }}
-                  className="text-muted-foreground hover:text-destructive p-0.5 rounded"
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              )}
-            </div>
-          ))}
+          {orderedTabs.map((t) => {
+            const isActive = t.id === activeTab.id;
+            const isEditing = editingTabId === t.id;
+            return (
+              <div
+                key={t.id}
+                onClick={() => handleSelectTab(t.id)}
+                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-t-md text-xs font-medium cursor-pointer border border-b-0 transition-colors shrink-0 ${
+                  isActive
+                    ? "bg-card text-foreground border-border shadow-sm"
+                    : "bg-muted/40 text-muted-foreground border-transparent hover:bg-muted/70"
+                }`}
+              >
+                {t.isPinned ? (
+                  <Pin className="h-3 w-3 text-primary shrink-0" aria-label="Pinned tab" />
+                ) : (
+                  <Terminal className="h-3 w-3 text-primary shrink-0" />
+                )}
+
+                {isEditing ? (
+                  <input
+                    aria-label="Rename tab"
+                    value={editingTitle}
+                    onChange={(e) => setEditingTitle(e.target.value)}
+                    onClick={(e) => e.stopPropagation()}
+                    onBlur={commitRename}
+                    onKeyDown={(e) => {
+                      e.stopPropagation();
+                      if (e.key === "Enter") {
+                        commitRename();
+                      } else if (e.key === "Escape") {
+                        cancelRename();
+                      }
+                    }}
+                    autoFocus
+                    className="w-28 bg-background border border-primary/50 rounded px-1.5 py-0.5 text-xs text-foreground outline-none"
+                  />
+                ) : (
+                  <span
+                    onDoubleClick={(e) => {
+                      e.stopPropagation();
+                      startRenamingTab(t);
+                    }}
+                    title="Double-click to rename"
+                    className="max-w-[140px] truncate select-none"
+                  >
+                    {t.title}
+                  </span>
+                )}
+
+                <DropdownMenu>
+                  <DropdownMenuTrigger
+                    aria-label={`Tab options for ${t.title}`}
+                    onClick={(e) => e.stopPropagation()}
+                    className="p-0.5 rounded text-muted-foreground hover:text-foreground hover:bg-muted/80 transition-colors"
+                  >
+                    <MoreHorizontal className="h-3 w-3" />
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="start" className="w-36 text-xs">
+                    <DropdownMenuItem
+                      className="text-xs"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        startRenamingTab(t);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.stopPropagation();
+                          startRenamingTab(t);
+                        }
+                      }}
+                    >
+                      Rename tab
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      className="text-xs"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        pinTab(t.id);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.stopPropagation();
+                          pinTab(t.id);
+                        }
+                      }}
+                    >
+                      {t.isPinned ? "Unpin tab" : "Pin tab"}
+                    </DropdownMenuItem>
+                    {!t.isPinned && tabs.length > 1 && (
+                      <>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem
+                          className="text-xs text-destructive hover:text-destructive focus-visible:text-destructive"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            closeTab(t.id);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.stopPropagation();
+                              closeTab(t.id);
+                            }
+                          }}
+                        >
+                          Close tab
+                        </DropdownMenuItem>
+                      </>
+                    )}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+
+                {tabs.length > 1 && !t.isPinned && (
+                  <button
+                    type="button"
+                    aria-label={`Close ${t.title}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      closeTab(t.id);
+                    }}
+                    className="text-muted-foreground hover:text-destructive p-0.5 rounded"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
+            );
+          })}
 
           <Button
             variant="ghost"
             size="sm"
-            onClick={() => addTab()}
-            className="h-7 text-xs px-2 gap-1 text-muted-foreground hover:text-foreground"
+            onClick={() => {
+              setDrawerOpen(false);
+              setDiffModalOpen(false);
+              addTab(undefined, undefined, activeDatabaseConnection || "");
+            }}
+            className="h-7 text-xs px-2 gap-1 text-muted-foreground hover:text-foreground shrink-0"
           >
             <Plus className="h-3.5 w-3.5" />
             New Tab
           </Button>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0">
           <Button
             variant="outline"
             size="sm"
@@ -355,7 +514,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
             if (editorRef.current) {
               editorRef.current.setValue(lql);
             }
-            handleExecute();
+            runTabQueryImperative(activeTab.id, lql, activeConnection);
           }}
           onCancel={() => setIsVisualMode(false)}
         />
@@ -385,32 +544,32 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
             </div>
 
             <div className="flex items-center justify-between pt-1">
-                <select
-                  aria-label="Database connection"
-                  value={activeDatabaseConnection}
-                  onChange={(event) => setActiveDatabaseConnection(event.target.value)}
-                  className="h-8 rounded-md border border-border bg-background px-2 text-xs"
-                >
-                  <option value="">Primary connection</option>
-                  {databaseConnections.map((connection) => (
-                    <option key={connection.name} value={connection.name}>
-                      {connection.name} ({connection.backend})
-                    </option>
-                  ))}
-                </select>
+              <select
+                aria-label="Database connection"
+                value={activeConnection}
+                onChange={(event) => updateActiveTabConnection(event.target.value)}
+                className="h-8 rounded-md border border-border bg-background px-2 text-xs"
+              >
+                <option value="">Primary connection</option>
+                {databaseConnections.map((connection) => (
+                  <option key={connection.name} value={connection.name}>
+                    {connection.name} ({connection.backend})
+                  </option>
+                ))}
+              </select>
               <div className="flex items-center gap-3">
                 <Button
                   onClick={handleExecute}
-                  disabled={queryResult.isLoading}
+                  disabled={activeRuntime.isLoading}
                   size="sm"
                   className="h-8 gap-1.5 bg-primary text-primary-foreground font-semibold"
                 >
-                  {queryResult.isLoading ? (
+                  {activeRuntime.isLoading ? (
                     <RefreshCw className="h-3.5 w-3.5 animate-spin" />
                   ) : (
                     <Play className="h-3.5 w-3.5 fill-current" />
                   )}
-                  {queryResult.isLoading ? "Running..." : "Run LQL"}
+                  {activeRuntime.isLoading ? "Running..." : "Run LQL"}
                 </Button>
 
                 <span className="text-[11px] text-muted-foreground flex items-center gap-1">
@@ -425,10 +584,10 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
               </div>
 
               <div className="flex items-center gap-3 text-xs text-muted-foreground">
-                {queryResult.data?.duration_ms !== undefined && (
+                {activeRuntime.durationMs !== undefined && (
                   <div className="flex items-center gap-1 font-mono">
                     <Zap className="h-3.5 w-3.5 text-amber-400" />
-                    <span>{queryResult.data.duration_ms}ms</span>
+                    <span>{activeRuntime.durationMs}ms</span>
                   </div>
                 )}
                 <span className="font-mono">{rows.length} rows</span>
@@ -436,6 +595,39 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
             </div>
           </CardContent>
         </Card>
+      )}
+
+      {/* Inline Stale-Result Notice */}
+      {isStale && (
+        <div
+          role="status"
+          className="flex items-center justify-between gap-3 px-3 py-1.5 rounded-md bg-amber-500/10 border border-amber-500/30 text-amber-700 dark:text-amber-200 text-xs flex-shrink-0"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <AlertTriangle className="h-3.5 w-3.5 text-amber-500 dark:text-amber-400 shrink-0" />
+            <span className="truncate">
+              {queryChanged
+                ? "Query edited since last run."
+                : "Connection changed since last run."}{" "}
+              {activeRuntime.error
+                ? `Showing error from previous run${
+                    activeRuntime.durationMs !== undefined ? ` (${activeRuntime.durationMs}ms)` : ""
+                  }.`
+                : `Showing results from previous run (${
+                    activeRuntime.durationMs !== undefined ? `${activeRuntime.durationMs}ms, ` : ""
+                  }${rows.length} rows).`}
+            </span>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={handleExecute}
+            className="h-6 px-2.5 text-xs bg-amber-500/15 hover:bg-amber-500/25 border-amber-500/40 text-amber-800 dark:text-amber-200 shrink-0"
+          >
+            Re-run
+          </Button>
+        </div>
       )}
 
       {/* Diagnostics / Error Banner (LQL diagnostics and generic/network failures) */}
@@ -477,7 +669,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
               ].map(({ key, label, icon: Icon }) => (
                 <button
                   key={key}
-                  onClick={() => setActiveView(key)}
+                  onClick={() => updateActiveTabView(key)}
                   className={`flex items-center gap-1.5 px-2.5 py-1 text-xs rounded font-medium transition-colors ${
                     activeView === key
                       ? "bg-background shadow text-foreground"
@@ -514,7 +706,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                 events={rows}
                 columns={columns}
                 onSelectEvent={(evt) => {
-                  setSelectedEvent(evt);
+                  setTabSelectedEvent(activeTab.id, evt);
                   setDrawerOpen(true);
                 }}
                 onViewTrace={(traceId) => navigate(`/traces?trace_id=${encodeURIComponent(traceId)}`)}
@@ -588,25 +780,27 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
           if (editorRef.current) {
             editorRef.current.setValue(q);
           }
-          handleExecute();
+          runTabQueryImperative(activeTab.id, q, activeConnection);
         }}
       />
 
       <QueryHistoryDrawer
         open={historyOpen}
         onOpenChange={setHistoryOpen}
-        onSelectQuery={(q) => {
+        onSelectQuery={(q, connection) => {
+          const targetConnection = connection ?? "";
           updateActiveTabQuery(q);
+          updateActiveTabConnection(targetConnection);
           if (editorRef.current) {
             editorRef.current.setValue(q);
           }
-          handleExecute();
+          runTabQueryImperative(activeTab.id, q, targetConnection);
         }}
       />
 
       <EventDetailDrawer
         event={selectedEvent}
-        open={drawerOpen}
+        open={drawerOpen && Boolean(selectedEvent)}
         onOpenChange={setDrawerOpen}
         onViewTrace={(traceId) => navigate(`/traces?trace_id=${encodeURIComponent(traceId)}`)}
         onReconstructCortex={(id) => navigate(`/incidents?incident_id=${encodeURIComponent(id)}`)}
@@ -615,9 +809,9 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
 
       <EventDiffModal
         events={diffEvents}
-        open={diffModalOpen}
+        open={diffModalOpen && diffEvents.length > 0}
         onOpenChange={setDiffModalOpen}
-        onClearDiff={() => setDiffEvents([])}
+        onClearDiff={() => clearTabDiffEvents(activeTab.id)}
       />
     </div>
   );
