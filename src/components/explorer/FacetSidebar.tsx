@@ -36,6 +36,82 @@ interface FacetSidebarProps {
   onTogglePinFacet?: (facetKey: string) => void;
 }
 
+export const MAX_ATTR_FLATTEN_DEPTH = 3;
+export const MAX_DISCOVERED_ATTR_KEYS = 50;
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function toScalarFacetValue(value: unknown): string | null {
+  if (typeof value === "string") {
+    return value.length > 0 ? value : null;
+  }
+  if (typeof value === "number") {
+    return Number.isFinite(value) ? String(value) : null;
+  }
+  if (typeof value === "boolean") {
+    return String(value);
+  }
+  return null;
+}
+
+/**
+ * Recursively flatten nested plain objects inside `evt.attrs` up to `maxDepth`
+ * into `[attrs.<path>, scalarValue]` pairs. Non-scalar objects beyond
+ * `maxDepth`, arrays, null/undefined, and invalid LQL identifiers are skipped.
+ */
+export function flattenEventAttrs(
+  attrs: unknown,
+  options: {
+    maxDepth?: number;
+    maxKeys?: number;
+    discoveredKeys?: Set<string>;
+  } = {},
+): Array<[string, string]> {
+  if (!isPlainObject(attrs)) return [];
+  const maxDepth = options.maxDepth ?? MAX_ATTR_FLATTEN_DEPTH;
+  const maxKeys = options.maxKeys ?? MAX_DISCOVERED_ATTR_KEYS;
+  const discoveredKeys = options.discoveredKeys ?? new Set<string>();
+  const results: Array<[string, string]> = [];
+
+  const visit = (obj: Record<string, unknown>, prefix: string, depth: number) => {
+    for (const [key, val] of Object.entries(obj)) {
+      const fullKey = `${prefix}.${key}`;
+      // Only expose keys that are valid LQL identifiers: an attr key containing
+      // e.g. a pipe could otherwise be interpolated into a pipeline stage.
+      if (!isLqlIdentifier(fullKey)) continue;
+
+      if (Array.isArray(val) || val === null || val === undefined) {
+        continue;
+      }
+
+      if (isPlainObject(val)) {
+        if (depth < maxDepth) {
+          visit(val, fullKey, depth + 1);
+        }
+        continue;
+      }
+
+      const scalar = toScalarFacetValue(val);
+      if (scalar === null) continue;
+
+      if (!discoveredKeys.has(fullKey)) {
+        if (discoveredKeys.size >= maxKeys) continue;
+        discoveredKeys.add(fullKey);
+      }
+      results.push([fullKey, scalar]);
+    }
+  };
+
+  visit(attrs, "attrs", 1);
+  return results;
+}
+
 export function FacetSidebar({
   events,
   onAddFilter,
@@ -54,6 +130,7 @@ export function FacetSidebar({
     if (!events || events.length === 0) return [];
 
     const counts: Record<string, Record<string, number>> = {};
+    const discoveredAttrKeys = new Set<string>();
     const totalEvents = events.length;
 
     // Standard canonical facet keys to discover
@@ -96,10 +173,7 @@ export function FacetSidebar({
           return normalized.method ?? normalized.http?.method;
         default: {
           const val = (normalized as unknown as Record<string, unknown>)[key];
-          if (val !== undefined && val !== null && val !== "") {
-            return String(val);
-          }
-          return undefined;
+          return toScalarFacetValue(val) ?? undefined;
         }
       }
     };
@@ -113,19 +187,15 @@ export function FacetSidebar({
           counts[k][strVal] = (counts[k][strVal] || 0) + 1;
         }
       }
-      // Check attrs object
-      if (normalized.attrs && typeof normalized.attrs === "object") {
-        for (const [attrKey, attrVal] of Object.entries(normalized.attrs)) {
-          const fullKey = `attrs.${attrKey}`;
-          // Only expose keys that are valid LQL identifiers: an attr key containing
-          // e.g. a pipe could otherwise be interpolated into a pipeline stage.
-          if (!isLqlIdentifier(fullKey)) continue;
-          if (!counts[fullKey]) counts[fullKey] = {};
-          if (attrVal !== undefined && attrVal !== null && attrVal !== "") {
-            const strVal = String(attrVal);
-            counts[fullKey][strVal] = (counts[fullKey][strVal] || 0) + 1;
-          }
-        }
+      // Flatten nested plain objects in attrs up to depth 3
+      const attrEntries = flattenEventAttrs(normalized.attrs, {
+        maxDepth: MAX_ATTR_FLATTEN_DEPTH,
+        maxKeys: MAX_DISCOVERED_ATTR_KEYS,
+        discoveredKeys: discoveredAttrKeys,
+      });
+      for (const [fullKey, strVal] of attrEntries) {
+        if (!counts[fullKey]) counts[fullKey] = {};
+        counts[fullKey][strVal] = (counts[fullKey][strVal] || 0) + 1;
       }
     }
 
