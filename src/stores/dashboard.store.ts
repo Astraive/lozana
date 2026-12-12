@@ -130,7 +130,6 @@ export const useDashboardStore = create<DashboardStoreState>()(
       },
 
       setIsEditingLayout: (isEditingLayout) => set({ isEditingLayout }),
-
       addPanelToActiveDashboard: (panel) => {
         const activeDash = get().getActiveDashboard();
         if (!activeDash) return "";

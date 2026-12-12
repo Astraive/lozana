@@ -57,7 +57,6 @@ beforeEach(() => {
     dashboards: [{ ...dashboard, id: "page-add-test", title: "Page add test", panels: [] }],
     activeDashboardId: "page-add-test",
     variableValues: {},
-    isEditingLayout: false,
   });
 });
 

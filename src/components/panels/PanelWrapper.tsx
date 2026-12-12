@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useInRouterContext, useNavigate } from "react-router-dom";
 import { useQueryEvents } from "@/lib/hooks";
+import { useAppStore } from "@/stores/app.store";
 import { useDashboardStore } from "@/stores/dashboard.store";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -97,6 +98,12 @@ export function PanelWrapper({
   const interpolateQuery = useDashboardStore((s) => s.interpolateQuery);
   const isEditingLayout = useDashboardStore((s) => s.isEditingLayout);
   const layout = usePanelLayout();
+  const autoRefreshInterval = useAppStore((s) => s.autoRefreshInterval);
+  const effectiveRefetchInterval =
+    refetchInterval ??
+    (Number.isFinite(autoRefreshInterval) && autoRefreshInterval > 0
+      ? autoRefreshInterval * 1000
+      : false);
 
   const finalQuery = interpolateQuery(panel.query);
   const queryResult = useQueryEvents(
@@ -105,7 +112,7 @@ export function PanelWrapper({
     500,
     isPanelQueryEnabled(panel, enabled),
     undefined,
-    refetchInterval,
+    effectiveRefetchInterval,
   );
 
   const toggleFullscreen = () => {
