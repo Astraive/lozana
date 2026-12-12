@@ -69,7 +69,7 @@ function chainSheetChildClick(
 }
 
 
-interface SheetTriggerProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
+interface SheetTriggerProps extends React.ComponentProps<"button"> {
   asChild?: boolean
 }
 
@@ -78,48 +78,52 @@ function applySheetRef<T>(ref: React.Ref<T> | undefined, node: T | null) {
   else if (ref) (ref as React.MutableRefObject<T | null>).current = node
 }
 
-const SheetTrigger = React.forwardRef<HTMLButtonElement, SheetTriggerProps>(
-  ({ children, asChild, className, onClick, ...props }, ref) => {
-    const { setOpen } = React.useContext(SheetContext)
-    const handleClick = composeSheetClickHandler(() => setOpen(true), onClick)
+function SheetTrigger({
+  children,
+  asChild,
+  className,
+  onClick,
+  ref,
+  ...props
+}: SheetTriggerProps) {
+  const { setOpen } = React.useContext(SheetContext)
+  const handleClick = composeSheetClickHandler(() => setOpen(true), onClick)
 
-    if (asChild && React.isValidElement(children)) {
-      const child = children as React.ReactElement<{
-        onClick?: React.MouseEventHandler<HTMLButtonElement>
-        ref?: React.Ref<HTMLButtonElement>
-        [key: string]: unknown
-      }>
-      const childProps = child.props as typeof child.props & {
-        className?: string
-        "aria-haspopup"?: React.AriaAttributes["aria-haspopup"]
-        type?: React.ButtonHTMLAttributes<HTMLButtonElement>["type"]
-      }
-      return React.cloneElement(child, {
-        ...child.props,
-        ...props,
-        type: props.type ?? childProps.type ?? "button",
-        className: cn(
-          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
-          childProps.className,
-          className,
-        ),
-        "aria-haspopup": props["aria-haspopup"] ?? childProps["aria-haspopup"] ?? "dialog",
-        ref: (node: HTMLButtonElement | null) => {
-          applySheetRef(ref, node)
-          applySheetRef(child.props.ref, node)
-        },
-        onClick: chainSheetChildClick(child.props.onClick, handleClick),
-      })
+  if (asChild && React.isValidElement(children)) {
+    const child = children as React.ReactElement<{
+      onClick?: React.MouseEventHandler<HTMLButtonElement>
+      ref?: React.Ref<HTMLButtonElement>
+      [key: string]: unknown
+    }>
+    const childProps = child.props as typeof child.props & {
+      className?: string
+      "aria-haspopup"?: React.AriaAttributes["aria-haspopup"]
+      type?: React.ButtonHTMLAttributes<HTMLButtonElement>["type"]
     }
-
-    return (
-      <button type="button" aria-haspopup="dialog" className={cn("focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background", className)} {...props} ref={ref} onClick={handleClick}>
-        {children}
-      </button>
-    )
+    return React.cloneElement(child, {
+      ...child.props,
+      ...props,
+      type: props.type ?? childProps.type ?? "button",
+      className: cn(
+        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+        childProps.className,
+        className,
+      ),
+      "aria-haspopup": props["aria-haspopup"] ?? childProps["aria-haspopup"] ?? "dialog",
+      ref: (node: HTMLButtonElement | null) => {
+        applySheetRef(ref, node)
+        applySheetRef(child.props.ref, node)
+      },
+      onClick: chainSheetChildClick(child.props.onClick, handleClick),
+    })
   }
-)
-SheetTrigger.displayName = "SheetTrigger"
+
+  return (
+    <button type="button" aria-haspopup="dialog" className={cn("focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background", className)} {...props} ref={ref} onClick={handleClick}>
+      {children}
+    </button>
+  )
+}
 
 type SheetSide = "top" | "bottom" | "left" | "right"
 

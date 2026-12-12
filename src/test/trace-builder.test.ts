@@ -327,4 +327,122 @@ describe("Trace Tree Builder", () => {
     expect(new Set(first).size).toBe(events.length);
     expect(first.every((id) => id.startsWith("synthetic_"))).toBe(true);
   });
+
+  it("breaks self-parenting cycles and promotes the span to a root", () => {
+    const tree = buildTraceTree([
+      {
+        trace_id: "trace-self-cycle",
+        span_id: "span-self",
+        parent_span_id: "span-self",
+        timestamp: "2026-01-01T00:00:00Z",
+        service: "api",
+        event: "self.loop",
+        duration_ms: 25,
+      },
+    ]);
+
+    expect(tree.span_count).toBe(1);
+    expect(tree.root_spans.map((s) => s.id)).toEqual(["span-self"]);
+    expect(tree.root_spans[0].depth).toBe(0);
+    expect(tree.root_spans[0].children).toEqual([]);
+    expect(tree.critical_path_ids).toEqual(["span-self"]);
+  });
+
+  it("breaks pure mutual cycles and keeps all spans reachable from root_spans", () => {
+    const tree = buildTraceTree([
+      {
+        trace_id: "trace-mutual-cycle",
+        span_id: "span-a",
+        parent_span_id: "span-b",
+        timestamp: "2026-01-01T00:00:00Z",
+        service: "svc-a",
+        event: "alpha",
+        duration_ms: 40,
+      },
+      {
+        trace_id: "trace-mutual-cycle",
+        span_id: "span-b",
+        parent_span_id: "span-a",
+        timestamp: "2026-01-01T00:00:01Z",
+        service: "svc-b",
+        event: "beta",
+        duration_ms: 60,
+      },
+    ]);
+
+    expect(tree.span_count).toBe(2);
+    expect(tree.root_spans.length).toBe(1);
+
+    const reachable: string[] = [];
+    const stack = [...tree.root_spans];
+    const seen = new Set<string>();
+    while (stack.length > 0) {
+      const current = stack.pop()!;
+      expect(seen.has(current.id)).toBe(false);
+      seen.add(current.id);
+      reachable.push(current.id);
+      stack.push(...current.children);
+    }
+
+    expect(reachable.sort()).toEqual(["span-a", "span-b"]);
+    expect(tree.root_spans[0].depth).toBe(0);
+    expect(tree.root_spans[0].children[0].depth).toBe(1);
+    expect(tree.critical_path_ids.sort()).toEqual(["span-a", "span-b"]);
+  });
+
+  it("breaks 3-node cycles with attached children without losing spans", () => {
+    const tree = buildTraceTree([
+      {
+        trace_id: "trace-3-cycle",
+        span_id: "span-a",
+        parent_span_id: "span-c",
+        timestamp: "2026-01-01T00:00:00Z",
+        service: "svc-a",
+        duration_ms: 30,
+      },
+      {
+        trace_id: "trace-3-cycle",
+        span_id: "span-b",
+        parent_span_id: "span-a",
+        timestamp: "2026-01-01T00:00:01Z",
+        service: "svc-b",
+        duration_ms: 20,
+      },
+      {
+        trace_id: "trace-3-cycle",
+        span_id: "span-c",
+        parent_span_id: "span-b",
+        timestamp: "2026-01-01T00:00:02Z",
+        service: "svc-c",
+        duration_ms: 50,
+      },
+      {
+        trace_id: "trace-3-cycle",
+        span_id: "span-leaf",
+        parent_span_id: "span-a",
+        timestamp: "2026-01-01T00:00:03Z",
+        service: "svc-d",
+        duration_ms: 10,
+      },
+    ]);
+
+    expect(tree.span_count).toBe(4);
+    expect(tree.root_spans.length).toBe(1);
+
+    const visited = new Set<string>();
+    const queue = [...tree.root_spans];
+    while (queue.length > 0) {
+      const span = queue.shift()!;
+      expect(visited.has(span.id)).toBe(false);
+      visited.add(span.id);
+      queue.push(...span.children);
+    }
+
+    expect(Array.from(visited).sort()).toEqual([
+      "span-a",
+      "span-b",
+      "span-c",
+      "span-leaf",
+    ]);
+  });
 });
