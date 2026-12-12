@@ -21,7 +21,6 @@ import {
   Server,
   LayoutGrid,
   ListChecks,
-  Bell,
   Activity,
   BrainCircuit,
   Settings,
@@ -43,7 +42,6 @@ const COMMANDS: Command[] = [
   { id: "incidents", label: "Cortex Incidents & RCA", icon: BrainCircuit, href: "/incidents", category: "Intelligence" },
   { id: "dashboards", label: "Dashboards", icon: LayoutGrid, href: "/dashboards", category: "Navigation" },
   { id: "queries", label: "Saved Queries", icon: ListChecks, href: "/queries", category: "Navigation" },
-  { id: "alerts", label: "Alerts", icon: Bell, href: "/alerts", category: "Navigation" },
   { id: "collector", label: "Collector Health", icon: Activity, href: "/collector", category: "System" },
   { id: "settings", label: "Settings", icon: Settings, href: "/settings", category: "System" },
 ]
