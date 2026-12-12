@@ -1,3 +1,4 @@
+import { useId, useState } from "react"
 import {
   ResponsiveContainer,
   BarChart as RechartsBarChart,
@@ -10,6 +11,11 @@ import {
 } from "recharts"
 import { cn } from "@/lib/cn"
 import { getSeriesColor, type ChartSeriesDescriptor } from "@/lib/explore-schema"
+import {
+  ChartDataTable,
+  ViewModeToggle,
+  type PanelTableData,
+} from "@/components/charts/ChartDataTable"
 
 export type BarRadius = [number, number, number, number]
 
@@ -23,6 +29,39 @@ export interface BarChartProps {
   color?: string
   className?: string
   radius?: BarRadius
+  /** Accessible title for the chart. */
+  title?: string
+  /** Accessible text summary describing the chart data. */
+  summary?: string
+  /** When true, renders a compact Chart / Table view toggle for standalone usage. */
+  enableTableToggle?: boolean
+}
+
+const CHART_TABLE_OPTIONS = [
+  { value: "chart", label: "Chart" },
+  { value: "table", label: "Table" },
+] as const
+
+function buildBarSummary(
+  data: Record<string, unknown>[],
+  xField: string,
+  resolvedSeries: ChartSeriesDescriptor[],
+): string {
+  if (data.length === 0) return "No bar chart data."
+  const primaryKey = resolvedSeries[0]?.key
+  if (!primaryKey) return `${data.length} categories.`
+  let max = -Infinity
+  let topCategory = ""
+  for (const row of data) {
+    const num = Number(row[primaryKey])
+    if (Number.isFinite(num) && num > max) {
+      max = num
+      topCategory = String(row[xField] ?? "")
+    }
+  }
+  return Number.isFinite(max)
+    ? `${data.length} categories; highest is ${topCategory || "top"} (${max}).`
+    : `${data.length} categories.`
 }
 
 export function BarChart({
@@ -35,7 +74,12 @@ export function BarChart({
   color = "var(--primary)",
   className,
   radius = [3, 3, 0, 0],
+  title,
+  summary,
+  enableTableToggle = false,
 }: BarChartProps) {
+  const [viewMode, setViewMode] = useState<"chart" | "table">("chart")
+  const summaryId = useId()
   const resolvedSeries: ChartSeriesDescriptor[] =
     series && series.length > 0
       ? series
@@ -43,70 +87,126 @@ export function BarChart({
         ? [{ key: yField, label: yField, color }]
         : []
   const shouldShowLegend = showLegend ?? resolvedSeries.length > 1
+  const chartTitle = title || "Bar chart"
+  const resolvedSummary = summary ?? buildBarSummary(data, xField, resolvedSeries)
+
+  const tableData: PanelTableData = {
+    caption: `${chartTitle} data table`,
+    columns: [
+      { key: xField, label: xField, align: "left" },
+      ...resolvedSeries.map((entry) => ({
+        key: entry.key,
+        label: entry.label || entry.key,
+        align: "right" as const,
+      })),
+    ],
+    rows: data.map((row) => {
+      const mapped: Record<string, string | number> = {
+        [xField]: String(row[xField] ?? ""),
+      }
+      for (const entry of resolvedSeries) {
+        const val = row[entry.key]
+        mapped[entry.key] =
+          typeof val === "number" || typeof val === "string"
+            ? val
+            : String(val ?? "")
+      }
+      return mapped
+    }),
+  }
 
   return (
-    <div className={cn("w-full", className)}>
-      <ResponsiveContainer width="100%" height={height}>
-        <RechartsBarChart data={data} margin={{ top: 5, right: 10, left: 10, bottom: 5 }}>
-          <CartesianGrid
-            strokeDasharray="3 3"
-            stroke="var(--border)"
-            vertical={false}
+    <div className={cn("w-full flex flex-col gap-2", className)}>
+      {enableTableToggle && (
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            {title && <h4 className="text-xs font-semibold text-foreground truncate">{title}</h4>}
+            <p className="text-[11px] font-mono text-muted-foreground truncate">{resolvedSummary}</p>
+          </div>
+          <ViewModeToggle
+            value={viewMode}
+            onChange={setViewMode}
+            options={CHART_TABLE_OPTIONS}
+            ariaLabel={`${chartTitle} view mode`}
           />
-          <XAxis
-            dataKey={xField}
-            tick={{ fontSize: 11, fill: "var(--muted-foreground)", fontFamily: "var(--font-mono)" }}
-            tickLine={false}
-            axisLine={false}
-          />
-          <YAxis
-            tick={{ fontSize: 11, fill: "var(--muted-foreground)", fontFamily: "var(--font-mono)" }}
-            tickLine={false}
-            axisLine={false}
-          />
-          <Tooltip
-            contentStyle={{
-              backgroundColor: "var(--card)",
-              border: "1px solid var(--border)",
-              borderRadius: "var(--radius)",
-              fontSize: "0.75rem",
-              fontFamily: "var(--font-mono)",
-              boxShadow: "0 4px 12px rgba(50, 224, 196, 0.05)",
-            }}
-            labelStyle={{ color: "var(--foreground)", marginBottom: 4 }}
-            itemStyle={{ color: "var(--muted-foreground)" }}
-            cursor={{ fill: "var(--muted)", opacity: 0.15 }}
-          />
-          {shouldShowLegend && (
-            <Legend
-              verticalAlign="bottom"
-              height={32}
-              iconType="circle"
-              iconSize={8}
-              formatter={(value: string) => (
-                <span
-                  style={{
-                    color: "var(--muted-foreground)",
-                    fontSize: "0.75rem",
-                    fontFamily: "var(--font-mono)",
-                  }}
-                >
-                  {value}
-                </span>
+        </div>
+      )}
+
+      {enableTableToggle && viewMode === "table" ? (
+        <ChartDataTable table={tableData} />
+      ) : (
+        <div
+          className="w-full"
+          role="img"
+          aria-label={chartTitle}
+          aria-describedby={summaryId}
+        >
+          <p id={summaryId} className="sr-only">
+            {resolvedSummary}
+          </p>
+          <ResponsiveContainer width="100%" height={height}>
+            <RechartsBarChart data={data} margin={{ top: 5, right: 10, left: 10, bottom: 5 }}>
+              <CartesianGrid
+                strokeDasharray="3 3"
+                stroke="var(--chart-grid)"
+                vertical={false}
+              />
+              <XAxis
+                dataKey={xField}
+                tick={{ fontSize: 11, fill: "var(--muted-foreground)", fontFamily: "var(--font-mono)" }}
+                tickLine={false}
+                axisLine={false}
+              />
+              <YAxis
+                tick={{ fontSize: 11, fill: "var(--muted-foreground)", fontFamily: "var(--font-mono)" }}
+                tickLine={false}
+                axisLine={false}
+              />
+              <Tooltip
+                contentStyle={{
+                  backgroundColor: "var(--card)",
+                  border: "1px solid var(--border)",
+                  borderRadius: "var(--radius)",
+                  fontSize: "0.75rem",
+                  fontFamily: "var(--font-mono)",
+                  boxShadow: "0 4px 12px rgba(50, 224, 196, 0.05)",
+                }}
+                labelStyle={{ color: "var(--foreground)", marginBottom: 4 }}
+                itemStyle={{ color: "var(--muted-foreground)" }}
+                cursor={{ fill: "var(--muted)", opacity: 0.15 }}
+              />
+              {shouldShowLegend && (
+                <Legend
+                  verticalAlign="bottom"
+                  height={32}
+                  iconType="circle"
+                  iconSize={8}
+                  formatter={(value: string) => (
+                    <span
+                      style={{
+                        color: "var(--muted-foreground)",
+                        fontSize: "0.75rem",
+                        fontFamily: "var(--font-mono)",
+                      }}
+                    >
+                      {value}
+                    </span>
+                  )}
+                />
               )}
-            />
-          )}
-          {resolvedSeries.map((entry, index) => (
-            <Bar
-              key={entry.key}
-              dataKey={entry.key}
-              name={entry.label || entry.key}
-              fill={entry.color ?? getSeriesColor(index)}
-              radius={radius}
-            />
-          ))}
-        </RechartsBarChart>
-      </ResponsiveContainer>
+              {resolvedSeries.map((entry, index) => (
+                <Bar
+                  key={entry.key}
+                  dataKey={entry.key}
+                  name={entry.label || entry.key}
+                  fill={entry.color ?? getSeriesColor(index)}
+                  radius={radius}
+                />
+              ))}
+            </RechartsBarChart>
+          </ResponsiveContainer>
+        </div>
+      )}
     </div>
   )
 }
