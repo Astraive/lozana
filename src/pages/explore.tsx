@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useRef } from "react";
+import { lazy, Suspense, useState, useCallback, useEffect, useRef } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import Editor, { type OnMount } from "@monaco-editor/react";
 import type * as MonacoType from "monaco-editor";
@@ -18,9 +18,6 @@ import { FacetSidebar } from "@/components/explorer/FacetSidebar";
 import { EventDataGrid } from "@/components/explorer/EventDataGrid";
 import { EventDetailDrawer } from "@/components/explorer/EventDetailDrawer";
 import { EventDiffModal } from "@/components/explorer/EventDiffModal";
-import { TimeSeriesChart } from "@/components/charts/TimeSeriesChart";
-import { BarChart } from "@/components/charts/BarChart";
-import { PieChart } from "@/components/charts/PieChart";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import {
@@ -45,6 +42,30 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import type { LozaEvent } from "@/types/event";
+
+const TimeSeriesChart = lazy(() =>
+  import("@/components/charts/TimeSeriesChart").then((mod) => ({
+    default: mod.TimeSeriesChart,
+  }))
+);
+const BarChart = lazy(() =>
+  import("@/components/charts/BarChart").then((mod) => ({
+    default: mod.BarChart,
+  }))
+);
+const PieChart = lazy(() =>
+  import("@/components/charts/PieChart").then((mod) => ({
+    default: mod.PieChart,
+  }))
+);
+
+function ChartLoadingFallback() {
+  return (
+    <div className="flex h-[320px] items-center justify-center">
+      <div className="h-5 w-5 animate-spin rounded-full border-2 border-muted-foreground border-t-transparent" />
+    </div>
+  );
+}
 
 export default function ExplorePage() {
   const [searchParams] = useSearchParams();
@@ -530,12 +551,14 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                   Time Series Chart
                 </h3>
                 <div className="flex-1">
-                  <TimeSeriesChart
-                    data={timeSeriesData}
-                    xField="timestamp"
-                    yField="value"
-                    height={320}
-                  />
+                  <Suspense fallback={<ChartLoadingFallback />}>
+                    <TimeSeriesChart
+                      data={timeSeriesData}
+                      xField="timestamp"
+                      yField="value"
+                      height={320}
+                    />
+                  </Suspense>
                 </div>
               </div>
             )}
@@ -546,12 +569,14 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                   Bar Aggregation Chart
                 </h3>
                 <div className="flex-1">
-                  <BarChart
-                    data={barData}
-                    xField="name"
-                    yField="value"
-                    height={320}
-                  />
+                  <Suspense fallback={<ChartLoadingFallback />}>
+                    <BarChart
+                      data={barData}
+                      xField="name"
+                      yField="value"
+                      height={320}
+                    />
+                  </Suspense>
                 </div>
               </div>
             )}
@@ -562,10 +587,12 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                   Distribution Pie Chart
                 </h3>
                 <div className="flex-1">
-                  <PieChart
-                    data={pieData}
-                    height={320}
-                  />
+                  <Suspense fallback={<ChartLoadingFallback />}>
+                    <PieChart
+                      data={pieData}
+                      height={320}
+                    />
+                  </Suspense>
                 </div>
               </div>
             )}

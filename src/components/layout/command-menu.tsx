@@ -2,7 +2,6 @@ import { useEffect, useReducer, useRef, useCallback } from "react"
 import { useCommandMenu } from "@/components/layout/command-menu-context"
 import { useNavigate } from "react-router-dom"
 import { cn } from "@/lib/cn"
-import { isCommandPaletteShortcut } from "@/lib/ui-utils"
 import {
   createInitialMenuState,
   menuReducer,
@@ -51,7 +50,7 @@ const COMMANDS: Command[] = [
 
 export function CommandMenu() {
   const [state, dispatch] = useReducer(menuReducer, undefined, createInitialMenuState)
-  const { open, setOpen, toggleMenu } = useCommandMenu()
+  const { open, setOpen } = useCommandMenu()
   const { filter, activeIndex } = state
   const navigate = useNavigate()
   const listRef = useRef<HTMLDivElement>(null)
@@ -60,17 +59,6 @@ export function CommandMenu() {
   useEffect(() => {
     dispatch({ type: "setOpen", open })
   }, [open])
-
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      if (isCommandPaletteShortcut(e)) {
-        e.preventDefault()
-        toggleMenu()
-      }
-    }
-    window.addEventListener("keydown", handler)
-    return () => window.removeEventListener("keydown", handler)
-  }, [toggleMenu])
 
 
   // Filter commands
@@ -82,9 +70,7 @@ export function CommandMenu() {
   // Scroll active item into view
   useEffect(() => {
     const el = itemRefs.current[activeIndex]
-    if (el) {
-      el.scrollIntoView({ block: "nearest" })
-    }
+    el?.scrollIntoView?.({ block: "nearest" })
   }, [activeIndex])
 
   const executeCommand = useCallback(

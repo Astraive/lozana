@@ -1,8 +1,24 @@
-import { useState, useCallback, useEffect, type ReactNode } from "react"
+import { lazy, Suspense, useState, useCallback, useEffect, type ReactNode } from "react"
 import { Sidebar } from "@/components/layout/sidebar"
-import { CommandMenu } from "@/components/layout/command-menu"
-import { CommandMenuProvider } from "@/components/layout/command-menu-context"
+import { CommandMenuProvider, useCommandMenu } from "@/components/layout/command-menu-context"
 import { Menu } from "lucide-react"
+
+const LazyCommandMenu = lazy(() =>
+  import("@/components/layout/command-menu").then((mod) => ({
+    default: mod.CommandMenu,
+  }))
+)
+
+function CommandMenuSlot() {
+  const { open } = useCommandMenu()
+  if (!open) return null
+
+  return (
+    <Suspense fallback={null}>
+      <LazyCommandMenu />
+    </Suspense>
+  )
+}
 
 export function AppShell({ children }: { children: ReactNode }) {
   const [sidebarOpen, setSidebarOpen] = useState(false)
@@ -75,7 +91,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           </main>
         </div>
 
-        <CommandMenu />
+        <CommandMenuSlot />
       </div>
     </CommandMenuProvider>
   )

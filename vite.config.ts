@@ -17,6 +17,26 @@ export default defineConfig(({ mode }) => {
         "@": `${import.meta.dirname}/src`,
       },
     },
+    build: {
+      rolldownOptions: {
+        output: {
+          codeSplitting: {
+            groups: [
+              {
+                name: "vendor-core",
+                test: /node_modules[\\/](react|react-dom|scheduler|react-router|react-router-dom|@tanstack[\\/]react-query)[\\/]/,
+                priority: 30,
+              },
+              {
+                name: "vendor-icons",
+                test: /node_modules[\\/]lucide-react[\\/]/,
+                priority: 20,
+              },
+            ],
+          },
+        },
+      },
+    },
     server: {
       port: 3000,
       proxy: {

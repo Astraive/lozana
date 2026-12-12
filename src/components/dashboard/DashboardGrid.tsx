@@ -1,11 +1,16 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { useDashboardStore } from "@/stores/dashboard.store";
 import { PanelRenderer } from "@/components/panels/PanelRenderer";
-import { PanelEditorModal } from "./PanelEditorModal";
 import { Button } from "@/components/ui/button";
 import { Plus, LayoutGrid } from "lucide-react";
 import type { Dashboard, Panel } from "@/types/dashboard";
 import { DEFAULT_NEW_PANEL, resolveCreatedPanel } from "./new-panel";
+
+const PanelEditorModal = lazy(() =>
+  import("./PanelEditorModal").then((mod) => ({
+    default: mod.PanelEditorModal,
+  }))
+);
 
 interface DashboardGridProps {
   dashboard: Dashboard;
@@ -120,12 +125,16 @@ export function DashboardGrid({ dashboard, onEditPanel }: DashboardGridProps) {
       )}
 
       {/* Panel Editor Modal */}
-      <PanelEditorModal
-        panel={editingPanel}
-        open={editorModalOpen}
-        onOpenChange={setEditorModalOpen}
-        onSave={handleSavePanel}
-      />
+      {editorModalOpen && (
+        <Suspense fallback={null}>
+          <PanelEditorModal
+            panel={editingPanel}
+            open={editorModalOpen}
+            onOpenChange={setEditorModalOpen}
+            onSave={handleSavePanel}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

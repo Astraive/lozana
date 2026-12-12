@@ -1,9 +1,8 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { useDashboardStore } from "@/stores/dashboard.store";
 import { exportDashboardJson, importDashboardJson } from "@/lib/storage/dashboard-storage";
 import { DashboardGrid } from "@/components/dashboard/DashboardGrid";
 import { VariableBar } from "@/components/dashboard/VariableBar";
-import { PanelEditorModal } from "@/components/dashboard/PanelEditorModal";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -36,6 +35,12 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import type { Panel } from "@/types/dashboard";
+
+const PanelEditorModal = lazy(() =>
+  import("@/components/dashboard/PanelEditorModal").then((mod) => ({
+    default: mod.PanelEditorModal,
+  }))
+);
 
 export default function DashboardsPage() {
   const {
@@ -331,15 +336,19 @@ export default function DashboardsPage() {
       </Dialog>
 
       {/* Panel Editor Modal for adding new panel */}
-      <PanelEditorModal
-        panel={editingPanel}
-        open={newPanelOpen}
-        onOpenChange={setNewPanelOpen}
-        onSave={(updated) => {
-          updatePanelInActiveDashboard(updated.id, updated);
-          setNewPanelOpen(false);
-        }}
-      />
+      {newPanelOpen && (
+        <Suspense fallback={null}>
+          <PanelEditorModal
+            panel={editingPanel}
+            open={newPanelOpen}
+            onOpenChange={setNewPanelOpen}
+            onSave={(updated) => {
+              updatePanelInActiveDashboard(updated.id, updated);
+              setNewPanelOpen(false);
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

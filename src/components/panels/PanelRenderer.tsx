@@ -1,3 +1,4 @@
+import { lazy, Suspense } from "react";
 import { StatPanel } from "./StatPanel";
 import { TimeSeriesPanel } from "./TimeSeriesPanel";
 import { BarPanel } from "./BarPanel";
@@ -7,8 +8,19 @@ import { GaugePanel } from "./GaugePanel";
 import { TablePanel } from "./TablePanel";
 import { LogStreamPanel } from "./LogStreamPanel";
 import { TraceListPanel } from "./TraceListPanel";
-import { MarkdownPanel } from "./MarkdownPanel";
 import type { Panel } from "@/types/dashboard";
+
+const MarkdownPanel = lazy(() =>
+  import("./MarkdownPanel").then((mod) => ({ default: mod.MarkdownPanel }))
+);
+
+function MarkdownPanelFallback() {
+  return (
+    <div className="flex h-full min-h-[120px] items-center justify-center rounded-lg border border-border bg-card">
+      <div className="h-4 w-4 animate-spin rounded-full border-2 border-muted-foreground border-t-transparent" />
+    </div>
+  );
+}
 
 interface PanelRendererProps {
   panel: Panel;
@@ -38,7 +50,11 @@ export function PanelRenderer({ panel, onEdit, onDelete, onDuplicate }: PanelRen
     case "tracelist":
       return <TraceListPanel panel={panel} onEdit={onEdit} onDelete={onDelete} onDuplicate={onDuplicate} />;
     case "markdown":
-      return <MarkdownPanel panel={panel} onEdit={onEdit} onDelete={onDelete} onDuplicate={onDuplicate} />;
+      return (
+        <Suspense fallback={<MarkdownPanelFallback />}>
+          <MarkdownPanel panel={panel} onEdit={onEdit} onDelete={onDelete} onDuplicate={onDuplicate} />
+        </Suspense>
+      );
     default:
       return <TimeSeriesPanel panel={panel} onEdit={onEdit} onDelete={onDelete} onDuplicate={onDuplicate} />;
   }

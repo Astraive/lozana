@@ -1,12 +1,37 @@
-import { lazy, Suspense, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { Navigate, Outlet, Route, Routes, useLocation } from "react-router-dom";
 import { Providers } from "./providers";
 import { AppShell } from "@/components/layout/app-shell";
 import { ThemeProvider } from "@/components/layout/theme-provider";
-import { Toaster } from "@/components/ui/sonner";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { isAuthenticated } from "@/lib/auth/auth.client";
 import { useAppStore } from "@/stores/app.store";
+
+const LazyToaster = lazy(() =>
+  import("@/components/ui/sonner").then((mod) => ({ default: mod.Toaster }))
+);
+
+function DeferredToaster() {
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if ("requestIdleCallback" in window) {
+      const id = window.requestIdleCallback(() => setMounted(true));
+      return () => window.cancelIdleCallback(id);
+    }
+    const id = globalThis.setTimeout(() => setMounted(true), 0);
+    return () => globalThis.clearTimeout(id);
+  }, []);
+
+  if (!mounted) return null;
+
+  return (
+    <Suspense fallback={null}>
+      <LazyToaster />
+    </Suspense>
+  );
+}
 
 const OverviewPage = lazy(() => import("@/pages/overview"));
 const ExplorePage = lazy(() => import("@/pages/explore"));
@@ -82,7 +107,7 @@ export default function App() {
             </Suspense>
           </RoutedErrorBoundary>
         </AppShell>
-        <Toaster />
+        <DeferredToaster />
       </ThemeProvider>
     </Providers>
   );
