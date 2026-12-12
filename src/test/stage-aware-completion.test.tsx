@@ -23,6 +23,7 @@ function createMockMonaco() {
         return { dispose: vi.fn() };
       }),
       registerHoverProvider: vi.fn(() => ({ dispose: vi.fn() })),
+      registerDocumentFormattingEditProvider: vi.fn(() => ({ dispose: vi.fn() })),
       CompletionItemKind: {
         Snippet: 27,
         Keyword: 17,
@@ -116,6 +117,7 @@ describe("analyzeLqlCompletionContext", () => {
   it("suppresses completions inside strings and comments", () => {
     expect(analyzeLqlCompletionContext("from events | where level = 'error | ").kind).toBe("none");
     expect(analyzeLqlCompletionContext('from events | where message = "attrs.').kind).toBe("none");
+    expect(analyzeLqlCompletionContext("from events | # where attrs.").kind).toBe("none");
     expect(analyzeLqlCompletionContext("from events | // where attrs.").kind).toBe("none");
     expect(analyzeLqlCompletionContext("from events | /* comment attrs.").kind).toBe("none");
     // Closed block comment followed by real stage should still analyze

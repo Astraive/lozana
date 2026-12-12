@@ -99,9 +99,9 @@ export function analyzeLqlCompletionContext(textBeforeCursor: string): LqlComple
       continue;
     }
 
-    if (ch === "/" && next === "/") {
+    if (ch === "#" || (ch === "/" && next === "/")) {
       inLineComment = true;
-      i++;
+      if (ch === "/") i++;
       continue;
     }
     if (ch === "/" && next === "*") {
@@ -250,9 +250,9 @@ function stripCommentsOutsideStrings(text: string): string {
       }
       continue;
     }
-    if (ch === "/" && next === "/") {
+    if (ch === "#" || (ch === "/" && next === "/")) {
       inLine = true;
-      i++;
+      if (ch === "/") i++;
       continue;
     }
     if (ch === "/" && next === "*") {

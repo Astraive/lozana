@@ -1,4 +1,5 @@
 import type * as MonacoType from "monaco-editor";
+import { formatLql } from "./format-lql";
 
 export const LQL_LANGUAGE_ID = "lql";
 
@@ -10,6 +11,7 @@ export const LQL_KEYWORDS = [
   "sort",
   "asc",
   "desc",
+  "nulls",
   "take",
   "limit",
   "offset",
@@ -49,26 +51,35 @@ export const LQL_OPERATORS = [
   "has",
   "startswith",
   "endswith",
-  "like",
   "matches",
 ];
 
 export const LQL_FUNCTIONS = [
-  "bin",
   "ago",
+  "bin",
   "now",
   "coalesce",
   "if",
-  "lower",
-  "upper",
-  "trim",
+  "isempty",
+  "isnotempty",
   "strlen",
-  "concat",
-  "format",
+  "tolower",
+  "toupper",
+  "trim",
+  "substring",
+  "replace",
+  "split",
+  "array_length",
+  "typeof",
+  "to_string",
+  "to_int",
+  "to_float",
+  "abs",
   "round",
   "floor",
   "ceil",
-  "abs",
+  "log",
+  "sqrt",
 ];
 
 export const LQL_CANONICAL_FIELDS = [
@@ -155,12 +166,11 @@ export const LQL_CANONICAL_FIELDS = [
 ];
 
 let isRegistered = false;
+let isFormatterRegistered = false;
 
 export function registerLqlLanguage(monaco: typeof MonacoType): void {
-  if (isRegistered) return;
-  isRegistered = true;
-
-  monaco.languages.register({ id: LQL_LANGUAGE_ID });
+  if (!isRegistered) {
+    monaco.languages.register({ id: LQL_LANGUAGE_ID });
 
   monaco.languages.setMonarchTokensProvider(LQL_LANGUAGE_ID, {
     defaultToken: "",
@@ -188,7 +198,7 @@ export function registerLqlLanguage(monaco: typeof MonacoType): void {
         [/\|/, "delimiter.pipe"],
 
         // Durations e.g. 5m, 1h, 30s, 500ms, 7d, 2w
-        [/\b\d+(?:\.\d+)?(?:ms|s|m|h|d|w)\b/, "number.duration"],
+        [/\b\d+(?:ms|s|m|h|d|w)\b/, "number.duration"],
 
         // Hex / Numbers
         [/0[xX][0-9a-fA-F]+/, "number.hex"],
@@ -216,20 +226,13 @@ export function registerLqlLanguage(monaco: typeof MonacoType): void {
         // Delimiters and operators
         [/[{}()[\]]/, "@brackets"],
         [/[;,]/, "delimiter"],
-        [/==|!=|<=|>=|<|>|=/, "operator.comparison"],
+        [/=~|!~|!=|<=|>=|<|>|=/, "operator.comparison"],
         [/[+\-*/%]/, "operator.arithmetic"],
       ],
 
       whitespace: [
         [/[ \t\r\n]+/, "white"],
-        [/\/\/.*$/, "comment"],
-        [/\/\*/, "comment", "@comment"],
-      ],
-
-      comment: [
-        [/[^/*]+/, "comment"],
-        [/\*\//, "comment", "@pop"],
-        [/[/*]/, "comment"],
+        [/#.*$/, "comment"],
       ],
     },
   });
@@ -238,8 +241,7 @@ export function registerLqlLanguage(monaco: typeof MonacoType): void {
   monaco.languages.setLanguageConfiguration(LQL_LANGUAGE_ID, {
     wordPattern: /[a-zA-Z_][a-zA-Z0-9_.]*/,
     comments: {
-      lineComment: "//",
-      blockComment: ["/*", "*/"],
+      lineComment: "#",
     },
     brackets: [
       ["(", ")"],
@@ -309,4 +311,26 @@ export function registerLqlLanguage(monaco: typeof MonacoType): void {
       "editorIndentGuide.background": "#e2e8f0",
     },
   });
+
+    isRegistered = true;
+  }
+
+  if (!isFormatterRegistered && typeof monaco.languages.registerDocumentFormattingEditProvider === "function") {
+    monaco.languages.registerDocumentFormattingEditProvider(LQL_LANGUAGE_ID, {
+      provideDocumentFormattingEdits: (model) => {
+        const source = model.getValue();
+        const formatted = formatLql(source);
+        if (formatted === source) {
+          return [];
+        }
+        return [
+          {
+            range: model.getFullModelRange(),
+            text: formatted,
+          },
+        ];
+      },
+    });
+    isFormatterRegistered = true;
+  }
 }
