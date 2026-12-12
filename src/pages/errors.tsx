@@ -170,15 +170,23 @@ export default function ErrorsPage() {
             <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
               Total Error Events
             </span>
-            <div className="text-2xl font-bold font-mono text-red-400 tabular-nums">
-              {serverTotalErrors !== null
-                ? serverTotalErrors.toLocaleString()
-                : summaryQuery.isLoading
-                ? "…"
-                : hasMore
-                ? `${rows.length.toLocaleString()}+`
-                : rows.length.toLocaleString()}
-            </div>
+            {serverTotalErrors !== null ? (
+              <div className="text-2xl font-bold font-mono text-red-400 tabular-nums">
+                {serverTotalErrors.toLocaleString()}
+              </div>
+            ) : summaryQuery.isLoading || errorQuery.isLoading ? (
+              <div
+                role="status"
+                aria-label="Loading total error events"
+                className="h-8 w-16 animate-pulse rounded bg-muted"
+              />
+            ) : errorQuery.isError ? (
+              <div className="text-2xl font-bold font-mono text-muted-foreground">--</div>
+            ) : (
+              <div className="text-2xl font-bold font-mono text-red-400 tabular-nums">
+                {hasMore ? `${rows.length.toLocaleString()}+` : rows.length.toLocaleString()}
+              </div>
+            )}
           </CardContent>
         </Card>
 
@@ -187,15 +195,25 @@ export default function ErrorsPage() {
             <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
               Distinct Error Signatures
             </span>
-            <div className="text-2xl font-bold font-mono text-purple-400 tabular-nums">
-              {serverDistinctSignatures !== null
-                ? serverDistinctSignatures.toLocaleString()
-                : summaryQuery.isLoading
-                ? "…"
-                : hasMore
-                ? `${errorGroups.length.toLocaleString()}+`
-                : errorGroups.length.toLocaleString()}
-            </div>
+            {serverDistinctSignatures !== null ? (
+              <div className="text-2xl font-bold font-mono text-purple-400 tabular-nums">
+                {serverDistinctSignatures.toLocaleString()}
+              </div>
+            ) : summaryQuery.isLoading || errorQuery.isLoading ? (
+              <div
+                role="status"
+                aria-label="Loading distinct error signatures"
+                className="h-8 w-16 animate-pulse rounded bg-muted"
+              />
+            ) : errorQuery.isError ? (
+              <div className="text-2xl font-bold font-mono text-muted-foreground">--</div>
+            ) : (
+              <div className="text-2xl font-bold font-mono text-purple-400 tabular-nums">
+                {hasMore
+                  ? `${errorGroups.length.toLocaleString()}+`
+                  : errorGroups.length.toLocaleString()}
+              </div>
+            )}
           </CardContent>
         </Card>
 
@@ -204,15 +222,25 @@ export default function ErrorsPage() {
             <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
               Failing Services
             </span>
-            <div className="text-2xl font-bold font-mono text-amber-400 tabular-nums">
-              {serverFailingServices !== null
-                ? serverFailingServices.toLocaleString()
-                : summaryQuery.isLoading
-                ? "…"
-                : hasMore
-                ? `${new Set(errorGroups.map((g) => g.service)).size.toLocaleString()}+`
-                : new Set(errorGroups.map((g) => g.service)).size.toLocaleString()}
-            </div>
+            {serverFailingServices !== null ? (
+              <div className="text-2xl font-bold font-mono text-amber-400 tabular-nums">
+                {serverFailingServices.toLocaleString()}
+              </div>
+            ) : summaryQuery.isLoading || errorQuery.isLoading ? (
+              <div
+                role="status"
+                aria-label="Loading failing services"
+                className="h-8 w-16 animate-pulse rounded bg-muted"
+              />
+            ) : errorQuery.isError ? (
+              <div className="text-2xl font-bold font-mono text-muted-foreground">--</div>
+            ) : (
+              <div className="text-2xl font-bold font-mono text-amber-400 tabular-nums">
+                {hasMore
+                  ? `${new Set(errorGroups.map((g) => g.service)).size.toLocaleString()}+`
+                  : new Set(errorGroups.map((g) => g.service)).size.toLocaleString()}
+              </div>
+            )}
           </CardContent>
         </Card>
       </div>
