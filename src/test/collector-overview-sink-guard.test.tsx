@@ -2,6 +2,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 
 const state = vi.hoisted(() => ({
   health: {
@@ -114,7 +115,11 @@ describe("Sink counter guards and Settings database test", () => {
       )
     );
 
-    render(<SettingsPage />);
+    render(
+      <MemoryRouter initialEntries={["/settings"]}>
+        <SettingsPage />
+      </MemoryRouter>
+    );
     const testButton = await screen.findByRole("button", { name: "Test" });
     fireEvent.click(testButton);
 
