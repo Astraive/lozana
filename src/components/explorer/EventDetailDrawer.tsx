@@ -14,10 +14,14 @@ import {
   Clock,
   ListTree,
   Search,
+  Plus,
+  Minus,
+  LayoutGrid,
 } from "lucide-react";
 import { toast } from "sonner";
 import type { LozaEvent } from "@/types/event";
 import { writeTextWithFeedback } from "@/lib/clipboard";
+import { isLqlIdentifier } from "@/lib/lql/query-contract";
 
 interface EventDetailDrawerProps {
   event: LozaEvent | Record<string, unknown> | null;
@@ -26,6 +30,8 @@ interface EventDetailDrawerProps {
   onViewTrace?: (traceId: string) => void;
   onReconstructCortex?: (incidentOrTraceId: string) => void;
   onAddToDiff?: (event: LozaEvent | Record<string, unknown>) => void;
+  onAddFilter?: (field: string, operator: "=" | "!=", value: string) => void;
+  onGroupBy?: (field: string) => void;
 }
 
 export function EventDetailDrawer({
@@ -35,6 +41,8 @@ export function EventDetailDrawer({
   onViewTrace,
   onReconstructCortex,
   onAddToDiff,
+  onAddFilter,
+  onGroupBy,
 }: EventDetailDrawerProps) {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [attrSearch, setAttrSearch] = useState("");
@@ -209,40 +217,83 @@ export function EventDetailDrawer({
             <TabsContent value="overview" className="space-y-4 pt-1">
               <div className="grid grid-cols-2 gap-3">
                 {[
-                  { label: "Event ID", val: eventId },
-                  { label: "Trace ID", val: traceId },
-                  { label: "Span ID", val: event.span_id ? String(event.span_id) : "" },
-                  { label: "Incident ID", val: incidentId },
-                  { label: "Environment", val: String(event.environment || "") },
-                  { label: "Release", val: String(event.release || "") },
-                  { label: "Region / Host", val: `${event.region || "—"} / ${event.host || "—"}` },
-                  { label: "Outcome / State", val: `${event.outcome || "—"} (${event.event_state || "—"})` },
-                  { label: "HTTP Route", val: String(event.route || event.path || "") },
-                  { label: "HTTP Method", val: String(event.method || "") },
-                ].map(({ label, val }) => (
-                  <div key={label} className="bg-card border border-border/70 p-2.5 rounded-lg space-y-1">
-                    <span className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider block">
-                      {label}
-                    </span>
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="font-mono text-xs truncate" title={val || "—"}>
-                        {val || "—"}
+                  { label: "Event ID", field: "event_id", val: eventId },
+                  { label: "Trace ID", field: "trace_id", val: traceId },
+                  { label: "Span ID", field: "span_id", val: event.span_id ? String(event.span_id) : "" },
+                  { label: "Incident ID", field: "incident_id", val: incidentId },
+                  { label: "Environment", field: "environment", val: String(event.environment || "") },
+                  { label: "Release", field: "release", val: String(event.release || "") },
+                  { label: "Region", field: "region", val: String(event.region || "") },
+                  { label: "Host", field: "host", val: String(event.host || "") },
+                  { label: "Outcome", field: "outcome", val: String(event.outcome || "") },
+                  { label: "State", field: "event_state", val: String(event.event_state || "") },
+                  { label: "HTTP Route", field: event.route ? "route" : "path", val: String(event.route || event.path || "") },
+                  { label: "HTTP Method", field: "method", val: String(event.method || "") },
+                ].map(({ label, field, val }) => {
+                  const canFilter = Boolean(val) && isLqlIdentifier(field);
+                  return (
+                    <div key={label} className="bg-card border border-border/70 p-2.5 rounded-lg space-y-1">
+                      <span className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider block">
+                        {label}
                       </span>
-                      {val && (
-                        <button
-                          onClick={() => handleCopy(val, label)}
-                          className="text-muted-foreground hover:text-foreground p-0.5"
-                        >
-                          {copiedKey === label ? (
-                            <Check className="h-3 w-3 text-emerald-500" />
-                          ) : (
-                            <Copy className="h-3 w-3" />
-                          )}
-                        </button>
-                      )}
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="font-mono text-xs truncate" title={val || "—"}>
+                          {val || "—"}
+                        </span>
+                        {val && (
+                          <div className="flex items-center gap-0.5 shrink-0">
+                            {canFilter && onAddFilter && (
+                              <>
+                                <button
+                                  type="button"
+                                  title={`Include ${field} = ${val}`}
+                                  aria-label={`Include ${field} = ${val}`}
+                                  onClick={() => onAddFilter(field, "=", val)}
+                                  className="h-5 w-5 rounded bg-primary/15 hover:bg-primary text-primary hover:text-primary-foreground flex items-center justify-center transition-colors"
+                                >
+                                  <Plus className="h-3 w-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  title={`Exclude ${field} != ${val}`}
+                                  aria-label={`Exclude ${field} != ${val}`}
+                                  onClick={() => onAddFilter(field, "!=", val)}
+                                  className="h-5 w-5 rounded bg-destructive/15 hover:bg-destructive text-destructive hover:text-destructive-foreground flex items-center justify-center transition-colors"
+                                >
+                                  <Minus className="h-3 w-3" />
+                                </button>
+                              </>
+                            )}
+                            {canFilter && onGroupBy && (
+                              <button
+                                type="button"
+                                title={`Group by ${field}`}
+                                aria-label={`Group by ${field}`}
+                                onClick={() => onGroupBy(field)}
+                                className="h-5 w-5 rounded text-muted-foreground hover:text-primary hover:bg-muted flex items-center justify-center transition-colors"
+                              >
+                                <LayoutGrid className="h-3 w-3" />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              title={`Copy ${label}`}
+                              aria-label={`Copy ${label}`}
+                              onClick={() => handleCopy(val, label)}
+                              className="h-5 w-5 rounded text-muted-foreground hover:text-foreground hover:bg-muted flex items-center justify-center transition-colors"
+                            >
+                              {copiedKey === label ? (
+                                <Check className="h-3 w-3 text-emerald-500" />
+                              ) : (
+                                <Copy className="h-3 w-3" />
+                              )}
+                            </button>
+                          </div>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
 
               {Boolean(event.message) && (
@@ -275,37 +326,83 @@ export function EventDetailDrawer({
                 </div>
               ) : (
                 <div className="space-y-1.5">
-                  {filteredAttrs.map(([k, v]) => (
-                    <div
-                      key={k}
-                      className="flex items-center justify-between p-2 rounded-md bg-card border border-border/60 text-xs hover:bg-accent/40 transition-colors"
-                    >
-                      <div className="flex items-center gap-2 overflow-hidden mr-2">
-                        <span className="font-mono font-semibold text-primary truncate max-w-[160px]">
-                          {k}
-                        </span>
-                        <Badge variant="secondary" className="text-[9px] h-3.5 px-1 font-mono">
-                          {typeof v}
-                        </Badge>
-                      </div>
+                  {filteredAttrs.map(([k, v]) => {
+                    const attrField = `attrs.${k}`;
+                    const isScalar =
+                      v !== null && v !== undefined && typeof v !== "object" && String(v) !== "";
+                    const strValue = typeof v === "object" ? JSON.stringify(v) : String(v);
+                    const canFilter = isScalar && isLqlIdentifier(attrField);
 
-                      <div className="flex items-center gap-2 overflow-hidden">
-                        <span className="font-mono text-muted-foreground truncate max-w-[200px]" title={JSON.stringify(v)}>
-                          {typeof v === "object" ? JSON.stringify(v) : String(v)}
-                        </span>
-                        <button
-                          onClick={() => handleCopy(typeof v === "object" ? JSON.stringify(v) : String(v), k)}
-                          className="text-muted-foreground hover:text-foreground p-0.5"
-                        >
-                          {copiedKey === k ? (
-                            <Check className="h-3 w-3 text-emerald-500" />
-                          ) : (
-                            <Copy className="h-3 w-3" />
-                          )}
-                        </button>
+                    return (
+                      <div
+                        key={k}
+                        className="flex items-center justify-between p-2 rounded-md bg-card border border-border/60 text-xs hover:bg-accent/40 transition-colors"
+                      >
+                        <div className="flex items-center gap-2 overflow-hidden mr-2">
+                          <span className="font-mono font-semibold text-primary truncate max-w-[160px]">
+                            {k}
+                          </span>
+                          <Badge variant="secondary" className="text-[9px] h-3.5 px-1 font-mono">
+                            {typeof v}
+                          </Badge>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 overflow-hidden">
+                          <span className="font-mono text-muted-foreground truncate max-w-[180px]" title={strValue}>
+                            {strValue}
+                          </span>
+                          <div className="flex items-center gap-0.5 shrink-0">
+                            {canFilter && onAddFilter && (
+                              <>
+                                <button
+                                  type="button"
+                                  title={`Include ${attrField} = ${strValue}`}
+                                  aria-label={`Include ${attrField} = ${strValue}`}
+                                  onClick={() => onAddFilter(attrField, "=", strValue)}
+                                  className="h-5 w-5 rounded bg-primary/15 hover:bg-primary text-primary hover:text-primary-foreground flex items-center justify-center transition-colors"
+                                >
+                                  <Plus className="h-3 w-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  title={`Exclude ${attrField} != ${strValue}`}
+                                  aria-label={`Exclude ${attrField} != ${strValue}`}
+                                  onClick={() => onAddFilter(attrField, "!=", strValue)}
+                                  className="h-5 w-5 rounded bg-destructive/15 hover:bg-destructive text-destructive hover:text-destructive-foreground flex items-center justify-center transition-colors"
+                                >
+                                  <Minus className="h-3 w-3" />
+                                </button>
+                              </>
+                            )}
+                            {canFilter && onGroupBy && (
+                              <button
+                                type="button"
+                                title={`Group by ${attrField}`}
+                                aria-label={`Group by ${attrField}`}
+                                onClick={() => onGroupBy(attrField)}
+                                className="h-5 w-5 rounded text-muted-foreground hover:text-primary hover:bg-muted flex items-center justify-center transition-colors"
+                              >
+                                <LayoutGrid className="h-3 w-3" />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              title={`Copy ${k}`}
+                              aria-label={`Copy ${k}`}
+                              onClick={() => handleCopy(strValue, k)}
+                              className="h-5 w-5 rounded text-muted-foreground hover:text-foreground hover:bg-muted flex items-center justify-center transition-colors"
+                            >
+                              {copiedKey === k ? (
+                                <Check className="h-3 w-3 text-emerald-500" />
+                              ) : (
+                                <Copy className="h-3 w-3" />
+                              )}
+                            </button>
+                          </div>
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </TabsContent>

@@ -119,7 +119,7 @@ function lqlValue(value: string): string {
  * and append further pipeline stages.
  */
 export function buildLqlWhere(field: string, operator: QueryOperator, value: string): string {
-  return `where ${requireIdentifier(field)} ${operator} ${lqlValue(value)}`;
+  return `where ${requireIdentifier(field)} ${requireOperator(operator)} ${lqlValue(value)}`;
 }
 
 /**
@@ -127,6 +127,67 @@ export function buildLqlWhere(field: string, operator: QueryOperator, value: str
  */
 export function buildLqlCountBy(field: string): string {
   return `summarize count() by ${requireIdentifier(field)}`;
+}
+
+function stripLeadingStageComments(stage: string): string {
+  return stage.trim().replace(/^\/\/.*$/gm, "").trim();
+}
+
+function splitPipelineStages(query: string): string[] {
+  const stages = splitTopLevel(query, "|")
+    .map((stage) => stage.trim())
+    .filter((stage) => stage.length > 0);
+  return stages.length > 0 ? stages : ["from events"];
+}
+
+const POST_WHERE_STAGE = /^(?:summarize|sort|take|limit|project|distinct)\b/i;
+const POST_SUMMARIZE_STAGE = /^(?:sort|take|limit)\b/i;
+
+/**
+ * Insert a validated `where` stage into an LQL pipeline before the first
+ * `summarize`, `sort`, `take`, `limit`, `project`, or `distinct` stage.
+ */
+export function insertLqlWhere(
+  query: string,
+  field: string,
+  operator: QueryOperator,
+  value: string,
+): string {
+  const whereClause = buildLqlWhere(field, operator, value);
+  const stages = splitPipelineStages(query);
+  const insertIndex = stages.findIndex((stage) =>
+    POST_WHERE_STAGE.test(stripLeadingStageComments(stage)),
+  );
+  if (insertIndex === -1) {
+    stages.push(whereClause);
+  } else {
+    stages.splice(insertIndex, 0, whereClause);
+  }
+  return stages.join(" | ");
+}
+
+/**
+ * Insert a validated `summarize count() by <field>` stage before the first
+ * `sort`, `take`, or `limit` stage. If the stage immediately preceding that
+ * position is already a `summarize` stage, replace it in place.
+ */
+export function insertLqlGroupBy(query: string, field: string): string {
+  const groupByStage = buildLqlCountBy(field);
+  const stages = splitPipelineStages(query);
+  const firstPostIndex = stages.findIndex((stage) =>
+    POST_SUMMARIZE_STAGE.test(stripLeadingStageComments(stage)),
+  );
+  const insertIndex = firstPostIndex === -1 ? stages.length : firstPostIndex;
+
+  if (
+    insertIndex > 0 &&
+    /^summarize\b/i.test(stripLeadingStageComments(stages[insertIndex - 1]))
+  ) {
+    stages[insertIndex - 1] = groupByStage;
+  } else {
+    stages.splice(insertIndex, 0, groupByStage);
+  }
+  return stages.join(" | ");
 }
 
 /**

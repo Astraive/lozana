@@ -130,17 +130,32 @@ function DropdownMenuContent({ className, align = "center", children, ...props }
   const contentRef = React.useRef<HTMLDivElement>(null)
   const [position, setPosition] = React.useState({ top: 0, left: 0 })
 
-  React.useEffect(() => {
+  React.useLayoutEffect(() => {
     if (open && triggerRef.current) {
       const rect = triggerRef.current.getBoundingClientRect()
-      let left = rect.left
-      if (align === "center") left = rect.left + rect.width / 2
-      else if (align === "end") left = rect.right
+      const menuWidth = contentRef.current?.offsetWidth ?? 0
+      const menuHeight = contentRef.current?.offsetHeight ?? 0
+      const pad = 8
 
-      setPosition({
-        top: rect.bottom + 4,
-        left,
-      })
+      let left = rect.left
+      if (align === "center") left = rect.left + rect.width / 2 - menuWidth / 2
+      else if (align === "end") left = rect.right - menuWidth
+
+      if (typeof window !== "undefined" && menuWidth > 0) {
+        left = Math.max(pad, Math.min(left, window.innerWidth - menuWidth - pad))
+      }
+
+      let top = rect.bottom + 4
+      if (
+        typeof window !== "undefined" &&
+        menuHeight > 0 &&
+        top + menuHeight > window.innerHeight - pad &&
+        rect.top - menuHeight - 4 >= pad
+      ) {
+        top = rect.top - menuHeight - 4
+      }
+
+      setPosition({ top, left })
     }
   }, [open, align, triggerRef])
 
@@ -199,7 +214,6 @@ function DropdownMenuContent({ className, align = "center", children, ...props }
       style={{
         top: position.top,
         left: position.left,
-        transform: align === "center" ? "translateX(-50%)" : align === "end" ? "translateX(-100%)" : undefined,
       }}
       {...props}
     >

@@ -81,6 +81,7 @@ interface QueryStoreState {
   tabs: QueryTab[];
   activeTabId: string;
   history: QueryHistoryEntry[];
+  pinnedFacets: string[];
 
   // Tab actions
   addTab: (query?: string, title?: string) => string;
@@ -90,6 +91,9 @@ interface QueryStoreState {
   renameTab: (id: string, title: string) => void;
   pinTab: (id: string) => void;
 
+  // Facet actions
+  togglePinFacet: (facetKey: string) => void;
+
   // History actions
   addHistoryEntry: (entry: Omit<QueryHistoryEntry, "id" | "executedAt">) => void;
   clearHistory: () => void;
@@ -97,6 +101,14 @@ interface QueryStoreState {
   // Quick getter
   getActiveQuery: () => string;
 }
+
+export const DEFAULT_PINNED_FACETS = [
+  "service",
+  "level",
+  "environment",
+  "kind",
+  "status_code",
+];
 
 const DEFAULT_TAB: QueryTab = {
   id: "tab-1",
@@ -111,6 +123,7 @@ export const useQueryStore = create<QueryStoreState>()(
       tabs: [DEFAULT_TAB],
       activeTabId: "tab-1",
       history: [],
+      pinnedFacets: DEFAULT_PINNED_FACETS,
 
       addTab: (query = "from events | limit 100", title) => {
         const nextId = "tab-" + Math.random().toString(36).substring(2, 9);
@@ -173,6 +186,14 @@ export const useQueryStore = create<QueryStoreState>()(
         }));
       },
 
+      togglePinFacet: (facetKey) => {
+        set((s) => ({
+          pinnedFacets: s.pinnedFacets.includes(facetKey)
+            ? s.pinnedFacets.filter((k) => k !== facetKey)
+            : [...s.pinnedFacets, facetKey],
+        }));
+      },
+
       addHistoryEntry: (entry) => {
         const item: QueryHistoryEntry = {
           id: "hist-" + Math.random().toString(36).substring(2, 9),
@@ -198,6 +219,7 @@ export const useQueryStore = create<QueryStoreState>()(
         tabs: state.tabs,
         activeTabId: state.activeTabId,
         history: state.history,
+        pinnedFacets: state.pinnedFacets,
       }),
     }
   )
