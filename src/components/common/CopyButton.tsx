@@ -4,7 +4,7 @@ import { Button, type ButtonProps } from "@/components/ui/button"
 import { cn } from "@/lib/cn"
 
 interface CopyButtonProps extends Omit<ButtonProps, "onClick"> {
-  text: string
+  text: string | (() => string)
 }
 
 export function CopyButton({ text, className, variant = "ghost", size = "icon", ...props }: CopyButtonProps) {
@@ -31,11 +31,12 @@ export function CopyButton({ text, className, variant = "ghost", size = "icon", 
   }, [])
 
   const handleCopy = React.useCallback(async () => {
+    const resolvedText = typeof text === "function" ? text() : text
     try {
-      await navigator.clipboard.writeText(text)
+      await navigator.clipboard.writeText(resolvedText)
     } catch {
       const textarea = document.createElement("textarea")
-      textarea.value = text
+      textarea.value = resolvedText
       document.body.appendChild(textarea)
       textarea.select()
       document.execCommand("copy")

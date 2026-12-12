@@ -1,4 +1,4 @@
-import { useState, useMemo, useRef, useEffect } from "react";
+import { memo, useState, useMemo, useRef, useEffect, useCallback } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -64,13 +64,18 @@ export function getEventRowId(
   return String(event.event_id || index);
 }
 
-export function EventDataGrid({
+const EMPTY_DIFF_EVENTS: (LozaEvent | Record<string, unknown>)[] = [];
+const ROW_HEIGHT = 36;
+const OVERSCAN = 10;
+const FALLBACK_VIEWPORT_HEIGHT = 600;
+
+export const EventDataGrid = memo(function EventDataGrid({
   events,
   columns: providedColumns,
   onSelectEvent,
   onViewTrace,
   selectedEventId,
-  selectedForDiff = [],
+  selectedForDiff = EMPTY_DIFF_EVENTS,
   onToggleDiffSelect,
 }: EventDataGridProps) {
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -78,6 +83,43 @@ export function EventDataGrid({
   const copyRequestId = useRef(0);
   const [sortColumn, setSortColumn] = useState<string>("timestamp");
   const [sortDirection, setSortDirection] = useState<"asc" | "desc">("desc");
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const [scrollTop, setScrollTop] = useState(0);
+  const [viewportHeight, setViewportHeight] = useState(FALLBACK_VIEWPORT_HEIGHT);
+
+  useEffect(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+
+    const updateHeight = () => {
+      const next = el.clientHeight > 0 ? el.clientHeight : FALLBACK_VIEWPORT_HEIGHT;
+      setViewportHeight((prev) => (prev === next ? prev : next));
+    };
+
+    updateHeight();
+
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(updateHeight);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const el = scrollContainerRef.current;
+    if (el) {
+      el.scrollTop = 0;
+    }
+    setScrollTop(0);
+  }, [events]);
+
+  const handleScroll = useCallback((e: React.UIEvent<HTMLDivElement>) => {
+    const nextTop = e.currentTarget.scrollTop;
+    setScrollTop((prev) => {
+      const prevRow = Math.floor(prev / ROW_HEIGHT);
+      const nextRow = Math.floor(nextTop / ROW_HEIGHT);
+      return prevRow === nextRow ? prev : nextTop;
+    });
+  }, []);
 
   useEffect(
     () => () => {
@@ -256,6 +298,23 @@ export function EventDataGrid({
     );
   };
 
+  const diffSelectedIds = useMemo(
+    () => new Set(selectedForDiff.map((d) => String(d.event_id || ""))),
+    [selectedForDiff],
+  );
+
+  const totalRows = sortedEvents.length;
+  const effectiveHeight = viewportHeight > 0 ? viewportHeight : FALLBACK_VIEWPORT_HEIGHT;
+  const startIndex = Math.max(0, Math.min(totalRows, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN));
+  const endIndex = Math.min(
+    totalRows,
+    Math.ceil((scrollTop + effectiveHeight) / ROW_HEIGHT) + OVERSCAN,
+  );
+  const visibleEvents = sortedEvents.slice(startIndex, endIndex);
+  const topPadding = startIndex * ROW_HEIGHT;
+  const bottomPadding = Math.max(0, (totalRows - endIndex) * ROW_HEIGHT);
+  const totalColSpan = visibleColumns.length + (onToggleDiffSelect ? 2 : 1);
+
   return (
     <div className="flex flex-col h-full overflow-hidden bg-card border border-border rounded-lg shadow-sm">
       {/* Table Action Bar */}
@@ -308,9 +367,14 @@ export function EventDataGrid({
       </div>
 
       {/* Virtualized Table Container */}
-      <div className="flex-1 overflow-auto">
-        <Table>
-          <TableHeader className="sticky top-0 bg-muted/80 backdrop-blur z-10">
+      <div
+        ref={scrollContainerRef}
+        onScroll={handleScroll}
+        data-testid="event-data-grid-scroll"
+        className="flex-1 overflow-auto relative"
+      >
+        <Table disableWrapper>
+          <TableHeader className="sticky top-0 bg-muted z-10">
             <TableRow className="border-b border-border/80 hover:bg-transparent">
               {onToggleDiffSelect && (
                 <TableHead className="w-8 px-2 text-center text-xs">#</TableHead>
@@ -331,85 +395,97 @@ export function EventDataGrid({
             </TableRow>
           </TableHeader>
           <TableBody>
-            {sortedEvents.length === 0 ? (
+            {totalRows === 0 ? (
               <TableRow>
                 <TableCell
-                  colSpan={visibleColumns.length + 2}
+                  colSpan={totalColSpan}
                   className="text-center py-12 text-xs text-muted-foreground"
                 >
                   No events found matching current query.
                 </TableCell>
               </TableRow>
             ) : (
-              sortedEvents.map((evt, idx) => {
-                const eventId = getEventRowId(evt, idx);
-                const isSelected = selectedEventId === eventId;
-                const isDiffSelected = selectedForDiff.some(
-                  (d) => String(d.event_id || "") === eventId
-                );
+              <>
+                {topPadding > 0 && (
+                  <tr aria-hidden="true" style={{ height: topPadding }}>
+                    <td colSpan={totalColSpan} style={{ padding: 0, border: 0 }} />
+                  </tr>
+                )}
+                {visibleEvents.map((evt, offset) => {
+                  const idx = startIndex + offset;
+                  const eventId = getEventRowId(evt, idx);
+                  const isSelected = selectedEventId === eventId;
+                  const isDiffSelected = diffSelectedIds.has(eventId);
 
-                return (
-                  <TableRow
-                    key={eventId}
-                    onClick={() => onSelectEvent(evt)}
-                    className={`cursor-pointer transition-colors border-b border-border/40 ${
-                      isSelected
-                        ? "bg-primary/10 hover:bg-primary/15"
-                        : isDiffSelected
-                        ? "bg-purple-500/10 hover:bg-purple-500/15"
-                        : "hover:bg-accent/40"
-                    }`}
-                  >
-                    {onToggleDiffSelect && (
-                      <TableCell className="px-2 text-center" onClick={(e) => e.stopPropagation()}>
-                        <input
-                          type="checkbox"
-                          checked={isDiffSelected}
-                          onChange={() => onToggleDiffSelect(evt)}
-                          className="rounded text-primary h-3.5 w-3.5 cursor-pointer"
-                        />
+                  return (
+                    <TableRow
+                      key={eventId}
+                      onClick={() => onSelectEvent(evt)}
+                      style={{ height: ROW_HEIGHT }}
+                      className={`cursor-pointer transition-colors border-b border-border/40 ${
+                        isSelected
+                          ? "bg-primary/10 hover:bg-primary/15"
+                          : isDiffSelected
+                          ? "bg-purple-500/10 hover:bg-purple-500/15"
+                          : "hover:bg-accent/40"
+                      }`}
+                    >
+                      {onToggleDiffSelect && (
+                        <TableCell className="px-2 py-1 text-center" onClick={(e) => e.stopPropagation()}>
+                          <input
+                            type="checkbox"
+                            checked={isDiffSelected}
+                            onChange={() => onToggleDiffSelect(evt)}
+                            className="rounded text-primary h-3.5 w-3.5 cursor-pointer"
+                          />
+                        </TableCell>
+                      )}
+
+                      {visibleColumns.map((col) => (
+                        <TableCell key={col} className="py-1.5 px-3">
+                          {renderCellContent(col, (evt as Record<string, unknown>)[col])}
+                        </TableCell>
+                      ))}
+
+                      <TableCell className="py-1.5 px-2 text-right" onClick={(e) => e.stopPropagation()}>
+                        <div className="flex items-center justify-end gap-1">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={(e) => copyEventJson(evt, e, idx)}
+                            title="Copy JSON"
+                            className="h-6 w-6 p-0 text-muted-foreground hover:text-foreground"
+                          >
+                            {copiedId === eventId ? (
+                              <Check className="h-3 w-3 text-emerald-500" />
+                            ) : (
+                              <Copy className="h-3 w-3" />
+                            )}
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => onSelectEvent(evt)}
+                            title="Inspect Event"
+                            className="h-6 w-6 p-0 text-muted-foreground hover:text-primary"
+                          >
+                            <Eye className="h-3 w-3" />
+                          </Button>
+                        </div>
                       </TableCell>
-                    )}
-
-                    {visibleColumns.map((col) => (
-                      <TableCell key={col} className="py-2 px-3">
-                        {renderCellContent(col, (evt as Record<string, unknown>)[col])}
-                      </TableCell>
-                    ))}
-
-                    <TableCell className="py-2 px-2 text-right" onClick={(e) => e.stopPropagation()}>
-                      <div className="flex items-center justify-end gap-1">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={(e) => copyEventJson(evt, e, idx)}
-                          title="Copy JSON"
-                          className="h-6 w-6 p-0 text-muted-foreground hover:text-foreground"
-                        >
-                          {copiedId === eventId ? (
-                            <Check className="h-3 w-3 text-emerald-500" />
-                          ) : (
-                            <Copy className="h-3 w-3" />
-                          )}
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => onSelectEvent(evt)}
-                          title="Inspect Event"
-                          className="h-6 w-6 p-0 text-muted-foreground hover:text-primary"
-                        >
-                          <Eye className="h-3 w-3" />
-                        </Button>
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                );
-              })
+                    </TableRow>
+                  );
+                })}
+                {bottomPadding > 0 && (
+                  <tr aria-hidden="true" style={{ height: bottomPadding }}>
+                    <td colSpan={totalColSpan} style={{ padding: 0, border: 0 }} />
+                  </tr>
+                )}
+              </>
             )}
           </TableBody>
         </Table>
       </div>
     </div>
   );
-}
+});

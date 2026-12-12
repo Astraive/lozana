@@ -39,7 +39,7 @@ export function EventDetailDrawer({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [attrSearch, setAttrSearch] = useState("");
 
-  if (!event) return null;
+  if (!open || !event) return null;
 
   const eventId = String(event.event_id || "");
   const traceId = String(event.trace_id || "");

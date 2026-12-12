@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { memo, useState, useMemo } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import {
@@ -35,11 +35,13 @@ interface FacetSidebarProps {
   onTogglePinFacet?: (facetKey: string) => void;
 }
 
-export function FacetSidebar({
+const DEFAULT_PINNED_FACETS = ["service", "level", "environment", "kind", "status_code"];
+
+export const FacetSidebar = memo(function FacetSidebar({
   events,
   onAddFilter,
   onGroupBy,
-  pinnedFacets = ["service", "level", "environment", "kind", "status_code"],
+  pinnedFacets = DEFAULT_PINNED_FACETS,
   onTogglePinFacet,
 }: FacetSidebarProps) {
   const [search, setSearch] = useState("");
@@ -285,4 +287,4 @@ export function FacetSidebar({
       </div>
     </div>
   );
-}
+});

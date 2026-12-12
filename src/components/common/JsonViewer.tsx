@@ -6,8 +6,15 @@ interface JsonViewerProps {
   data: unknown
   /** Desired expansion state for every node. Changes after mount re-expand/collapse the tree. */
   expanded?: boolean
+  /** Maximum nesting depth expanded by default when `expanded` is true. */
+  maxInitialDepth?: number
+  /** Maximum children rendered initially per array/object before showing a "Show more" button. */
+  maxInitialItems?: number
   className?: string
 }
+
+const DEFAULT_MAX_INITIAL_DEPTH = 3
+const DEFAULT_MAX_INITIAL_ITEMS = 50
 
 function SyntaxSpan({ type, children }: { type: "key" | "string" | "number" | "boolean" | "null" | "bracket" | "colon"; children: React.ReactNode }) {
   const className =
@@ -33,6 +40,8 @@ interface JsonNodeProps {
   value: unknown
   depth: number
   expanded: boolean
+  maxInitialDepth: number
+  maxInitialItems: number
   /** Object/array references on the current path, used to detect cycles. */
   ancestors?: Set<object>
 }
@@ -45,15 +54,25 @@ function withAncestor(ancestors: Set<object> | undefined, value: object): Set<ob
   return next
 }
 
-function JsonNode({ keyName, value, depth, expanded, ancestors }: JsonNodeProps) {
-  const [isExpanded, setIsExpanded] = React.useState(expanded)
+function JsonNode({
+  keyName,
+  value,
+  depth,
+  expanded,
+  maxInitialDepth,
+  maxInitialItems,
+  ancestors,
+}: JsonNodeProps) {
+  const defaultExpanded = expanded && depth < maxInitialDepth
+  const [isExpanded, setIsExpanded] = React.useState(defaultExpanded)
   const [prevExpanded, setPrevExpanded] = React.useState(expanded)
+  const [visibleCount, setVisibleCount] = React.useState(maxInitialItems)
 
   // Keep the local toggle state in sync with the prop so changing `expanded`
   // after mount also expands/collapses nodes that are already rendered.
   if (expanded !== prevExpanded) {
     setPrevExpanded(expanded)
-    setIsExpanded(expanded)
+    setIsExpanded(defaultExpanded)
   }
 
   // A reference already present on the current path closes a cycle. Render a
@@ -168,15 +187,28 @@ function JsonNode({ keyName, value, depth, expanded, ancestors }: JsonNodeProps)
         </button>
         {isExpanded && (
           <>
-            {value.map((item, i) => (
+            {value.slice(0, visibleCount).map((item, i) => (
               <JsonNode
                 key={i}
                 value={item}
                 depth={depth + 1}
                 ancestors={childAncestors}
                 expanded={expanded}
+                maxInitialDepth={maxInitialDepth}
+                maxInitialItems={maxInitialItems}
               />
             ))}
+            {value.length > visibleCount && (
+              <div style={{ paddingLeft: (depth + 1) * 16 }}>
+                <button
+                  type="button"
+                  onClick={() => setVisibleCount((prev) => prev + maxInitialItems)}
+                  className="text-xs text-primary hover:underline cursor-pointer py-0.5"
+                >
+                  Show more ({value.length - visibleCount} remaining)
+                </button>
+              </div>
+            )}
             <SyntaxSpan type="bracket">]</SyntaxSpan>
           </>
         )}
@@ -225,7 +257,7 @@ function JsonNode({ keyName, value, depth, expanded, ancestors }: JsonNodeProps)
         </button>
         {isExpanded && (
           <>
-            {entries.map(([k, v]) => (
+            {entries.slice(0, visibleCount).map(([k, v]) => (
               <JsonNode
                 key={k}
                 keyName={k}
@@ -233,8 +265,21 @@ function JsonNode({ keyName, value, depth, expanded, ancestors }: JsonNodeProps)
                 depth={depth + 1}
                 ancestors={childAncestors}
                 expanded={expanded}
+                maxInitialDepth={maxInitialDepth}
+                maxInitialItems={maxInitialItems}
               />
             ))}
+            {entries.length > visibleCount && (
+              <div style={{ paddingLeft: (depth + 1) * 16 }}>
+                <button
+                  type="button"
+                  onClick={() => setVisibleCount((prev) => prev + maxInitialItems)}
+                  className="text-xs text-primary hover:underline cursor-pointer py-0.5"
+                >
+                  Show more ({entries.length - visibleCount} remaining)
+                </button>
+              </div>
+            )}
             <SyntaxSpan type="bracket">{"}"}</SyntaxSpan>
           </>
         )}
@@ -255,8 +300,14 @@ function JsonNode({ keyName, value, depth, expanded, ancestors }: JsonNodeProps)
   )
 }
 
-export function JsonViewer({ data, expanded = true, className }: JsonViewerProps) {
-  const jsonString = React.useMemo(() => {
+export function JsonViewer({
+  data,
+  expanded = true,
+  maxInitialDepth = DEFAULT_MAX_INITIAL_DEPTH,
+  maxInitialItems = DEFAULT_MAX_INITIAL_ITEMS,
+  className,
+}: JsonViewerProps) {
+  const getJsonString = React.useCallback(() => {
     try {
       return JSON.stringify(data, null, 2)
     } catch {
@@ -267,10 +318,17 @@ export function JsonViewer({ data, expanded = true, className }: JsonViewerProps
   return (
     <div className={cn("relative group", className)}>
       <div className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity">
-        <CopyButton text={jsonString} />
+        <CopyButton text={getJsonString} />
       </div>
       <div className="rounded-lg border border-border bg-card/50 p-4 overflow-auto font-mono text-sm leading-relaxed">
-        <JsonNode value={data} depth={0} expanded={expanded} ancestors={new Set()} />
+        <JsonNode
+          value={data}
+          depth={0}
+          expanded={expanded}
+          maxInitialDepth={maxInitialDepth}
+          maxInitialItems={maxInitialItems}
+          ancestors={new Set()}
+        />
       </div>
     </div>
   )
