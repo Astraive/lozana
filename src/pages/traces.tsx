@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import { useTraceEvents, useQueryEvents } from "@/lib/hooks";
 import { buildTraceTree, type TraceSpan } from "@/lib/traces/trace-builder";
+import { buildRecentTracesQuery } from "@/lib/lql/explore-links";
 import { TraceWaterfall } from "@/components/traces/TraceWaterfall";
 import { SpanDetailPanel } from "@/components/traces/SpanDetailPanel";
 import { Input } from "@/components/ui/input";
@@ -14,6 +15,8 @@ import {
   ArrowRight,
   RefreshCw,
   AlertTriangle,
+  Server,
+  X,
 } from "lucide-react";
 
 interface TraceSearchFormProps {
@@ -59,6 +62,7 @@ export default function TracesPage() {
   const navigate = useNavigate();
 
   const activeTraceId = searchParams.get("trace_id") || "";
+  const activeService = (searchParams.get("service") || "").trim();
   const [selectedSpan, setSelectedSpan] = useState<TraceSpan | null>(null);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [previousTraceId, setPreviousTraceId] = useState(activeTraceId);
@@ -74,20 +78,28 @@ export default function TracesPage() {
   // TanStack query for trace events
   const traceQuery = useTraceEvents(activeTraceId);
 
-  // Fetch recent active traces for quick suggestions
+  // Fetch recent active traces for quick suggestions (filtered by service when set)
   const recentTracesQuery = useQueryEvents(
-    'from events | where trace_id != "" | summarize event_count = count(), max_duration_ms = max(duration_ms) by trace_id, service | sort max_duration_ms desc | take 6',
+    buildRecentTracesQuery(activeService, 6),
     {},
     6,
     !activeTraceId
   );
 
   const handleSearch = (traceId: string) => {
-    setSearchParams({ trace_id: traceId });
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.set("trace_id", traceId);
+    setSearchParams(nextParams);
   };
 
   const handleSelectTraceSuggestion = (traceId: string) => {
     handleSearch(traceId);
+  };
+
+  const handleClearServiceFilter = () => {
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.delete("service");
+    setSearchParams(nextParams);
   };
 
   const events = traceQuery.data?.rows ?? [];
@@ -118,6 +130,28 @@ export default function TracesPage() {
         />
       </div>
 
+      {/* Active Service Filter Bar */}
+      {activeService && (
+        <div className="flex items-center gap-2 text-xs">
+          <span className="text-muted-foreground">Active filter:</span>
+          <Badge
+            variant="outline"
+            className="gap-1.5 pl-2.5 pr-1.5 py-0.5 text-xs font-mono border-primary/40 bg-primary/10 text-foreground"
+          >
+            <Server className="h-3 w-3 text-primary" />
+            <span>service: {activeService}</span>
+            <button
+              type="button"
+              onClick={handleClearServiceFilter}
+              aria-label="Clear service filter"
+              className="ml-0.5 rounded-sm p-0.5 text-muted-foreground hover:text-foreground hover:bg-primary/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </Badge>
+        </div>
+      )}
+
       {/* Main Workspace */}
       <div className="flex-1 overflow-hidden">
         {!activeTraceId ? (
@@ -128,18 +162,25 @@ export default function TracesPage() {
             </div>
 
             <div className="space-y-2">
-              <h2 className="text-lg font-bold">Inspect Distributed Traces</h2>
+              <h2 className="text-lg font-bold">
+                {activeService ? `Recent Traces for ${activeService}` : "Inspect Distributed Traces"}
+              </h2>
               <p className="text-xs text-muted-foreground">
                 Enter a <code>trace_id</code> above to reconstruct the entire parent-child span hierarchy and visualize checkpoint milestones on the micro-Gantt waterfall.
               </p>
             </div>
 
             {/* Suggestions */}
-            {recentTracesQuery.data?.rows && recentTracesQuery.data.rows.length > 0 && (
+            {recentTracesQuery.isLoading ? (
+              <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                <RefreshCw className="h-3.5 w-3.5 animate-spin text-primary" />
+                <span>Loading recent traces…</span>
+              </div>
+            ) : recentTracesQuery.data?.rows && recentTracesQuery.data.rows.length > 0 ? (
               <div className="w-full space-y-2 text-left pt-2">
                 <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
                   <Sparkles className="h-3.5 w-3.5 text-primary" />
-                  Recent Active Traces
+                  {activeService ? `Recent Traces · ${activeService}` : "Recent Active Traces"}
                 </span>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {recentTracesQuery.data.rows.map((r, i) => {
@@ -168,7 +209,17 @@ export default function TracesPage() {
                   })}
                 </div>
               </div>
-            )}
+            ) : activeService ? (
+              <div className="w-full rounded-lg border border-border bg-card/60 p-4 space-y-2.5">
+                <p className="text-xs text-muted-foreground">
+                  No recent traces found for service <code className="font-mono text-foreground">{activeService}</code>.
+                </p>
+                <Button variant="outline" size="sm" onClick={handleClearServiceFilter} className="h-7 text-xs gap-1.5">
+                  <X className="h-3 w-3" />
+                  Clear service filter
+                </Button>
+              </div>
+            ) : null}
           </div>
         ) : traceQuery.isLoading ? (
           <div className="h-full flex flex-col items-center justify-center space-y-3">

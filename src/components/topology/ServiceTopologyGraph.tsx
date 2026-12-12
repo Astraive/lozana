@@ -1,62 +1,363 @@
-import { useState, useMemo } from "react";
+import {
+  useState,
+  useMemo,
+  useRef,
+  useCallback,
+  type KeyboardEvent,
+  type PointerEvent,
+  type WheelEvent,
+} from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import {
   Activity,
+  ChevronRight,
+  Crosshair,
   Search,
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
-import { buildServiceExploreHref } from "@/lib/lql/explore-links";
+import {
+  buildServiceExploreHref,
+  buildServiceTracesHref,
+} from "@/lib/lql/explore-links";
+import { getArrowKeyIndex } from "@/lib/ui-utils";
 import type { ServiceGraph, ServiceNode } from "@/types/cortex";
+
+const VIEWBOX_WIDTH = 800;
+const VIEWBOX_HEIGHT = 520;
+const CENTER_X = VIEWBOX_WIDTH / 2;
+const CENTER_Y = VIEWBOX_HEIGHT / 2;
+const NODE_HEIGHT = 38;
+const MIN_SCALE = 0.4;
+const MAX_SCALE = 2.5;
 
 interface ServiceTopologyGraphProps {
   graph: ServiceGraph;
-  onSelectService?: (service: ServiceNode) => void;
+  rootService?: string;
+  selectedNodeId?: string;
+  search?: string;
+  onSelectService?: (service: ServiceNode | null) => void;
+  onRerootService?: (serviceName: string) => void;
+}
+
+interface LayoutNode extends ServiceNode {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+function getNodeWidth(name: string): number {
+  return Math.max(120, Math.min(240, Math.round(name.length * 7.8 + 44)));
+}
+
+function clampScale(value: number): number {
+  return Math.min(MAX_SCALE, Math.max(MIN_SCALE, value));
+}
+
+/** Clip a line segment from center of rect A to center of rect B to their borders. */
+function clipEdgeToRects(
+  src: LayoutNode,
+  tgt: LayoutNode,
+): { x1: number; y1: number; x2: number; y2: number } {
+  const dx = tgt.x - src.x;
+  const dy = tgt.y - src.y;
+  if (dx === 0 && dy === 0) {
+    return { x1: src.x, y1: src.y, x2: tgt.x, y2: tgt.y };
+  }
+
+  const clipOffset = (node: LayoutNode, vx: number, vy: number, pad: number) => {
+    const hw = node.width / 2 + pad;
+    const hh = node.height / 2 + pad;
+    const tx = vx !== 0 ? hw / Math.abs(vx) : Number.POSITIVE_INFINITY;
+    const ty = vy !== 0 ? hh / Math.abs(vy) : Number.POSITIVE_INFINITY;
+    const t = Math.min(tx, ty);
+    return { ox: vx * t, oy: vy * t };
+  };
+
+  const start = clipOffset(src, dx, dy, 4);
+  const end = clipOffset(tgt, -dx, -dy, 8);
+  return {
+    x1: src.x + start.ox,
+    y1: src.y + start.oy,
+    x2: tgt.x + end.ox,
+    y2: tgt.y + end.oy,
+  };
+}
+
+function renderHighlightedName(name: string, query: string) {
+  if (!query) return name;
+  const lowerName = name.toLowerCase();
+  const lowerQuery = query.toLowerCase();
+  const idx = lowerName.indexOf(lowerQuery);
+  if (idx < 0) return name;
+
+  const before = name.slice(0, idx);
+  const match = name.slice(idx, idx + query.length);
+  const after = name.slice(idx + query.length);
+
+  return (
+    <>
+      {before}
+      <tspan fill="#FDE68A" fontWeight="700">
+        {match}
+      </tspan>
+      {after}
+    </>
+  );
 }
 
 export function ServiceTopologyGraph({
   graph,
+  rootService,
+  selectedNodeId,
+  search = "",
   onSelectService,
+  onRerootService,
 }: ServiceTopologyGraphProps) {
   const navigate = useNavigate();
-  const [selectedNode, setSelectedNode] = useState<ServiceNode | null>(null);
+  const [internalSelectedId, setInternalSelectedId] = useState<string | null>(null);
+  const [focusedNodeId, setFocusedNodeId] = useState<string | null>(null);
+  const [scale, setScale] = useState(1);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [isPanning, setIsPanning] = useState(false);
 
-  // Compute 2D node coordinates in a clean radial/layered layout
-  const layoutNodes = useMemo(() => {
+  const panStartRef = useRef<{ clientX: number; clientY: number; panX: number; panY: number } | null>(null);
+  const nodeRefs = useRef<Map<string, SVGGElement | null>>(new Map());
+
+  const searchQuery = search.trim();
+
+  // Place root service at center when present and arrange neighbors radially around it.
+  const layoutNodes: LayoutNode[] = useMemo(() => {
     const nodes = graph.nodes;
     if (nodes.length === 0) return [];
 
-    const centerX = 350;
-    const centerY = 220;
-    const radius = Math.min(220, Math.max(120, nodes.length * 28));
+    if (nodes.length === 1) {
+      const only = nodes[0];
+      return [
+        {
+          ...only,
+          x: CENTER_X,
+          y: CENTER_Y,
+          width: getNodeWidth(only.name),
+          height: NODE_HEIGHT,
+        },
+      ];
+    }
+
+    const rootIndex = rootService
+      ? nodes.findIndex((n) => n.name === rootService || n.id === rootService)
+      : -1;
+
+    if (rootIndex >= 0) {
+      const rootNode = nodes[rootIndex];
+      const others = nodes.filter((_, idx) => idx !== rootIndex);
+      const radiusX = Math.min(255, Math.max(190, others.length * 38));
+      const radiusY = Math.min(185, Math.max(145, others.length * 28));
+
+      const positioned: LayoutNode[] = [
+        {
+          ...rootNode,
+          x: CENTER_X,
+          y: CENTER_Y,
+          width: getNodeWidth(rootNode.name),
+          height: NODE_HEIGHT,
+        },
+      ];
+
+      others.forEach((node, idx) => {
+        const angle = (idx / others.length) * 2 * Math.PI - Math.PI / 2;
+        positioned.push({
+          ...node,
+          x: CENTER_X + radiusX * Math.cos(angle),
+          y: CENTER_Y + radiusY * Math.sin(angle),
+          width: getNodeWidth(node.name),
+          height: NODE_HEIGHT,
+        });
+      });
+
+      return positioned;
+    }
+
+    const radiusX = Math.min(250, Math.max(150, nodes.length * 36));
+    const radiusY = Math.min(180, Math.max(125, nodes.length * 26));
 
     return nodes.map((node, idx) => {
       const angle = (idx / nodes.length) * 2 * Math.PI - Math.PI / 2;
-      const x = centerX + radius * Math.cos(angle);
-      const y = centerY + radius * Math.sin(angle);
       return {
         ...node,
-        x,
-        y,
+        x: CENTER_X + radiusX * Math.cos(angle),
+        y: CENTER_Y + radiusY * Math.sin(angle),
+        width: getNodeWidth(node.name),
+        height: NODE_HEIGHT,
       };
     });
-  }, [graph.nodes]);
+  }, [graph.nodes, rootService]);
 
-  const nodeMap = useMemo(() => {
-    const map = new Map<string, typeof layoutNodes[0]>();
-    for (const n of layoutNodes) {
-      map.set(n.id, n);
+  const nodeLookup = useMemo(() => {
+    const byId = new Map<string, LayoutNode>();
+    const byName = new Map<string, LayoutNode>();
+    for (const node of layoutNodes) {
+      byId.set(node.id, node);
+      byName.set(node.name, node);
     }
-    return map;
+    return {
+      get: (key: string) => byId.get(key) ?? byName.get(key),
+    };
   }, [layoutNodes]);
 
-  const handleNodeClick = (node: ServiceNode) => {
-    setSelectedNode(node);
-    if (onSelectService) onSelectService(node);
+  const isControlled = selectedNodeId !== undefined;
+  const effectiveSelectedKey = isControlled ? selectedNodeId : internalSelectedId;
+
+  const activeNode: LayoutNode | null = useMemo(() => {
+    if (effectiveSelectedKey) {
+      const matched = nodeLookup.get(effectiveSelectedKey);
+      if (matched) return matched;
+    }
+    if (rootService) {
+      const rootMatch = nodeLookup.get(rootService);
+      if (rootMatch) return rootMatch;
+    }
+    return layoutNodes.length > 0 ? layoutNodes[0] : null;
+  }, [effectiveSelectedKey, layoutNodes, nodeLookup, rootService]);
+
+  const matchingNodeIds = useMemo(() => {
+    const queryLower = search.trim().toLowerCase();
+    if (!queryLower) return null;
+    return new Set(
+      layoutNodes
+        .filter((node) => node.name.toLowerCase().includes(queryLower))
+        .map((node) => node.id),
+    );
+  }, [layoutNodes, search]);
+
+  const handleNodeSelect = useCallback(
+    (node: ServiceNode) => {
+      if (!isControlled) {
+        setInternalSelectedId(node.id);
+      }
+      onSelectService?.(node);
+    },
+    [isControlled, onSelectService],
+  );
+
+  const handleNodeKeyDown = (event: KeyboardEvent<SVGGElement>, index: number, node: LayoutNode) => {
+    if (
+      event.key === "ArrowRight" ||
+      event.key === "ArrowDown" ||
+      event.key === "ArrowLeft" ||
+      event.key === "ArrowUp"
+    ) {
+      event.preventDefault();
+      const nextIdx = getArrowKeyIndex(event.key, index, layoutNodes.length);
+      const nextNode = layoutNodes[nextIdx];
+      if (nextNode) {
+        nodeRefs.current.get(nextNode.id)?.focus();
+      }
+      return;
+    }
+
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      handleNodeSelect(node);
+      return;
+    }
+
+    if (event.key === "Escape") {
+      event.preventDefault();
+      if (!isControlled) {
+        setInternalSelectedId(null);
+      }
+      onSelectService?.(null);
+      setFocusedNodeId(null);
+      event.currentTarget.blur();
+    }
   };
 
-  const activeNode = selectedNode || (layoutNodes.length > 0 ? layoutNodes[0] : null);
+  const handleZoomIn = () => setScale((prev) => clampScale(Number((prev * 1.2).toFixed(2))));
+  const handleZoomOut = () => setScale((prev) => clampScale(Number((prev / 1.2).toFixed(2))));
+  const handleResetView = () => {
+    setScale(1);
+    setPan({ x: 0, y: 0 });
+  };
+
+  const handleFitView = () => {
+    if (layoutNodes.length === 0) {
+      handleResetView();
+      return;
+    }
+    let minX = Number.POSITIVE_INFINITY;
+    let maxX = Number.NEGATIVE_INFINITY;
+    let minY = Number.POSITIVE_INFINITY;
+    let maxY = Number.NEGATIVE_INFINITY;
+
+    for (const node of layoutNodes) {
+      minX = Math.min(minX, node.x - node.width / 2);
+      maxX = Math.max(maxX, node.x + node.width / 2);
+      minY = Math.min(minY, node.y - node.height / 2);
+      maxY = Math.max(maxY, node.y + node.height / 2);
+    }
+
+    const pad = 48;
+    const bboxWidth = Math.max(120, maxX - minX + pad * 2);
+    const bboxHeight = Math.max(80, maxY - minY + pad * 2);
+    const fitScale = clampScale(
+      Math.min(VIEWBOX_WIDTH / bboxWidth, VIEWBOX_HEIGHT / bboxHeight),
+    );
+    const bboxCenterX = (minX + maxX) / 2;
+    const bboxCenterY = (minY + maxY) / 2;
+
+    setScale(Number(fitScale.toFixed(2)));
+    setPan({
+      x: CENTER_X - bboxCenterX * fitScale,
+      y: CENTER_Y - bboxCenterY * fitScale,
+    });
+  };
+
+  const handleWheel = (event: WheelEvent<SVGSVGElement>) => {
+    if (event.deltaY === 0) return;
+    event.preventDefault();
+    const factor = event.deltaY < 0 ? 1.1 : 1 / 1.1;
+    setScale((prev) => clampScale(Number((prev * factor).toFixed(2))));
+  };
+
+  const handlePointerDown = (event: PointerEvent<SVGSVGElement>) => {
+    if ((event.target as Element).closest("[data-node-id]")) return;
+    setIsPanning(true);
+    panStartRef.current = {
+      clientX: event.clientX,
+      clientY: event.clientY,
+      panX: pan.x,
+      panY: pan.y,
+    };
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+  };
+
+  const handlePointerMove = (event: PointerEvent<SVGSVGElement>) => {
+    if (!isPanning || !panStartRef.current) return;
+    const dx = event.clientX - panStartRef.current.clientX;
+    const dy = event.clientY - panStartRef.current.clientY;
+    setPan({
+      x: panStartRef.current.panX + dx,
+      y: panStartRef.current.panY + dy,
+    });
+  };
+
+  const handlePointerEnd = () => {
+    setIsPanning(false);
+    panStartRef.current = null;
+  };
+
+  const handleNeighborClick = (neighborName: string) => {
+    const existing = nodeLookup.get(neighborName);
+    if (existing) {
+      handleNodeSelect(existing);
+      nodeRefs.current.get(existing.id)?.focus();
+      return;
+    }
+    onRerootService?.(neighborName);
+  };
 
   const inboundEdges = activeNode
     ? graph.edges.filter((e) => e.target === activeNode.id || e.target === activeNode.name)
@@ -68,136 +369,270 @@ export function ServiceTopologyGraph({
   const getHealthColor = (health: ServiceNode["health"]) => {
     switch (health) {
       case "healthy":
-        return "#10b981"; // emerald
+        return "#10b981";
       case "degraded":
-        return "#f59e0b"; // amber
+        return "#f59e0b";
       case "failing":
-        return "#ef4444"; // red
+        return "#ef4444";
       default:
-        return "#3b82f6"; // blue
+        return "#3b82f6";
     }
   };
+
+  // Transform keeps zoom centered around the SVG viewport center when pan is (0, 0).
+  const groupTransform = `translate(${pan.x + CENTER_X * (1 - scale)}, ${pan.y + CENTER_Y * (1 - scale)}) scale(${scale})`;
 
   return (
     <div className="flex flex-col lg:flex-row gap-4 h-full">
       {/* SVG Canvas */}
-      <div className="flex-1 bg-card border border-border rounded-xl p-4 flex flex-col items-center justify-center relative min-h-[420px] overflow-hidden shadow-sm">
-        <div className="absolute top-3 left-3 flex items-center gap-2 text-xs text-muted-foreground z-10">
-          <Badge variant="outline" className="text-[10px] font-mono gap-1">
-            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+      <div
+        className="flex-1 bg-card border border-border rounded-xl relative min-h-[460px] overflow-hidden shadow-sm flex flex-col"
+        style={{
+          backgroundImage: "radial-gradient(rgba(148, 163, 184, 0.14) 1.25px, transparent 1.25px)",
+          backgroundSize: "20px 20px",
+        }}
+      >
+        {/* Top-Left Summary Badges */}
+        <div className="absolute top-3.5 left-3.5 flex items-center gap-2 text-xs text-muted-foreground z-10 pointer-events-none">
+          <Badge variant="outline" className="text-[11px] font-mono gap-1.5 bg-card/90 backdrop-blur-sm">
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
             {graph.nodes.length} services
           </Badge>
-          <Badge variant="outline" className="text-[10px] font-mono">
+          <Badge variant="outline" className="text-[11px] font-mono bg-card/90 backdrop-blur-sm">
             {graph.edges.length} dependencies
           </Badge>
+          {matchingNodeIds && (
+            <Badge
+              variant="outline"
+              className="text-[11px] font-mono bg-primary/15 text-foreground border-primary/40 backdrop-blur-sm"
+            >
+              {matchingNodeIds.size} {matchingNodeIds.size === 1 ? "match" : "matches"}
+            </Badge>
+          )}
         </div>
 
-        <svg className="w-full h-full max-w-[700px] max-h-[440px] select-none" viewBox="0 0 700 440">
+        <svg
+          aria-label="Service dependency topology graph"
+          className={`w-full h-full flex-1 min-h-[460px] select-none ${
+            isPanning ? "cursor-grabbing" : "cursor-grab"
+          }`}
+          viewBox={`0 0 ${VIEWBOX_WIDTH} ${VIEWBOX_HEIGHT}`}
+          onWheel={handleWheel}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerEnd}
+          onPointerCancel={handlePointerEnd}
+        >
           <defs>
             <marker
-              id="arrowhead"
-              markerWidth="8"
-              markerHeight="6"
-              refX="18"
-              refY="3"
+              id="arrowhead-muted"
+              markerWidth="7"
+              markerHeight="7"
+              refX="6"
+              refY="3.5"
               orient="auto"
             >
-              <polygon points="0 0, 8 3, 0 6" fill="#64748b" />
+              <polygon points="0 0.5, 7 3.5, 0 6.5" fill="#475569" />
+            </marker>
+            <marker
+              id="arrowhead-active"
+              markerWidth="7"
+              markerHeight="7"
+              refX="6"
+              refY="3.5"
+              orient="auto"
+            >
+              <polygon points="0 0.5, 7 3.5, 0 6.5" fill="#7C3AED" />
             </marker>
           </defs>
 
-          {/* Directed Edges */}
-          {graph.edges.map((edge, idx) => {
-            const src = nodeMap.get(edge.source);
-            const tgt = nodeMap.get(edge.target);
-            if (!src || !tgt) return null;
+          <g data-testid="topology-viewport" transform={groupTransform}>
+            {/* Directed Edges */}
+            {graph.edges.map((edge, idx) => {
+              const src = nodeLookup.get(edge.source);
+              const tgt = nodeLookup.get(edge.target);
+              if (!src || !tgt) return null;
 
-            const isHighlighted =
-              activeNode &&
-              (src.id === activeNode.id || tgt.id === activeNode.id);
+              const isConnectedToActive =
+                activeNode !== null &&
+                (src.id === activeNode.id || tgt.id === activeNode.id);
 
-            return (
-              <g key={idx}>
-                <line
-                  x1={src.x}
-                  y1={src.y}
-                  x2={tgt.x}
-                  y2={tgt.y}
-                  stroke={isHighlighted ? "#3b82f6" : "#334155"}
-                  strokeWidth={isHighlighted ? 2.5 : Math.max(1.2, Math.min(3, edge.call_rate / 20))}
-                  strokeDasharray={edge.error_rate > 5 ? "4 3" : undefined}
-                  markerEnd="url(#arrowhead)"
-                  className="transition-colors duration-300"
-                />
-              </g>
-            );
-          })}
+              const edgeMatchesSearch =
+                matchingNodeIds === null ||
+                matchingNodeIds.has(src.id) ||
+                matchingNodeIds.has(tgt.id);
 
-          {/* Nodes */}
-          {layoutNodes.map((node) => {
-            const isSelected = activeNode?.id === node.id;
-            const healthColor = getHealthColor(node.health);
+              const isHighlighted =
+                (matchingNodeIds !== null && edgeMatchesSearch) ||
+                (matchingNodeIds === null && isConnectedToActive);
 
-            return (
-              <g
-                key={node.id}
-                transform={`translate(${node.x}, ${node.y})`}
-                onClick={() => handleNodeClick(node)}
-                className="cursor-pointer group"
-              >
-                {/* Glow ring when selected */}
-                {isSelected && (
-                  <circle
-                    r="30"
-                    fill="none"
-                    stroke={healthColor}
-                    strokeWidth="2"
-                    strokeOpacity="0.4"
-                    className="animate-ping"
+              const edgeOpacity = matchingNodeIds !== null && !edgeMatchesSearch ? 0.2 : 1;
+              const clipped = clipEdgeToRects(src, tgt);
+
+              return (
+                <g key={`${edge.source}-${edge.target}-${idx}`} opacity={edgeOpacity}>
+                  <line
+                    x1={clipped.x1}
+                    y1={clipped.y1}
+                    x2={clipped.x2}
+                    y2={clipped.y2}
+                    stroke={isHighlighted ? "#7C3AED" : "#334155"}
+                    strokeWidth={
+                      isHighlighted
+                        ? 2
+                        : Math.max(1.3, Math.min(2.6, edge.call_rate / 25))
+                    }
+                    strokeDasharray={edge.error_rate > 5 ? "4 3" : undefined}
+                    markerEnd={isHighlighted ? "url(#arrowhead-active)" : "url(#arrowhead-muted)"}
+                    className="transition-colors duration-200"
                   />
-                )}
+                </g>
+              );
+            })}
 
-                {/* Node Circle */}
-                <circle
-                  r="22"
-                  fill="#111827"
-                  stroke={healthColor}
-                  strokeWidth={isSelected ? 3 : 2}
-                  className="transition-all group-hover:scale-110 duration-200"
-                />
+            {/* Nodes */}
+            {layoutNodes.map((node, idx) => {
+              const isSelected = activeNode?.id === node.id;
+              const isFocused = focusedNodeId === node.id;
+              const isRoot = Boolean(
+                rootService && (node.name === rootService || node.id === rootService),
+              );
+              const isSearchMatch = matchingNodeIds !== null && matchingNodeIds.has(node.id);
+              const isDimmed = matchingNodeIds !== null && !isSearchMatch;
+              const healthColor = getHealthColor(node.health);
 
-                {/* Status Dot */}
-                <circle cx="12" cy="-12" r="4" fill={healthColor} />
+              const halfW = node.width / 2;
+              const halfH = node.height / 2;
 
-                {/* Service Icon Text */}
-                <text
-                  textAnchor="middle"
-                  dy="4"
-                  fill="#f3f4f6"
-                  fontSize="10"
-                  fontFamily="monospace"
-                  fontWeight="bold"
-                  pointerEvents="none"
+              return (
+                <g
+                  key={node.id}
+                  ref={(el) => {
+                    nodeRefs.current.set(node.id, el);
+                  }}
+                  transform={`translate(${node.x}, ${node.y})`}
+                  tabIndex={0}
+                  role="button"
+                  aria-label={`${node.name} (${node.health})`}
+                  aria-pressed={isSelected}
+                  data-node-id={node.id}
+                  data-node-name={node.name}
+                  data-search-match={isSearchMatch ? "true" : "false"}
+                  data-dimmed={isDimmed ? "true" : "false"}
+                  opacity={isDimmed ? 0.32 : 1}
+                  onClick={() => handleNodeSelect(node)}
+                  onFocus={() => setFocusedNodeId(node.id)}
+                  onBlur={() => setFocusedNodeId((curr) => (curr === node.id ? null : curr))}
+                  onKeyDown={(event) => handleNodeKeyDown(event, idx, node)}
+                  className="cursor-pointer outline-none group"
                 >
-                  {node.name.substring(0, 3).toUpperCase()}
-                </text>
+                  {/* Visible keyboard focus ring or selected electric purple halo */}
+                  {(isFocused || isSelected) && (
+                    <rect
+                      x={-halfW - 5}
+                      y={-halfH - 5}
+                      width={node.width + 10}
+                      height={node.height + 10}
+                      rx={12}
+                      fill="none"
+                      stroke={isFocused ? "#A78BFA" : "#7C3AED"}
+                      strokeWidth={isFocused ? 2.5 : 2}
+                      strokeOpacity={isFocused ? 1 : 0.85}
+                    />
+                  )}
 
-                {/* Service Label under node */}
-                <text
-                  textAnchor="middle"
-                  dy="36"
-                  fill="#94a3b8"
-                  fontSize="11"
-                  fontFamily="sans-serif"
-                  fontWeight="500"
-                  className="group-hover:fill-foreground transition-colors"
-                >
-                  {node.name}
-                </text>
-              </g>
-            );
-          })}
+                  {/* Node Pill Surface */}
+                  <rect
+                    x={-halfW}
+                    y={-halfH}
+                    width={node.width}
+                    height={node.height}
+                    rx={8}
+                    fill={isSelected ? "#122127" : "#0B191E"}
+                    stroke={
+                      isSelected || isSearchMatch
+                        ? healthColor
+                        : isRoot
+                        ? "#7C3AED"
+                        : "#23363D"
+                    }
+                    strokeWidth={isSelected || isSearchMatch ? 2 : 1.25}
+                  />
+
+                  {/* Health Status Dot */}
+                  <circle
+                    cx={-halfW + 16}
+                    cy={0}
+                    r={isSelected ? 4.5 : 3.8}
+                    fill={healthColor}
+                  />
+
+                  {/* Service Name Label */}
+                  <text
+                    x={-halfW + 28}
+                    y={4}
+                    fill={isSelected || isSearchMatch || isRoot ? "#F8FAFC" : "#CBD5E1"}
+                    fontSize="12"
+                    fontFamily="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace"
+                    fontWeight={isSelected || isRoot ? "600" : "500"}
+                    pointerEvents="none"
+                  >
+                    {renderHighlightedName(node.name, searchQuery)}
+                  </text>
+                </g>
+              );
+            })}
+          </g>
         </svg>
+
+        {/* Bottom-Right Floating Zoom Toolbar */}
+        <div
+          className="absolute bottom-3.5 right-3.5 z-10 flex items-center bg-card/95 border border-border rounded-lg p-1 gap-0.5 shadow-lg backdrop-blur-sm"
+          role="toolbar"
+          aria-label="Topology zoom controls"
+        >
+          <button
+            type="button"
+            onClick={handleZoomOut}
+            aria-label="Zoom out"
+            title="Zoom out"
+            className="w-7 h-7 flex items-center justify-center rounded text-muted-foreground hover:text-foreground hover:bg-primary/10 text-sm font-mono focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            −
+          </button>
+          <span
+            data-testid="topology-zoom-level"
+            className="px-2 text-[11px] font-mono text-foreground/90 min-w-[44px] text-center"
+          >
+            {Math.round(scale * 100)}%
+          </span>
+          <button
+            type="button"
+            onClick={handleZoomIn}
+            aria-label="Zoom in"
+            title="Zoom in"
+            className="w-7 h-7 flex items-center justify-center rounded text-muted-foreground hover:text-foreground hover:bg-primary/10 text-sm font-mono focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            +
+          </button>
+          <div className="w-px h-4 bg-border mx-0.5" />
+          <button
+            type="button"
+            onClick={handleFitView}
+            title="Fit to view"
+            className="px-2 h-7 flex items-center justify-center rounded text-muted-foreground hover:text-foreground hover:bg-primary/10 text-[11px] font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            Fit
+          </button>
+          <button
+            type="button"
+            onClick={handleResetView}
+            title="Reset view"
+            className="px-2 h-7 flex items-center justify-center rounded text-muted-foreground hover:text-foreground hover:bg-primary/10 text-[11px] font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            Reset
+          </button>
+        </div>
       </div>
 
       {/* Service Details Card (Right Sidebar) */}
@@ -205,10 +640,10 @@ export function ServiceTopologyGraph({
         {activeNode ? (
           <Card className="bg-card border-border shadow-sm flex-1 flex flex-col">
             <CardContent className="p-4 space-y-4 flex-1 flex flex-col">
-              <div className="flex items-start justify-between">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h3 className="text-sm font-bold font-mono">{activeNode.name}</h3>
+              <div className="flex items-start justify-between gap-2 pb-3 border-b border-border/60">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h3 className="text-base font-bold font-mono truncate">{activeNode.name}</h3>
                     <Badge
                       variant="outline"
                       className="text-[10px] capitalize font-mono"
@@ -221,68 +656,108 @@ export function ServiceTopologyGraph({
                     </Badge>
                   </div>
                   {activeNode.version && (
-                    <span className="text-[10px] font-mono text-muted-foreground">
+                    <span className="text-[11px] font-mono text-muted-foreground block mt-0.5">
                       v{activeNode.version}
                     </span>
                   )}
                 </div>
+
+                {onRerootService && activeNode.name !== rootService && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => onRerootService(activeNode.name)}
+                    className="h-7 px-2 text-[11px] gap-1 shrink-0"
+                    title={`Re-root topology on ${activeNode.name}`}
+                  >
+                    <Crosshair className="h-3 w-3" />
+                    Re-root
+                  </Button>
+                )}
               </div>
 
               {/* Metrics Grid */}
               <div className="grid grid-cols-2 gap-2">
-                <div className="bg-muted/40 p-2.5 rounded-lg space-y-0.5 border border-border/60">
-                  <span className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider block">
+                <div className="bg-background/60 p-2.5 rounded-lg space-y-0.5 border border-border/60">
+                  <span className="text-[10px] text-muted-foreground block">
                     Throughput
                   </span>
-                  <span className="text-base font-bold font-mono text-foreground">
-                    {activeNode.request_rate} <span className="text-[10px] text-muted-foreground font-normal">req/s</span>
+                  <span className="text-sm font-bold font-mono text-foreground">
+                    {activeNode.request_rate}{" "}
+                    <span className="text-[10px] text-muted-foreground font-normal">req/s</span>
                   </span>
                 </div>
 
-                <div className="bg-muted/40 p-2.5 rounded-lg space-y-0.5 border border-border/60">
-                  <span className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider block">
+                <div className="bg-background/60 p-2.5 rounded-lg space-y-0.5 border border-border/60">
+                  <span className="text-[10px] text-muted-foreground block">
                     P95 Latency
                   </span>
-                  <span className="text-base font-bold font-mono text-emerald-400">
-                    {activeNode.p95_latency_ms} <span className="text-[10px] text-muted-foreground font-normal">ms</span>
+                  <span className="text-sm font-bold font-mono text-foreground">
+                    {activeNode.p95_latency_ms}{" "}
+                    <span className="text-[10px] text-muted-foreground font-normal">ms</span>
                   </span>
                 </div>
 
-                <div className="bg-muted/40 p-2.5 rounded-lg space-y-0.5 border border-border/60">
-                  <span className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider block">
+                <div className="bg-background/60 p-2.5 rounded-lg space-y-0.5 border border-border/60">
+                  <span className="text-[10px] text-muted-foreground block">
                     Error Rate
                   </span>
                   <span
-                    className={`text-base font-bold font-mono ${
-                      activeNode.error_rate > 5 ? "text-red-400" : "text-foreground"
+                    className={`text-sm font-bold font-mono ${
+                      activeNode.error_rate > 5
+                        ? "text-amber-400"
+                        : "text-foreground"
                     }`}
                   >
                     {activeNode.error_rate}%
                   </span>
                 </div>
 
-                <div className="bg-muted/40 p-2.5 rounded-lg space-y-0.5 border border-border/60">
-                  <span className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider block">
+                <div className="bg-background/60 p-2.5 rounded-lg space-y-0.5 border border-border/60">
+                  <span className="text-[10px] text-muted-foreground block">
                     Total Events
                   </span>
-                  <span className="text-base font-bold font-mono text-foreground">
-                    {activeNode.event_count >= 1000 ? `${(activeNode.event_count / 1000).toFixed(1)}k` : activeNode.event_count}
+                  <span className="text-sm font-bold font-mono text-foreground">
+                    {activeNode.event_count >= 1000
+                      ? `${(activeNode.event_count / 1000).toFixed(1)}k`
+                      : activeNode.event_count}
                   </span>
                 </div>
               </div>
 
               {/* Inbound & Outbound Connections */}
-              <div className="space-y-3 pt-2 border-t border-border/60 flex-1">
+              <div className="space-y-3 pt-1 flex-1">
                 {inboundEdges.length > 0 && (
-                  <div className="space-y-1">
+                  <div className="space-y-1.5">
                     <span className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider block">
                       Inbound Callers ({inboundEdges.length})
                     </span>
-                    <div className="space-y-1">
+                    <div className="space-y-1.5">
                       {inboundEdges.map((e, idx) => (
-                        <div key={idx} className="flex items-center justify-between text-xs font-mono bg-card p-1.5 rounded border border-border/50">
-                          <span className="text-primary truncate max-w-[120px]">{e.source}</span>
-                          <span className="text-[10px] text-muted-foreground">{e.call_rate} req/s</span>
+                        <div key={`${e.source}-${idx}`} className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => handleNeighborClick(e.source)}
+                            className="flex-1 flex items-center justify-between text-xs font-mono bg-background/60 hover:border-primary/50 px-2.5 py-2 rounded-lg border border-border/60 text-left group transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          >
+                            <span className="truncate">
+                              <span className="text-foreground">{e.source}</span>
+                              <span className="text-muted-foreground"> · {e.call_rate} req/s</span>
+                            </span>
+                            <ChevronRight className="h-3.5 w-3.5 text-muted-foreground group-hover:text-primary shrink-0 transition-colors" />
+                          </button>
+                          {onRerootService && e.source !== rootService && (
+                            <button
+                              type="button"
+                              onClick={() => onRerootService(e.source)}
+                              aria-label={`Re-root topology on ${e.source}`}
+                              title={`Re-root on ${e.source}`}
+                              className="h-8 w-8 flex items-center justify-center rounded-lg border border-border/60 bg-background/60 text-muted-foreground hover:text-primary hover:border-primary/50 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                            >
+                              <Crosshair className="h-3.5 w-3.5" />
+                            </button>
+                          )}
                         </div>
                       ))}
                     </div>
@@ -290,15 +765,35 @@ export function ServiceTopologyGraph({
                 )}
 
                 {outboundEdges.length > 0 && (
-                  <div className="space-y-1">
+                  <div className="space-y-1.5">
                     <span className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider block">
                       Downstream Calls ({outboundEdges.length})
                     </span>
-                    <div className="space-y-1">
+                    <div className="space-y-1.5">
                       {outboundEdges.map((e, idx) => (
-                        <div key={idx} className="flex items-center justify-between text-xs font-mono bg-card p-1.5 rounded border border-border/50">
-                          <span className="text-purple-400 truncate max-w-[120px]">{e.target}</span>
-                          <span className="text-[10px] text-muted-foreground">{e.p95_latency_ms}ms</span>
+                        <div key={`${e.target}-${idx}`} className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => handleNeighborClick(e.target)}
+                            className="flex-1 flex items-center justify-between text-xs font-mono bg-background/60 hover:border-primary/50 px-2.5 py-2 rounded-lg border border-border/60 text-left group transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          >
+                            <span className="truncate">
+                              <span className="text-foreground">{e.target}</span>
+                              <span className="text-muted-foreground"> · {e.p95_latency_ms}ms</span>
+                            </span>
+                            <ChevronRight className="h-3.5 w-3.5 text-muted-foreground group-hover:text-primary shrink-0 transition-colors" />
+                          </button>
+                          {onRerootService && e.target !== rootService && (
+                            <button
+                              type="button"
+                              onClick={() => onRerootService(e.target)}
+                              aria-label={`Re-root topology on ${e.target}`}
+                              title={`Re-root on ${e.target}`}
+                              className="h-8 w-8 flex items-center justify-center rounded-lg border border-border/60 bg-background/60 text-muted-foreground hover:text-primary hover:border-primary/50 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                            >
+                              <Crosshair className="h-3.5 w-3.5" />
+                            </button>
+                          )}
                         </div>
                       ))}
                     </div>
@@ -307,7 +802,7 @@ export function ServiceTopologyGraph({
               </div>
 
               {/* Action Buttons */}
-              <div className="pt-2 border-t border-border/60 space-y-2">
+              <div className="pt-3 border-t border-border/60 space-y-2">
                 <Button
                   size="sm"
                   onClick={() => navigate(buildServiceExploreHref(activeNode.name))}
@@ -319,7 +814,7 @@ export function ServiceTopologyGraph({
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() => navigate(`/traces?trace_id=&service=${encodeURIComponent(activeNode.name)}`)}
+                  onClick={() => navigate(buildServiceTracesHref(activeNode.name))}
                   className="w-full text-xs gap-1.5"
                 >
                   <Activity className="h-3.5 w-3.5" />

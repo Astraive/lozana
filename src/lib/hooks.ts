@@ -1,5 +1,5 @@
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { queryLqlEvents, getTraceEvents, getRecentEvents, getEventsOverTime, getTopServices, getTopErrors, getErrorEvents, getEventById } from "@/lib/api/events";
+import { queryLqlEvents, getTraceEvents, getRecentEvents, getEventsOverTime, getTopServices, getDistinctServices, getTopErrors, getErrorEvents, getEventById } from "@/lib/api/events";
 import { getCollectorHealth, getCollectorVersion } from "@/lib/api/collector";
 import { getServiceGraph } from "@/lib/api/cortex";
 import type { ServiceGraph } from "@/types/cortex";
@@ -57,6 +57,16 @@ export function useTopServices(limit = 10) {
   return useQuery<QueryResult>({
     queryKey,
     queryFn: () => getTopServices(limit),
+    refetchInterval: 30_000,
+    staleTime: 15_000,
+  });
+}
+
+export function useDistinctServices() {
+  const queryKey = useScopedQueryKey("events", "distinct-services");
+  return useQuery<string[]>({
+    queryKey,
+    queryFn: () => getDistinctServices(),
     refetchInterval: 30_000,
     staleTime: 15_000,
   });

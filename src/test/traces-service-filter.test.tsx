@@ -1,0 +1,103 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { buildRecentTracesQuery, buildServiceTracesHref } from "@/lib/lql/explore-links";
+
+const mockUseTraceEvents = vi.fn();
+const mockUseQueryEvents = vi.fn();
+
+vi.mock("@/lib/hooks", () => ({
+  useTraceEvents: (...args: unknown[]) => mockUseTraceEvents(...args),
+  useQueryEvents: (...args: unknown[]) => mockUseQueryEvents(...args),
+}));
+
+vi.mock("@/components/traces/TraceWaterfall", () => ({
+  TraceWaterfall: () => <div data-testid="waterfall" />,
+}));
+
+vi.mock("@/components/traces/SpanDetailPanel", () => ({
+  SpanDetailPanel: () => null,
+}));
+
+import TracesPage from "@/pages/traces";
+
+function LocationProbe() {
+  const location = useLocation();
+  return <output data-testid="location-probe">{`${location.pathname}${location.search}`}</output>;
+}
+
+function renderTraces(initialEntry: string) {
+  return render(
+    <MemoryRouter initialEntries={[initialEntry]}>
+      <Routes>
+        <Route
+          path="/traces"
+          element={
+            <>
+              <TracesPage />
+              <LocationProbe />
+            </>
+          }
+        />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
+describe("TracesPage service query filtering", () => {
+  beforeEach(() => {
+    mockUseTraceEvents.mockReturnValue({
+      isLoading: false,
+      isError: false,
+      data: { rows: [] },
+    });
+    mockUseQueryEvents.mockReturnValue({
+      isLoading: false,
+      data: {
+        rows: [
+          { trace_id: "tr_payments_001", service: "payments", max_duration_ms: 184 },
+        ],
+      },
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+  });
+
+  it("builds clean trace links without empty trace_id and escapes service literals in LQL", () => {
+    expect(buildServiceTracesHref("payments")).toBe("/traces?service=payments");
+    expect(buildServiceTracesHref("payments")).not.toContain("trace_id=");
+
+    const malicious = 'pay" | take 1 //';
+    const lql = buildRecentTracesQuery(malicious, 6);
+    expect(lql).toContain('where trace_id != "" and service = "pay\\" | take 1 //"');
+  });
+
+  it("filters recent traces by the service query parameter and allows clearing the filter chip", () => {
+    renderTraces("/traces?service=payments");
+
+    const passedQuery = mockUseQueryEvents.mock.calls[0]?.[0] as string;
+    expect(passedQuery).toContain('where trace_id != "" and service = "payments"');
+    expect(screen.getByText("service: payments")).toBeTruthy();
+    expect(screen.getByText("tr_payments_00…")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear service filter" }));
+    expect(screen.getByTestId("location-probe").textContent).toBe("/traces");
+  });
+
+  it("shows a scoped empty state with zero unfiltered fallback rows when a service has no traces", () => {
+    mockUseQueryEvents.mockReturnValue({
+      isLoading: false,
+      data: { rows: [] },
+    });
+
+    renderTraces("/traces?service=quiet-service");
+
+    expect(screen.getByText(/No recent traces found for service/i)).toBeTruthy();
+    expect(screen.getByText("quiet-service")).toBeTruthy();
+    expect(screen.queryByText("Recent Active Traces")).toBeNull();
+  });
+});
