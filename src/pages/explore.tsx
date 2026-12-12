@@ -16,7 +16,7 @@ import { QuerySnippetsDrawer } from "@/components/lql/QuerySnippetsDrawer";
 import { QueryHistoryDrawer } from "@/components/lql/QueryHistoryDrawer";
 import { SaveQueryDialog } from "@/components/lql/SaveQueryDialog";
 import { FacetSidebar } from "@/components/explorer/FacetSidebar";
-import { EventDataGrid } from "@/components/explorer/EventDataGrid";
+import { EventDataGrid, getStableRowKey } from "@/components/explorer/EventDataGrid";
 import { EventDetailDrawer } from "@/components/explorer/EventDetailDrawer";
 import { EventDiffModal } from "@/components/explorer/EventDiffModal";
 import { TimeSeriesChart } from "@/components/charts/TimeSeriesChart";
@@ -89,8 +89,21 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const [saveDialogOpen, setSaveDialogOpen] = useState(false);
   const [selectedEvent, setSelectedEvent] = useState<LozaEvent | Record<string, unknown> | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [diffEvents, setDiffEvents] = useState<(LozaEvent | Record<string, unknown>)[]>([]);
-  const [diffModalOpen, setDiffModalOpen] = useState(false);
+  const [diffState, setDiffState] = useState<{
+    query: string;
+    events: (LozaEvent | Record<string, unknown>)[];
+  }>({ query: initialQuery, events: [] });
+  const [diffModalState, setDiffModalState] = useState<{
+    query: string;
+    open: boolean;
+  }>({ query: initialQuery, open: false });
+
+  const diffEvents = diffState.query === submittedQuery ? diffState.events : [];
+  const diffModalOpen = diffModalState.query === submittedQuery && diffModalState.open;
+  const setDiffModalOpen = useCallback(
+    (open: boolean) => setDiffModalState({ query: submittedQuery, open }),
+    [submittedQuery],
+  );
 
   const editorRef = useRef<MonacoType.editor.IStandaloneCodeEditor | null>(null);
 
@@ -235,16 +248,26 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   };
 
   const handleToggleDiff = (event: LozaEvent | Record<string, unknown>) => {
-    const eventId = String(event.event_id || "");
-    setDiffEvents((prev) => {
-      const exists = prev.some((e) => String(e.event_id || "") === eventId);
+    const rowKey = getStableRowKey(event);
+    setDiffState((prev) => {
+      const current = prev.query === submittedQuery ? prev.events : [];
+      const exists = current.some((e) => getStableRowKey(e) === rowKey);
       if (exists) {
-        return prev.filter((e) => String(e.event_id || "") !== eventId);
+        return {
+          query: submittedQuery,
+          events: current.filter((e) => getStableRowKey(e) !== rowKey),
+        };
       }
-      if (prev.length >= 2) {
-        return [prev[1], event];
+      if (current.length >= 2) {
+        return {
+          query: submittedQuery,
+          events: [current[1], event],
+        };
       }
-      return [...prev, event];
+      return {
+        query: submittedQuery,
+        events: [...current, event],
+      };
     });
   };
 
@@ -549,7 +572,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                   setDrawerOpen(true);
                 }}
                 onViewTrace={(traceId) => navigate(`/traces?trace_id=${encodeURIComponent(traceId)}`)}
-                selectedEventId={selectedEvent ? String(selectedEvent.event_id || "") : undefined}
+                selectedEventId={selectedEvent ? getStableRowKey(selectedEvent) : undefined}
                 selectedForDiff={diffEvents}
                 onToggleDiffSelect={handleToggleDiff}
               />
@@ -648,7 +671,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
         events={diffEvents}
         open={diffModalOpen}
         onOpenChange={setDiffModalOpen}
-        onClearDiff={() => setDiffEvents([])}
+        onClearDiff={() => setDiffState({ query: submittedQuery, events: [] })}
       />
 
       <SaveQueryDialog
