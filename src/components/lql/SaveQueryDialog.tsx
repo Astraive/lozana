@@ -68,7 +68,7 @@ function SaveQueryDialogForm({
           placeholder="High-Severity Service Errors"
           value={name}
           onChange={(e) => setName(e.target.value)}
-          className="bg-background border-border text-sm focus-visible:ring-primary/30"
+          className="bg-background text-sm"
           autoFocus
         />
       </div>
@@ -86,7 +86,7 @@ function SaveQueryDialogForm({
           placeholder="Error and fatal events grouped by service"
           value={description}
           onChange={(e) => setDescription(e.target.value)}
-          className="bg-background border-border text-sm focus-visible:ring-primary/30"
+          className="bg-background text-sm"
         />
       </div>
 
