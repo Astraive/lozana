@@ -99,7 +99,6 @@ function SaveQueryForm({
           placeholder="Production Error Spike"
           value={name}
           onChange={(e) => setName(e.target.value)}
-          className="focus-visible:ring-primary/30"
           autoFocus
           required
         />
@@ -118,7 +117,6 @@ function SaveQueryForm({
           placeholder="Error and fatal events grouped by service"
           value={description}
           onChange={(e) => setDescription(e.target.value)}
-          className="focus-visible:ring-primary/30"
         />
       </div>
 
@@ -137,7 +135,6 @@ function SaveQueryForm({
           placeholder="errors, prod, http"
           value={tagsInput}
           onChange={(e) => setTagsInput(e.target.value)}
-          className="focus-visible:ring-primary/30"
         />
       </div>
 
@@ -150,7 +147,7 @@ function SaveQueryForm({
         </label>
         <Textarea
           id="saved-query-lql"
-          className="w-full h-24 bg-background border-border font-mono text-sm resize-none focus-visible:ring-primary/30"
+          className="w-full h-24 bg-background font-mono text-sm resize-none"
           placeholder='from events | where level = "error" | limit 10'
           value={query}
           onChange={(e) => setQuery(e.target.value)}

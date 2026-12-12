@@ -145,7 +145,7 @@ export default function QueriesPage() {
               value={searchFilter}
               onChange={(e) => setSearchFilter(e.target.value)}
               placeholder="Filter saved queries..."
-              className="h-9 text-sm bg-card border-border pl-9 focus-visible:ring-primary/30"
+              className="h-9 text-sm bg-card pl-9"
             />
           </div>
 
