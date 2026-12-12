@@ -1,7 +1,12 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { clearStoredValue, writeStoredValue } from "@/lib/storage";
-import { validateEndpointUrl, type EndpointPurpose } from "@/lib/api/endpoint-policy";
+import {
+  getDefaultCollectorUrl,
+  getDefaultWsUrl,
+  validateEndpointUrl,
+  type EndpointPurpose,
+} from "@/lib/api/endpoint-policy";
 import { removeScopeQueries } from "@/lib/query-client";
 
 export type Environment = "all" | "production" | "staging" | "dev";
@@ -64,7 +69,7 @@ const DEFAULT_COLLECTOR_URL = safeEndpoint(
     ? localStorage.getItem("loza-collector-url") ||
       (import.meta.env.VITE_LOZANA_API_URL as string)
     : null,
-  "http://localhost:9308",
+  getDefaultCollectorUrl(),
   "http"
 );
 
@@ -80,9 +85,10 @@ const DEFAULT_CORTEX_URL = safeEndpoint(
 const DEFAULT_WS_URL = safeEndpoint(
   typeof window !== "undefined"
     ? localStorage.getItem("loza-ws-url") ||
-      (import.meta.env.VITE_WS_URL as string)
+      (import.meta.env.VITE_WS_URL as string) ||
+      (import.meta.env.VITE_LOZANA_WS_URL as string)
     : null,
-  "ws://localhost:9308/ws/tail",
+  getDefaultWsUrl(),
   "websocket"
 );
 
@@ -252,9 +258,11 @@ export const useAppStore = create<AppState>()(
           sessionStorage.removeItem("loza-api-key");
           sessionStorage.removeItem("loza-cortex-api-key");
         }
+        const defaultCollectorUrl = getDefaultCollectorUrl();
+        const defaultWsUrl = getDefaultWsUrl();
         const current = get();
         const scopeChanged =
-          current.collectorUrl !== "http://localhost:9308" ||
+          current.collectorUrl !== defaultCollectorUrl ||
           current.cortexUrl !== "http://localhost:9312" ||
           current.apiKey !== "" ||
           current.cortexApiKey !== "" ||
@@ -263,9 +271,9 @@ export const useAppStore = create<AppState>()(
           current.activeDatabaseConnection !== "";
         if (scopeChanged) removeScopeQueries();
         set({
-          collectorUrl: "http://localhost:9308",
+          collectorUrl: defaultCollectorUrl,
           cortexUrl: "http://localhost:9312",
-          wsUrl: "ws://localhost:9308/ws/tail",
+          wsUrl: defaultWsUrl,
           apiKey: "",
           cortexApiKey: "",
           activeCollector: "",

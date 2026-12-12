@@ -1,6 +1,11 @@
 import { ApiError } from "./errors";
 import { readStoredValue } from "../storage";
-import { validateEndpointUrl, type EndpointPurpose } from "./endpoint-policy";
+import {
+  getDefaultCollectorUrl,
+  getDefaultWsUrl,
+  validateEndpointUrl,
+  type EndpointPurpose,
+} from "./endpoint-policy";
 import { useAppStore } from "@/stores/app.store";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -125,7 +130,7 @@ export function getCollectorUrl(): string {
       typeof localStorage !== "undefined" ? localStorage.getItem("loza-collector-url") : null,
       import.meta.env.VITE_LOZANA_API_URL as string,
     ],
-    "http://localhost:9308",
+    getDefaultCollectorUrl(),
     "http"
   );
 }
@@ -162,7 +167,7 @@ export function getWebSocketUrl(): string {
       import.meta.env.VITE_WS_URL as string,
       import.meta.env.VITE_LOZANA_WS_URL as string,
     ],
-    "ws://localhost:9308/ws/tail",
+    getDefaultWsUrl(),
     "websocket"
   );
 }

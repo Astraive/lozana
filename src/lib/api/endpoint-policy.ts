@@ -26,6 +26,45 @@ const PURPOSE_PROTOCOLS: Record<EndpointPurpose, readonly string[]> = {
 
 const LOOPBACK_IPV4 = /^127(?:\.\d{1,3}){3}$/;
 
+export const FALLBACK_COLLECTOR_URL = "http://localhost:9308";
+export const FALLBACK_WS_URL = "ws://localhost:9308/ws/tail";
+
+/**
+ * Defaults to the browser's current origin so local Vite (3000) and production
+ * Nginx (8080) sessions use same-origin reverse proxying without CORS preflights.
+ */
+export function getDefaultCollectorUrl(): string {
+  if (typeof window !== "undefined" && window.location?.origin) {
+    try {
+      const url = new URL(window.location.origin);
+      if (url.protocol === "http:" || url.protocol === "https:") {
+        return url.origin;
+      }
+    } catch {
+      // Fall back when window.location.origin is unavailable or opaque ("null").
+    }
+  }
+  return FALLBACK_COLLECTOR_URL;
+}
+
+/**
+ * Defaults to ws:// or wss:// matching the browser's current origin plus /ws/tail.
+ */
+export function getDefaultWsUrl(): string {
+  if (typeof window !== "undefined" && window.location?.origin) {
+    try {
+      const url = new URL(window.location.origin);
+      if (url.protocol === "http:" || url.protocol === "https:") {
+        const wsProtocol = url.protocol === "https:" ? "wss:" : "ws:";
+        return `${wsProtocol}//${url.host}/ws/tail`;
+      }
+    } catch {
+      // Fall back when window.location.origin is unavailable or opaque ("null").
+    }
+  }
+  return FALLBACK_WS_URL;
+}
+
 export function isLoopbackHost(hostname: string): boolean {
   const host = hostname.toLowerCase().replace(/^\[|\]$/g, "");
   if (host === "localhost" || host.endsWith(".localhost")) return true;

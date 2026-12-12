@@ -6,8 +6,9 @@ WORKDIR /app
 
 # VITE_* values are inlined into the bundle at build time. Pass them with
 # `docker build --build-arg VITE_...=...`; they cannot be set at `docker run`.
-ARG VITE_LOZANA_API_URL=http://localhost:9308
-ARG VITE_LOZANA_WS_URL=ws://localhost:9308
+# Collector API/WS URLs default to empty so the browser uses same-origin proxying.
+ARG VITE_LOZANA_API_URL=
+ARG VITE_LOZANA_WS_URL=
 ARG VITE_CORTEX_URL=http://localhost:9312
 ENV VITE_LOZANA_API_URL=$VITE_LOZANA_API_URL
 ENV VITE_LOZANA_WS_URL=$VITE_LOZANA_WS_URL
@@ -27,12 +28,17 @@ RUN addgroup -g 10001 lozana && \
 
 COPY --from=build /app/dist /usr/share/nginx/html
 
-# Serve the SPA with hardened nginx configuration (CSP and other headers).
-COPY nginx/default.conf /etc/nginx/conf.d/default.conf
+# Render reverse-proxy locations from template at startup using COLLECTOR_UPSTREAM,
+# while preserving CSP and security headers.
+ENV COLLECTOR_UPSTREAM=http://localhost:9308
+ENV NGINX_ENVSUBST_FILTER=COLLECTOR_UPSTREAM
+COPY nginx/default.conf /etc/nginx/templates/default.conf.template
 COPY nginx/security-headers.conf /etc/nginx/security-headers.conf
 
-# Fix permissions for non-root
-RUN chown -R lozana:lozana /usr/share/nginx/html && \
+# Fix permissions for non-root (including /etc/nginx/conf.d for template rendering)
+RUN rm -f /etc/nginx/conf.d/default.conf && \
+    chown -R lozana:lozana /usr/share/nginx/html && \
+    chown -R lozana:lozana /etc/nginx/conf.d && \
     chown -R lozana:lozana /var/cache/nginx && \
     chown -R lozana:lozana /var/log/nginx && \
     touch /var/run/nginx.pid && \

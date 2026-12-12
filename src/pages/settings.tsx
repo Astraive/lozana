@@ -190,9 +190,10 @@ export default function SettingsPage() {
 
   const handleResetDefaults = () => {
     store.resetConnectionDefaults();
-    setCollectorUrl("http://localhost:9308");
-    setCortexUrl("http://localhost:9312");
-    setWsUrl("ws://localhost:9308/ws/tail");
+    const resetState = useAppStore.getState();
+    setCollectorUrl(resetState.collectorUrl);
+    setCortexUrl(resetState.cortexUrl);
+    setWsUrl(resetState.wsUrl);
     setApiKey("");
     setCortexApiKey("");
     setActiveCollector("");

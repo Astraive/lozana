@@ -84,6 +84,32 @@ describe("Docker and CI hardening", () => {
     expect(assetsBlock).toContain("include /etc/nginx/security-headers.conf;");
   });
 
+  it("configures Nginx reverse-proxy routes and WebSocket upgrades with non-root template rendering", () => {
+    const nginxConf = read("nginx/default.conf");
+    for (const location of [
+      "location = /ws/tail",
+      "location ~ ^/collectors/[^/]+/ws/tail$",
+      "location /query",
+      "location /lql/query",
+      "location /database",
+      "location /status",
+      "location /collectors",
+    ]) {
+      expect(nginxConf, `missing Nginx location: ${location}`).toContain(location);
+    }
+    expect(nginxConf).toContain("proxy_pass ${COLLECTOR_UPSTREAM};");
+    expect(nginxConf).toContain('proxy_set_header Connection "upgrade";');
+    expect(nginxConf).toContain("proxy_set_header Upgrade $http_upgrade;");
+
+    const headers = read("nginx/security-headers.conf");
+    expect(headers).toContain("connect-src 'self'");
+
+    const dockerfile = read("Dockerfile");
+    expect(dockerfile).toContain("COPY nginx/default.conf /etc/nginx/templates/default.conf.template");
+    expect(dockerfile).toContain("chown -R lozana:lozana /etc/nginx/conf.d");
+    expect(dockerfile).toContain("USER lozana");
+  });
+
   it("pins CI actions by SHA and audits dependencies", () => {
     const ci = read(".github/workflows/lozana-ci.yml");
     expect(ci).not.toMatch(/uses: actions\/checkout@v/);
