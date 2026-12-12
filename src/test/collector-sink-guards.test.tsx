@@ -2,6 +2,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import type { SinkHealth } from "@/types/event";
 
 const state = vi.hoisted(() => ({
@@ -134,7 +135,11 @@ describe("Sink counter guards and Settings database test feedback", () => {
       error: "connection_test_failed",
     });
 
-    render(<SettingsPage />);
+    render(
+      <MemoryRouter initialEntries={["/settings"]}>
+        <SettingsPage />
+      </MemoryRouter>
+    );
     const testButtons = await screen.findAllByRole("button", { name: "Test" });
     fireEvent.click(testButtons[0]);
 
