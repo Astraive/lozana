@@ -12,9 +12,14 @@ import {
 let isCompletionProviderRegistered = false;
 let isHoverProviderRegistered = false;
 
+const LQL_SYMBOL_OPERATORS = LQL_MANIFEST.operators.comparison.filter(
+  (op) => op === "=~" || op === "!~"
+);
+
 interface CallableDoc {
   desc: string;
   params?: readonly string[];
+  snippetPlaceholders?: readonly string[];
   example: string;
 }
 
@@ -22,11 +27,13 @@ const SCALAR_FUNCTION_DOCS: Record<string, CallableDoc> = {
   ago: {
     desc: "Subtracts the given duration from the current time.",
     params: ["duration"],
+    snippetPlaceholders: ["1h"],
     example: "where timestamp >= ago(1h)",
   },
   bin: {
     desc: "Rounds values down to an integer multiple of the given bin size.",
     params: ["timestamp", "duration"],
+    snippetPlaceholders: ["timestamp", "5m"],
     example: "summarize count() by bin(timestamp, 5m)",
   },
   now: {
@@ -77,16 +84,19 @@ const SCALAR_FUNCTION_DOCS: Record<string, CallableDoc> = {
   substring: {
     desc: "Extracts a substring starting at the given offset for the given length.",
     params: ["str", "start", "length"],
+    snippetPlaceholders: ["field", "0", "10"],
     example: "extend prefix = substring(trace_id, 1, 8)",
   },
   replace: {
     desc: "Replaces occurrences of a target substring with a replacement string.",
     params: ["str", "target", "replacement"],
+    snippetPlaceholders: ["field", '"old"', '"new"'],
     example: 'extend normalized = replace(path, "/v1/", "/v2/")',
   },
   split: {
     desc: "Splits a string into an array using the given delimiter.",
     params: ["str", "delimiter"],
+    snippetPlaceholders: ["field", '","'],
     example: 'extend parts = split(route, "/")',
   },
   array_length: {
@@ -265,6 +275,7 @@ const KEYWORD_DOCS: Record<string, string> = {
   true: "Boolean literal representing true.",
   false: "Boolean literal representing false.",
   null: "Null literal representing an absent value.",
+  nulls: "Controls null ordering in a `sort` stage (e.g. `sort duration_ms desc nulls last`).",
 };
 
 const OPERATOR_DOCS: Record<string, string> = {
@@ -386,16 +397,18 @@ export function formatFunctionSignature(fn: LqlFunctionManifest): string {
 
 export function buildFunctionSnippet(fn: LqlFunctionManifest): string {
   const params = parameterNamesForFunction(fn);
+  const placeholders = SCALAR_FUNCTION_DOCS[fn.name]?.snippetPlaceholders;
+  const placeholderAt = (index: number, fallback: string) => placeholders?.[index] ?? fallback;
   switch (fn.arity.kind) {
     case "exact":
       if (fn.arity.count === 0) return `${fn.name}()`;
-      return `${fn.name}(${params.map((p, i) => `\${${i + 1}:${p}}`).join(", ")})`;
+      return `${fn.name}(${params.map((p, i) => `\${${i + 1}:${placeholderAt(i, p)}}`).join(", ")})`;
     case "range": {
       const required = params.slice(0, fn.arity.min);
-      return `${fn.name}(${required.map((p, i) => `\${${i + 1}:${p}}`).join(", ")})`;
+      return `${fn.name}(${required.map((p, i) => `\${${i + 1}:${placeholderAt(i, p)}}`).join(", ")})`;
     }
     case "at_least":
-      return `${fn.name}(${params.map((p, i) => `\${${i + 1}:${p}}`).join(", ")})`;
+      return `${fn.name}(${params.map((p, i) => `\${${i + 1}:${placeholderAt(i, p)}}`).join(", ")})`;
   }
 }
 
@@ -543,7 +556,7 @@ export function registerLqlCompletionProvider(
           });
         }
 
-        for (const operator of LQL_MANIFEST.operators.infix) {
+        for (const operator of [...LQL_MANIFEST.operators.infix, ...LQL_SYMBOL_OPERATORS]) {
           suggestions.push({
             label: operator,
             kind: monaco.languages.CompletionItemKind.Operator,

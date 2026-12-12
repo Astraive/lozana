@@ -119,15 +119,15 @@ describe("LQL compiler manifest integrity", () => {
       "lower",
       "upper",
       "concat",
-      "format",
       "like",
-      "==",
       "//",
       "/*",
       "0x",
     ]) {
       expect(monacoSource).not.toContain(forbidden);
     }
+    expect(monacoSource).not.toMatch(/["']format["']/);
+    expect(monacoSource).not.toMatch(/(?<!=)==(?!=)/);
 
     // Ensure no float duration regex exists
     expect(monacoSource).not.toMatch(/\\d\+\(\?:\\\.\\d\+\)\?\(\?:ms\|/);
@@ -363,7 +363,7 @@ describe("LQL completion and hover providers", () => {
     expect(byLabel.get("now")?.insertText).toBe("now()");
     expect(byLabel.get("tolower")?.insertText).toBe("tolower(${1:str})");
     expect(byLabel.get("substring")?.insertText).toBe(
-      "substring(${1:str}, ${2:start}, ${3:length})"
+      "substring(${1:field}, ${2:0}, ${3:10})"
     );
     expect(byLabel.get("lower")).toBeUndefined();
     expect(byLabel.get("upper")).toBeUndefined();

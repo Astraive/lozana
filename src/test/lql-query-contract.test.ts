@@ -79,17 +79,19 @@ describe("LQL query contract", () => {
     }
   });
 
-  it("escapes newlines and control characters so a literal cannot be broken out of", () => {
+  it("escapes supported control characters, normalizes CR/CRLF, and strips other control characters", () => {
     const hasRawControl = (text: string) =>
       [...text].some((char) => {
         const code = char.charCodeAt(0);
         return code <= 0x1f || code === 0x7f || char === "\u2028" || char === "\u2029";
       });
 
-    const injected = 'api"\n| where 1 == 1\r\n\x00\u2028';
+    const injected = 'api"\n| where 1 = 1\r\n\t\r\x00\x1b\x7f\u2028\u2029';
     const literal = lqlStringLiteral(injected);
 
-    expect(literal).toBe('"api\\"\\n| where 1 == 1\\r\\n\\u0000\\u2028"');
+    expect(literal).toBe('"api\\"\\n| where 1 = 1\\n\\t\\n"');
+    expect(literal).not.toContain("\\r");
+    expect(literal).not.toContain("\\u");
     // No raw line terminator or control character may remain inside the literal.
     expect(hasRawControl(literal)).toBe(false);
 
@@ -98,7 +100,7 @@ describe("LQL query contract", () => {
       filters: [{ id: "3", field: "service", operator: "=", value: injected }],
     });
     expect(query).toBe(
-      'from events | where service = "api\\"\\n| where 1 == 1\\r\\n\\u0000\\u2028" | sort timestamp desc | take 100',
+      'from events | where service = "api\\"\\n| where 1 = 1\\n\\t\\n" | sort timestamp desc | take 100',
     );
     expect(hasRawControl(query)).toBe(false);
   });
@@ -229,6 +231,48 @@ describe("parseVisualLql (visual builder initialQuery)", () => {
     expect(parseVisualLql("this is not LQL | take ???").limit).toBe(100);
     expect(parseVisualLql('from events | where service = "unterminated').filters).toEqual([]);
     expect(parseVisualLql("from events | where 1 == 1 | take 50000").limit).toBe(10_000);
+  });
+
+  it("strips # comments (preserving # inside strings) and ignores // comments", () => {
+    const withHashComments = parseVisualLql(
+      '# leading comment | not a pipe\nfrom events # source table\n| where message = "ticket #42" # inline\n| sort timestamp asc',
+    );
+    expect(withHashComments.source).toBe("events");
+    expect(withHashComments.filters).toEqual([
+      { id: "1", field: "message", operator: "=", value: "ticket #42" },
+    ]);
+    expect(withHashComments.sortField).toBe("timestamp");
+    expect(withHashComments.sortDir).toBe("asc");
+
+    const withSlashComment = parseVisualLql(
+      'from events | // not a valid LQL comment\nwhere service = "api"',
+    );
+    expect(withSlashComment.filters).toEqual([]);
+  });
+
+  it("rejects ==, sort by, and fractional durations without throwing", () => {
+    const parsed = parseVisualLql(
+      'from events | where timestamp >= ago(1.5h) | where service == "api" | summarize count() by bin(timestamp, 2.5m) | sort by service asc | take 25',
+    );
+    expect(parsed.timePreset).toBe("all");
+    expect(parsed.filters).toEqual([]);
+    expect(parsed.useTimeBucket).toBe(false);
+    expect(parsed.sortField).toBe("timestamp");
+    expect(parsed.sortDir).toBe("desc");
+    expect(parsed.limit).toBe(25);
+
+    const sortByNonAgg = parseVisualLql("from events | sort by service asc");
+    expect(sortByNonAgg.sortField).toBe("timestamp");
+    expect(sortByNonAgg.sortDir).toBe("desc");
+  });
+
+  it("decodes only LQL-supported escapes in string literals and keeps unknown escapes verbatim", () => {
+    const parsed = parseVisualLql(
+      'from events | where message = "line1\\nline2\\t\\\\\\"\\\'\\r\\u0041\\d"',
+    );
+    expect(parsed.filters).toEqual([
+      { id: "1", field: "message", operator: "=", value: 'line1\nline2\t\\"\'\\r\\u0041\\d' },
+    ]);
   });
 });
 
