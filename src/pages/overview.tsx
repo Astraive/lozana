@@ -2,6 +2,8 @@ import { useCollectorHealth, useTopServices, useTopErrors, useEventsOverTime } f
 import { errorMessage, isSinkHealthy, sinkStatus } from "@/lib/page-logic";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { LiveStatus } from "@/components/ui/live-status";
+import { AsyncStateCard } from "@/components/ui/async-state-card";
 import { cn } from "@/lib/utils";
 import {
   Activity,
@@ -54,23 +56,25 @@ function StatSkeleton() {
   );
 }
 
-function ChartSkeleton() {
+function ChartSkeleton({ label = "Loading chart..." }: { label?: string }) {
   const heights = [36, 64, 42, 78, 55, 88, 48, 70];
   return (
     <Card className="bg-card border-border">
       <CardHeader>
-        <div className="h-4 w-32 bg-muted/60 rounded animate-pulse" />
+        <div aria-hidden="true" className="h-4 w-32 bg-muted/60 rounded animate-pulse" />
       </CardHeader>
       <CardContent>
-        <div className="h-[220px] flex items-end gap-2 px-4">
+        <LiveStatus busy className="h-[220px] flex items-end gap-2 px-4">
+          <span className="sr-only">{label}</span>
           {heights.map((height, i) => (
             <div
               key={i}
+              aria-hidden="true"
               className="flex-1 bg-muted/40 rounded-t animate-pulse"
               style={{ height: `${height}%` }}
             />
           ))}
-        </div>
+        </LiveStatus>
       </CardContent>
     </Card>
   );
@@ -190,34 +194,38 @@ export default function OverviewPage() {
             Mission control -- system health at a glance
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <LiveStatus busy={health.isLoading} className="flex items-center gap-2">
           {isConnected ? (
             <>
-              <Wifi className="h-4 w-4 text-primary" />
+              <Wifi aria-hidden="true" className="h-4 w-4 text-primary" />
               <Badge variant="outline" className="text-[10px] border-primary/30 text-primary">
                 Connected
               </Badge>
             </>
           ) : health.isLoading ? (
-            <div className="h-6 w-20 bg-muted/60 rounded animate-pulse" />
+            <>
+              <div aria-hidden="true" className="h-6 w-20 bg-muted/60 rounded animate-pulse" />
+              <span className="sr-only">Checking collector connection...</span>
+            </>
           ) : (
             <>
-              <WifiOff className="h-4 w-4 text-destructive" />
+              <WifiOff aria-hidden="true" className="h-4 w-4 text-destructive" />
               <Badge variant="destructive" className="text-[10px]">
                 Disconnected
               </Badge>
             </>
           )}
-        </div>
+        </LiveStatus>
       </div>
 
       {/* -- Stat Cards ---------------------------------------------------- */}
       {health.isLoading ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+        <LiveStatus busy className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+          <span className="sr-only">Loading system metrics...</span>
           {Array.from({ length: 4 }).map((_, i) => (
             <StatSkeleton key={i} />
           ))}
-        </div>
+        </LiveStatus>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
           <StatCard
@@ -253,17 +261,18 @@ export default function OverviewPage() {
 
       {/* -- Event Timeline ------------------------------------------------ */}
       {eventsOverTime.isError ? (
-        <Card className="border-destructive/30 bg-destructive/[0.05]">
-          <CardContent className="p-4 flex items-center gap-3" role="alert">
-            <AlertTriangle className="h-5 w-5 text-destructive shrink-0" />
-            <div>
-              <p className="text-sm font-medium text-destructive">Failed to load event volume</p>
-              <p className="text-xs text-muted-foreground mt-0.5">{errorMessage(eventsOverTime.error)}</p>
-            </div>
-          </CardContent>
-        </Card>
+        <AsyncStateCard
+          state="error"
+          layout="horizontal"
+          icon={<AlertTriangle className="h-5 w-5 text-destructive shrink-0" />}
+          title="Failed to load event volume"
+          description={errorMessage(eventsOverTime.error)}
+          className="border-destructive/30 bg-destructive/[0.05]"
+          titleClassName="font-medium text-destructive"
+          descriptionClassName="mt-0.5"
+        />
       ) : eventsOverTime.isLoading ? (
-        <ChartSkeleton />
+        <ChartSkeleton label="Loading event volume..." />
       ) : timelineData.length > 0 ? (
         <Card className="bg-card border-border">
           <CardHeader className="pb-2">
@@ -332,11 +341,15 @@ export default function OverviewPage() {
             </CardHeader>
             <CardContent>
               {errors.isError ? (
-                <div role="alert" className="flex flex-col items-center justify-center h-[220px] gap-2 text-center">
-                  <AlertTriangle className="h-8 w-8 text-destructive opacity-60" />
-                  <p className="text-sm font-medium text-destructive">Failed to load error events</p>
-                  <p className="text-xs text-muted-foreground">{errorMessage(errors.error)}</p>
-                </div>
+                <AsyncStateCard
+                  variant="inline"
+                  state="error"
+                  icon={<AlertTriangle className="h-8 w-8 text-destructive opacity-60" />}
+                  title="Failed to load error events"
+                  description={errorMessage(errors.error)}
+                  className="h-[220px] gap-2"
+                  titleClassName="font-medium text-destructive"
+                />
               ) : errorChartData.length > 0 ? (
                 <ResponsiveContainer width="100%" height={220}>
                   <BarChart data={errorChartData} barSize={24}>
@@ -388,11 +401,15 @@ export default function OverviewPage() {
             </CardHeader>
             <CardContent>
               {services.isError ? (
-                <div role="alert" className="flex flex-col items-center justify-center h-[220px] gap-2 text-center">
-                  <AlertTriangle className="h-8 w-8 text-destructive opacity-60" />
-                  <p className="text-sm font-medium text-destructive">Failed to load services</p>
-                  <p className="text-xs text-muted-foreground">{errorMessage(services.error)}</p>
-                </div>
+                <AsyncStateCard
+                  variant="inline"
+                  state="error"
+                  icon={<AlertTriangle className="h-8 w-8 text-destructive opacity-60" />}
+                  title="Failed to load services"
+                  description={errorMessage(services.error)}
+                  className="h-[220px] gap-2"
+                  titleClassName="font-medium text-destructive"
+                />
               ) : serviceChartData.length > 0 ? (
                 <ResponsiveContainer width="100%" height={220}>
                   <BarChart data={serviceChartData} barSize={24}>
@@ -488,19 +505,16 @@ export default function OverviewPage() {
 
       {/* -- Error State ---------------------------------------------------- */}
       {health.error && (
-        <Card className="border-destructive/30 bg-destructive/[0.05]">
-          <CardContent className="p-4 flex items-center gap-3">
-            <AlertTriangle className="h-5 w-5 text-destructive shrink-0" />
-            <div>
-              <p className="text-sm font-medium text-destructive">
-                Cannot connect to collector
-              </p>
-              <p className="text-xs text-muted-foreground mt-0.5">
-                {String(health.error)} &mdash; check your collector URL in Settings
-              </p>
-            </div>
-          </CardContent>
-        </Card>
+        <AsyncStateCard
+          state="error"
+          layout="horizontal"
+          icon={<AlertTriangle className="h-5 w-5 text-destructive shrink-0" />}
+          title="Cannot connect to collector"
+          description={`${String(health.error)} \u2014 check your collector URL in Settings`}
+          className="border-destructive/30 bg-destructive/[0.05]"
+          titleClassName="font-medium text-destructive"
+          descriptionClassName="mt-0.5"
+        />
       )}
     </div>
   );

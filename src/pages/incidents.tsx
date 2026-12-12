@@ -6,7 +6,8 @@ import { IncidentWorkbench } from "@/components/cortex/IncidentWorkbench";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent } from "@/components/ui/card";
-import { AlertCircle, BrainCircuit, RefreshCw, Search } from "lucide-react";
+import { AsyncStateCard } from "@/components/ui/async-state-card";
+import { BrainCircuit, RefreshCw, Search } from "lucide-react";
 import { toast } from "sonner";
 import { RequestGuard } from "@/lib/incident-request-guard";
 import type { CortexReconstruction, IncidentGraph } from "@/types/cortex";
@@ -162,28 +163,26 @@ function IncidentWorkbenchPage({
       </div>
 
       {loading ? (
-        <Card className="min-h-[420px] bg-card border-border">
-          <CardContent className="min-h-[420px] flex flex-col items-center justify-center gap-3 text-muted-foreground">
-            <RefreshCw className="h-6 w-6 animate-spin" />
-            <p className="text-sm">Reconstructing incident from Cortex evidence…</p>
-          </CardContent>
-        </Card>
+        <AsyncStateCard
+          state="loading"
+          title="Reconstructing incident from Cortex evidence…"
+          className="min-h-[420px]"
+          contentClassName="min-h-[420px]"
+        />
       ) : error ? (
-        <Card className="min-h-[420px] bg-card border-destructive/40">
-          <CardContent className="min-h-[420px] flex flex-col items-center justify-center gap-3 text-center">
-            <AlertCircle className="h-7 w-7 text-destructive" />
-            <div>
-              <p className="text-sm font-semibold">Incident reconstruction unavailable</p>
-              <p className="mt-1 max-w-md text-xs text-muted-foreground">
-                Cortex returned no reconstruction for this request. Verify the incident ID and active connection, then retry.
-              </p>
-            </div>
+        <AsyncStateCard
+          state="error"
+          title="Incident reconstruction unavailable"
+          description="Cortex returned no reconstruction for this request. Verify the incident ID and active connection, then retry."
+          action={
             <Button variant="outline" size="sm" onClick={() => startReconstruction(urlIncidentId)} className="gap-1.5">
-              <RefreshCw className="h-3.5 w-3.5" />
+              <RefreshCw aria-hidden="true" className="h-3.5 w-3.5" />
               Retry
             </Button>
-          </CardContent>
-        </Card>
+          }
+          className="min-h-[420px]"
+          contentClassName="min-h-[420px]"
+        />
       ) : reconstruction && graph ? (
         <IncidentWorkbench
           reconstruction={reconstruction}

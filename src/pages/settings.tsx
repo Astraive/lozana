@@ -3,9 +3,12 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
+import { FormField } from "@/components/ui/form-field";
+import { LiveStatus } from "@/components/ui/live-status";
 import { useTheme } from "@/components/layout/theme-provider";
 import { useAppStore } from "@/stores/app.store";
 import { testCollectorConnection, testCortexConnection } from "@/lib/api/client";
+import { validateEndpointUrl, type EndpointPurpose } from "@/lib/api/endpoint-policy";
 import {
   listDatabaseConnections,
   testDatabaseConnection,
@@ -38,6 +41,42 @@ interface ConnectionTestState {
   error?: string;
 }
 
+interface EndpointFieldErrors {
+  collectorUrl?: string;
+  cortexUrl?: string;
+  wsUrl?: string;
+}
+
+function validateSettingsEndpoint(
+  rawUrl: string,
+  purpose: EndpointPurpose,
+  example: string,
+  requireTls: boolean
+): string | undefined {
+  const cleanUrl = purpose === "http" ? rawUrl.trim().replace(/\/+$/, "") : rawUrl.trim();
+  const schemeHint = purpose === "websocket" ? "ws:// or wss://" : "http:// or https://";
+  const formatSuggestion = `Enter a valid ${schemeHint} URL (for example, ${example}).`;
+
+  if (!cleanUrl) {
+    return formatSuggestion;
+  }
+
+  try {
+    validateEndpointUrl(cleanUrl, { purpose, requireTls });
+    return undefined;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "";
+    if (
+      message.includes("not a valid URL") ||
+      message.includes("must use ") ||
+      message.includes("is required")
+    ) {
+      return formatSuggestion;
+    }
+    return message ? `${message}. ${formatSuggestion}` : formatSuggestion;
+  }
+}
+
 function useSynchronizedDraft<T>(storeValue: T) {
   const [previousStoreValue, setPreviousStoreValue] = useState(storeValue);
   const [draft, setDraft] = useState(storeValue);
@@ -62,6 +101,7 @@ export default function SettingsPage() {
   const [activeCollector, setActiveCollector] = useSynchronizedDraft(store.activeCollector);
   const [activeEnvironment, setActiveEnvironment] = useSynchronizedDraft(store.activeEnvironment);
   const [autoRefreshInterval, setAutoRefreshInterval] = useSynchronizedDraft(store.autoRefreshInterval);
+  const [endpointErrors, setEndpointErrors] = useState<EndpointFieldErrors>({});
 
   const [collectorTest, setCollectorTest] = useState<ConnectionTestState>({
     testing: false,
@@ -172,6 +212,35 @@ export default function SettingsPage() {
   };
 
   const handleSave = () => {
+    const requireTls = Boolean(store.apiKey);
+    const nextErrors: EndpointFieldErrors = {
+      collectorUrl: validateSettingsEndpoint(
+        collectorUrl,
+        "http",
+        "http://localhost:9308",
+        requireTls
+      ),
+      cortexUrl: validateSettingsEndpoint(
+        cortexUrl,
+        "http",
+        "http://localhost:9312",
+        requireTls
+      ),
+      wsUrl: validateSettingsEndpoint(
+        wsUrl,
+        "websocket",
+        "ws://localhost:9308/ws/tail",
+        requireTls
+      ),
+    };
+
+    if (nextErrors.collectorUrl || nextErrors.cortexUrl || nextErrors.wsUrl) {
+      setEndpointErrors(nextErrors);
+      toast.error("Please fix the invalid endpoint URLs before saving");
+      return;
+    }
+
+    setEndpointErrors({});
     try {
       store.setCollectorUrl(collectorUrl);
       store.setCortexUrl(cortexUrl);
@@ -193,6 +262,7 @@ export default function SettingsPage() {
     setCollectorUrl("http://localhost:9308");
     setCortexUrl("http://localhost:9312");
     setWsUrl("ws://localhost:9308/ws/tail");
+    setEndpointErrors({});
     setApiKey("");
     setCortexApiKey("");
     setActiveCollector("");
@@ -234,43 +304,70 @@ export default function SettingsPage() {
                 </div>
                 Loza Collector (:9308)
               </CardTitle>
-              {collectorTest.tested && (
-                <Badge variant={collectorTest.ok ? "default" : "destructive"} className="text-xs">
-                  {collectorTest.ok ? `${collectorTest.latencyMs}ms` : "Offline"}
-                </Badge>
-              )}
+              <LiveStatus
+                as="div"
+                politeness={collectorTest.tested && !collectorTest.ok ? "assertive" : "polite"}
+                busy={collectorTest.testing}
+              >
+                {collectorTest.testing && (
+                  <span className="sr-only">Testing Collector connection...</span>
+                )}
+                {collectorTest.tested && (
+                  collectorTest.ok ? (
+                    <Badge variant="default" className="text-xs rounded-full gap-1.5">
+                      <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-current" />
+                      {collectorTest.latencyMs}ms
+                    </Badge>
+                  ) : (
+                    <Badge
+                      variant="outline"
+                      className="text-xs rounded-full gap-1.5 bg-destructive/15 text-destructive border-destructive/30"
+                    >
+                      <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-destructive" />
+                      Offline
+                    </Badge>
+                  )
+                )}
+              </LiveStatus>
             </div>
             <CardDescription className="text-xs">
               Data-plane ingest, LQL execution, NDJSON tail, and schema registry
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                Collector HTTP URL
-              </label>
+            <FormField
+              label="Collector HTTP URL"
+              error={endpointErrors.collectorUrl}
+              required
+            >
               <Input
                 value={collectorUrl}
-                onChange={(e) => setCollectorUrl(e.target.value)}
+                onChange={(e) => {
+                  setCollectorUrl(e.target.value);
+                  if (endpointErrors.collectorUrl) {
+                    setEndpointErrors((prev) => ({ ...prev, collectorUrl: undefined }));
+                  }
+                }}
                 placeholder="http://localhost:9308"
                 className="font-mono text-sm"
               />
-            </div>
+            </FormField>
 
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                Scoped Collector Tenancy
-              </label>
+            <FormField
+              label="Scoped Collector Tenancy"
+              description={
+                <>
+                  Routes queries to <code>/collectors/{activeCollector || "{id}"}/lql/query</code>
+                </>
+              }
+            >
               <Input
                 value={activeCollector}
                 onChange={(e) => setActiveCollector(e.target.value)}
                 placeholder="default (leave blank for unscoped root)"
                 className="font-mono text-sm"
               />
-              <p className="text-[11px] text-muted-foreground">
-                Routes queries to <code>/collectors/{activeCollector || "{id}"}/lql/query</code>
-              </p>
-            </div>
+            </FormField>
 
             <Button
               variant="secondary"
@@ -280,9 +377,9 @@ export default function SettingsPage() {
               className="w-full gap-1.5"
             >
               {collectorTest.testing ? (
-                <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                <RefreshCw aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
               ) : (
-                <Activity className="h-3.5 w-3.5" />
+                <Activity aria-hidden="true" className="h-3.5 w-3.5" />
               )}
               {collectorTest.testing ? "Testing Collector..." : "Test Collector Ping"}
             </Button>
@@ -301,10 +398,14 @@ export default function SettingsPage() {
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-3">
-            {databaseLoading && <p className="text-sm text-muted-foreground">Loading connections...</p>}
-            {!databaseLoading && databaseConnections.length === 0 && (
-              <p className="text-sm text-muted-foreground">No configured database connections.</p>
-            )}
+            <LiveStatus busy={databaseLoading}>
+              {databaseLoading && (
+                <p className="text-sm text-muted-foreground">Loading connections...</p>
+              )}
+              {!databaseLoading && databaseConnections.length === 0 && (
+                <p className="text-sm text-muted-foreground">No configured database connections.</p>
+              )}
+            </LiveStatus>
             {databaseConnections.map((connection) => {
               const test = databaseTest[connection.name];
               return (
@@ -327,11 +428,17 @@ export default function SettingsPage() {
                     </p>
                   </div>
                   <Badge variant={connection.health === "healthy" ? "default" : "secondary"}>{connection.health}</Badge>
-                  {test?.tested && (
-                    <span className="text-xs text-muted-foreground">
-                      {test.ok ? `${test.latencyMs}ms` : test.error || `HTTP ${test.status}`}
-                    </span>
-                  )}
+                  <LiveStatus
+                    as="span"
+                    politeness={test?.tested && !test.ok ? "assertive" : "polite"}
+                    busy={test?.testing}
+                    className="text-xs text-muted-foreground"
+                  >
+                    {test?.testing && <span className="sr-only">Testing {connection.name}...</span>}
+                    {test?.tested && (
+                      test.ok ? `${test.latencyMs}ms` : test.error || `HTTP ${test.status}`
+                    )}
+                  </LiveStatus>
                   <Button size="sm" variant="secondary" onClick={() => handleTestDatabase(connection.name)} disabled={test?.testing}>
                     {test?.testing ? "Testing..." : "Test"}
                   </Button>
@@ -351,40 +458,72 @@ export default function SettingsPage() {
                 </div>
                 Loza Cortex (:9312)
               </CardTitle>
-              {cortexTest.tested && (
-                <Badge variant={cortexTest.ok ? "default" : "destructive"} className="text-xs">
-                  {cortexTest.ok ? `${cortexTest.latencyMs}ms` : "Offline"}
-                </Badge>
-              )}
+              <LiveStatus
+                as="div"
+                politeness={cortexTest.tested && !cortexTest.ok ? "assertive" : "polite"}
+                busy={cortexTest.testing}
+              >
+                {cortexTest.testing && (
+                  <span className="sr-only">Testing Cortex connection...</span>
+                )}
+                {cortexTest.tested && (
+                  cortexTest.ok ? (
+                    <Badge variant="default" className="text-xs rounded-full gap-1.5">
+                      <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-current" />
+                      {cortexTest.latencyMs}ms
+                    </Badge>
+                  ) : (
+                    <Badge
+                      variant="outline"
+                      className="text-xs rounded-full gap-1.5 bg-destructive/15 text-destructive border-destructive/30"
+                    >
+                      <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-destructive" />
+                      Offline
+                    </Badge>
+                  )
+                )}
+              </LiveStatus>
             </div>
             <CardDescription className="text-xs">
               Autonomous incident reconstruction, causal graphs, and topology
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                Cortex HTTP URL
-              </label>
+            <FormField
+              label="Cortex HTTP URL"
+              error={endpointErrors.cortexUrl}
+              required
+            >
               <Input
                 value={cortexUrl}
-                onChange={(e) => setCortexUrl(e.target.value)}
+                onChange={(e) => {
+                  setCortexUrl(e.target.value);
+                  if (endpointErrors.cortexUrl) {
+                    setEndpointErrors((prev) => ({ ...prev, cortexUrl: undefined }));
+                  }
+                }}
                 placeholder="http://localhost:9312"
                 className="font-mono text-sm"
               />
-            </div>
+            </FormField>
 
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                WebSocket Stream URL
-              </label>
+            <FormField
+              label="WebSocket Stream URL"
+              error={endpointErrors.wsUrl}
+              required
+            >
               <Input
                 value={wsUrl}
-                onChange={(e) => setWsUrl(e.target.value)}
+                onChange={(e) => {
+                  setWsUrl(e.target.value);
+                  if (endpointErrors.wsUrl) {
+                    setEndpointErrors((prev) => ({ ...prev, wsUrl: undefined }));
+                  }
+                }}
                 placeholder="ws://localhost:9308/ws/tail"
                 className="font-mono text-sm"
               />
-            </div>
+            </FormField>
 
             <Button
               variant="secondary"
@@ -394,9 +533,9 @@ export default function SettingsPage() {
               className="w-full gap-1.5"
             >
               {cortexTest.testing ? (
-                <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                <RefreshCw aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
               ) : (
-                <BrainCircuit className="h-3.5 w-3.5" />
+                <BrainCircuit aria-hidden="true" className="h-3.5 w-3.5" />
               )}
               {cortexTest.testing ? "Testing Cortex..." : "Test Cortex Ping"}
             </Button>
@@ -439,11 +578,16 @@ export default function SettingsPage() {
               </div>
             </div>
 
-            <div className="space-y-2">
-              <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider flex items-center gap-1.5">
-                <Key className="h-3.5 w-3.5" />
-                API Token / Bearer Key
-              </label>
+            <FormField
+              label={
+                <span className="flex items-center gap-1.5">
+                  <Key aria-hidden="true" className="h-3.5 w-3.5" />
+                  API Token / Bearer Key
+                </span>
+              }
+              description="Stored only for this browser session; never written to durable browser storage."
+              className="space-y-2"
+            >
               <Input
                 type="password"
                 value={apiKey}
@@ -451,17 +595,19 @@ export default function SettingsPage() {
                 placeholder="lz_secret_••••••••••••"
                 className="font-mono text-sm"
               />
-              <p className="text-[11px] text-muted-foreground">
-                Stored only for this browser session; never written to durable browser storage.
-              </p>
-            </div>
+            </FormField>
           </div>
 
-          <div className="space-y-2 border-t border-border pt-4">
-            <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider flex items-center gap-1.5">
-              <BrainCircuit className="h-3.5 w-3.5" />
-              Cortex API Token (separate trust domain)
-            </label>
+          <FormField
+            label={
+              <span className="flex items-center gap-1.5">
+                <BrainCircuit aria-hidden="true" className="h-3.5 w-3.5" />
+                Cortex API Token (separate trust domain)
+              </span>
+            }
+            description="Used only for Cortex requests. The collector key above is never forwarded to Cortex."
+            className="space-y-2 border-t border-border pt-4"
+          >
             <Input
               type="password"
               value={cortexApiKey}
@@ -469,10 +615,7 @@ export default function SettingsPage() {
               placeholder="Optional — distinct from the collector key"
               className="font-mono text-sm"
             />
-            <p className="text-[11px] text-muted-foreground">
-              Used only for Cortex requests. The collector key above is never forwarded to Cortex.
-            </p>
-          </div>
+          </FormField>
         </CardContent>
       </Card>
 

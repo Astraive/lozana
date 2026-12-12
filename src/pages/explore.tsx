@@ -23,6 +23,7 @@ import { BarChart } from "@/components/charts/BarChart";
 import { PieChart } from "@/components/charts/PieChart";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { LiveStatus } from "@/components/ui/live-status";
 import {
   Play,
   Terminal,
@@ -406,9 +407,9 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                   className="h-8 gap-1.5 bg-primary text-primary-foreground font-semibold"
                 >
                   {queryResult.isLoading ? (
-                    <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                    <RefreshCw aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
                   ) : (
-                    <Play className="h-3.5 w-3.5 fill-current" />
+                    <Play aria-hidden="true" className="h-3.5 w-3.5 fill-current" />
                   )}
                   {queryResult.isLoading ? "Running..." : "Run LQL"}
                 </Button>
@@ -424,15 +425,18 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                 </span>
               </div>
 
-              <div className="flex items-center gap-3 text-xs text-muted-foreground">
+              <LiveStatus busy={queryResult.isLoading} className="flex items-center gap-3 text-xs text-muted-foreground">
+                {queryResult.isLoading && (
+                  <span className="sr-only">Running LQL query...</span>
+                )}
                 {queryResult.data?.duration_ms !== undefined && (
                   <div className="flex items-center gap-1 font-mono">
-                    <Zap className="h-3.5 w-3.5 text-amber-400" />
+                    <Zap aria-hidden="true" className="h-3.5 w-3.5 text-amber-400" />
                     <span>{queryResult.data.duration_ms}ms</span>
                   </div>
                 )}
                 <span className="font-mono">{rows.length} rows</span>
-              </div>
+              </LiveStatus>
             </div>
           </CardContent>
         </Card>
@@ -440,9 +444,9 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
 
       {/* Diagnostics / Error Banner (LQL diagnostics and generic/network failures) */}
       {queryErrorDisplay && (
-        <div role="alert" className="p-3 rounded-lg bg-red-500/10 border border-red-500/30 text-xs space-y-1">
+        <div role="alert" aria-live="assertive" className="p-3 rounded-lg bg-red-500/10 border border-red-500/30 text-xs space-y-1">
           <div className="flex items-center gap-1.5 text-red-400 font-semibold">
-            <AlertTriangle className="h-4 w-4" />
+            <AlertTriangle aria-hidden="true" className="h-4 w-4" />
             <span>{queryErrorDisplay.title}</span>
           </div>
           {queryErrorDisplay.messages.map((message, i) => (

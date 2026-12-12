@@ -1,8 +1,10 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQueryEvents } from "@/lib/hooks";
 import { useDashboardStore } from "@/stores/dashboard.store";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { LiveStatus } from "@/components/ui/live-status";
+import { AsyncStateCard } from "@/components/ui/async-state-card";
 import {
   MoreVertical,
   Edit2,
@@ -24,6 +26,8 @@ import {
 import type { Panel } from "@/types/dashboard";
 import type { QueryResult } from "@/types/event";
 import { isPanelQueryEnabled } from "./panel-query-enabled";
+
+const PANEL_STATUS_THROTTLE_MS = 5000;
 
 interface PanelWrapperProps {
   panel: Panel;
@@ -63,6 +67,47 @@ export function PanelWrapper({
     setIsFullscreen((prev) => !prev);
   };
 
+  const durationMs = queryResult.data?.duration_ms;
+  const hasError = Boolean(queryResult.error);
+
+  const [statusMessage, setStatusMessage] = useState<string>(() => {
+    if (hasError) return "";
+    if (queryResult.isFetching) return `Loading ${panel.title}...`;
+    if (durationMs !== undefined) return `${panel.title} updated in ${durationMs}ms`;
+    return "";
+  });
+  const lastCompletedAtRef = useRef<number>(0);
+
+  useEffect(() => {
+    let nextMessage: string | null = null;
+    const now = Date.now();
+    const withinThrottle =
+      lastCompletedAtRef.current > 0 &&
+      now - lastCompletedAtRef.current < PANEL_STATUS_THROTTLE_MS;
+
+    if (hasError) {
+      nextMessage = "";
+    } else if (queryResult.isFetching) {
+      if (!withinThrottle) {
+        nextMessage =
+          lastCompletedAtRef.current > 0
+            ? `Refreshing ${panel.title}...`
+            : `Loading ${panel.title}...`;
+      }
+    } else if (durationMs !== undefined) {
+      if (!withinThrottle) {
+        lastCompletedAtRef.current = now;
+        nextMessage = `${panel.title} updated in ${durationMs}ms`;
+      }
+    }
+
+    if (nextMessage === null) return;
+    const timer = setTimeout(() => {
+      setStatusMessage(nextMessage);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [panel.title, queryResult.isFetching, durationMs, hasError]);
+
   return (
     <Card
       className={`bg-card border-border flex flex-col overflow-hidden transition-all shadow-sm ${
@@ -84,16 +129,20 @@ export function PanelWrapper({
         </div>
 
         <div className="flex items-center gap-1">
-          {queryResult.data?.duration_ms !== undefined && (
+          {durationMs !== undefined && (
             <span className="text-[10px] font-mono text-muted-foreground/80 flex items-center gap-0.5 mr-1">
-              <Zap className="h-2.5 w-2.5 text-amber-400" />
-              {queryResult.data.duration_ms}ms
+              <Zap aria-hidden="true" className="h-2.5 w-2.5 text-amber-400" />
+              {durationMs}ms
             </span>
           )}
 
           {queryResult.isFetching && (
-            <RefreshCw className="h-3 w-3 animate-spin text-muted-foreground mr-1" />
+            <RefreshCw aria-hidden="true" className="h-3 w-3 animate-spin text-muted-foreground mr-1" />
           )}
+
+          <LiveStatus as="span" srOnly busy={queryResult.isFetching}>
+            {statusMessage}
+          </LiveStatus>
 
           <Button
             variant="ghost"
@@ -141,10 +190,14 @@ export function PanelWrapper({
 
       <CardContent className="p-3 flex-1 overflow-auto flex flex-col">
         {queryResult.error ? (
-          <div className="flex-1 flex flex-col items-center justify-center text-center p-4 space-y-2 text-destructive">
-            <AlertCircle className="h-6 w-6" />
-            <p className="text-xs font-mono">{queryResult.error.message}</p>
-          </div>
+          <AsyncStateCard
+            variant="inline"
+            state="error"
+            icon={<AlertCircle className="h-6 w-6 text-destructive" />}
+            description={queryResult.error.message}
+            className="flex-1 p-4 space-y-2 text-destructive"
+            descriptionClassName="text-xs font-mono text-destructive"
+          />
         ) : (
           children(queryResult.data, queryResult.isLoading, queryResult.error)
         )}
