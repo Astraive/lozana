@@ -18,6 +18,14 @@ export interface QueryHistoryEntry {
   error?: string;
 }
 
+export interface SavedQuery {
+  id: string;
+  title: string;
+  query: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface QuerySnippet {
   id: string;
   title: string;
@@ -83,6 +91,7 @@ interface QueryStoreState {
   activeTabId: string;
   history: QueryHistoryEntry[];
   cachedAttributes: string[];
+  savedQueries: SavedQuery[];
 
   // Tab actions
   addTab: (query?: string, title?: string) => string;
@@ -98,6 +107,11 @@ interface QueryStoreState {
 
   // Session attribute cache for Monaco autocomplete
   cacheAttributesFromRows: (rows: Record<string, unknown>[]) => void;
+
+  // Saved query actions
+  saveQuery: (entry: { title: string; query: string }) => SavedQuery | null;
+  updateSavedQuery: (id: string, updates: { title?: string; query?: string }) => boolean;
+  deleteSavedQuery: (id: string) => void;
 
   // Quick getter
   getActiveQuery: () => string;
@@ -119,6 +133,7 @@ export const useQueryStore = create<QueryStoreState>()(
       activeTabId: "tab-1",
       history: [],
       cachedAttributes: [],
+      savedQueries: [],
 
       addTab: (query = "from events | limit 100", title) => {
         const nextId = "tab-" + Math.random().toString(36).substring(2, 9);
@@ -231,6 +246,50 @@ export const useQueryStore = create<QueryStoreState>()(
         }
       },
 
+      saveQuery: ({ title, query }) => {
+        const trimmedTitle = title.trim();
+        const trimmedQuery = query.trim();
+        if (!trimmedTitle || !trimmedQuery) return null;
+
+        const now = new Date().toISOString();
+        const item: SavedQuery = {
+          id: "sq-" + Math.random().toString(36).substring(2, 9),
+          title: trimmedTitle,
+          query: trimmedQuery,
+          createdAt: now,
+          updatedAt: now,
+        };
+        set((s) => ({
+          savedQueries: [item, ...s.savedQueries],
+        }));
+        return item;
+      },
+
+      updateSavedQuery: (id, updates) => {
+        const existing = get().savedQueries.find((item) => item.id === id);
+        if (!existing) return false;
+
+        const nextTitle = updates.title !== undefined ? updates.title.trim() : existing.title;
+        const nextQuery = updates.query !== undefined ? updates.query.trim() : existing.query;
+        if (!nextTitle || !nextQuery) return false;
+
+        const now = new Date().toISOString();
+        set((s) => ({
+          savedQueries: s.savedQueries.map((item) =>
+            item.id === id
+              ? { ...item, title: nextTitle, query: nextQuery, updatedAt: now }
+              : item
+          ),
+        }));
+        return true;
+      },
+
+      deleteSavedQuery: (id) => {
+        set((s) => ({
+          savedQueries: s.savedQueries.filter((item) => item.id !== id),
+        }));
+      },
+
       getActiveQuery: () => {
         const activeTab = get().tabs.find((t) => t.id === get().activeTabId);
         return activeTab?.query || "from events | limit 100";
@@ -242,7 +301,16 @@ export const useQueryStore = create<QueryStoreState>()(
         tabs: state.tabs,
         activeTabId: state.activeTabId,
         history: state.history,
+        savedQueries: state.savedQueries,
       }),
+      merge: (persistedState, currentState) => {
+        const persisted = (persistedState ?? {}) as Partial<QueryStoreState>;
+        return {
+          ...currentState,
+          ...persisted,
+          savedQueries: Array.isArray(persisted.savedQueries) ? persisted.savedQueries : [],
+        };
+      },
     }
   )
 );
