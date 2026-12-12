@@ -71,7 +71,6 @@ interface DashboardStoreState {
   duplicateDashboard: (id: string) => string;
   setActiveDashboardId: (id: string) => void;
   resetToPresets: () => void;
-  setIsEditingLayout: (editing: boolean) => void;
 
   // Panel actions
   addPanelToActiveDashboard: (panel: Omit<Panel, "id">) => string;
@@ -83,6 +82,7 @@ interface DashboardStoreState {
 
   // Variable actions
   setVariableValue: (name: string, value: string) => void;
+  setIsEditingLayout: (editing: boolean) => void;
   getActiveDashboard: () => Dashboard | undefined;
   interpolateQuery: (query: string) => string;
 }
@@ -165,8 +165,6 @@ export const useDashboardStore = create<DashboardStoreState>()(
           activeDashboardId: STARTER_PRESETS[0].id,
         });
       },
-
-      setIsEditingLayout: (isEditingLayout) => set({ isEditingLayout }),
 
       addPanelToActiveDashboard: (panel) => {
         const activeDash = get().getActiveDashboard();
@@ -309,6 +307,8 @@ export const useDashboardStore = create<DashboardStoreState>()(
           variableValues: { ...s.variableValues, [name]: value },
         }));
       },
+
+      setIsEditingLayout: (isEditingLayout) => set({ isEditingLayout }),
 
       getActiveDashboard: () => {
         const activeId = get().activeDashboardId;

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useQueryEvents } from "@/lib/hooks";
+import { useAppStore } from "@/stores/app.store";
 import { interpolateDashboardQuery, useDashboardStore } from "@/stores/dashboard.store";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -59,6 +60,12 @@ export function PanelWrapper({
   );
   const movePanelInActiveDashboard = useDashboardStore((s) => s.movePanelInActiveDashboard);
   const resizePanelInActiveDashboard = useDashboardStore((s) => s.resizePanelInActiveDashboard);
+  const autoRefreshInterval = useAppStore((s) => s.autoRefreshInterval);
+  const effectiveRefetchInterval =
+    refetchInterval ??
+    (Number.isFinite(autoRefreshInterval) && autoRefreshInterval > 0
+      ? autoRefreshInterval * 1000
+      : false);
 
   const finalQuery = variableValues
     ? interpolateDashboardQuery(panel.query, variableValues)
@@ -71,7 +78,7 @@ export function PanelWrapper({
     500,
     isPanelQueryEnabled(panel, enabled),
     undefined,
-    refetchInterval,
+    effectiveRefetchInterval,
   );
 
   const panelIndex = activePanels ? activePanels.findIndex((p) => p.id === panel.id) : -1;

@@ -19,9 +19,10 @@ export interface QueryHistoryEntry {
 
 export interface SavedQuery {
   id: string;
-  name: string;
+  title: string;
   query: string;
   createdAt: string;
+  updatedAt: string;
 }
 
 export interface QuerySnippet {
@@ -103,8 +104,9 @@ interface QueryStoreState {
   clearHistory: () => void;
 
   // Saved query actions
-  addSavedQuery: (name: string, query: string) => string;
-  removeSavedQuery: (id: string) => void;
+  saveQuery: (entry: { title: string; query: string }) => SavedQuery | null;
+  updateSavedQuery: (id: string, updates: { title?: string; query?: string }) => boolean;
+  deleteSavedQuery: (id: string) => void;
 
   // Quick getter
   getActiveQuery: () => string;
@@ -200,23 +202,47 @@ export const useQueryStore = create<QueryStoreState>()(
 
       clearHistory: () => set({ history: [] }),
 
-      addSavedQuery: (name, query) => {
-        const id = "sq-" + Math.random().toString(36).substring(2, 9);
+      saveQuery: ({ title, query }) => {
+        const trimmedTitle = title.trim();
+        const trimmedQuery = query.trim();
+        if (!trimmedTitle || !trimmedQuery) return null;
+
+        const now = new Date().toISOString();
         const item: SavedQuery = {
-          id,
-          name: name.trim(),
-          query: query.trim(),
-          createdAt: new Date().toISOString(),
+          id: "sq-" + Math.random().toString(36).substring(2, 9),
+          title: trimmedTitle,
+          query: trimmedQuery,
+          createdAt: now,
+          updatedAt: now,
         };
         set((s) => ({
-          savedQueries: [item, ...(s.savedQueries ?? [])],
+          savedQueries: [item, ...s.savedQueries],
         }));
-        return id;
+        return item;
       },
 
-      removeSavedQuery: (id) => {
+      updateSavedQuery: (id, updates) => {
+        const existing = get().savedQueries.find((item) => item.id === id);
+        if (!existing) return false;
+
+        const nextTitle = updates.title !== undefined ? updates.title.trim() : existing.title;
+        const nextQuery = updates.query !== undefined ? updates.query.trim() : existing.query;
+        if (!nextTitle || !nextQuery) return false;
+
+        const now = new Date().toISOString();
         set((s) => ({
-          savedQueries: (s.savedQueries ?? []).filter((q) => q.id !== id),
+          savedQueries: s.savedQueries.map((item) =>
+            item.id === id
+              ? { ...item, title: nextTitle, query: nextQuery, updatedAt: now }
+              : item
+          ),
+        }));
+        return true;
+      },
+
+      deleteSavedQuery: (id) => {
+        set((s) => ({
+          savedQueries: s.savedQueries.filter((item) => item.id !== id),
         }));
       },
 
@@ -233,6 +259,14 @@ export const useQueryStore = create<QueryStoreState>()(
         history: state.history,
         savedQueries: state.savedQueries,
       }),
+      merge: (persistedState, currentState) => {
+        const persisted = (persistedState ?? {}) as Partial<QueryStoreState>;
+        return {
+          ...currentState,
+          ...persisted,
+          savedQueries: Array.isArray(persisted.savedQueries) ? persisted.savedQueries : [],
+        };
+      },
     }
   )
 );

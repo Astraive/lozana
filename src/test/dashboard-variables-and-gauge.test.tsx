@@ -107,7 +107,7 @@ describe("Template variables, starter presets, and GaugePanel units", () => {
       500,
       true,
       undefined,
-      undefined
+      false
     );
 
     act(() => {
@@ -120,7 +120,7 @@ describe("Template variables, starter presets, and GaugePanel units", () => {
       500,
       true,
       undefined,
-      undefined
+      false
     );
 
     act(() => {
@@ -133,7 +133,7 @@ describe("Template variables, starter presets, and GaugePanel units", () => {
       500,
       true,
       undefined,
-      undefined
+      false
     );
   });
 

@@ -30,10 +30,10 @@ import {
   Upload,
   Copy,
   Trash2,
-  Edit2,
   RotateCcw,
   Check,
   ChevronDown,
+  Edit2,
 } from "lucide-react";
 import { toast } from "sonner";
 import type { Panel } from "@/types/dashboard";
@@ -199,11 +199,6 @@ export default function DashboardsPage() {
             {isEditingLayout ? "Finish Editing" : "Edit Layout"}
           </Button>
 
-          <Button size="sm" onClick={handleAddNewPanel} className="h-8 text-xs gap-1.5 bg-primary">
-            <Plus className="h-3.5 w-3.5" />
-            Add Panel
-          </Button>
-
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button variant="outline" size="sm" className="h-8 text-xs gap-1">
@@ -237,6 +232,11 @@ export default function DashboardsPage() {
               )}
             </DropdownMenuContent>
           </DropdownMenu>
+
+          <Button size="sm" onClick={handleAddNewPanel} className="h-8 text-xs gap-1.5 bg-primary">
+            <Plus className="h-3.5 w-3.5" />
+            Add Panel
+          </Button>
         </div>
       </div>
 
