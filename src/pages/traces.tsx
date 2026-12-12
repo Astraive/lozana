@@ -1,6 +1,8 @@
 import { useState, type FormEvent } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import { useTraceEvents, useQueryEvents } from "@/lib/hooks";
+import { lqlStringLiteral } from "@/lib/lql/query-contract";
+import { errorMessage } from "@/lib/page-logic";
 import { buildTraceTree, type TraceSpan } from "@/lib/traces/trace-builder";
 import { TraceWaterfall } from "@/components/traces/TraceWaterfall";
 import { SpanDetailPanel } from "@/components/traces/SpanDetailPanel";
@@ -14,7 +16,10 @@ import {
   ArrowRight,
   RefreshCw,
   AlertTriangle,
+  X,
 } from "lucide-react";
+
+const EMPTY_PARAMS: Record<string, { type?: string; value: unknown }> = {};
 
 interface TraceSearchFormProps {
   traceId: string;
@@ -59,6 +64,7 @@ export default function TracesPage() {
   const navigate = useNavigate();
 
   const activeTraceId = searchParams.get("trace_id") || "";
+  const activeService = (searchParams.get("service") || "").trim();
   const [selectedSpan, setSelectedSpan] = useState<TraceSpan | null>(null);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [previousTraceId, setPreviousTraceId] = useState(activeTraceId);
@@ -74,16 +80,28 @@ export default function TracesPage() {
   // TanStack query for trace events
   const traceQuery = useTraceEvents(activeTraceId);
 
+  const recentTracesLql = activeService
+    ? `from events | where trace_id != "" and service = ${lqlStringLiteral(activeService)} | summarize event_count = count(), max_duration_ms = max(duration_ms) by trace_id, service | sort max_duration_ms desc | take 6`
+    : 'from events | where trace_id != "" | summarize event_count = count(), max_duration_ms = max(duration_ms) by trace_id, service | sort max_duration_ms desc | take 6';
+
   // Fetch recent active traces for quick suggestions
   const recentTracesQuery = useQueryEvents(
-    'from events | where trace_id != "" | summarize event_count = count(), max_duration_ms = max(duration_ms) by trace_id, service | sort max_duration_ms desc | take 6',
-    {},
+    recentTracesLql,
+    EMPTY_PARAMS,
     6,
     !activeTraceId
   );
 
   const handleSearch = (traceId: string) => {
-    setSearchParams({ trace_id: traceId });
+    const nextParams: Record<string, string> = { trace_id: traceId };
+    if (activeService) nextParams.service = activeService;
+    setSearchParams(nextParams);
+  };
+
+  const handleClearServiceFilter = () => {
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.delete("service");
+    setSearchParams(nextParams);
   };
 
   const handleSelectTraceSuggestion = (traceId: string) => {
@@ -118,6 +136,23 @@ export default function TracesPage() {
         />
       </div>
 
+      {/* Active Service Filter Chip */}
+      {activeService && (
+        <div className="flex items-center gap-2">
+          <Badge variant="secondary" className="text-xs font-mono gap-1.5 pr-1">
+            <span>Service: {activeService}</span>
+            <button
+              type="button"
+              onClick={handleClearServiceFilter}
+              aria-label="Clear service filter"
+              className="rounded-sm p-0.5 hover:bg-muted-foreground/20 transition-colors"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </Badge>
+        </div>
+      )}
+
       {/* Main Workspace */}
       <div className="flex-1 overflow-hidden">
         {!activeTraceId ? (
@@ -135,12 +170,41 @@ export default function TracesPage() {
             </div>
 
             {/* Suggestions */}
-            {recentTracesQuery.data?.rows && recentTracesQuery.data.rows.length > 0 && (
-              <div className="w-full space-y-2 text-left pt-2">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
-                  <Sparkles className="h-3.5 w-3.5 text-primary" />
-                  Recent Active Traces
-                </span>
+            <div className="w-full space-y-2 text-left pt-2">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+                <Sparkles className="h-3.5 w-3.5 text-primary" />
+                {activeService ? `Recent Active Traces (${activeService})` : "Recent Active Traces"}
+              </span>
+
+              {recentTracesQuery.isLoading ? (
+                <div className="p-6 text-center text-xs text-muted-foreground border border-dashed border-border rounded-lg bg-card/40 flex items-center justify-center gap-2">
+                  <RefreshCw className="h-3.5 w-3.5 animate-spin text-primary" />
+                  <span>
+                    {activeService
+                      ? `Loading recent traces for ${activeService}…`
+                      : "Loading recent traces…"}
+                  </span>
+                </div>
+              ) : recentTracesQuery.isError ? (
+                <div
+                  role="alert"
+                  className="p-4 text-center text-xs border border-destructive/30 rounded-lg bg-destructive/[0.05] space-y-2"
+                >
+                  <p className="font-semibold text-destructive">Failed to load recent traces</p>
+                  <p className="text-muted-foreground font-mono">
+                    {errorMessage(recentTracesQuery.error)}
+                  </p>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => recentTracesQuery.refetch()}
+                    className="h-7 text-xs gap-1.5"
+                  >
+                    <RefreshCw className="h-3 w-3" />
+                    Retry
+                  </Button>
+                </div>
+              ) : recentTracesQuery.data?.rows && recentTracesQuery.data.rows.length > 0 ? (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {recentTracesQuery.data.rows.map((r, i) => {
                     const tid = String(r.trace_id || "");
@@ -167,8 +231,14 @@ export default function TracesPage() {
                     );
                   })}
                 </div>
-              </div>
-            )}
+              ) : (
+                <div className="p-6 text-center text-xs text-muted-foreground border border-dashed border-border rounded-lg bg-card/40">
+                  {activeService
+                    ? `No recent traces found for service "${activeService}".`
+                    : "No recent traces found."}
+                </div>
+              )}
+            </div>
           </div>
         ) : traceQuery.isLoading ? (
           <div className="h-full flex flex-col items-center justify-center space-y-3">
