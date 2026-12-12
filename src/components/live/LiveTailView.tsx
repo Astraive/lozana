@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useMemo } from "react";
+import { Link } from "react-router-dom";
 import {
   LiveStreamClient,
   matchesStreamLevel,
@@ -8,6 +9,7 @@ import {
   type StreamConnectionStatus,
 } from "@/lib/api/streaming";
 import { compileSafeRegex, testRegexSafely } from "@/lib/api/safe-regex";
+import { useAppStore } from "@/stores/app.store";
 import { EventDetailDrawer } from "@/components/explorer/EventDetailDrawer";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -22,12 +24,18 @@ import {
   Highlighter,
   Zap,
   RotateCw,
+  AlertTriangle,
+  WifiOff,
+  X,
 } from "lucide-react";
 import type { LozaEvent } from "@/types/event";
 
 export function LiveTailView() {
+  const wsUrl = useAppStore((s) => s.wsUrl);
   const [client] = useState(() => new LiveStreamClient(1000));
   const [status, setStatus] = useState<StreamConnectionStatus>("disconnected");
+  const [connectionError, setConnectionError] = useState<string | null>(null);
+  const [errorBannerDismissed, setErrorBannerDismissed] = useState(false);
   const [stats, setStats] = useState<StreamStats>(client.getStats());
   const [events, setEvents] = useState<LozaEvent[]>([]);
   const [isPaused, setIsPaused] = useState(false);
@@ -48,9 +56,16 @@ export function LiveTailView() {
 
   // Initialize client lifecycle
   useEffect(() => {
-    const unsubStatus = client.onStatus((newStatus) => {
+    const unsubStatus = client.onStatus((newStatus, error) => {
       setStatus(newStatus);
       setIsPaused(newStatus === "paused");
+      if (newStatus === "connecting" || newStatus === "connected") {
+        setConnectionError(null);
+        setErrorBannerDismissed(false);
+      } else if (error) {
+        setConnectionError(error);
+        setErrorBannerDismissed(false);
+      }
     });
 
     const unsubStats = client.onStats((newStats) => {
@@ -132,6 +147,11 @@ export function LiveTailView() {
     });
   }, [events, serviceFilter, levelFilter, displayRegex]);
 
+  const isErrorState =
+    status === "error" || (status === "reconnecting" && Boolean(connectionError));
+  const showInlineErrorBanner =
+    isErrorState && displayEvents.length > 0 && !errorBannerDismissed;
+
   return (
     <div className="flex flex-col h-[calc(100vh-12rem)] min-h-[500px] bg-card border border-border rounded-xl overflow-hidden shadow-sm">
       {/* Stream Controls Top Bar */}
@@ -151,7 +171,11 @@ export function LiveTailView() {
                     : "bg-red-400"
                 }`}
               />
-              <span className="text-xs font-semibold uppercase tracking-wider font-mono capitalize">
+              <span
+                className={`text-xs font-semibold uppercase tracking-wider font-mono ${
+                  status === "error" ? "text-red-400" : ""
+                }`}
+              >
                 {status}
               </span>
             </div>
@@ -174,7 +198,7 @@ export function LiveTailView() {
 
           {/* Action Buttons */}
           <div className="flex items-center gap-2">
-            {(status === "disconnected" || status === "error") && (
+            {(status === "disconnected" || status === "error" || status === "reconnecting") && (
               <Button
                 variant="outline"
                 size="sm"
@@ -282,19 +306,147 @@ export function LiveTailView() {
         )}
       </div>
 
+      {/* Dismissible Inline Error Banner when buffered events are visible */}
+      {showInlineErrorBanner && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-red-950/30 border-b border-red-900/50 text-xs flex-shrink-0"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <AlertTriangle className="h-4 w-4 text-red-400 flex-shrink-0" />
+            <span className="text-red-200 font-medium truncate">
+              {connectionError || "Unable to connect to Collector stream."}
+            </span>
+            <span className="hidden sm:inline-block text-[11px] font-mono text-muted-foreground truncate">
+              ({wsUrl})
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5 flex-shrink-0">
+            <Button
+              variant="destructive"
+              size="sm"
+              onClick={() => client.reconnect()}
+              className="h-6 px-2.5 text-xs gap-1"
+            >
+              <RotateCw className="h-3 w-3" />
+              Reconnect
+            </Button>
+            <Button variant="outline" size="sm" asChild className="h-6 px-2.5 text-xs">
+              <Link to="/settings">Check Settings</Link>
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Dismiss error"
+              onClick={() => setErrorBannerDismissed(true)}
+              className="h-6 w-6 text-muted-foreground hover:text-foreground"
+            >
+              <X className="h-3.5 w-3.5" />
+            </Button>
+          </div>
+        </div>
+      )}
+
       {/* Real-time Streaming Event Log Stream Table */}
       <div
         ref={listRef}
         className="flex-1 overflow-y-auto font-mono text-[11px] p-2 bg-log-surface space-y-0.5"
       >
         {displayEvents.length === 0 ? (
-          <div className="flex flex-col items-center justify-center h-full text-center space-y-2 text-muted-foreground py-20">
-            <Activity className="h-8 w-8 animate-pulse text-muted-foreground/50" />
-            <p className="text-xs">Waiting for live wide events to stream from Collector (:9308)...</p>
-            <span className="text-[10px] text-muted-foreground/60 font-mono">
-              Endpoint: /ws/tail (WebSocket)
-            </span>
-          </div>
+          isErrorState ? (
+            <div className="flex items-center justify-center h-full p-6">
+              <div
+                role="alert"
+                className="w-full max-w-md bg-red-950/20 border border-red-900/50 rounded-xl p-6 text-center shadow-lg font-sans"
+              >
+                <div className="w-10 h-10 rounded-full bg-red-500/10 border border-red-500/25 flex items-center justify-center mx-auto mb-3.5 text-red-500">
+                  <AlertTriangle className="h-5 w-5" />
+                </div>
+                <h2 className="text-base font-semibold text-foreground mb-1.5">
+                  Live tail connection failed
+                </h2>
+                <p className="text-xs text-muted-foreground leading-relaxed mb-4">
+                  {connectionError ||
+                    "Unable to connect to Collector stream. Verify the Collector is running or review your endpoint settings."}
+                </p>
+                <div className="font-mono text-[11px] text-foreground/80 bg-muted/60 border border-red-900/30 rounded-md px-3 py-1.5 mb-5 inline-block max-w-full break-all">
+                  Endpoint: {wsUrl} (WebSocket)
+                </div>
+                <div className="flex items-center justify-center gap-2.5">
+                  <Button
+                    variant="destructive"
+                    size="sm"
+                    onClick={() => client.reconnect()}
+                    className="gap-1.5"
+                  >
+                    <RotateCw className="h-3.5 w-3.5" />
+                    Reconnect
+                  </Button>
+                  <Button variant="outline" size="sm" asChild>
+                    <Link to="/settings">Check Settings</Link>
+                  </Button>
+                </div>
+              </div>
+            </div>
+          ) : status === "disconnected" ? (
+            <div className="flex items-center justify-center h-full p-6">
+              <div
+                role={connectionError ? "alert" : undefined}
+                className="w-full max-w-md bg-card/60 border border-border rounded-xl p-6 text-center font-sans"
+              >
+                <div className="w-10 h-10 rounded-full bg-muted/60 border border-border flex items-center justify-center mx-auto mb-3.5 text-muted-foreground">
+                  <WifiOff className="h-5 w-5" />
+                </div>
+                <h2 className="text-base font-semibold text-foreground mb-1.5">
+                  Live tail disconnected
+                </h2>
+                <p className="text-xs text-muted-foreground leading-relaxed mb-4">
+                  {connectionError || "The live tail stream is currently disconnected."}
+                </p>
+                <div className="font-mono text-[11px] text-muted-foreground bg-muted/60 border border-border rounded-md px-3 py-1.5 mb-5 inline-block max-w-full break-all">
+                  Endpoint: {wsUrl} (WebSocket)
+                </div>
+                <div className="flex items-center justify-center gap-2.5">
+                  <Button
+                    variant="default"
+                    size="sm"
+                    onClick={() => client.reconnect()}
+                    className="gap-1.5"
+                  >
+                    <RotateCw className="h-3.5 w-3.5" />
+                    Reconnect
+                  </Button>
+                  <Button variant="outline" size="sm" asChild>
+                    <Link to="/settings">Check Settings</Link>
+                  </Button>
+                </div>
+              </div>
+            </div>
+          ) : status === "connecting" || status === "reconnecting" ? (
+            <div className="flex flex-col items-center justify-center h-full text-center space-y-2 text-muted-foreground py-20">
+              <Activity className="h-8 w-8 animate-pulse text-amber-400/70" />
+              <p className="text-xs">Connecting to Collector stream...</p>
+              <span className="text-[10px] text-muted-foreground/60 font-mono">
+                Endpoint: {wsUrl} (WebSocket)
+              </span>
+            </div>
+          ) : events.length > 0 ? (
+            <div className="flex flex-col items-center justify-center h-full text-center space-y-2 text-muted-foreground py-20">
+              <Search className="h-7 w-7 text-muted-foreground/50" />
+              <p className="text-xs">No buffered events match the active filters.</p>
+              <span className="text-[10px] text-muted-foreground/60 font-mono">
+                Endpoint: {wsUrl} (WebSocket)
+              </span>
+            </div>
+          ) : (
+            <div className="flex flex-col items-center justify-center h-full text-center space-y-2 text-muted-foreground py-20">
+              <Activity className="h-8 w-8 animate-pulse text-muted-foreground/50" />
+              <p className="text-xs">Waiting for live wide events to stream...</p>
+              <span className="text-[10px] text-muted-foreground/60 font-mono">
+                Endpoint: {wsUrl} (WebSocket)
+              </span>
+            </div>
+          )
         ) : (
           displayEvents.map((evt, idx) => {
             const time = evt.timestamp ? evt.timestamp.substring(11, 19) : "--:--:--";

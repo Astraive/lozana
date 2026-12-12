@@ -319,7 +319,7 @@ export function ServiceTopologyGraph({
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() => navigate(`/traces?trace_id=&service=${encodeURIComponent(activeNode.name)}`)}
+                  onClick={() => navigate(`/traces?service=${encodeURIComponent(activeNode.name)}`)}
                   className="w-full text-xs gap-1.5"
                 >
                   <Activity className="h-3.5 w-3.5" />
