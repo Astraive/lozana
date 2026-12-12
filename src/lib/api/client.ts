@@ -3,6 +3,7 @@ import { readStoredValue } from "../storage";
 import {
   getDefaultCollectorUrl,
   getDefaultWsUrl,
+  isRootRelativePath,
   validateEndpointUrl,
   type EndpointPurpose,
 } from "./endpoint-policy";
@@ -70,7 +71,14 @@ export function validateBaseUrl(rawUrl: string): URL {
   if (typeof rawUrl !== "string" || !rawUrl.trim()) {
     throw new Error("Endpoint URL is required");
   }
-  const url = new URL(rawUrl.trim());
+  const trimmed = rawUrl.trim();
+  if (trimmed.startsWith("//") || trimmed.startsWith("/\\")) {
+    throw new Error("Protocol-relative endpoint URLs are not allowed");
+  }
+  if (isRootRelativePath(trimmed)) {
+    return validateEndpointUrl(trimmed, { purpose: "http" });
+  }
+  const url = new URL(trimmed);
   if (!HTTP_PROTOCOLS.has(url.protocol)) {
     throw new Error(`Endpoint URL must use http or https; received ${url.protocol}`);
   }
@@ -98,8 +106,8 @@ function resolveEndpoint(
     if (!candidate) continue;
     const url = candidate.trim();
     try {
-      validateEndpointUrl(url, { purpose, requireTls });
-      return url;
+      const validated = validateEndpointUrl(url, { purpose, requireTls });
+      return isRootRelativePath(url) ? validated.toString().replace(/\/+$/, "") : url;
     } catch {
       // Reject unsafe or malformed configuration.
     }
@@ -110,7 +118,11 @@ function resolveEndpoint(
 /** Bearer credentials may only be sent over TLS or to a local loopback host. */
 export function isCredentialSafeTarget(baseUrl: string): boolean {
   try {
-    const url = new URL(baseUrl);
+    const trimmed = baseUrl.trim();
+    if (trimmed.startsWith("//") || trimmed.startsWith("/\\")) return false;
+    const url = isRootRelativePath(trimmed)
+      ? validateEndpointUrl(trimmed, { purpose: "http" })
+      : new URL(trimmed);
     return url.protocol === "https:" || (url.protocol === "http:" && isLoopbackHost(url.hostname));
   } catch {
     return false;

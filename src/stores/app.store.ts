@@ -64,31 +64,48 @@ function safeEndpoint(
   return fallback;
 }
 
-const DEFAULT_COLLECTOR_URL = safeEndpoint(
-  typeof window !== "undefined"
-    ? localStorage.getItem("loza-collector-url") ||
-      (import.meta.env.VITE_LOZANA_API_URL as string)
-    : null,
-  getDefaultCollectorUrl(),
-  "http"
-);
+function resolveDefaultCollectorUrl(): string {
+  return safeEndpoint(
+    import.meta.env.VITE_LOZANA_API_URL as string,
+    getDefaultCollectorUrl(),
+    "http"
+  );
+}
 
-const DEFAULT_CORTEX_URL = safeEndpoint(
-  typeof window !== "undefined"
-    ? localStorage.getItem("loza-cortex-url") ||
-      (import.meta.env.VITE_CORTEX_URL as string)
-    : null,
+const ENV_COLLECTOR_URL = resolveDefaultCollectorUrl();
+
+const ENV_CORTEX_URL = safeEndpoint(
+  import.meta.env.VITE_CORTEX_URL as string,
   "http://localhost:9312",
   "http"
 );
 
+function resolveDefaultWsUrl(): string {
+  return safeEndpoint(
+    (import.meta.env.VITE_WS_URL as string) ||
+      (import.meta.env.VITE_LOZANA_WS_URL as string),
+    getDefaultWsUrl(),
+    "websocket"
+  );
+}
+
+const ENV_WS_URL = resolveDefaultWsUrl();
+
+const DEFAULT_COLLECTOR_URL = safeEndpoint(
+  typeof window !== "undefined" ? localStorage.getItem("loza-collector-url") : null,
+  ENV_COLLECTOR_URL,
+  "http"
+);
+
+const DEFAULT_CORTEX_URL = safeEndpoint(
+  typeof window !== "undefined" ? localStorage.getItem("loza-cortex-url") : null,
+  ENV_CORTEX_URL,
+  "http"
+);
+
 const DEFAULT_WS_URL = safeEndpoint(
-  typeof window !== "undefined"
-    ? localStorage.getItem("loza-ws-url") ||
-      (import.meta.env.VITE_WS_URL as string) ||
-      (import.meta.env.VITE_LOZANA_WS_URL as string)
-    : null,
-  getDefaultWsUrl(),
+  typeof window !== "undefined" ? localStorage.getItem("loza-ws-url") : null,
+  ENV_WS_URL,
   "websocket"
 );
 
@@ -189,8 +206,8 @@ export const useAppStore = create<AppState>()(
       },
       setWsUrl: (url) => {
         const cleanUrl = url.trim();
-        writeStoredValue("loza-ws-url", cleanUrl);
         validateEndpointUrl(cleanUrl, { purpose: "websocket", requireTls: Boolean(get().apiKey) });
+        writeStoredValue("loza-ws-url", cleanUrl);
         set({ wsUrl: cleanUrl });
       },
       setApiKey: (key) => {
@@ -258,12 +275,12 @@ export const useAppStore = create<AppState>()(
           sessionStorage.removeItem("loza-api-key");
           sessionStorage.removeItem("loza-cortex-api-key");
         }
-        const defaultCollectorUrl = getDefaultCollectorUrl();
-        const defaultWsUrl = getDefaultWsUrl();
+        const defaultCollectorUrl = resolveDefaultCollectorUrl();
+        const defaultWsUrl = resolveDefaultWsUrl();
         const current = get();
         const scopeChanged =
           current.collectorUrl !== defaultCollectorUrl ||
-          current.cortexUrl !== "http://localhost:9312" ||
+          current.cortexUrl !== ENV_CORTEX_URL ||
           current.apiKey !== "" ||
           current.cortexApiKey !== "" ||
           current.activeCollector !== "" ||
@@ -272,7 +289,7 @@ export const useAppStore = create<AppState>()(
         if (scopeChanged) removeScopeQueries();
         set({
           collectorUrl: defaultCollectorUrl,
-          cortexUrl: "http://localhost:9312",
+          cortexUrl: ENV_CORTEX_URL,
           wsUrl: defaultWsUrl,
           apiKey: "",
           cortexApiKey: "",

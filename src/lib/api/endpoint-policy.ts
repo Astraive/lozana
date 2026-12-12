@@ -106,6 +106,29 @@ function allowedOriginKeys(): Set<string> {
   return keys;
 }
 
+export function isRootRelativePath(rawUrl: string): boolean {
+  const trimmed = rawUrl.trim();
+  return trimmed.startsWith("/") && !trimmed.startsWith("//") && !trimmed.startsWith("/\\");
+}
+
+function resolveSameOriginBase(): URL {
+  if (
+    typeof window !== "undefined" &&
+    window.location?.origin &&
+    window.location.origin !== "null"
+  ) {
+    try {
+      const originUrl = new URL(window.location.origin);
+      if (originUrl.protocol === "http:" || originUrl.protocol === "https:") {
+        return originUrl;
+      }
+    } catch {
+      // Fall through to loopback default.
+    }
+  }
+  return new URL("http://localhost");
+}
+
 export interface ValidateEndpointOptions {
   purpose?: EndpointPurpose;
   /** Reject plaintext URLs on non-loopback hosts (e.g. when a key is set). */
@@ -121,10 +144,29 @@ export function validateEndpointUrl(
     throw new EndpointValidationError("Endpoint URL is required");
   }
 
+  const trimmed = rawUrl.trim();
+  if (trimmed.startsWith("//") || trimmed.startsWith("/\\")) {
+    throw new EndpointValidationError("Protocol-relative endpoint URLs are not allowed");
+  }
+
+  const isRelative = isRootRelativePath(trimmed);
   let url: URL;
   try {
-    url = new URL(rawUrl.trim());
-  } catch {
+    if (isRelative) {
+      const base = resolveSameOriginBase();
+      url = new URL(trimmed, base);
+      if (url.origin !== base.origin) {
+        throw new EndpointValidationError("Relative endpoint URL must remain same-origin");
+      }
+      if (purpose === "websocket") {
+        if (url.protocol === "https:") url.protocol = "wss:";
+        else if (url.protocol === "http:") url.protocol = "ws:";
+      }
+    } else {
+      url = new URL(trimmed);
+    }
+  } catch (err) {
+    if (err instanceof EndpointValidationError) throw err;
     throw new EndpointValidationError("Endpoint URL is not a valid URL");
   }
 
