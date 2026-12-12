@@ -4,6 +4,7 @@ import { exportDashboardJson, importDashboardJson } from "@/lib/storage/dashboar
 import { DashboardGrid } from "@/components/dashboard/DashboardGrid";
 import { VariableBar } from "@/components/dashboard/VariableBar";
 import { PanelEditorModal } from "@/components/dashboard/PanelEditorModal";
+import { createDraftPanel } from "@/components/dashboard/new-panel";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -33,6 +34,7 @@ import {
   RotateCcw,
   Check,
   ChevronDown,
+  AlertTriangle,
 } from "lucide-react";
 import { toast } from "sonner";
 import type { Panel } from "@/types/dashboard";
@@ -46,18 +48,20 @@ export default function DashboardsPage() {
     deleteDashboard,
     duplicateDashboard,
     resetToPresets,
+    restoreStarterPresets,
     addPanelToActiveDashboard,
-    updatePanelInActiveDashboard,
     isEditingLayout,
     setIsEditingLayout,
     getActiveDashboard,
   } = useDashboardStore();
 
   const activeDashboard = getActiveDashboard() || dashboards[0];
+  const customDashboardCount = dashboards.filter((d) => !d.isPreset).length;
 
   // Modals state
   const [createOpen, setCreateOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const [newTitle, setNewTitle] = useState("");
   const [newDescription, setNewDescription] = useState("");
   const [importJson, setImportJson] = useState("");
@@ -115,23 +119,20 @@ export default function DashboardsPage() {
   };
 
   const handleAddNewPanel = () => {
-    const newId = addPanelToActiveDashboard({
-      title: "New Time Series",
-      type: "timeseries",
-      query: "from events | summarize event_count = count() by bin(timestamp, 5m) | sort bin asc",
-      position: { x: 0, y: 100, w: 6, h: 4 },
-      visualization: { chartType: "area", color: "#3b82f6" },
-    });
-    const panel = activeDashboard.panels.find((p) => p.id === newId) || {
-      id: newId,
-      title: "New Time Series",
-      type: "timeseries" as const,
-      query: "from events | summarize event_count = count() by bin(timestamp, 5m) | sort bin asc",
-      position: { x: 0, y: 100, w: 6, h: 4 },
-      visualization: { chartType: "area" as const, color: "#3b82f6" },
-    };
-    setEditingPanel(panel);
+    setEditingPanel(createDraftPanel());
     setNewPanelOpen(true);
+  };
+
+  const handleRestorePresetsOnly = () => {
+    restoreStarterPresets();
+    setResetConfirmOpen(false);
+    toast.success("Restored starter presets while keeping custom dashboards");
+  };
+
+  const handleResetAllDashboards = () => {
+    resetToPresets();
+    setResetConfirmOpen(false);
+    toast.success("Reset all dashboards to starter presets");
   };
 
   return (
@@ -203,7 +204,11 @@ export default function DashboardsPage() {
               isEditingLayout ? "bg-primary/20 text-primary border-primary/40" : ""
             }`}
           >
-            <Edit2 className="h-3.5 w-3.5" />
+            {isEditingLayout ? (
+              <Check className="h-3.5 w-3.5" />
+            ) : (
+              <Edit2 className="h-3.5 w-3.5" />
+            )}
             {isEditingLayout ? "Finish Editing" : "Edit Layout"}
           </Button>
 
@@ -229,7 +234,10 @@ export default function DashboardsPage() {
                 <Copy className="h-3.5 w-3.5" /> Duplicate Dashboard
               </DropdownMenuItem>
               <DropdownMenuSeparator />
-              <DropdownMenuItem onClick={resetToPresets} className="gap-2 text-muted-foreground">
+              <DropdownMenuItem
+                onClick={() => setResetConfirmOpen(true)}
+                className="gap-2 text-muted-foreground"
+              >
                 <RotateCcw className="h-3.5 w-3.5" /> Reset Starter Presets
               </DropdownMenuItem>
               {dashboards.length > 1 && !activeDashboard.isPreset && (
@@ -330,13 +338,66 @@ export default function DashboardsPage() {
         </DialogContent>
       </Dialog>
 
+      {/* Reset Starter Presets Confirmation Dialog */}
+      <Dialog open={resetConfirmOpen} onOpenChange={setResetConfirmOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-base flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4 text-amber-400" />
+              Reset Starter Presets
+            </DialogTitle>
+            <DialogDescription className="text-xs leading-relaxed">
+              Resetting all dashboards replaces your saved dashboards with the default starter
+              presets. You currently have{" "}
+              <span className="font-semibold text-foreground">
+                {customDashboardCount} custom {customDashboardCount === 1 ? "dashboard" : "dashboards"}
+              </span>
+              . You can restore starter presets without deleting custom dashboards, or perform a
+              full reset.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex flex-wrap justify-end gap-2 pt-3">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setResetConfirmOpen(false)}
+              className="text-xs"
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={handleRestorePresetsOnly}
+              className="text-xs"
+            >
+              Restore Presets Only
+            </Button>
+            <Button
+              variant="destructive"
+              size="sm"
+              onClick={handleResetAllDashboards}
+              className="text-xs"
+            >
+              Reset All Dashboards
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
       {/* Panel Editor Modal for adding new panel */}
       <PanelEditorModal
         panel={editingPanel}
         open={newPanelOpen}
-        onOpenChange={setNewPanelOpen}
+        onOpenChange={(open) => {
+          setNewPanelOpen(open);
+          if (!open) setEditingPanel(null);
+        }}
         onSave={(updated) => {
-          updatePanelInActiveDashboard(updated.id, updated);
+          const { id: _draftId, ...panelPayload } = updated;
+          void _draftId;
+          addPanelToActiveDashboard(panelPayload);
+          setEditingPanel(null);
           setNewPanelOpen(false);
         }}
       />
