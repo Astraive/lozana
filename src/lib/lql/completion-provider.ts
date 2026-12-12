@@ -7,9 +7,11 @@ import {
   LQL_OPERATORS,
   LQL_CANONICAL_FIELDS,
 } from "./monaco-lql";
+import { isLqlIdentifier } from "./query-contract";
 
 let isCompletionProviderRegistered = false;
 let isHoverProviderRegistered = false;
+let activeGetCustomAttributes: (() => string[]) | undefined;
 
 const FUNCTION_DOCS: Record<string, { desc: string; syntax: string; example: string }> = {
   bin: {
@@ -103,112 +105,136 @@ export function registerLqlCompletionProvider(
   monaco: typeof MonacoType,
   getCustomAttributes?: () => string[]
 ): void {
+  if (getCustomAttributes !== undefined) {
+    activeGetCustomAttributes = getCustomAttributes;
+  }
+
   if (isCompletionProviderRegistered && isHoverProviderRegistered) return;
 
   if (!isCompletionProviderRegistered) {
     monaco.languages.registerCompletionItemProvider(LQL_LANGUAGE_ID, {
-    provideCompletionItems: (model, position) => {
-      const word = model.getWordUntilPosition(position);
-      const range = {
-        startLineNumber: position.lineNumber,
-        endLineNumber: position.lineNumber,
-        startColumn: word.startColumn,
-        endColumn: word.endColumn,
-      };
+      triggerCharacters: ["."],
+      provideCompletionItems: (model, position) => {
+        const word = model.getWordUntilPosition(position);
+        const range = {
+          startLineNumber: position.lineNumber,
+          endLineNumber: position.lineNumber,
+          startColumn: word.startColumn,
+          endColumn: word.endColumn,
+        };
 
-      const suggestions: MonacoType.languages.CompletionItem[] = [];
+        const lineContent =
+          typeof model.getLineContent === "function"
+            ? model.getLineContent(position.lineNumber)
+            : "";
+        const linePrefix = lineContent.slice(0, Math.max(0, position.column - 1));
+        const dottedMatch = linePrefix.match(/[A-Za-z_][A-Za-z0-9_.]*$/);
+        const fieldRange = dottedMatch
+          ? {
+              startLineNumber: position.lineNumber,
+              endLineNumber: position.lineNumber,
+              startColumn: position.column - dottedMatch[0].length,
+              endColumn: position.column,
+            }
+          : range;
 
-      // 1. Snippets
-      for (const snippet of SNIPPETS) {
-        suggestions.push({
-          label: snippet.label,
-          kind: monaco.languages.CompletionItemKind.Snippet,
-          insertText: snippet.insertText,
-          insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
-          detail: snippet.detail,
-          documentation: snippet.documentation,
-          range,
-        });
-      }
+        const suggestions: MonacoType.languages.CompletionItem[] = [];
 
-      // 2. Keywords
-      for (const kw of LQL_KEYWORDS) {
-        suggestions.push({
-          label: kw,
-          kind: monaco.languages.CompletionItemKind.Keyword,
-          insertText: kw,
-          range,
-        });
-      }
-
-      for (const operator of LQL_OPERATORS) {
-        suggestions.push({
-          label: operator,
-          kind: monaco.languages.CompletionItemKind.Operator,
-          insertText: operator,
-          detail: `LQL infix operator: field ${operator} value`,
-          range,
-        });
-      }
-
-      // 3. Aggregates
-      for (const agg of LQL_AGGREGATES) {
-        suggestions.push({
-          label: agg,
-          kind: monaco.languages.CompletionItemKind.Function,
-          insertText: agg === "count"
-            ? "count()"
-            : agg === "percentile"
-            ? "percentile(${1:field}, ${2:95})"
-            : `${agg}(\${1:field})`,
-          insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
-          detail: `Aggregate function: ${agg}()`,
-          range,
-        });
-      }
-
-      // 4. Built-in functions
-      for (const fn of LQL_FUNCTIONS) {
-        const doc = FUNCTION_DOCS[fn];
-        suggestions.push({
-          label: fn,
-          kind: monaco.languages.CompletionItemKind.Function,
-          insertText: fn === "now" ? "now()" : `${fn}(\${1:arg})`,
-          insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
-          detail: doc?.syntax || `Function: ${fn}()`,
-          documentation: doc ? `${doc.desc}\n\nExample: \`${doc.example}\`` : undefined,
-          range,
-        });
-      }
-
-      // 5. Canonical Fields
-      for (const field of LQL_CANONICAL_FIELDS) {
-        suggestions.push({
-          label: field,
-          kind: monaco.languages.CompletionItemKind.Field,
-          insertText: field,
-          detail: "Loza Canonical Field",
-          range,
-        });
-      }
-
-      // 6. Dynamic schema custom attributes
-      if (getCustomAttributes) {
-        const customAttrs = getCustomAttributes();
-        for (const attr of customAttrs) {
+        // 1. Snippets
+        for (const snippet of SNIPPETS) {
           suggestions.push({
-            label: attr.startsWith("attrs.") ? attr : `attrs.${attr}`,
-            kind: monaco.languages.CompletionItemKind.Property,
-            insertText: attr.startsWith("attrs.") ? attr : `attrs.${attr}`,
-            detail: "Dynamic Event Attribute",
+            label: snippet.label,
+            kind: monaco.languages.CompletionItemKind.Snippet,
+            insertText: snippet.insertText,
+            insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+            detail: snippet.detail,
+            documentation: snippet.documentation,
             range,
           });
         }
-      }
 
-      return { suggestions };
-    },
-  });
+        // 2. Keywords
+        for (const kw of LQL_KEYWORDS) {
+          suggestions.push({
+            label: kw,
+            kind: monaco.languages.CompletionItemKind.Keyword,
+            insertText: kw,
+            range,
+          });
+        }
+
+        for (const operator of LQL_OPERATORS) {
+          suggestions.push({
+            label: operator,
+            kind: monaco.languages.CompletionItemKind.Operator,
+            insertText: operator,
+            detail: `LQL infix operator: field ${operator} value`,
+            range,
+          });
+        }
+
+        // 3. Aggregates
+        for (const agg of LQL_AGGREGATES) {
+          suggestions.push({
+            label: agg,
+            kind: monaco.languages.CompletionItemKind.Function,
+            insertText:
+              agg === "count"
+                ? "count()"
+                : agg === "percentile"
+                  ? "percentile(${1:field}, ${2:95})"
+                  : `${agg}(\${1:field})`,
+            insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+            detail: `Aggregate function: ${agg}()`,
+            range,
+          });
+        }
+
+        // 4. Built-in functions
+        for (const fn of LQL_FUNCTIONS) {
+          const doc = FUNCTION_DOCS[fn];
+          suggestions.push({
+            label: fn,
+            kind: monaco.languages.CompletionItemKind.Function,
+            insertText: fn === "now" ? "now()" : `${fn}(\${1:arg})`,
+            insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+            detail: doc?.syntax || `Function: ${fn}()`,
+            documentation: doc ? `${doc.desc}\n\nExample: \`${doc.example}\`` : undefined,
+            range,
+          });
+        }
+
+        // 5. Canonical Fields
+        for (const field of LQL_CANONICAL_FIELDS) {
+          suggestions.push({
+            label: field,
+            kind: monaco.languages.CompletionItemKind.Field,
+            insertText: field,
+            detail: "Loza Canonical Field",
+            range: fieldRange,
+          });
+        }
+
+        // 6. Dynamic schema custom attributes
+        if (activeGetCustomAttributes) {
+          const seen = new Set<string>();
+          for (const attr of activeGetCustomAttributes()) {
+            const fullKey = attr.startsWith("attrs.") ? attr : `attrs.${attr}`;
+            if (!isLqlIdentifier(fullKey) || seen.has(fullKey)) continue;
+            seen.add(fullKey);
+            suggestions.push({
+              label: fullKey,
+              kind: monaco.languages.CompletionItemKind.Property,
+              insertText: fullKey,
+              detail: "Dynamic Event Attribute",
+              range: fieldRange,
+            });
+          }
+        }
+
+        return { suggestions };
+      },
+    });
     isCompletionProviderRegistered = true;
   }
 

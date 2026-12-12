@@ -1,14 +1,23 @@
-import { useState, useCallback, useEffect, useRef } from "react";
+import { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import Editor, { type OnMount } from "@monaco-editor/react";
 import type * as MonacoType from "monaco-editor";
-import { listDatabaseConnections } from "@/lib/api/events";
+import { listDatabaseConnections, type LqlDiagnostic } from "@/lib/api/events";
 import { shouldSyncUrlQuery, resolveQueryError } from "@/lib/page-logic";
 import { useQueryEvents } from "@/lib/hooks";
 import { useQueryStore } from "@/stores/query.store";
 import { useAppStore } from "@/stores/app.store";
 import { registerLqlLanguage, LQL_LANGUAGE_ID } from "@/lib/lql/monaco-lql";
 import { registerLqlCompletionProvider } from "@/lib/lql/completion-provider";
+import {
+  LQL_MARKER_OWNER,
+  diagnosticsToMonacoMarkers,
+  extractCustomAttributes,
+  mergeDiagnostics,
+  resolveDiagnostics,
+  type ResolvedLqlDiagnostic,
+} from "@/lib/lql/diagnostics";
+import { validateLqlWithWasm } from "@/lib/lql/wasm-validator";
 import { resolveMetricValue } from "@/lib/timeseries-data";
 import { buildLqlWhere, buildLqlCountBy } from "@/lib/lql/query-contract";
 import { VisualQueryBuilder } from "@/components/lql/VisualQueryBuilder";
@@ -40,6 +49,7 @@ import {
   X,
   Pin,
   Split,
+  AlertCircle,
   AlertTriangle,
   RefreshCw,
 } from "lucide-react";
@@ -88,6 +98,11 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const [diffModalOpen, setDiffModalOpen] = useState(false);
 
   const editorRef = useRef<MonacoType.editor.IStandaloneCodeEditor | null>(null);
+  const monacoRef = useRef<typeof MonacoType | null>(null);
+  const customAttrsRef = useRef<string[]>([]);
+  const [editorReady, setEditorReady] = useState(false);
+  const [wasmDiagnostics, setWasmDiagnostics] = useState<LqlDiagnostic[]>([]);
+  const [activeDiagnosticIndex, setActiveDiagnosticIndex] = useState(0);
 
   const [databaseConnections, setDatabaseConnections] = useState<{ name: string; backend: string }[]>([]);
   useEffect(() => {
@@ -145,8 +160,11 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   // Monaco Editor Mount
   const handleEditorDidMount: OnMount = (editor, monaco) => {
     editorRef.current = editor;
+    monacoRef.current = monaco;
     registerLqlLanguage(monaco);
-    registerLqlCompletionProvider(monaco);
+    monaco.editor.setTheme(theme === "light" ? "lozana-light" : "lozana-dark");
+    registerLqlCompletionProvider(monaco, () => customAttrsRef.current);
+    setEditorReady(true);
 
     // Keyboard shortcut: Ctrl+Enter or Cmd+Enter to execute
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
@@ -154,8 +172,31 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     });
   };
 
-  const rows = queryResult.data?.rows ?? [];
+  const rows = useMemo(() => queryResult.data?.rows ?? [], [queryResult.data?.rows]);
   const columns = queryResult.data?.columns ?? [];
+
+  const customAttributes = useMemo(() => extractCustomAttributes(rows), [rows]);
+  useEffect(() => {
+    customAttrsRef.current = customAttributes;
+  }, [customAttributes]);
+
+  // Debounced client-side WASM validation (200ms)
+  useEffect(() => {
+    let cancelled = false;
+    if (!activeQuery.trim()) return;
+
+    const timer = window.setTimeout(() => {
+      void validateLqlWithWasm(activeQuery).then((result) => {
+        if (cancelled) return;
+        setWasmDiagnostics(result ?? []);
+      });
+    }, 200);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [activeQuery]);
 
   // Filter injection from Facet Sidebar
   const handleAddFilterFromFacet = (field: string, operator: "=" | "!=", value: string) => {
@@ -256,6 +297,74 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   }));
 
   const queryErrorDisplay = resolveQueryError(queryResult.error);
+
+  const serverDiagnostics = useMemo(() => {
+    if (!queryErrorDisplay?.diagnostics?.length) return [];
+    if (submittedQuery.trim() !== activeQuery.trim()) return [];
+    return queryErrorDisplay.diagnostics;
+  }, [queryErrorDisplay, submittedQuery, activeQuery]);
+
+  const mergedDiagnostics = useMemo(
+    () => mergeDiagnostics(activeQuery.trim() ? wasmDiagnostics : [], serverDiagnostics),
+    [activeQuery, wasmDiagnostics, serverDiagnostics]
+  );
+
+  const resolvedDiagnostics = useMemo(
+    () => resolveDiagnostics(activeQuery, mergedDiagnostics),
+    [activeQuery, mergedDiagnostics]
+  );
+
+  // Sync merged client + server diagnostics into Monaco model markers
+  useEffect(() => {
+    if (!editorReady || isVisualMode) return;
+    const editor = editorRef.current;
+    const monaco = monacoRef.current;
+    const model = editor?.getModel();
+    if (!monaco || !model) return;
+
+    const markers = diagnosticsToMonacoMarkers(activeQuery, mergedDiagnostics, monaco);
+    monaco.editor.setModelMarkers(model, LQL_MARKER_OWNER, markers);
+
+    return () => {
+      if (!model.isDisposed()) {
+        monaco.editor.setModelMarkers(model, LQL_MARKER_OWNER, []);
+      }
+    };
+  }, [editorReady, isVisualMode, activeQuery, mergedDiagnostics]);
+
+  const safeDiagnosticIndex =
+    resolvedDiagnostics.length > 0
+      ? activeDiagnosticIndex % resolvedDiagnostics.length
+      : 0;
+  const primaryDiagnostic = resolvedDiagnostics[safeDiagnosticIndex] ?? null;
+  const errorCount = resolvedDiagnostics.filter((d) => d.severity === "error").length;
+  const warningCount = resolvedDiagnostics.filter((d) => d.severity === "warning").length;
+
+  const handleJumpToDiagnostic = useCallback(
+    (target: ResolvedLqlDiagnostic) => {
+      const editor = editorRef.current;
+      if (!editor) return;
+      editor.focus();
+      editor.setPosition({
+        lineNumber: target.range.startLineNumber,
+        column: target.range.startColumn,
+      });
+      editor.setSelection(target.range);
+      editor.revealPositionInCenter({
+        lineNumber: target.range.startLineNumber,
+        column: target.range.startColumn,
+      });
+      if (resolvedDiagnostics.length > 1) {
+        setActiveDiagnosticIndex((prev) => (prev + 1) % resolvedDiagnostics.length);
+      }
+    },
+    [resolvedDiagnostics.length]
+  );
+
+  const showFallbackErrorBanner = Boolean(
+    queryErrorDisplay &&
+      (isVisualMode || !(queryErrorDisplay.diagnostics && queryErrorDisplay.diagnostics.length > 0))
+  );
 
   return (
     <div className="flex flex-col h-[calc(100vh-4rem)] space-y-3">
@@ -369,6 +478,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                 theme={theme === "light" ? "lozana-light" : "lozana-dark"}
                 value={activeQuery}
                 onChange={(val) => updateActiveTabQuery(val || "")}
+                beforeMount={registerLqlLanguage}
                 onMount={handleEditorDidMount}
                 options={{
                   minimap: { enabled: false },
@@ -378,6 +488,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                   scrollBeyondLastLine: false,
                   wordWrap: "on",
                   automaticLayout: true,
+                  fixedOverflowWidgets: true,
                   padding: { top: 6, bottom: 6 },
                   suggestOnTriggerCharacters: true,
                 }}
@@ -425,6 +536,28 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
               </div>
 
               <div className="flex items-center gap-3 text-xs text-muted-foreground">
+                {primaryDiagnostic && (
+                  <button
+                    type="button"
+                    onClick={() => handleJumpToDiagnostic(primaryDiagnostic)}
+                    title={primaryDiagnostic.formattedMessage}
+                    data-testid="lql-diagnostic-summary"
+                    className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs font-medium transition-colors cursor-pointer ${
+                      errorCount > 0
+                        ? "bg-rose-500/10 border-rose-500/30 text-rose-400 hover:bg-rose-500/20"
+                        : "bg-amber-500/10 border-amber-500/30 text-amber-400 hover:bg-amber-500/20"
+                    }`}
+                  >
+                    <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                    <span>
+                      {errorCount > 0
+                        ? `${errorCount} ${errorCount === 1 ? "error" : "errors"}`
+                        : `${warningCount || resolvedDiagnostics.length} ${(warningCount || resolvedDiagnostics.length) === 1 ? "warning" : "warnings"}`}
+                      {" · "}
+                      Ln {primaryDiagnostic.range.startLineNumber}, Col {primaryDiagnostic.range.startColumn}
+                    </span>
+                  </button>
+                )}
                 {queryResult.data?.duration_ms !== undefined && (
                   <div className="flex items-center gap-1 font-mono">
                     <Zap className="h-3.5 w-3.5 text-amber-400" />
@@ -438,8 +571,8 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
         </Card>
       )}
 
-      {/* Diagnostics / Error Banner (LQL diagnostics and generic/network failures) */}
-      {queryErrorDisplay && (
+      {/* Generic / Network Error Banner (structured LQL diagnostics render inline in Monaco) */}
+      {showFallbackErrorBanner && queryErrorDisplay && (
         <div role="alert" className="p-3 rounded-lg bg-red-500/10 border border-red-500/30 text-xs space-y-1">
           <div className="flex items-center gap-1.5 text-red-400 font-semibold">
             <AlertTriangle className="h-4 w-4" />

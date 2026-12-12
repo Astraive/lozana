@@ -1,4 +1,4 @@
-import { LqlQueryError } from "@/lib/api/events";
+import { LqlQueryError, type LqlDiagnostic } from "@/lib/api/events";
 
 /**
  * Pure, DOM-free helpers shared by the page components.
@@ -11,6 +11,7 @@ import { LqlQueryError } from "@/lib/api/events";
 export interface QueryErrorDisplay {
   title: string;
   messages: string[];
+  diagnostics?: LqlDiagnostic[];
 }
 
 /**
@@ -40,6 +41,7 @@ export function resolveQueryError(error: unknown): QueryErrorDisplay | null {
       messages: diagnostics.length
         ? diagnostics.map((d) => d.message)
         : [error.message || "LQL compilation failed"],
+      diagnostics,
     };
   }
 
