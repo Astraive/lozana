@@ -175,11 +175,21 @@ export function getActiveCollector(): string {
   }
 }
 
+export const DEFAULT_COLLECTOR_ENVIRONMENT = "production";
+
+export function resolveCollectorEnvironment(env = getActiveEnvironment()): string {
+  const trimmed = env.trim();
+  if (trimmed && trimmed !== "all") {
+    return trimmed;
+  }
+  return DEFAULT_COLLECTOR_ENVIRONMENT;
+}
+
 export function getActiveEnvironment(): string {
   try {
-    return useAppStore.getState().activeEnvironment || "all";
+    return useAppStore.getState().activeEnvironment || DEFAULT_COLLECTOR_ENVIRONMENT;
   } catch {
-    return "all";
+    return DEFAULT_COLLECTOR_ENVIRONMENT;
   }
 }
 
@@ -235,7 +245,8 @@ export function resolveCollectorPath(path: string): string {
     path.startsWith("/status") ||
     path.startsWith("/events") ||
     path.startsWith("/sinks") ||
-    path.startsWith("/tail")
+    path.startsWith("/tail") ||
+    path.startsWith("/ws/ticket")
   ) {
     return `/collectors/${encodeURIComponent(collector)}${path}`;
   }
@@ -256,7 +267,7 @@ function buildBaseHeaders(init?: RequestInit): Headers {
  * Collector-scoped headers. Only these may carry the collector API key and
  * the collector tenancy headers, and only to a validated collector target.
  */
-function buildCollectorHeaders(init?: RequestInit): Headers {
+function buildCollectorHeaders(init?: RequestInit, resolvedPath?: string): Headers {
   const headers = buildBaseHeaders(init);
   const key = getApiKey();
   if (key) {
@@ -268,13 +279,11 @@ function buildCollectorHeaders(init?: RequestInit): Headers {
   }
 
   const env = getActiveEnvironment();
-  if (env && env !== "all") {
+  const isCanonical = Boolean(resolvedPath?.startsWith("/collectors/") || getActiveCollector());
+  if (isCanonical) {
+    headers.set("X-Loza-Env", resolveCollectorEnvironment(env));
+  } else if (env && env !== "all") {
     headers.set("X-Loza-Env", env);
-  }
-
-  const collector = getActiveCollector();
-  if (collector) {
-    headers.set("X-Loza-Collector", collector);
   }
 
   return headers;
@@ -314,7 +323,7 @@ export async function fetchJSON<T>(path: string, init?: RequestInit): Promise<T>
   try {
     const res = await fetch(`${baseUrl}${resolvedPath}`, {
       ...init,
-      headers: buildCollectorHeaders(init),
+      headers: buildCollectorHeaders(init, resolvedPath),
       signal: controller.signal,
     });
     if (!res.ok) {

@@ -8,7 +8,8 @@ export default defineConfig(({ mode }) => {
   const collectorTarget = env.VITE_LOZANA_API_URL || "http://localhost:9308";
   // Server-only: a non-VITE_ variable is never exposed to the browser.
   const collectorApiKey = env.LOZA_API_KEY || undefined;
-  const collectorProxy = () => createCollectorProxyConfig(collectorTarget, collectorApiKey);
+  const collectorProxy = (options?: { ws?: boolean }) =>
+    createCollectorProxyConfig(collectorTarget, collectorApiKey, options);
 
   return {
     plugins: [react(), tailwindcss()],
@@ -20,6 +21,10 @@ export default defineConfig(({ mode }) => {
     server: {
       port: 3000,
       proxy: {
+        "/collectors": collectorProxy({ ws: true }),
+        "/database": collectorProxy(),
+        "/ws/tail": collectorProxy({ ws: true }),
+        "/ws/ticket": collectorProxy(),
         "/query": collectorProxy(),
         "/lql/query": collectorProxy(),
         "/status": collectorProxy(),

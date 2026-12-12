@@ -138,7 +138,7 @@ export function migratePersistedAppState(persistedState: unknown): PersistedAppS
     cortexUrl: safeEndpoint(state.cortexUrl, DEFAULT_CORTEX_URL, "http"),
     wsUrl: safeEndpoint(state.wsUrl, DEFAULT_WS_URL, "websocket"),
     activeCollector: state.activeCollector ?? "",
-    activeEnvironment: state.activeEnvironment ?? "all",
+    activeEnvironment: state.activeEnvironment ?? "production",
     activeDatabaseConnection: state.activeDatabaseConnection ?? "",
     theme: state.theme ?? "dark",
     autoRefreshInterval: state.autoRefreshInterval ?? 0,
@@ -156,7 +156,7 @@ export const useAppStore = create<AppState>()(
       apiKey: DEFAULT_API_KEY,
       cortexApiKey: DEFAULT_CORTEX_API_KEY,
       activeCollector: "",
-      activeEnvironment: "all",
+      activeEnvironment: "production",
       activeDatabaseConnection: "",
       queryScopeRevision: 0,
       connectionStateRevision: 0,
@@ -259,7 +259,7 @@ export const useAppStore = create<AppState>()(
           current.apiKey !== "" ||
           current.cortexApiKey !== "" ||
           current.activeCollector !== "" ||
-          current.activeEnvironment !== "all" ||
+          current.activeEnvironment !== "production" ||
           current.activeDatabaseConnection !== "";
         if (scopeChanged) removeScopeQueries();
         set({
@@ -269,7 +269,7 @@ export const useAppStore = create<AppState>()(
           apiKey: "",
           cortexApiKey: "",
           activeCollector: "",
-          activeEnvironment: "all",
+          activeEnvironment: "production",
           activeDatabaseConnection: "",
           queryScopeRevision: current.queryScopeRevision + Number(scopeChanged),
           connectionStateRevision:
