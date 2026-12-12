@@ -29,6 +29,7 @@ import QueriesPage from "@/pages/queries";
 import SettingsPage from "@/pages/settings";
 import ErrorsPage from "@/pages/errors";
 import { ThemeProvider } from "@/components/layout/theme-provider";
+import { useQueryStore } from "@/stores/query.store";
 import type { Panel } from "@/types/dashboard";
 import type { TraceTree } from "@/lib/traces/trace-builder";
 
@@ -300,7 +301,11 @@ describe("Migrated Lozana views accessibility", () => {
   });
 
   it("exposes accessible names and toggle states in LiveTailView", () => {
-    render(<LiveTailView />);
+    render(
+      <MemoryRouter>
+        <LiveTailView />
+      </MemoryRouter>
+    );
 
     const pauseBtn = screen.getByRole("button", { name: "Pause Stream" });
     expect(pauseBtn.getAttribute("aria-pressed")).toBe("false");
@@ -315,21 +320,32 @@ describe("Migrated Lozana views accessibility", () => {
     expect(screen.getByLabelText("Filter by level").tagName).toBe("SELECT");
   });
 
-  it("associates labels and names delete buttons in QueriesPage", () => {
+  it("associates labels and names edit/delete buttons in QueriesPage", () => {
+    useQueryStore.setState({
+      savedQueries: [
+        {
+          id: "sq-1",
+          title: "Recent Errors",
+          query: 'from events | where level = "error" | limit 10',
+          createdAt: "2026-01-01T12:00:00Z",
+          updatedAt: "2026-01-01T12:00:00Z",
+        },
+      ],
+    });
     renderWithQueryClient(<QueriesPage />);
 
-    // Default dashboard has saved panels/queries
     expect(screen.getByLabelText("Filter saved queries").tagName).toBe("INPUT");
-
-    const deleteButtons = screen.getAllByRole("button", { name: /^Delete saved query / });
-    expect(deleteButtons.length).toBeGreaterThan(0);
+    expect(screen.getByRole("button", { name: "Edit Recent Errors" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Delete Recent Errors" })).toBeTruthy();
   });
 
   it("associates all form fields, database radios, and 12 toggles in SettingsPage", async () => {
     render(
-      <ThemeProvider>
-        <SettingsPage />
-      </ThemeProvider>
+      <MemoryRouter>
+        <ThemeProvider>
+          <SettingsPage />
+        </ThemeProvider>
+      </MemoryRouter>
     );
 
     expect(screen.getByLabelText("Collector HTTP URL").tagName).toBe("INPUT");
