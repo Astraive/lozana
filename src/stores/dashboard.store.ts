@@ -8,6 +8,56 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+function clampGridDimension(value: number): number {
+  return Math.max(1, Math.min(12, Math.round(value)));
+}
+
+/**
+ * Pure interpolation helper used by both `useDashboardStore.interpolateQuery`
+ * and `PanelWrapper` (which subscribes directly to `variableValues`).
+ */
+export function interpolateDashboardQuery(
+  query: string,
+  variableValues: Record<string, string>
+): string {
+  let result = query;
+
+  for (const [key, val] of Object.entries(variableValues)) {
+    const escapedKey = escapeRegExp(key);
+    if (!val || val === "all") {
+      // An "all" variable means "no filter": neutralize its condition
+      // wherever it occurs, including as a non-leading term of a compound
+      // predicate (e.g. `where level = "error" and service = "$service"`).
+      // Replacing the condition itself with a tautology keeps the query
+      // valid in any position and under either AND or OR; the previous
+      // `where`-anchored patterns only matched the first term.
+      const conditionSimple = new RegExp(
+        `(?<![\\w])${escapedKey}\\s*=\\s*"\\$${escapedKey}"`,
+        "gi"
+      );
+      result = result.replace(conditionSimple, "1=1");
+      const conditionWrapped = new RegExp(
+        `(?<![\\w])${escapedKey}\\s*=\\s*"\\$\\{${escapedKey}\\}"`,
+        "gi"
+      );
+      result = result.replace(conditionWrapped, "1=1");
+
+      // Remove where filters for "all" if appropriate or replace with true condition
+      const regexSimple = new RegExp(`where\\s+${escapedKey}\\s*=\\s*"\\$${escapedKey}"`, "gi");
+      result = result.replace(regexSimple, "where 1=1");
+      const regexWrapped = new RegExp(`where\\s+${escapedKey}\\s*=\\s*"\\$\\{${escapedKey}\\}"`, "gi");
+      result = result.replace(regexWrapped, "where 1=1");
+    }
+
+    // Replace $var and ${var}. Function replacements keep `$` sequences
+    // in values (e.g. `$&`, `$'`, `` $` ``, `$1`, `$$`) strictly literal.
+    result = result.replace(new RegExp(`\\$${escapedKey}\\b`, "g"), () => val);
+    result = result.replace(new RegExp(`\\$\\{${escapedKey}\\}`, "g"), () => val);
+  }
+
+  return result;
+}
+
 interface DashboardStoreState {
   dashboards: Dashboard[];
   activeDashboardId: string;
@@ -28,6 +78,8 @@ interface DashboardStoreState {
   updatePanelInActiveDashboard: (panelId: string, updates: Partial<Panel>) => void;
   removePanelFromActiveDashboard: (panelId: string) => void;
   duplicatePanelInActiveDashboard: (panelId: string) => void;
+  movePanelInActiveDashboard: (panelId: string, direction: "earlier" | "later") => void;
+  resizePanelInActiveDashboard: (panelId: string, size: { w?: number; h?: number }) => void;
 
   // Variable actions
   setVariableValue: (name: string, value: string) => void;
@@ -201,6 +253,57 @@ export const useDashboardStore = create<DashboardStoreState>()(
         }));
       },
 
+      movePanelInActiveDashboard: (panelId, direction) => {
+        const activeDash = get().getActiveDashboard();
+        if (!activeDash) return;
+
+        const index = activeDash.panels.findIndex((p) => p.id === panelId);
+        if (index === -1) return;
+
+        const targetIndex = direction === "earlier" ? index - 1 : index + 1;
+        if (targetIndex < 0 || targetIndex >= activeDash.panels.length) return;
+
+        const reordered = [...activeDash.panels];
+        const [moved] = reordered.splice(index, 1);
+        reordered.splice(targetIndex, 0, moved);
+
+        set((s) => ({
+          dashboards: s.dashboards.map((d) =>
+            d.id === activeDash.id
+              ? { ...d, panels: reordered, updatedAt: new Date().toISOString() }
+              : d
+          ),
+        }));
+      },
+
+      resizePanelInActiveDashboard: (panelId, size) => {
+        const activeDash = get().getActiveDashboard();
+        if (!activeDash) return;
+
+        set((s) => ({
+          dashboards: s.dashboards.map((d) =>
+            d.id === activeDash.id
+              ? {
+                  ...d,
+                  panels: d.panels.map((p) =>
+                    p.id === panelId
+                      ? {
+                          ...p,
+                          position: {
+                            ...p.position,
+                            ...(size.w !== undefined ? { w: clampGridDimension(size.w) } : {}),
+                            ...(size.h !== undefined ? { h: clampGridDimension(size.h) } : {}),
+                          },
+                        }
+                      : p
+                  ),
+                  updatedAt: new Date().toISOString(),
+                }
+              : d
+          ),
+        }));
+      },
+
       setVariableValue: (name, value) => {
         set((s) => ({
           variableValues: { ...s.variableValues, [name]: value },
@@ -213,49 +316,7 @@ export const useDashboardStore = create<DashboardStoreState>()(
       },
 
       interpolateQuery: (query: string) => {
-        let result = query;
-        const vars = get().variableValues;
-
-        for (const [key, val] of Object.entries(vars)) {
-          const escapedKey = escapeRegExp(key);
-          if (!val || val === "all") {
-            // An "all" variable means "no filter": neutralize its condition
-            // wherever it occurs, including as a non-leading term of a compound
-            // predicate (e.g. `where level = "error" and service = "$service"`).
-            // Replacing the condition itself with a tautology keeps the query
-            // valid in any position and under either AND or OR; the previous
-            // `where`-anchored patterns only matched the first term.
-            const conditionSimple = new RegExp(
-              `(?<![\\w])${escapedKey}\\s*=\\s*"\\$${escapedKey}"`,
-              "gi"
-            );
-            result = result.replace(conditionSimple, "1=1");
-            const conditionWrapped = new RegExp(
-              `(?<![\\w])${escapedKey}\\s*=\\s*"\\$\\{${escapedKey}\\}"`,
-              "gi"
-            );
-            result = result.replace(conditionWrapped, "1=1");
-          }
-
-          // Replace $var and ${var}. Use a replacer function so `$` sequences in
-          // the value (e.g. `$&`, `$'`, `` $` ``, `$1`, `$$`) are inserted literally
-          // instead of being interpreted as replacement patterns.
-
-          if (!val || val === "all") {
-            // Remove where filters for "all" if appropriate or replace with true condition
-            const regexSimple = new RegExp(`where\\s+${escapedKey}\\s*=\\s*"\\$${escapedKey}"`, "gi");
-            result = result.replace(regexSimple, "where 1=1");
-            const regexWrapped = new RegExp(`where\\s+${escapedKey}\\s*=\\s*"\\$\\{${escapedKey}\\}"`, "gi");
-            result = result.replace(regexWrapped, "where 1=1");
-          }
-
-          // Replace $var and ${var}. Function replacements keep `$` sequences
-          // in values (e.g. `$&`, `$'`, `$1`, `$$`) strictly literal.
-          result = result.replace(new RegExp(`\\$${escapedKey}\\b`, "g"), () => val);
-          result = result.replace(new RegExp(`\\$\\{${escapedKey}\\}`, "g"), () => val);
-        }
-
-        return result;
+        return interpolateDashboardQuery(query, get().variableValues);
       },
     }),
     {

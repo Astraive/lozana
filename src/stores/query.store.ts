@@ -17,6 +17,13 @@ export interface QueryHistoryEntry {
   error?: string;
 }
 
+export interface SavedQuery {
+  id: string;
+  name: string;
+  query: string;
+  createdAt: string;
+}
+
 export interface QuerySnippet {
   id: string;
   title: string;
@@ -81,6 +88,7 @@ interface QueryStoreState {
   tabs: QueryTab[];
   activeTabId: string;
   history: QueryHistoryEntry[];
+  savedQueries: SavedQuery[];
 
   // Tab actions
   addTab: (query?: string, title?: string) => string;
@@ -93,6 +101,10 @@ interface QueryStoreState {
   // History actions
   addHistoryEntry: (entry: Omit<QueryHistoryEntry, "id" | "executedAt">) => void;
   clearHistory: () => void;
+
+  // Saved query actions
+  addSavedQuery: (name: string, query: string) => string;
+  removeSavedQuery: (id: string) => void;
 
   // Quick getter
   getActiveQuery: () => string;
@@ -111,6 +123,7 @@ export const useQueryStore = create<QueryStoreState>()(
       tabs: [DEFAULT_TAB],
       activeTabId: "tab-1",
       history: [],
+      savedQueries: [],
 
       addTab: (query = "from events | limit 100", title) => {
         const nextId = "tab-" + Math.random().toString(36).substring(2, 9);
@@ -187,6 +200,26 @@ export const useQueryStore = create<QueryStoreState>()(
 
       clearHistory: () => set({ history: [] }),
 
+      addSavedQuery: (name, query) => {
+        const id = "sq-" + Math.random().toString(36).substring(2, 9);
+        const item: SavedQuery = {
+          id,
+          name: name.trim(),
+          query: query.trim(),
+          createdAt: new Date().toISOString(),
+        };
+        set((s) => ({
+          savedQueries: [item, ...(s.savedQueries ?? [])],
+        }));
+        return id;
+      },
+
+      removeSavedQuery: (id) => {
+        set((s) => ({
+          savedQueries: (s.savedQueries ?? []).filter((q) => q.id !== id),
+        }));
+      },
+
       getActiveQuery: () => {
         const activeTab = get().tabs.find((t) => t.id === get().activeTabId);
         return activeTab?.query || "from events | limit 100";
@@ -198,6 +231,7 @@ export const useQueryStore = create<QueryStoreState>()(
         tabs: state.tabs,
         activeTabId: state.activeTabId,
         history: state.history,
+        savedQueries: state.savedQueries,
       }),
     }
   )

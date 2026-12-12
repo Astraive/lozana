@@ -51,15 +51,19 @@ export function VariableBar({ variables }: VariableBarProps) {
 
       {variables.map((v) => {
         const currentValue = resolveVariableValue(v, variableValues);
-        const options =
+        const rawOptions =
           v.type === "query"
             ? dynamicOptions[v.name] || getVariableFallbackOptions(v)
             : v.options || [];
+        const options = Array.from(
+          new Set(v.includeAll ? rawOptions.filter((opt) => opt !== "all") : rawOptions)
+        );
         const queryError = v.type === "query" ? queryErrors[v.name] : undefined;
+        const labelText = v.label || v.name;
 
         return (
           <div key={v.id || v.name} className="flex items-center gap-1.5 text-xs">
-            <span className="font-medium text-foreground/80">{v.label || v.name}:</span>
+            <span className="font-medium text-foreground/80">{labelText}:</span>
 
             {queryError && (
               <span
@@ -74,6 +78,7 @@ export function VariableBar({ variables }: VariableBarProps) {
 
             {v.type === "textbox" ? (
               <Input
+                aria-label={labelText}
                 value={currentValue}
                 onChange={(e) => setVariableValue(v.name, e.target.value)}
                 placeholder="value..."
@@ -81,6 +86,7 @@ export function VariableBar({ variables }: VariableBarProps) {
               />
             ) : (
               <select
+                aria-label={labelText}
                 value={currentValue}
                 onChange={(e) => setVariableValue(v.name, e.target.value)}
                 className="h-7 rounded-md bg-background border border-input px-2 text-xs font-mono focus:ring-1 focus:ring-primary"

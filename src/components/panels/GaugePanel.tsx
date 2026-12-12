@@ -48,6 +48,10 @@ export function GaugePanel({ panel, onEdit, onDelete, onDuplicate }: GaugePanelP
           }
         }
 
+        const unit = panel.visualization?.unit;
+        const unitLabel =
+          unit === "percent" ? "%" : unit && unit !== "none" ? unit : "";
+
         return (
           <div className="flex-1 flex flex-col items-center justify-center relative py-2">
             <div className="relative w-36 h-20 flex items-end justify-center overflow-hidden">
@@ -68,9 +72,11 @@ export function GaugePanel({ panel, onEdit, onDelete, onDuplicate }: GaugePanelP
                 <span className="text-2xl font-bold font-mono" style={{ color: arcColor }}>
                   {val.toFixed(val % 1 === 0 ? 0 : 1)}
                 </span>
-                <span className="text-xs text-muted-foreground ml-1">
-                  {panel.visualization?.unit || "%"}
-                </span>
+                {unitLabel && (
+                  <span className="text-xs text-muted-foreground ml-1">
+                    {unitLabel}
+                  </span>
+                )}
               </div>
             </div>
 

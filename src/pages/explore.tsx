@@ -23,12 +23,21 @@ import { BarChart } from "@/components/charts/BarChart";
 import { PieChart } from "@/components/charts/PieChart";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import {
   Play,
   Terminal,
   Zap,
   History,
   Sparkles,
+  Bookmark,
   Table as TableIcon,
   LineChart,
   BarChart2,
@@ -68,10 +77,12 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     setActiveTabId,
     updateActiveTabQuery,
     addHistoryEntry,
+    addSavedQuery,
     getActiveQuery,
   } = useQueryStore();
 
   const activeQuery = getActiveQuery();
+  const activeTab = tabs.find((t) => t.id === activeTabId);
 
   const initialQuery = urlQuery || activeQuery;
   const [submittedQuery, setSubmittedQuery] = useState(initialQuery);
@@ -82,6 +93,9 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   // Drawers & Modals
   const [snippetsOpen, setSnippetsOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [saveDialogOpen, setSaveDialogOpen] = useState(false);
+  const [saveQueryName, setSaveQueryName] = useState("");
+  const [saveQueryLql, setSaveQueryLql] = useState("");
   const [selectedEvent, setSelectedEvent] = useState<LozaEvent | Record<string, unknown> | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [diffEvents, setDiffEvents] = useState<(LozaEvent | Record<string, unknown>)[]>([]);
@@ -224,6 +238,21 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     toast.success("Share link copied to clipboard");
   };
 
+  const handleOpenSaveQuery = () => {
+    setSaveQueryName(activeTab?.title || "");
+    setSaveQueryLql(activeQuery);
+    setSaveDialogOpen(true);
+  };
+
+  const handleSaveQuery = () => {
+    if (!saveQueryName.trim() || !saveQueryLql.trim()) return;
+    addSavedQuery(saveQueryName.trim(), saveQueryLql.trim());
+    setSaveDialogOpen(false);
+    setSaveQueryName("");
+    setSaveQueryLql("");
+    toast.success("Saved query to Saved Queries");
+  };
+
   const handleToggleDiff = (event: LozaEvent | Record<string, unknown>) => {
     const eventId = String(event.event_id || "");
     setDiffEvents((prev) => {
@@ -309,6 +338,16 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
           >
             <Sparkles className="h-3.5 w-3.5" />
             {isVisualMode ? "Monaco Mode" : "Visual Builder"}
+          </Button>
+
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handleOpenSaveQuery}
+            className="h-7 text-xs gap-1.5"
+          >
+            <Bookmark className="h-3.5 w-3.5 text-primary" />
+            Save Query
           </Button>
 
           <Button
@@ -619,6 +658,67 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
         onOpenChange={setDiffModalOpen}
         onClearDiff={() => setDiffEvents([])}
       />
+
+      <Dialog open={saveDialogOpen} onOpenChange={setSaveDialogOpen}>
+        <DialogContent className="bg-card border-border sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base">
+              <Bookmark className="h-4 w-4 text-primary" />
+              Save Query
+            </DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4 pt-2">
+            <div className="space-y-2">
+              <label
+                htmlFor="explore-save-query-name"
+                className="text-xs font-medium text-muted-foreground uppercase tracking-wider"
+              >
+                Query Name
+              </label>
+              <Input
+                id="explore-save-query-name"
+                placeholder="Recent errors"
+                value={saveQueryName}
+                onChange={(e) => setSaveQueryName(e.target.value)}
+                className="focus-visible:ring-primary/30"
+              />
+            </div>
+            <div className="space-y-2">
+              <label
+                htmlFor="explore-save-query-lql"
+                className="text-xs font-medium text-muted-foreground uppercase tracking-wider"
+              >
+                LQL Query
+              </label>
+              <Textarea
+                id="explore-save-query-lql"
+                className="w-full h-24 bg-background border-border font-mono text-sm resize-none focus-visible:ring-primary/30"
+                placeholder='from events | where level = "error" | limit 10'
+                value={saveQueryLql}
+                onChange={(e) => setSaveQueryLql(e.target.value)}
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setSaveDialogOpen(false)}
+                className="text-xs"
+              >
+                Cancel
+              </Button>
+              <Button
+                size="sm"
+                onClick={handleSaveQuery}
+                disabled={!saveQueryName.trim() || !saveQueryLql.trim()}
+                className="bg-primary text-primary-foreground hover:bg-primary/90 text-xs font-medium"
+              >
+                Save to Queries
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

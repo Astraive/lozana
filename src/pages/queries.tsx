@@ -11,7 +11,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
-import { useDashboardStore } from "@/stores/dashboard.store";
+import { useQueryStore } from "@/stores/query.store";
 import { cn } from "@/lib/utils";
 import {
   Plus,
@@ -25,12 +25,7 @@ import {
 /* -- Page ------------------------------------------------------------------ */
 
 export default function QueriesPage() {
-  const {
-    getActiveDashboard,
-    addPanelToActiveDashboard,
-    removePanelFromActiveDashboard,
-  } = useDashboardStore();
-  const panels = getActiveDashboard()?.panels ?? [];
+  const { savedQueries, addSavedQuery, removeSavedQuery } = useQueryStore();
   const [showAdd, setShowAdd] = useState(false);
   const [newName, setNewName] = useState("");
   const [newLql, setNewLql] = useState("");
@@ -38,24 +33,19 @@ export default function QueriesPage() {
 
   const handleAdd = () => {
     if (newName.trim() && newLql.trim()) {
-      addPanelToActiveDashboard({
-        title: newName.trim(),
-        type: "table",
-        query: newLql.trim(),
-        position: { x: 0, y: 0, w: 6, h: 4 },
-      });
+      addSavedQuery(newName.trim(), newLql.trim());
       setNewName("");
       setNewLql("");
       setShowAdd(false);
     }
   };
 
-  const filteredPanels = panels.filter((p) => {
+  const filteredQueries = savedQueries.filter((q) => {
     if (!searchFilter) return true;
     const term = searchFilter.toLowerCase();
     return (
-      p.title.toLowerCase().includes(term) ||
-      p.query.toLowerCase().includes(term)
+      q.name.toLowerCase().includes(term) ||
+      q.query.toLowerCase().includes(term)
     );
   });
 
@@ -117,7 +107,7 @@ export default function QueriesPage() {
       </div>
 
       {/* -- Search -------------------------------------------------------- */}
-      {panels.length > 0 && (
+      {savedQueries.length > 0 && (
         <div className="relative">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
           <Input
@@ -130,7 +120,7 @@ export default function QueriesPage() {
       )}
 
       {/* -- Queries ------------------------------------------------------- */}
-      {panels.length === 0 ? (
+      {savedQueries.length === 0 ? (
         <Card className="bg-card border-border">
           <CardContent className="flex flex-col items-center justify-center py-20 text-center px-4">
             <div className="h-16 w-16 rounded-full bg-muted/30 flex items-center justify-center mb-4">
@@ -145,7 +135,7 @@ export default function QueriesPage() {
             </p>
           </CardContent>
         </Card>
-      ) : filteredPanels.length === 0 ? (
+      ) : filteredQueries.length === 0 ? (
         <Card className="bg-card border-border">
           <CardContent className="flex flex-col items-center justify-center py-16 text-center">
             <Search className="h-8 w-8 text-muted-foreground/30 mb-3" />
@@ -159,9 +149,9 @@ export default function QueriesPage() {
         </Card>
       ) : (
         <div className="space-y-2">
-          {filteredPanels.map((panel, i) => (
+          {filteredQueries.map((savedQuery, i) => (
             <Card
-              key={panel.id}
+              key={savedQuery.id}
               className={cn(
                 "bg-card border-border hover:border-border/60 transition-all group",
               )}
@@ -180,18 +170,18 @@ export default function QueriesPage() {
                     <div className="flex items-center gap-2 mb-1">
                       <BookmarkCheck className="h-3.5 w-3.5 text-primary shrink-0" />
                       <span className="text-sm font-medium truncate">
-                        {panel.title}
+                        {savedQuery.name}
                       </span>
                     </div>
                     <code className="text-xs font-mono text-muted-foreground block truncate pl-5">
-                      {panel.query}
+                      {savedQuery.query}
                     </code>
                   </div>
 
                   {/* Actions */}
                   <div className="flex items-center gap-1.5 shrink-0">
                     <Link
-                      to={`/explore?q=${encodeURIComponent(panel.query)}`}
+                      to={`/explore?q=${encodeURIComponent(savedQuery.query)}`}
                       className={buttonVariants({
                         variant: "outline",
                         size: "sm",
@@ -204,8 +194,9 @@ export default function QueriesPage() {
                     <Button
                       variant="ghost"
                       size="sm"
+                      aria-label={`Delete saved query ${savedQuery.name}`}
                       className="h-7 text-xs text-muted-foreground hover:text-destructive hover:bg-destructive/10"
-                      onClick={() => removePanelFromActiveDashboard(panel.id)}
+                      onClick={() => removeSavedQuery(savedQuery.id)}
                     >
                       <Trash2 className="h-3 w-3" />
                     </Button>

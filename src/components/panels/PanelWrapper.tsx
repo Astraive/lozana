@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQueryEvents } from "@/lib/hooks";
-import { useDashboardStore } from "@/stores/dashboard.store";
+import { interpolateDashboardQuery, useDashboardStore } from "@/stores/dashboard.store";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import {
@@ -13,6 +13,8 @@ import {
   RefreshCw,
   AlertCircle,
   Zap,
+  ChevronLeft,
+  ChevronRight,
 } from "lucide-react";
 import {
   DropdownMenu,
@@ -36,6 +38,9 @@ interface PanelWrapperProps {
   children: (data: QueryResult | undefined, isLoading: boolean, error: Error | null) => React.ReactNode;
 }
 
+const WIDTH_PRESETS = [3, 4, 6, 8, 12];
+const HEIGHT_PRESETS = [3, 4, 5, 6, 8];
+
 export function PanelWrapper({
   panel,
   onEdit,
@@ -46,10 +51,20 @@ export function PanelWrapper({
   children,
 }: PanelWrapperProps) {
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const variableValues = useDashboardStore((s) => s.variableValues);
   const interpolateQuery = useDashboardStore((s) => s.interpolateQuery);
   const isEditingLayout = useDashboardStore((s) => s.isEditingLayout);
+  const activePanels = useDashboardStore(
+    (s) => s.dashboards?.find((d) => d.id === s.activeDashboardId)?.panels ?? s.dashboards?.[0]?.panels
+  );
+  const movePanelInActiveDashboard = useDashboardStore((s) => s.movePanelInActiveDashboard);
+  const resizePanelInActiveDashboard = useDashboardStore((s) => s.resizePanelInActiveDashboard);
 
-  const finalQuery = interpolateQuery(panel.query);
+  const finalQuery = variableValues
+    ? interpolateDashboardQuery(panel.query, variableValues)
+    : interpolateQuery
+      ? interpolateQuery(panel.query)
+      : panel.query;
   const queryResult = useQueryEvents(
     finalQuery,
     {},
@@ -59,20 +74,32 @@ export function PanelWrapper({
     refetchInterval,
   );
 
+  const panelIndex = activePanels ? activePanels.findIndex((p) => p.id === panel.id) : -1;
+  const panelCount = activePanels?.length ?? 0;
+  const showLayoutControls =
+    isEditingLayout && panelIndex !== -1 && Boolean(onEdit || onDelete || onDuplicate);
+
+  const widthOptions = WIDTH_PRESETS.includes(panel.position.w)
+    ? WIDTH_PRESETS
+    : [...WIDTH_PRESETS, panel.position.w].sort((a, b) => a - b);
+  const heightOptions = HEIGHT_PRESETS.includes(panel.position.h)
+    ? HEIGHT_PRESETS
+    : [...HEIGHT_PRESETS, panel.position.h].sort((a, b) => a - b);
+
   const toggleFullscreen = () => {
     setIsFullscreen((prev) => !prev);
   };
 
   return (
     <Card
-      className={`bg-card border-border flex flex-col overflow-hidden transition-all shadow-sm ${
+      className={`bg-card flex flex-col overflow-hidden transition-all shadow-sm ${
         isFullscreen
-          ? "fixed inset-4 z-50 shadow-2xl ring-2 ring-primary bg-card/95 backdrop-blur"
+          ? "fixed inset-4 z-50 shadow-2xl ring-2 ring-primary bg-card/95 backdrop-blur border-border"
           : "h-full w-full"
-      } ${isEditingLayout ? "ring-1 ring-primary/40" : ""}`}
+      } ${showLayoutControls ? "border-primary/40 ring-1 ring-primary/30" : "border-border"}`}
     >
-      <CardHeader className="p-3 pb-2 flex-shrink-0 flex flex-row items-center justify-between border-b border-border/50 bg-card/50">
-        <div className="flex items-center gap-2 overflow-hidden mr-2">
+      <CardHeader className="p-3 pb-2 flex-shrink-0 flex flex-row items-center justify-between gap-2 border-b border-border/50 bg-card/50">
+        <div className="flex items-center gap-2 overflow-hidden min-w-0 flex-1">
           <CardTitle className="text-xs font-semibold tracking-tight text-foreground truncate" title={panel.title}>
             {panel.title}
           </CardTitle>
@@ -83,8 +110,59 @@ export function PanelWrapper({
           )}
         </div>
 
-        <div className="flex items-center gap-1">
-          {queryResult.data?.duration_ms !== undefined && (
+        <div className="flex items-center gap-1 shrink-0">
+          {showLayoutControls && (
+            <div className="flex items-center gap-1 mr-0.5" role="group" aria-label={`Layout controls for ${panel.title}`}>
+              <button
+                type="button"
+                aria-label={`Move ${panel.title} earlier`}
+                title="Move earlier"
+                disabled={panelIndex <= 0}
+                onClick={() => movePanelInActiveDashboard(panel.id, "earlier")}
+                className="inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-35 disabled:pointer-events-none transition-colors"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                aria-label={`Move ${panel.title} later`}
+                title="Move later"
+                disabled={panelIndex >= panelCount - 1}
+                onClick={() => movePanelInActiveDashboard(panel.id, "later")}
+                className="inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-35 disabled:pointer-events-none transition-colors"
+              >
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+              <select
+                aria-label={`Width for ${panel.title}`}
+                title="Panel width"
+                value={panel.position.w}
+                onChange={(e) => resizePanelInActiveDashboard(panel.id, { w: Number(e.target.value) })}
+                className="h-5 rounded bg-primary/15 px-1 font-mono text-[10px] font-medium text-primary ring-1 ring-primary/30 focus:outline-none focus:ring-primary cursor-pointer"
+              >
+                {widthOptions.map((w) => (
+                  <option key={w} value={w} className="bg-background text-foreground">
+                    {w} col
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label={`Height for ${panel.title}`}
+                title="Panel height"
+                value={panel.position.h}
+                onChange={(e) => resizePanelInActiveDashboard(panel.id, { h: Number(e.target.value) })}
+                className="h-5 rounded bg-muted/60 px-1 font-mono text-[10px] font-medium text-muted-foreground ring-1 ring-border focus:outline-none focus:ring-primary cursor-pointer"
+              >
+                {heightOptions.map((h) => (
+                  <option key={h} value={h} className="bg-background text-foreground">
+                    {h}h
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {!showLayoutControls && queryResult.data?.duration_ms !== undefined && (
             <span className="text-[10px] font-mono text-muted-foreground/80 flex items-center gap-0.5 mr-1">
               <Zap className="h-2.5 w-2.5 text-amber-400" />
               {queryResult.data.duration_ms}ms
@@ -95,19 +173,27 @@ export function PanelWrapper({
             <RefreshCw className="h-3 w-3 animate-spin text-muted-foreground mr-1" />
           )}
 
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={toggleFullscreen}
-            className="h-6 w-6 p-0 text-muted-foreground hover:text-foreground"
-          >
-            {isFullscreen ? <Minimize2 className="h-3 w-3" /> : <Maximize2 className="h-3 w-3" />}
-          </Button>
+          {!showLayoutControls && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={toggleFullscreen}
+              aria-label={isFullscreen ? `Exit fullscreen for ${panel.title}` : `Fullscreen ${panel.title}`}
+              className="h-6 w-6 p-0 text-muted-foreground hover:text-foreground"
+            >
+              {isFullscreen ? <Minimize2 className="h-3 w-3" /> : <Maximize2 className="h-3 w-3" />}
+            </Button>
+          )}
 
           {(onEdit || onDelete || onDuplicate) && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="sm" className="h-6 w-6 p-0 text-muted-foreground">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  aria-label={`Panel menu for ${panel.title}`}
+                  className="h-6 w-6 p-0 text-muted-foreground"
+                >
                   <MoreVertical className="h-3.5 w-3.5" />
                 </Button>
               </DropdownMenuTrigger>

@@ -5,7 +5,7 @@ import { PanelEditorModal } from "./PanelEditorModal";
 import { Button } from "@/components/ui/button";
 import { Plus, LayoutGrid } from "lucide-react";
 import type { Dashboard, Panel } from "@/types/dashboard";
-import { DEFAULT_NEW_PANEL, resolveCreatedPanel } from "./new-panel";
+import { DEFAULT_NEW_PANEL } from "./new-panel";
 
 interface DashboardGridProps {
   dashboard: Dashboard;
@@ -21,25 +21,41 @@ export function DashboardGrid({ dashboard, onEditPanel }: DashboardGridProps) {
   } = useDashboardStore();
 
   const [editingPanel, setEditingPanel] = useState<Panel | null>(null);
+  const [isCreatingPanel, setIsCreatingPanel] = useState(false);
   const [editorModalOpen, setEditorModalOpen] = useState(false);
 
   const handleOpenEdit = (panel: Panel) => {
+    setIsCreatingPanel(false);
     setEditingPanel(panel);
     setEditorModalOpen(true);
     if (onEditPanel) onEditPanel(panel);
   };
 
   const handleSavePanel = (updated: Panel) => {
-    updatePanelInActiveDashboard(updated.id, updated);
+    if (isCreatingPanel) {
+      addPanelToActiveDashboard({
+        title: updated.title,
+        description: updated.description,
+        type: updated.type,
+        query: updated.query,
+        content: updated.content,
+        position: updated.position,
+        visualization: updated.visualization,
+      });
+    } else {
+      updatePanelInActiveDashboard(updated.id, updated);
+    }
+    setIsCreatingPanel(false);
+    setEditingPanel(null);
   };
 
   const handleAddDefaultPanel = () => {
-    const newId = addPanelToActiveDashboard(DEFAULT_NEW_PANEL);
-    const created = resolveCreatedPanel(
-      newId,
-      useDashboardStore.getState().getActiveDashboard()
-    );
-    handleOpenEdit(created);
+    setIsCreatingPanel(true);
+    setEditingPanel({
+      id: "draft-new-panel",
+      ...DEFAULT_NEW_PANEL,
+    });
+    setEditorModalOpen(true);
   };
 
   // Helper to map width (1-12) to Tailwind grid col span classes
@@ -75,7 +91,7 @@ export function DashboardGrid({ dashboard, onEditPanel }: DashboardGridProps) {
 
   // Helper to map height (1-12) to min-height classes
   const getHeightClass = (h = 4, type = "timeseries") => {
-    if (type === "stat") return "min-h-[140px]";
+    if (type === "stat" && h <= 3) return "min-h-[140px]";
     if (h <= 3) return "min-h-[180px]";
     if (h <= 4) return "min-h-[260px]";
     if (h <= 6) return "min-h-[360px]";
@@ -123,7 +139,13 @@ export function DashboardGrid({ dashboard, onEditPanel }: DashboardGridProps) {
       <PanelEditorModal
         panel={editingPanel}
         open={editorModalOpen}
-        onOpenChange={setEditorModalOpen}
+        onOpenChange={(open) => {
+          setEditorModalOpen(open);
+          if (!open) {
+            setIsCreatingPanel(false);
+            setEditingPanel(null);
+          }
+        }}
         onSave={handleSavePanel}
       />
     </div>
