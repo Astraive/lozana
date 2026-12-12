@@ -23,19 +23,6 @@ function normalizePositive(value: number, fallback: number, max: number): number
   return Math.min(Math.max(1, value || fallback), max);
 }
 
-
-/** Explicit raw SQL helper for administrative callers. */
-export async function queryEvents(sql: string): Promise<QueryResult> {
-  const result = await postJSON<{ columns?: string[]; rows?: Record<string, unknown>[]; sql?: string; duration_ms?: number }>("/query", {
-    query: sql,
-  });
-  return {
-    columns: result.columns || [],
-    rows: result.rows || [],
-    sql: result.sql,
-    duration_ms: result.duration_ms,
-  };
-}
 export async function queryLqlEvents(
   query: string,
   parameters: Record<string, LqlQueryValue> = {},
