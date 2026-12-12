@@ -654,15 +654,14 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
 
             {activeView === "timeseries" && (
               <div className="h-full min-h-[350px] p-4 flex flex-col">
-                <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">
-                  Time Series Chart
-                </h3>
                 <div className="flex-1">
                   <TimeSeriesChart
                     data={timeSeriesData}
                     xField="timestamp"
                     yField="value"
                     height={320}
+                    title="Time Series Chart"
+                    enableTableToggle
                   />
                 </div>
               </div>
@@ -670,15 +669,14 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
 
             {activeView === "bar" && (
               <div className="h-full min-h-[350px] p-4 flex flex-col">
-                <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">
-                  Bar Aggregation Chart
-                </h3>
                 <div className="flex-1">
                   <BarChart
                     data={barData}
                     xField="name"
                     yField="value"
                     height={320}
+                    title="Bar Aggregation Chart"
+                    enableTableToggle
                   />
                 </div>
               </div>
@@ -686,13 +684,12 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
 
             {activeView === "pie" && (
               <div className="h-full min-h-[350px] p-4 flex flex-col">
-                <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">
-                  Distribution Pie Chart
-                </h3>
                 <div className="flex-1">
                   <PieChart
                     data={pieData}
                     height={320}
+                    title="Distribution Pie Chart"
+                    enableTableToggle
                   />
                 </div>
               </div>
