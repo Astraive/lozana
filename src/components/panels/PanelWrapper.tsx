@@ -73,7 +73,7 @@ export function PanelWrapper({
     >
       <CardHeader className="p-3 pb-2 flex-shrink-0 flex flex-row items-center justify-between border-b border-border/50 bg-card/50">
         <div className="flex items-center gap-2 overflow-hidden mr-2">
-          <CardTitle className="text-xs font-semibold tracking-tight text-foreground truncate" title={panel.title}>
+          <CardTitle as="h2" className="text-xs font-semibold tracking-tight text-foreground truncate" title={panel.title}>
             {panel.title}
           </CardTitle>
           {panel.description && (

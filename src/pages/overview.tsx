@@ -101,7 +101,7 @@ function StatCard({
   return (
     <Card className="bg-card border-border relative overflow-hidden group hover:border-border/60 transition-colors">
       <CardHeader className="flex flex-row items-center justify-between pb-1">
-        <CardTitle className="text-[11px] font-medium text-muted-foreground uppercase tracking-wider">
+        <CardTitle as="h2" className="text-[11px] font-medium text-muted-foreground uppercase tracking-wider">
           {label}
         </CardTitle>
         <Icon className={cn("h-4 w-4 opacity-70", colorText[color])} />
@@ -268,7 +268,7 @@ export default function OverviewPage() {
         <Card className="bg-card border-border">
           <CardHeader className="pb-2">
             <div className="flex items-center justify-between">
-              <CardTitle className="text-sm font-medium flex items-center gap-2">
+              <CardTitle as="h2" className="text-sm font-medium flex items-center gap-2">
                 <TrendingUp className="h-4 w-4 text-primary" />
                 Event Volume (24h)
               </CardTitle>
@@ -321,7 +321,7 @@ export default function OverviewPage() {
           <Card className="bg-card border-border">
             <CardHeader className="pb-2">
               <div className="flex items-center justify-between">
-                <CardTitle className="text-sm font-medium flex items-center gap-2">
+                <CardTitle as="h2" className="text-sm font-medium flex items-center gap-2">
                   <AlertTriangle className="h-4 w-4 text-destructive" />
                   Top Error Events
                 </CardTitle>
@@ -377,7 +377,7 @@ export default function OverviewPage() {
           <Card className="bg-card border-border">
             <CardHeader className="pb-2">
               <div className="flex items-center justify-between">
-                <CardTitle className="text-sm font-medium flex items-center gap-2">
+                <CardTitle as="h2" className="text-sm font-medium flex items-center gap-2">
                   <Activity className="h-4 w-4 text-primary" />
                   Top Services
                 </CardTitle>
@@ -433,7 +433,7 @@ export default function OverviewPage() {
         <Card className="bg-card border-border">
           <CardHeader className="pb-3">
             <div className="flex items-center justify-between">
-              <CardTitle className="text-sm font-medium flex items-center gap-2">
+              <CardTitle as="h2" className="text-sm font-medium flex items-center gap-2">
                 <Shield className="h-4 w-4 text-accent" />
                 Sink Health
               </CardTitle>

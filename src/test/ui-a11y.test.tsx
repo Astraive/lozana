@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { CardTitle } from "@/components/ui/card";
 import { TimeRangePicker } from "@/components/common/TimeRangePicker";
 import { JsonViewer } from "@/components/common/JsonViewer";
 
@@ -70,5 +71,22 @@ describe("json viewer accessibility", () => {
       <JsonViewer data={{ nested: { a: 1 } }} expanded={false} />
     );
     expect(html).toContain('aria-expanded="false"');
+  });
+});
+
+describe("card title heading polymorphism", () => {
+  it("defaults to h3 and renders the requested heading level while preserving base classes", () => {
+    const defaultHtml = renderToStaticMarkup(<CardTitle>Default Card</CardTitle>);
+    expect(defaultHtml).toMatch(/^<h3 class="[^"]*text-sm font-semibold[^"]*">Default Card<\/h3>$/);
+
+    const h2Html = renderToStaticMarkup(
+      <CardTitle as="h2" className="text-base">
+        Section Card
+      </CardTitle>
+    );
+    expect(h2Html).toMatch(/^<h2 class="[^"]*text-base[^"]*">Section Card<\/h2>$/);
+
+    const h4Html = renderToStaticMarkup(<CardTitle as="h4">Nested Card</CardTitle>);
+    expect(h4Html).toMatch(/^<h4 class="[^"]*">Nested Card<\/h4>$/);
   });
 });

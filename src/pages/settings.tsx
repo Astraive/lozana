@@ -228,7 +228,7 @@ export default function SettingsPage() {
         <Card className="bg-card border-border">
           <CardHeader className="pb-3">
             <div className="flex items-center justify-between">
-              <CardTitle className="text-base font-semibold flex items-center gap-2">
+              <CardTitle as="h2" className="text-base font-semibold flex items-center gap-2">
                 <div className="h-7 w-7 rounded-md bg-primary/10 flex items-center justify-center text-primary">
                   <Server className="h-4 w-4" />
                 </div>
@@ -290,7 +290,7 @@ export default function SettingsPage() {
         </Card>
         <Card className="bg-card border-border md:col-span-2">
           <CardHeader className="pb-3">
-            <CardTitle className="text-base font-semibold flex items-center gap-2">
+            <CardTitle as="h2" className="text-base font-semibold flex items-center gap-2">
               <div className="h-7 w-7 rounded-md bg-emerald-500/10 flex items-center justify-center text-emerald-400">
                 <Layers className="h-4 w-4" />
               </div>
@@ -345,7 +345,7 @@ export default function SettingsPage() {
         <Card className="bg-card border-border">
           <CardHeader className="pb-3">
             <div className="flex items-center justify-between">
-              <CardTitle className="text-base font-semibold flex items-center gap-2">
+              <CardTitle as="h2" className="text-base font-semibold flex items-center gap-2">
                 <div className="h-7 w-7 rounded-md bg-purple-500/10 flex items-center justify-center text-purple-400">
                   <BrainCircuit className="h-4 w-4" />
                 </div>
@@ -407,7 +407,7 @@ export default function SettingsPage() {
       {/* Tenancy & Environment Card */}
       <Card className="bg-card border-border">
         <CardHeader className="pb-3">
-          <CardTitle className="text-base font-semibold flex items-center gap-2">
+          <CardTitle as="h2" className="text-base font-semibold flex items-center gap-2">
             <div className="h-7 w-7 rounded-md bg-blue-500/10 flex items-center justify-center text-blue-400">
               <Layers className="h-4 w-4" />
             </div>
@@ -479,7 +479,7 @@ export default function SettingsPage() {
       {/* UI Preferences Card */}
       <Card className="bg-card border-border">
         <CardHeader className="pb-3">
-          <CardTitle className="text-base font-semibold flex items-center gap-2">
+          <CardTitle as="h2" className="text-base font-semibold flex items-center gap-2">
             <div className="h-7 w-7 rounded-md bg-amber-500/10 flex items-center justify-center text-amber-400">
               <Palette className="h-4 w-4" />
             </div>

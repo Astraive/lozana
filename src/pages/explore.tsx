@@ -258,7 +258,9 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const queryErrorDisplay = resolveQueryError(queryResult.error);
 
   return (
-    <div className="flex flex-col h-[calc(100vh-4rem)] space-y-3">
+    <>
+      <h1 className="sr-only">Explore</h1>
+      <div className="flex flex-col h-[calc(100vh-4rem)] space-y-3">
       {/* Top Header & Tab Bar */}
       <div className="flex items-center justify-between border-b border-border pb-2 px-1">
         <div className="flex items-center gap-1.5 overflow-x-auto flex-1 mr-4">
@@ -526,9 +528,9 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
 
             {activeView === "timeseries" && (
               <div className="h-full min-h-[350px] p-4 flex flex-col">
-                <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">
+                <h2 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">
                   Time Series Chart
-                </h3>
+                </h2>
                 <div className="flex-1">
                   <TimeSeriesChart
                     data={timeSeriesData}
@@ -542,9 +544,9 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
 
             {activeView === "bar" && (
               <div className="h-full min-h-[350px] p-4 flex flex-col">
-                <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">
+                <h2 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">
                   Bar Aggregation Chart
-                </h3>
+                </h2>
                 <div className="flex-1">
                   <BarChart
                     data={barData}
@@ -558,9 +560,9 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
 
             {activeView === "pie" && (
               <div className="h-full min-h-[350px] p-4 flex flex-col">
-                <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">
+                <h2 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">
                   Distribution Pie Chart
-                </h3>
+                </h2>
                 <div className="flex-1">
                   <PieChart
                     data={pieData}
@@ -619,6 +621,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
         onOpenChange={setDiffModalOpen}
         onClearDiff={() => setDiffEvents([])}
       />
-    </div>
+      </div>
+    </>
   );
 }

@@ -75,9 +75,9 @@ export default function AlertsPage() {
               <BellOff className="h-6 w-6 text-[#FFF1F1]" />
             </div>
             <div className="flex-1">
-              <h3 className="text-sm font-medium text-[#FFF1F1] mb-1">
+              <h2 className="text-sm font-medium text-[#FFF1F1] mb-1">
                 Alert engine not connected
-              </h3>
+              </h2>
               <p className="text-sm text-muted-foreground mb-4">
                 Connect to Loza Cortex to enable real-time alert evaluation,
                 notification routing, and alert history. The alert engine

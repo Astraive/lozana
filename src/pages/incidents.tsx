@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { reconstructIncident, getIncidentGraph } from "@/lib/api/cortex";
+import { useDocumentTitle } from "@/lib/document-title";
 import { isLatestRequest } from "@/lib/page-logic";
 import { IncidentWorkbench } from "@/components/cortex/IncidentWorkbench";
 import { Button } from "@/components/ui/button";
@@ -41,6 +42,15 @@ function IncidentWorkbenchPage({
   const [graph, setGraph] = useState<IncidentGraph | null>(null);
   const [loading, setLoading] = useState(Boolean(urlIncidentId));
   const [error, setError] = useState(false);
+
+  useDocumentTitle(
+    reconstruction?.title
+      ? `${reconstruction.title} - Incidents`
+      : urlIncidentId
+        ? `Incident ${urlIncidentId} - Incidents`
+        : undefined,
+    "Incidents",
+  );
   const modeRef = useRef(mode);
   const requestGuardRef = useRef(new RequestGuard());
   // Incremented for every request (and on navigation) so late responses from a

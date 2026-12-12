@@ -1,4 +1,4 @@
-import { lazy, Suspense, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, type ReactNode } from "react";
 import { Navigate, Outlet, Route, Routes, useLocation } from "react-router-dom";
 import { Providers } from "./providers";
 import { AppShell } from "@/components/layout/app-shell";
@@ -6,6 +6,7 @@ import { ThemeProvider } from "@/components/layout/theme-provider";
 import { Toaster } from "@/components/ui/sonner";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { isAuthenticated } from "@/lib/auth/auth.client";
+import { resolveRouteTitle } from "@/lib/document-title";
 import { useAppStore } from "@/stores/app.store";
 
 const OverviewPage = lazy(() => import("@/pages/overview"));
@@ -55,10 +56,21 @@ function RequireAuth() {
   return <Outlet />;
 }
 
+export function RouteTitleSync() {
+  const { pathname } = useLocation();
+
+  useEffect(() => {
+    document.title = resolveRouteTitle(pathname);
+  }, [pathname]);
+
+  return null;
+}
+
 export default function App() {
   return (
     <Providers>
       <ThemeProvider>
+        <RouteTitleSync />
         <AppShell>
           <RoutedErrorBoundary>
             <Suspense fallback={<PageLoader />}>

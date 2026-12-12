@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useDashboardStore } from "@/stores/dashboard.store";
+import { useDocumentTitle } from "@/lib/document-title";
 import { exportDashboardJson, importDashboardJson } from "@/lib/storage/dashboard-storage";
 import { DashboardGrid } from "@/components/dashboard/DashboardGrid";
 import { VariableBar } from "@/components/dashboard/VariableBar";
@@ -54,6 +55,10 @@ export default function DashboardsPage() {
   } = useDashboardStore();
 
   const activeDashboard = getActiveDashboard() || dashboards[0];
+  useDocumentTitle(
+    activeDashboard?.title ? `${activeDashboard.title} - Dashboards` : undefined,
+    "Dashboards",
+  );
 
   // Modals state
   const [createOpen, setCreateOpen] = useState(false);
@@ -135,7 +140,9 @@ export default function DashboardsPage() {
   };
 
   return (
-    <div className="space-y-4 pb-16">
+    <>
+      <h1 className="sr-only">{activeDashboard?.title || "Dashboards"}</h1>
+      <div className="space-y-4 pb-16">
       {/* Top Header & Dashboard Selector */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-border pb-3">
         <div className="flex items-center gap-3 flex-wrap">
@@ -340,6 +347,7 @@ export default function DashboardsPage() {
           setNewPanelOpen(false);
         }}
       />
-    </div>
+      </div>
+    </>
   );
 }
