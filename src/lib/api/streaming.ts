@@ -5,7 +5,8 @@ import {
   getActiveEnvironment,
   getActiveCollector,
 } from "./client";
-import { validateEndpointUrl } from "./endpoint-policy";
+import { EndpointValidationError, validateEndpointUrl } from "./endpoint-policy";
+import { useAppStore } from "@/stores/app.store";
 import type { LozaEvent } from "@/types/event";
 import { compileSafeRegex, testRegexSafely } from "./safe-regex";
 
@@ -468,27 +469,20 @@ export class LiveStreamClient {
     this.setStatus("connecting");
     const collector = getActiveCollector();
     const environment = getActiveEnvironment();
-    const credential = getApiKey();
+    let configuredUrl: string;
+    try {
+      configuredUrl = useAppStore.getState().wsUrl?.trim() || getWebSocketUrl();
+    } catch {
+      configuredUrl = getWebSocketUrl();
+    }
 
     try {
       const url = buildTailWebSocketUrl(
-        getWebSocketUrl(),
+        configuredUrl,
         collector,
         environment,
         this.filters
       );
-
-      // The credential is transported in the Sec-WebSocket-Protocol handshake
-      // header (see buildWebSocketProtocols). Over ws:// that header is sent in
-      // cleartext and is visible to proxies and network observers. Never put the
-      // credential on the wire unless the connection is TLS-protected.
-      if (credential && new URL(url).protocol !== "wss:") {
-        this.setStatus(
-          "error",
-          "Authenticated WebSocket tails require a TLS-protected (wss://) endpoint"
-        );
-        return;
-      }
 
       const socket = new WebSocket(url, buildWebSocketProtocols());
       this.ws = socket;
@@ -522,7 +516,9 @@ export class LiveStreamClient {
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "WebSocket initialization error";
       this.setStatus("error", msg);
-      this.scheduleReconnect();
+      if (!(err instanceof EndpointValidationError)) {
+        this.scheduleReconnect();
+      }
     }
   }
 

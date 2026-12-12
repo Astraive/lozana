@@ -2,6 +2,7 @@
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import {
   LiveStreamClient,
   RingBuffer,
@@ -215,7 +216,11 @@ describe("LiveTailView virtualization, decoupled stats, and auto-scroll", () => 
     const payloads = Array.from({ length: 5000 }, (_, i) => makeRawEvent(i));
     const toArraySpy = vi.spyOn(RingBuffer.prototype, "toArray");
 
-    const view = render(<LiveTailView />);
+    const view = render(
+      <MemoryRouter>
+        <LiveTailView />
+      </MemoryRouter>
+    );
     const socket = MockWebSocket.instances[0]!;
 
     // Switch capacity to 5,000 max
@@ -273,7 +278,11 @@ describe("LiveTailView virtualization, decoupled stats, and auto-scroll", () => 
     vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
     vi.stubGlobal("WebSocket", MockWebSocket);
 
-    const view = render(<LiveTailView />);
+    const view = render(
+      <MemoryRouter>
+        <LiveTailView />
+      </MemoryRouter>
+    );
     const socket = MockWebSocket.instances[0]!;
     const scrollContainer = view.container.querySelector<HTMLElement>(".overflow-y-auto")!;
 
