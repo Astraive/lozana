@@ -1,6 +1,8 @@
-import { useState, useEffect, useRef, useMemo } from "react";
+import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import {
   LiveStreamClient,
+  getEventLowerSearchText,
+  getEventSearchText,
   matchesStreamLevel,
   shouldReconnectForFilters,
   type StreamFilterOptions,
@@ -8,6 +10,7 @@ import {
   type StreamConnectionStatus,
 } from "@/lib/api/streaming";
 import { compileSafeRegex, testRegexSafely } from "@/lib/api/safe-regex";
+import { VirtualizedLogList } from "@/components/common/VirtualizedLogList";
 import { EventDetailDrawer } from "@/components/explorer/EventDetailDrawer";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -24,6 +27,18 @@ import {
   RotateCw,
 } from "lucide-react";
 import type { LozaEvent } from "@/types/event";
+
+const eventDisplayNameCache = new WeakMap<LozaEvent, string>();
+
+function getEventDisplayName(evt: LozaEvent): string {
+  if (evt.event) return String(evt.event);
+  if (evt.message) return String(evt.message);
+  const cached = eventDisplayNameCache.get(evt);
+  if (cached !== undefined) return cached;
+  const formatted = evt.attrs ? JSON.stringify(evt.attrs) : "{}";
+  eventDisplayNameCache.set(evt, formatted);
+  return formatted;
+}
 
 export function LiveTailView() {
   const [client] = useState(() => new LiveStreamClient(1000));
@@ -45,6 +60,8 @@ export function LiveTailView() {
 
   const listRef = useRef<HTMLDivElement>(null);
   const appliedFilters = useRef<StreamFilterOptions | null>(null);
+  const scrollRafRef = useRef<number | null>(null);
+  const lastScrollTopRef = useRef(0);
 
   // Initialize client lifecycle
   useEffect(() => {
@@ -55,11 +72,11 @@ export function LiveTailView() {
 
     const unsubStats = client.onStats((newStats) => {
       setStats(newStats);
-      setEvents(client.getEvents());
     });
 
-    const unsubEvents = client.onEvent(() => {
+    const unsubBatch = client.onEventBatch(() => {
       setEvents(client.getEvents());
+      setStats(client.getStats());
     });
 
     client.connect(true);
@@ -67,7 +84,7 @@ export function LiveTailView() {
     return () => {
       unsubStatus();
       unsubStats();
-      unsubEvents();
+      unsubBatch();
       client.disconnect();
     };
   }, [client]);
@@ -87,13 +104,6 @@ export function LiveTailView() {
     appliedFilters.current = filters;
   }, [client, serviceFilter, levelFilter, searchRegex]);
 
-  // Auto-scroll to bottom when new events arrive
-  useEffect(() => {
-    if (autoScroll && listRef.current && !isPaused) {
-      listRef.current.scrollTop = listRef.current.scrollHeight;
-    }
-  }, [events, autoScroll, isPaused]);
-
   const togglePlayPause = () => {
     if (isPaused) {
       client.resume();
@@ -111,6 +121,7 @@ export function LiveTailView() {
 
   const handleCapacityChange = (cap: number) => {
     client.setCapacity(cap);
+    setEvents(client.getEvents());
   };
 
   const { displayRegex, searchRegexError } = useMemo(() => {
@@ -122,15 +133,132 @@ export function LiveTailView() {
     return { displayRegex: regex, searchRegexError: error };
   }, [searchRegex]);
 
-  // Filter events locally for display
+  const normalizedHighlight = useMemo(
+    () => (highlightKeyword ? highlightKeyword.toLowerCase() : ""),
+    [highlightKeyword]
+  );
+
+  // Filter events locally for display using cached raw JSON text
   const displayEvents = useMemo(() => {
     return events.filter((evt) => {
       if (serviceFilter && evt.service !== serviceFilter) return false;
       if (!matchesStreamLevel(levelFilter, evt.level)) return false;
-      if (displayRegex && !testRegexSafely(displayRegex, JSON.stringify(evt))) return false;
+      if (displayRegex && !testRegexSafely(displayRegex, getEventSearchText(evt))) return false;
       return true;
     });
   }, [events, serviceFilter, levelFilter, displayRegex]);
+
+  // Schedule auto-scroll at most once per flushed batch
+  useEffect(() => {
+    if (!autoScroll || isPaused || displayEvents.length === 0) return;
+
+    const scrollToBottom = () => {
+      const element = listRef.current;
+      if (!element) return;
+      element.scrollTop = element.scrollHeight;
+      lastScrollTopRef.current = element.scrollTop;
+    };
+
+    if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+      if (scrollRafRef.current !== null) {
+        window.cancelAnimationFrame(scrollRafRef.current);
+      }
+      scrollRafRef.current = window.requestAnimationFrame(() => {
+        scrollRafRef.current = null;
+        scrollToBottom();
+      });
+      return () => {
+        if (scrollRafRef.current !== null) {
+          window.cancelAnimationFrame(scrollRafRef.current);
+          scrollRafRef.current = null;
+        }
+      };
+    }
+
+    scrollToBottom();
+  }, [displayEvents, autoScroll, isPaused]);
+
+  const handleScroll = useCallback((event: React.UIEvent<HTMLDivElement>) => {
+    const element = event.currentTarget;
+    const currentTop = element.scrollTop;
+    const distanceFromBottom =
+      element.scrollHeight - currentTop - element.clientHeight;
+
+    if (distanceFromBottom > 24 && currentTop <= lastScrollTopRef.current) {
+      setAutoScroll(false);
+    }
+    lastScrollTopRef.current = currentTop;
+  }, []);
+
+  const getEventKey = useCallback((evt: LozaEvent, idx: number) => evt.event_id || idx, []);
+
+  const renderEventRow = useCallback(
+    (evt: LozaEvent) => {
+      const time = evt.timestamp ? evt.timestamp.substring(11, 19) : "--:--:--";
+      const level = String(evt.level || "info").toLowerCase();
+      const service = String(evt.service || "sys");
+      const eventName = getEventDisplayName(evt);
+      const dur = typeof evt.duration_ms === "number" ? evt.duration_ms : undefined;
+
+      const isHighlighted =
+        normalizedHighlight !== "" &&
+        getEventLowerSearchText(evt).includes(normalizedHighlight);
+
+      return (
+        <div
+          onClick={() => {
+            setSelectedEvent(evt);
+            setDrawerOpen(true);
+          }}
+          className={`flex items-center gap-2 py-1 px-2 h-full rounded cursor-pointer transition-colors hover:bg-white/10 ${
+            isHighlighted
+              ? "bg-amber-500/20 text-amber-200 border-l-2 border-amber-400"
+              : level === "error" || level === "fatal"
+              ? "bg-red-500/10 text-red-300"
+              : level === "warn"
+              ? "bg-amber-500/5 text-amber-300"
+              : "text-foreground/90"
+          }`}
+        >
+          <span className="text-muted-foreground/60 text-[10px] select-none flex-shrink-0 w-16">
+            {time}
+          </span>
+
+          <Badge
+            variant="outline"
+            className={`text-[9px] uppercase px-1 py-0 flex-shrink-0 ${
+              level === "error" || level === "fatal"
+                ? "text-red-400 border-red-500/30 bg-red-500/10"
+                : level === "warn"
+                ? "text-amber-400 border-amber-500/30 bg-amber-500/10"
+                : "text-blue-400 border-blue-500/30 bg-blue-500/10"
+            }`}
+          >
+            {level}
+          </Badge>
+
+          <span className="text-purple-400 font-semibold truncate flex-shrink-0 w-28">
+            {service}
+          </span>
+
+          <span className="truncate flex-1 font-mono text-[11px]">{eventName}</span>
+
+          {evt.status_code && (
+            <Badge variant="outline" className="text-[9px] font-mono flex-shrink-0">
+              HTTP {evt.status_code}
+            </Badge>
+          )}
+
+          {dur !== undefined && (
+            <Badge variant="outline" className="text-[9px] font-mono text-emerald-400 flex-shrink-0">
+              {dur.toFixed(0)}ms
+            </Badge>
+          )}
+        </div>
+      );
+    },
+    [normalizedHighlight]
+  );
 
   return (
     <div className="flex flex-col h-[calc(100vh-12rem)] min-h-[500px] bg-card border border-border rounded-xl overflow-hidden shadow-sm">
@@ -283,11 +411,17 @@ export function LiveTailView() {
       </div>
 
       {/* Real-time Streaming Event Log Stream Table */}
-      <div
-        ref={listRef}
-        className="flex-1 overflow-y-auto font-mono text-[11px] p-2 bg-black/40 space-y-0.5"
-      >
-        {displayEvents.length === 0 ? (
+      <VirtualizedLogList
+        items={displayEvents}
+        estimateSize={28}
+        overscan={10}
+        rowGap={2}
+        getItemKey={getEventKey}
+        renderRow={renderEventRow}
+        scrollRef={listRef}
+        onScroll={handleScroll}
+        className="flex-1 overflow-y-auto font-mono text-[11px] p-2 bg-black/40"
+        emptyState={
           <div className="flex flex-col items-center justify-center h-full text-center space-y-2 text-muted-foreground py-20">
             <Activity className="h-8 w-8 animate-pulse text-muted-foreground/50" />
             <p className="text-xs">Waiting for live wide events to stream from Collector (:9308)...</p>
@@ -295,74 +429,8 @@ export function LiveTailView() {
               Endpoint: /ws/tail (WebSocket)
             </span>
           </div>
-        ) : (
-          displayEvents.map((evt, idx) => {
-            const time = evt.timestamp ? evt.timestamp.substring(11, 19) : "--:--:--";
-            const level = String(evt.level || "info").toLowerCase();
-            const service = String(evt.service || "sys");
-            const eventName = String(evt.event || evt.message || JSON.stringify(evt.attrs || {}));
-            const dur = typeof evt.duration_ms === "number" ? evt.duration_ms : undefined;
-
-            const isHighlighted =
-              highlightKeyword &&
-              JSON.stringify(evt).toLowerCase().includes(highlightKeyword.toLowerCase());
-
-            return (
-              <div
-                key={evt.event_id || idx}
-                onClick={() => {
-                  setSelectedEvent(evt);
-                  setDrawerOpen(true);
-                }}
-                className={`flex items-center gap-2 py-1 px-2 rounded cursor-pointer transition-colors hover:bg-white/10 ${
-                  isHighlighted
-                    ? "bg-amber-500/20 text-amber-200 border-l-2 border-amber-400"
-                    : level === "error" || level === "fatal"
-                    ? "bg-red-500/10 text-red-300"
-                    : level === "warn"
-                    ? "bg-amber-500/5 text-amber-300"
-                    : "text-foreground/90"
-                }`}
-              >
-                <span className="text-muted-foreground/60 text-[10px] select-none flex-shrink-0 w-16">
-                  {time}
-                </span>
-
-                <Badge
-                  variant="outline"
-                  className={`text-[9px] uppercase px-1 py-0 flex-shrink-0 ${
-                    level === "error" || level === "fatal"
-                      ? "text-red-400 border-red-500/30 bg-red-500/10"
-                      : level === "warn"
-                      ? "text-amber-400 border-amber-500/30 bg-amber-500/10"
-                      : "text-blue-400 border-blue-500/30 bg-blue-500/10"
-                  }`}
-                >
-                  {level}
-                </Badge>
-
-                <span className="text-purple-400 font-semibold truncate flex-shrink-0 w-28">
-                  {service}
-                </span>
-
-                <span className="truncate flex-1 font-mono text-[11px]">{eventName}</span>
-
-                {evt.status_code && (
-                  <Badge variant="outline" className="text-[9px] font-mono flex-shrink-0">
-                    HTTP {evt.status_code}
-                  </Badge>
-                )}
-
-                {dur !== undefined && (
-                  <Badge variant="outline" className="text-[9px] font-mono text-emerald-400 flex-shrink-0">
-                    {dur.toFixed(0)}ms
-                  </Badge>
-                )}
-              </div>
-            );
-          })
-        )}
-      </div>
+        }
+      />
 
       {/* Freeze & Inspect Drawer */}
       <EventDetailDrawer

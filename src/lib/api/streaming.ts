@@ -59,8 +59,40 @@ export interface StreamStats {
 }
 
 export type StreamEventCallback = (event: LozaEvent) => void;
+export type StreamEventBatchCallback = (events: LozaEvent[]) => void;
 export type StreamStatusCallback = (status: StreamConnectionStatus, error?: string) => void;
 export type StreamStatsCallback = (stats: StreamStats) => void;
+
+interface CachedEventSearchText {
+  raw: string;
+  lower?: string;
+}
+
+const eventSearchTextCache = new WeakMap<LozaEvent, CachedEventSearchText>();
+
+export function cacheEventSearchText(event: LozaEvent, rawJson: string): void {
+  eventSearchTextCache.set(event, { raw: rawJson });
+}
+
+export function getEventSearchText(event: LozaEvent): string {
+  const cached = eventSearchTextCache.get(event);
+  if (cached) return cached.raw;
+  const raw = JSON.stringify(event);
+  eventSearchTextCache.set(event, { raw });
+  return raw;
+}
+
+export function getEventLowerSearchText(event: LozaEvent): string {
+  let cached = eventSearchTextCache.get(event);
+  if (!cached) {
+    cached = { raw: JSON.stringify(event) };
+    eventSearchTextCache.set(event, cached);
+  }
+  if (cached.lower === undefined) {
+    cached.lower = cached.raw.toLowerCase();
+  }
+  return cached.lower;
+}
 
 const TAIL_WEBSOCKET_PROTOCOL = "loza.tail.v1";
 
@@ -207,9 +239,15 @@ export class LiveStreamClient {
   private maxReconnectAttempts = 10;
   private useWebSocket = false;
 
+  private readonly textEncoder = new TextEncoder();
   private eventListeners = new Set<StreamEventCallback>();
+  private batchListeners = new Set<StreamEventBatchCallback>();
   private statusListeners = new Set<StreamStatusCallback>();
   private statsListeners = new Set<StreamStatsCallback>();
+  private pendingBatch: LozaEvent[] = [];
+  private pendingFlushFrameId: number | null = null;
+  private pendingFlushMicrotask = false;
+  private flushGeneration = 0;
 
   constructor(bufferCapacity = 1000) {
     this.ringBuffer = new RingBuffer<LozaEvent>(bufferCapacity);
@@ -246,6 +284,11 @@ export class LiveStreamClient {
   public onEvent(cb: StreamEventCallback): () => void {
     this.eventListeners.add(cb);
     return () => this.eventListeners.delete(cb);
+  }
+
+  public onEventBatch(cb: StreamEventBatchCallback): () => void {
+    this.batchListeners.add(cb);
+    return () => this.batchListeners.delete(cb);
   }
 
   public onStatus(cb: StreamStatusCallback): () => void {
@@ -299,6 +342,7 @@ export class LiveStreamClient {
   }
 
   public clearBuffer(): void {
+    this.cancelPendingFlush();
     this.ringBuffer.clear();
     this.emitStats();
   }
@@ -458,7 +502,7 @@ export class LiveStreamClient {
       socket.onmessage = (event) => {
         if (this.ws !== socket) return;
         if (typeof event.data === "string") {
-          this.stats.bytesReceived += new TextEncoder().encode(event.data).byteLength;
+          this.stats.bytesReceived += this.textEncoder.encode(event.data).byteLength;
           this.processRawLine(event.data);
         }
       };
@@ -494,7 +538,9 @@ export class LiveStreamClient {
       if (!matchesStreamLevel(this.filters.level, event.level)) return;
       if (this.filters.trace_id && event.trace_id !== this.filters.trace_id) return;
       if (this.filters.incident_id && event.incident_id !== this.filters.incident_id) return;
-      if (this.searchRegex && !testRegexSafely(this.searchRegex, JSON.stringify(event))) return;
+      if (this.searchRegex && !testRegexSafely(this.searchRegex, line)) return;
+
+      cacheEventSearchText(event, line);
 
       this.stats.eventsReceived++;
       this.secondWindowEvents++;
@@ -504,10 +550,55 @@ export class LiveStreamClient {
         if (wasDropped) {
           this.stats.droppedCount++;
         }
-        this.eventListeners.forEach((cb) => cb(event));
+        if (this.batchListeners.size > 0 || this.eventListeners.size > 0) {
+          this.pendingBatch.push(event);
+          this.scheduleBatchFlush();
+        }
       }
     } catch {
       // Ignored malformed stream line
+    }
+  }
+
+  private scheduleBatchFlush(): void {
+    if (this.pendingFlushFrameId !== null || this.pendingFlushMicrotask) return;
+    if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+      this.pendingFlushFrameId = window.requestAnimationFrame(() => {
+        this.pendingFlushFrameId = null;
+        this.flushPendingEvents();
+      });
+    } else {
+      const generation = this.flushGeneration;
+      this.pendingFlushMicrotask = true;
+      queueMicrotask(() => {
+        if (!this.pendingFlushMicrotask || this.flushGeneration !== generation) return;
+        this.pendingFlushMicrotask = false;
+        this.flushPendingEvents();
+      });
+    }
+  }
+
+  private cancelPendingFlush(): void {
+    this.flushGeneration++;
+    this.pendingBatch = [];
+    this.pendingFlushMicrotask = false;
+    if (this.pendingFlushFrameId !== null) {
+      if (typeof window !== "undefined" && typeof window.cancelAnimationFrame === "function") {
+        window.cancelAnimationFrame(this.pendingFlushFrameId);
+      }
+      this.pendingFlushFrameId = null;
+    }
+  }
+
+  private flushPendingEvents(): void {
+    if (this.pendingBatch.length === 0) return;
+    const batch = this.pendingBatch;
+    this.pendingBatch = [];
+    this.batchListeners.forEach((cb) => cb(batch));
+    if (this.eventListeners.size > 0) {
+      for (const event of batch) {
+        this.eventListeners.forEach((cb) => cb(event));
+      }
     }
   }
 
@@ -531,6 +622,7 @@ export class LiveStreamClient {
   }
 
   public disconnect(): void {
+    this.cancelPendingFlush();
     if (this.reconnectTimer !== null) {
       window.clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
