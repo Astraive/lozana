@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { LqlQueryError, queryLqlEvents } from "@/lib/api/events";
+import { getStableRowKey } from "@/components/explorer/EventDataGrid";
 import { errorMessage, isLatestRequest } from "@/lib/page-logic";
 import type { LozaEvent } from "@/types/event";
 
@@ -446,13 +447,13 @@ export const useQueryStore = create<QueryStoreState>()(
       },
 
       toggleTabDiffEvent: (tabId, event) => {
-        const eventId = String(event.event_id || "");
+        const rowKey = getStableRowKey(event);
         set((s) => {
           const runtime = getTabRuntime(s.tabRuntimes, tabId);
           const prev = runtime.diffEvents;
-          const exists = prev.some((e) => String(e.event_id || "") === eventId);
+          const exists = prev.some((e) => getStableRowKey(e) === rowKey);
           const nextDiffEvents = exists
-            ? prev.filter((e) => String(e.event_id || "") !== eventId)
+            ? prev.filter((e) => getStableRowKey(e) !== rowKey)
             : prev.length >= 2
               ? [prev[1], event]
               : [...prev, event];

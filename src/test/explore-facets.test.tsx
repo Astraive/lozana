@@ -1,0 +1,176 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, render, screen, fireEvent } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+
+const { mockQueryLqlEvents, mockToastSuccess, mockToastError } = vi.hoisted(() => ({
+  mockQueryLqlEvents: vi.fn(),
+  mockToastSuccess: vi.fn(),
+  mockToastError: vi.fn(),
+}));
+
+vi.mock("@monaco-editor/react", () => ({
+  default: ({ value }: { value?: string }) => (
+    <textarea data-testid="mock-monaco" readOnly value={value ?? ""} />
+  ),
+}));
+
+vi.mock("@/lib/api/events", () => ({
+  listDatabaseConnections: vi.fn().mockResolvedValue([]),
+  queryLqlEvents: (...args: unknown[]) => mockQueryLqlEvents(...args),
+  LqlQueryError: class LqlQueryError extends Error {
+    diagnostics: Array<{ message: string }>;
+    constructor(message: string, diagnostics: Array<{ message: string }> = []) {
+      super(message);
+      this.diagnostics = diagnostics;
+    }
+  },
+}));
+
+vi.mock("sonner", () => ({
+  toast: {
+    success: mockToastSuccess,
+    error: mockToastError,
+  },
+}));
+
+import ExplorePage from "@/pages/explore";
+import { EMPTY_TAB_RUNTIME, useQueryStore } from "@/stores/query.store";
+
+const SAMPLE_ROWS = [
+  {
+    event_id: "evt-1",
+    timestamp: "2025-05-12T14:22:18.412Z",
+    service: "checkout",
+    level: "error",
+    event: "http.request",
+    attrs: {
+      region: "us-east",
+      http: { host: "api.loza.dev" },
+    },
+  },
+];
+
+const SAMPLE_COLUMNS = ["timestamp", "service", "level", "event"];
+
+describe("ExplorePage instant facet execution", () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockQueryLqlEvents.mockResolvedValue({
+      rows: SAMPLE_ROWS,
+      columns: SAMPLE_COLUMNS,
+      duration_ms: 18,
+    });
+    useQueryStore.setState({
+      tabs: [{ id: "tab-1", title: "Query 1", query: "from events | limit 100", isPinned: false }],
+      activeTabId: "tab-1",
+      history: [],
+      tabRuntimes: {
+        "tab-1": {
+          ...EMPTY_TAB_RUNTIME,
+          submittedQuery: "from events | limit 100",
+          columns: SAMPLE_COLUMNS,
+          rows: SAMPLE_ROWS,
+          durationMs: 18,
+        },
+      },
+    });
+  });
+
+  it("rewrites where before limit 100, executes immediately, and supports one-click chip removal", () => {
+    render(
+      <MemoryRouter initialEntries={["/explore"]}>
+        <ExplorePage />
+      </MemoryRouter>,
+    );
+
+    // Click include (+) on service = checkout
+    const checkoutRow = screen.getAllByText("checkout")[0].closest("div");
+    const includeBtn = checkoutRow?.querySelector('button[title="Filter include"]');
+    expect(includeBtn).toBeTruthy();
+    fireEvent.click(includeBtn!);
+
+    const expectedQuery = 'from events | where service = "checkout" | limit 100';
+    expect(useQueryStore.getState().getActiveQuery()).toBe(expectedQuery);
+    expect(mockQueryLqlEvents).toHaveBeenLastCalledWith(
+      expectedQuery,
+      {},
+      1000,
+      undefined,
+    );
+
+    // Active filter chip should be visible
+    const chipStrip = screen.getByTestId("active-query-chips");
+    expect(chipStrip.textContent).toContain("service = checkout");
+
+    // Removing the chip restores the query without the filter and re-executes immediately
+    const removeChipBtn = screen.getByRole("button", { name: /Remove service = checkout/i });
+    fireEvent.click(removeChipBtn);
+
+    expect(useQueryStore.getState().getActiveQuery()).toBe("from events | limit 100");
+    expect(mockQueryLqlEvents).toHaveBeenLastCalledWith(
+      "from events | limit 100",
+      {},
+      1000,
+      undefined,
+    );
+  });
+
+  it("replaces an active summarize stage on Group by and restores the prior query via Undo", () => {
+    const initialAggQuery = "from events | summarize count() by level | sort level asc | limit 50";
+    useQueryStore.setState({
+      tabs: [{ id: "tab-1", title: "Query 1", query: initialAggQuery, isPinned: false }],
+      activeTabId: "tab-1",
+      history: [],
+      tabRuntimes: {
+        "tab-1": {
+          ...EMPTY_TAB_RUNTIME,
+          submittedQuery: initialAggQuery,
+          columns: SAMPLE_COLUMNS,
+          rows: SAMPLE_ROWS,
+          durationMs: 18,
+        },
+      },
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/explore"]}>
+        <ExplorePage />
+      </MemoryRouter>,
+    );
+
+    // Click Group by on service
+    const groupByServiceBtn = screen.getByTitle("Group by service");
+    fireEvent.click(groupByServiceBtn);
+
+    const replacedQuery = "from events | summarize count() by service | limit 50";
+    expect(useQueryStore.getState().getActiveQuery()).toBe(replacedQuery);
+    expect(mockQueryLqlEvents).toHaveBeenLastCalledWith(
+      replacedQuery,
+      {},
+      1000,
+      undefined,
+    );
+
+    // Toast should offer an Undo action that restores the previous query
+    expect(mockToastSuccess).toHaveBeenCalled();
+    const toastCall = mockToastSuccess.mock.calls.at(-1);
+    const toastOptions = toastCall?.[1] as { action?: { label: string; onClick: () => void } };
+    expect(toastOptions?.action?.label).toBe("Undo");
+
+    act(() => {
+      toastOptions.action!.onClick();
+    });
+    expect(useQueryStore.getState().getActiveQuery()).toBe(initialAggQuery);
+    expect(mockQueryLqlEvents).toHaveBeenLastCalledWith(
+      initialAggQuery,
+      {},
+      1000,
+      undefined,
+    );
+  });
+});
