@@ -22,12 +22,14 @@ import {
   Highlighter,
   Zap,
   RotateCw,
+  AlertTriangle,
 } from "lucide-react";
 import type { LozaEvent } from "@/types/event";
 
 export function LiveTailView() {
   const [client] = useState(() => new LiveStreamClient(1000));
   const [status, setStatus] = useState<StreamConnectionStatus>("disconnected");
+  const [streamError, setStreamError] = useState<string | null>(null);
   const [stats, setStats] = useState<StreamStats>(client.getStats());
   const [events, setEvents] = useState<LozaEvent[]>([]);
   const [isPaused, setIsPaused] = useState(false);
@@ -48,9 +50,16 @@ export function LiveTailView() {
 
   // Initialize client lifecycle
   useEffect(() => {
-    const unsubStatus = client.onStatus((newStatus) => {
+    const unsubStatus = client.onStatus((newStatus, error) => {
       setStatus(newStatus);
       setIsPaused(newStatus === "paused");
+      if (newStatus === "connected") {
+        setStreamError(null);
+      } else if (error) {
+        setStreamError(error);
+      } else if (newStatus === "disconnected" || newStatus === "connecting") {
+        setStreamError(null);
+      }
     });
 
     const unsubStats = client.onStats((newStats) => {
@@ -62,7 +71,7 @@ export function LiveTailView() {
       setEvents(client.getEvents());
     });
 
-    client.connect(true);
+    client.connect(false);
 
     return () => {
       unsubStatus();
@@ -280,6 +289,15 @@ export function LiveTailView() {
             {searchRegexError}
           </p>
         )}
+        {streamError && (status === "error" || status === "disconnected") && (
+          <div
+            role="alert"
+            className="flex items-center gap-2 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+          >
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+            <span className="font-mono">{streamError}</span>
+          </div>
+        )}
       </div>
 
       {/* Real-time Streaming Event Log Stream Table */}
@@ -292,7 +310,7 @@ export function LiveTailView() {
             <Activity className="h-8 w-8 animate-pulse text-muted-foreground/50" />
             <p className="text-xs">Waiting for live wide events to stream from Collector (:9308)...</p>
             <span className="text-[10px] text-muted-foreground/60 font-mono">
-              Endpoint: /ws/tail (WebSocket)
+              Endpoint: {client.getTransport().label}
             </span>
           </div>
         ) : (
