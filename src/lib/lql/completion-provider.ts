@@ -7,9 +7,11 @@ import {
   LQL_OPERATORS,
   LQL_CANONICAL_FIELDS,
 } from "./monaco-lql";
+import { isLqlIdentifier } from "./query-contract";
 
 let isCompletionProviderRegistered = false;
 let isHoverProviderRegistered = false;
+let customAttributesGetter: (() => string[]) | undefined;
 
 const FUNCTION_DOCS: Record<string, { desc: string; syntax: string; example: string }> = {
   bin: {
@@ -103,10 +105,15 @@ export function registerLqlCompletionProvider(
   monaco: typeof MonacoType,
   getCustomAttributes?: () => string[]
 ): void {
+  if (getCustomAttributes) {
+    customAttributesGetter = getCustomAttributes;
+  }
+
   if (isCompletionProviderRegistered && isHoverProviderRegistered) return;
 
   if (!isCompletionProviderRegistered) {
     monaco.languages.registerCompletionItemProvider(LQL_LANGUAGE_ID, {
+    triggerCharacters: ["."],
     provideCompletionItems: (model, position) => {
       const word = model.getWordUntilPosition(position);
       const range = {
@@ -115,6 +122,24 @@ export function registerLqlCompletionProvider(
         startColumn: word.startColumn,
         endColumn: word.endColumn,
       };
+      const linePrefix =
+        typeof model.getValueInRange === "function"
+          ? model.getValueInRange({
+              startLineNumber: position.lineNumber,
+              startColumn: 1,
+              endLineNumber: position.lineNumber,
+              endColumn: word.startColumn,
+            })
+          : "";
+      const hasAttrsPrefix = /(?:^|[\s(|,=<>!+-])attrs\.$/.test(linePrefix);
+      const attrRange = hasAttrsPrefix
+        ? {
+            startLineNumber: position.lineNumber,
+            endLineNumber: position.lineNumber,
+            startColumn: Math.max(1, word.startColumn - "attrs.".length),
+            endColumn: word.endColumn,
+          }
+        : range;
 
       const suggestions: MonacoType.languages.CompletionItem[] = [];
 
@@ -193,15 +218,17 @@ export function registerLqlCompletionProvider(
       }
 
       // 6. Dynamic schema custom attributes
-      if (getCustomAttributes) {
-        const customAttrs = getCustomAttributes();
+      if (customAttributesGetter) {
+        const customAttrs = customAttributesGetter();
         for (const attr of customAttrs) {
+          const fullAttr = attr.startsWith("attrs.") ? attr : `attrs.${attr}`;
+          if (!isLqlIdentifier(fullAttr)) continue;
           suggestions.push({
-            label: attr.startsWith("attrs.") ? attr : `attrs.${attr}`,
+            label: fullAttr,
             kind: monaco.languages.CompletionItemKind.Property,
-            insertText: attr.startsWith("attrs.") ? attr : `attrs.${attr}`,
+            insertText: fullAttr,
             detail: "Dynamic Event Attribute",
-            range,
+            range: attrRange,
           });
         }
       }
