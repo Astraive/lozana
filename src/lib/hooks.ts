@@ -3,7 +3,7 @@ import { queryLqlEvents, getTraceEvents, getRecentEvents, getEventsOverTime, get
 import { getCollectorHealth, getCollectorVersion } from "@/lib/api/collector";
 import { getServiceGraph } from "@/lib/api/cortex";
 import type { ServiceGraph } from "@/types/cortex";
-import type { QueryResult, CollectorHealth } from "@/types/event";
+import type { QueryResult, CollectorHealth, CollectorVersion } from "@/types/event";
 import { scopedQueryKey } from "@/lib/query-client";
 import { useAppStore } from "@/stores/app.store";
 
@@ -120,7 +120,7 @@ export function useCollectorHealth() {
 
 export function useCollectorVersion() {
   const queryKey = useScopedQueryKey("collector", "version");
-  return useQuery<{ version: string; build: string }>({
+  return useQuery<CollectorVersion>({
     queryKey,
     queryFn: getCollectorVersion,
     staleTime: 300_000,

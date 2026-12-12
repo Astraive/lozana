@@ -71,12 +71,26 @@ export interface CollectorHealth {
   status: string;
   version: string;
   uptime: string;
+  uptime_seconds?: number;
+  reliability_mode?: string;
   events_ingested: number;
   events_accepted: number;
   events_rejected: number;
   events_dropped: number;
   events_quarantined: number;
   dlq_size: number;
+  ingest?: {
+    accepted: number;
+    rejected: number;
+    invalid: number;
+    duplicates: number;
+  };
+  queue?: {
+    mode?: string;
+    depth: number;
+    spool_bytes?: number;
+    queue_bytes?: number;
+  };
   sinks: SinkHealth[];
 }
 
@@ -85,6 +99,21 @@ export interface SinkHealth {
   status: string;
   events_written: number;
   errors: number;
+  circuit_state?: string;
+  last_error?: string;
+}
+
+export interface CollectorVersion {
+  version: string;
+  build?: string;
+  ingest_api_version?: string;
+  schema_version?: string;
+  event_version?: string;
+}
+
+export interface CollectorReady {
+  ready: boolean;
+  status: string;
 }
 
 export interface TimeRange {

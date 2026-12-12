@@ -42,18 +42,6 @@ function normalizePositive(value: number, fallback: number, max: number): number
 }
 
 
-/** Explicit raw SQL helper for administrative callers. */
-export async function queryEvents(sql: string): Promise<QueryResult> {
-  const result = await postJSON<{ columns?: string[]; rows?: Record<string, unknown>[]; sql?: string; duration_ms?: number }>("/query", {
-    query: sql,
-  });
-  return {
-    columns: result.columns || [],
-    rows: result.rows || [],
-    sql: result.sql,
-    duration_ms: result.duration_ms,
-  };
-}
 export async function queryLqlEvents(
   query: string,
   parameters: Record<string, LqlQueryValue> = {},
@@ -99,10 +87,30 @@ export async function listDatabaseConnections(): Promise<DatabaseConnectionSumma
 export async function testDatabaseConnection(
   name: string
 ): Promise<DatabaseConnectionTestResult> {
-  return postJSON<DatabaseConnectionTestResult>(
-    `/database/connections/${encodeURIComponent(name)}/test`,
-    {}
-  );
+  try {
+    return await postJSON<DatabaseConnectionTestResult>(
+      `/database/connections/${encodeURIComponent(name)}/test`,
+      {}
+    );
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 503) {
+      try {
+        const parsed = JSON.parse(error.body) as Partial<DatabaseConnectionTestResult>;
+        if (typeof parsed === "object" && parsed !== null && typeof parsed.healthy === "boolean") {
+          return {
+            connection: typeof parsed.connection === "string" ? parsed.connection : name,
+            backend: typeof parsed.backend === "string" ? parsed.backend : "unknown",
+            healthy: parsed.healthy,
+            duration_ms: typeof parsed.duration_ms === "number" ? parsed.duration_ms : 0,
+            error: typeof parsed.error === "string" ? parsed.error : undefined,
+          };
+        }
+      } catch {
+        // Fall through to rethrow original ApiError when body is not structured JSON
+      }
+    }
+    throw error;
+  }
 }
 
 export async function queryDatabase(

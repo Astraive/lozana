@@ -1,4 +1,5 @@
 import { useCollectorHealth, useTopServices, useTopErrors, useEventsOverTime } from "@/lib/hooks";
+import { formatMetricValue } from "@/lib/format";
 import { errorMessage, isSinkHealthy, sinkStatus } from "@/lib/page-logic";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -468,14 +469,16 @@ export default function OverviewPage() {
                       )} />
                     </div>
                     <div className="text-lg font-bold font-mono">
-                      {sink.events_written.toLocaleString()}
+                      {formatMetricValue(sink.events_written, "—")}
                     </div>
                     <div className="text-[11px] text-muted-foreground">
                       <span className={isHealthy ? "text-primary" : "text-destructive font-medium"}>
                         {statusLabel}
                       </span>
-                      {sink.errors > 0 && (
-                        <span className="ml-2 text-destructive font-medium">{sink.errors} errors</span>
+                      {(sink.errors ?? 0) > 0 && (
+                        <span className="ml-2 text-destructive font-medium">
+                          {formatMetricValue(sink.errors, "0")} errors
+                        </span>
                       )}
                     </div>
                   </div>
