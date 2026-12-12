@@ -29,6 +29,7 @@ import {
   BookmarkCheck,
   Pencil,
   LayoutDashboard,
+  Compass,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -173,7 +174,7 @@ export default function QueriesPage() {
   return (
     <div className="space-y-6">
       {/* -- Header -------------------------------------------------------- */}
-      <div className="flex items-center justify-between">
+      <div className="flex items-start justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Saved Queries</h1>
           <p className="text-sm text-muted-foreground">
@@ -348,7 +349,8 @@ export default function QueriesPage() {
             value={searchFilter}
             onChange={(e) => setSearchFilter(e.target.value)}
             placeholder="Filter saved queries..."
-            className="h-9 text-sm bg-card border-border pl-9 focus-visible:ring-primary/30"
+            aria-label="Filter saved queries"
+            className="h-10 text-sm bg-card border-border pl-9 focus-visible:ring-primary/30"
           />
         </div>
       )}
@@ -360,14 +362,25 @@ export default function QueriesPage() {
             <div className="h-16 w-16 rounded-full bg-muted/30 flex items-center justify-center mb-4">
               <Bookmark className="h-7 w-7 text-muted-foreground/40" />
             </div>
-            <p className="text-sm font-medium text-muted-foreground mb-1">
+            <p className="text-sm font-medium text-foreground mb-1">
               No saved queries yet
             </p>
-            <p className="text-xs text-muted-foreground/60 max-w-sm">
+            <p className="text-xs text-muted-foreground max-w-md mb-6">
               Save frequently-used LQL queries from the Explore page or create one
               here. Saved queries live in their own library and never modify your
               dashboards.
             </p>
+            <div className="flex items-center gap-2.5">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => navigate("/explore")}
+                className="gap-1.5"
+              >
+                <Compass className="h-3.5 w-3.5" />
+                Open Explore
+              </Button>
+            </div>
           </CardContent>
         </Card>
       ) : filteredQueries.length === 0 ? (
