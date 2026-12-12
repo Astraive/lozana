@@ -87,13 +87,16 @@ export function EventDataGrid({
     [],
   );
 
-  // Determine all available columns
+  // Determine all available columns: prefer server-returned columns first, then
+  // scan every loaded row so sparse attributes appearing after row 100 are never dropped.
   const allColumns = useMemo(() => {
-    if (providedColumns && providedColumns.length > 0) {
-      return providedColumns;
-    }
     const cols = new Set<string>();
-    for (const evt of events.slice(0, 100)) {
+    if (providedColumns && providedColumns.length > 0) {
+      for (const col of providedColumns) {
+        cols.add(col);
+      }
+    }
+    for (const evt of events) {
       for (const k of Object.keys(evt)) {
         cols.add(k);
       }
@@ -101,18 +104,24 @@ export function EventDataGrid({
     return Array.from(cols);
   }, [events, providedColumns]);
 
-  // Visible columns state
-  const [visibleColumns, setVisibleColumns] = useState<string[]>(() => {
-    if (providedColumns && providedColumns.length > 0) {
-      return providedColumns.slice(0, 8);
+  // Visible columns state: track whether the user has explicitly customized columns.
+  const [customVisibleColumns, setCustomVisibleColumns] = useState<string[] | null>(null);
+
+  const visibleColumns = useMemo(() => {
+    if (customVisibleColumns !== null) {
+      return customVisibleColumns;
+    }
+    if (allColumns.length > 0) {
+      return allColumns.slice(0, 8);
     }
     return DEFAULT_VISIBLE_COLUMNS;
-  });
+  }, [customVisibleColumns, allColumns]);
 
   const toggleColumn = (col: string) => {
-    setVisibleColumns((prev) =>
-      prev.includes(col) ? prev.filter((c) => c !== col) : [...prev, col]
-    );
+    setCustomVisibleColumns((prev) => {
+      const base = prev ?? visibleColumns;
+      return base.includes(col) ? base.filter((c) => c !== col) : [...base, col];
+    });
   };
 
   // Sort events
@@ -276,9 +285,14 @@ export function EventDataGrid({
           {/* Column Visibility Selector */}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="outline" size="sm" className="h-7 text-xs gap-1.5">
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-7 text-xs gap-1.5"
+                title="Sparse fields discovered across all loaded rows"
+              >
                 <Columns className="h-3.5 w-3.5" />
-                Columns ({visibleColumns.length})
+                Columns ({visibleColumns.length} of {allColumns.length})
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-56 max-h-80 overflow-y-auto">

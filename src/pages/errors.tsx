@@ -1,6 +1,6 @@
 import { useState, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
-import { useErrorEvents } from "@/lib/hooks";
+import { useInfiniteErrorEvents, useErrorSummary } from "@/lib/hooks";
 import { errorMessage } from "@/lib/page-logic";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -15,6 +15,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  AlertTriangle,
 } from "lucide-react";
 import { toast } from "sonner";
 import type { LozaEvent } from "@/types/event";
@@ -35,14 +36,41 @@ interface ErrorGroup {
 
 const EMPTY_ROWS: Record<string, unknown>[] = [];
 
+function parseAggregateNumber(row: Record<string, unknown> | undefined, keys: readonly string[]): number | null {
+  if (!row) return null;
+  for (const key of keys) {
+    const raw = row[key];
+    if (typeof raw === "number" && Number.isFinite(raw)) return raw;
+    if (typeof raw === "string" && raw.trim() !== "") {
+      const parsed = Number(raw);
+      if (Number.isFinite(parsed)) return parsed;
+    }
+  }
+  return null;
+}
+
 export default function ErrorsPage() {
   const navigate = useNavigate();
   const [search, setSearch] = useState("");
   const [expandedFingerprint, setExpandedFingerprint] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
-  const errorQuery = useErrorEvents(100);
-  const rows = errorQuery.data?.rows ?? EMPTY_ROWS;
+  const errorQuery = useInfiniteErrorEvents(100);
+  const summaryQuery = useErrorSummary();
+
+  const pages = errorQuery.data?.pages;
+  const rows = useMemo(
+    () => (pages ? pages.flatMap((page) => page.rows) : EMPTY_ROWS),
+    [pages],
+  );
+  const latestPage = pages && pages.length > 0 ? pages[pages.length - 1] : undefined;
+  const hasMore = Boolean(latestPage?.has_more || latestPage?.truncated);
+  const canLoadMore = Boolean(errorQuery.hasNextPage);
+
+  const summaryRow = summaryQuery.data?.rows?.[0];
+  const serverTotalErrors = parseAggregateNumber(summaryRow, ["total_errors", "count_", "count"]);
+  const serverDistinctSignatures = parseAggregateNumber(summaryRow, ["distinct_signatures", "dcount_error_type", "dcount_error.type"]);
+  const serverFailingServices = parseAggregateNumber(summaryRow, ["failing_services", "dcount_service"]);
 
   // Group errors by fingerprint: error_type + error_code + service
   const errorGroups: ErrorGroup[] = useMemo(() => {
@@ -135,14 +163,22 @@ export default function ErrorsPage() {
         </div>
       </div>
 
-      {/* Summary KPI Cards */}
+      {/* Summary KPI Cards (server-aggregated totals via LQL summarize) */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <Card className="bg-card border-border">
           <CardContent className="p-4 space-y-1">
             <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
               Total Error Events
             </span>
-            <div className="text-2xl font-bold font-mono text-red-400">{rows.length}</div>
+            <div className="text-2xl font-bold font-mono text-red-400 tabular-nums">
+              {serverTotalErrors !== null
+                ? serverTotalErrors.toLocaleString()
+                : summaryQuery.isLoading
+                ? "…"
+                : hasMore
+                ? `${rows.length.toLocaleString()}+`
+                : rows.length.toLocaleString()}
+            </div>
           </CardContent>
         </Card>
 
@@ -151,8 +187,14 @@ export default function ErrorsPage() {
             <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
               Distinct Error Signatures
             </span>
-            <div className="text-2xl font-bold font-mono text-purple-400">
-              {errorGroups.length}
+            <div className="text-2xl font-bold font-mono text-purple-400 tabular-nums">
+              {serverDistinctSignatures !== null
+                ? serverDistinctSignatures.toLocaleString()
+                : summaryQuery.isLoading
+                ? "…"
+                : hasMore
+                ? `${errorGroups.length.toLocaleString()}+`
+                : errorGroups.length.toLocaleString()}
             </div>
           </CardContent>
         </Card>
@@ -162,8 +204,14 @@ export default function ErrorsPage() {
             <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
               Failing Services
             </span>
-            <div className="text-2xl font-bold font-mono text-amber-400">
-              {new Set(errorGroups.map((g) => g.service)).size}
+            <div className="text-2xl font-bold font-mono text-amber-400 tabular-nums">
+              {serverFailingServices !== null
+                ? serverFailingServices.toLocaleString()
+                : summaryQuery.isLoading
+                ? "…"
+                : hasMore
+                ? `${new Set(errorGroups.map((g) => g.service)).size.toLocaleString()}+`
+                : new Set(errorGroups.map((g) => g.service)).size.toLocaleString()}
             </div>
           </CardContent>
         </Card>
@@ -171,10 +219,35 @@ export default function ErrorsPage() {
 
       {/* Grouped Errors List */}
       <div className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-            Error Groups ({filteredGroups.length})
-          </h3>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+              Error Groups ({filteredGroups.length})
+            </h3>
+            <span className="text-xs font-mono text-muted-foreground tabular-nums">
+              · Showing {rows.length.toLocaleString()} loaded error events
+            </span>
+            {hasMore && (
+              <Badge
+                variant="outline"
+                className="text-[10px] px-1.5 py-0 border-amber-500/40 bg-amber-500/10 text-amber-400 gap-1"
+              >
+                <AlertTriangle className="h-2.5 w-2.5" />
+                Partial sample
+              </Badge>
+            )}
+          </div>
+          {hasMore && canLoadMore && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void errorQuery.fetchNextPage()}
+              disabled={errorQuery.isFetchingNextPage}
+              className="h-7 text-xs"
+            >
+              {errorQuery.isFetchingNextPage ? "Loading..." : "Load more"}
+            </Button>
+          )}
         </div>
 
         {errorQuery.isLoading ? (
@@ -312,6 +385,22 @@ export default function ErrorsPage() {
                 </Card>
               );
             })}
+
+            {hasMore && canLoadMore && (
+              <div className="flex items-center justify-between px-4 py-3 rounded-lg border border-border bg-card/60">
+                <span className="text-xs font-mono text-muted-foreground tabular-nums">
+                  Loaded {rows.length.toLocaleString()} error events · More matching events exist on the server
+                </span>
+                <Button
+                  size="sm"
+                  onClick={() => void errorQuery.fetchNextPage()}
+                  disabled={errorQuery.isFetchingNextPage}
+                  className="h-8 text-xs"
+                >
+                  {errorQuery.isFetchingNextPage ? "Loading more..." : "Load more error events"}
+                </Button>
+              </div>
+            )}
           </div>
         )}
       </div>

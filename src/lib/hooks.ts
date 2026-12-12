@@ -1,5 +1,5 @@
-import { useQuery, useMutation } from "@tanstack/react-query";
-import { queryLqlEvents, getTraceEvents, getRecentEvents, getEventsOverTime, getTopServices, getTopErrors, getErrorEvents, getEventById } from "@/lib/api/events";
+import { useQuery, useInfiniteQuery, useMutation } from "@tanstack/react-query";
+import { queryLqlEvents, getTraceEvents, getRecentEvents, getEventsOverTime, getTopServices, getTopErrors, getErrorEvents, getErrorSummary, getEventById } from "@/lib/api/events";
 import { getCollectorHealth, getCollectorVersion } from "@/lib/api/collector";
 import { getServiceGraph } from "@/lib/api/cortex";
 import type { ServiceGraph } from "@/types/cortex";
@@ -25,10 +25,34 @@ export function useQueryEvents(
   const queryKey = useScopedQueryKey("events", "lql", query, parameters, limit, connection);
   return useQuery<QueryResult>({
     queryKey,
-    queryFn: () => queryLqlEvents(query, parameters, limit, connection),
+    queryFn: ({ signal }) => queryLqlEvents(query, parameters, limit, connection, { signal }),
     enabled: enabled && query.trim().length > 0,
     staleTime: 30_000,
     refetchInterval,
+  });
+}
+
+export function useInfiniteQueryEvents(
+  query: string,
+  parameters: Record<string, { type?: string; value: unknown }> = {},
+  pageSize = 1000,
+  enabled = true,
+  connection?: string,
+) {
+  const queryKey = useScopedQueryKey("events", "lql-infinite", query, parameters, pageSize, connection);
+  return useInfiniteQuery<QueryResult>({
+    queryKey,
+    initialPageParam: "",
+    queryFn: ({ pageParam, signal }) =>
+      queryLqlEvents(query, parameters, pageSize, connection, {
+        cursor: typeof pageParam === "string" && pageParam ? pageParam : undefined,
+        pageSize,
+        signal,
+      }),
+    getNextPageParam: (lastPage) =>
+      lastPage.has_more && lastPage.next_cursor ? lastPage.next_cursor : undefined,
+    enabled: enabled && query.trim().length > 0,
+    staleTime: 30_000,
   });
 }
 
@@ -76,7 +100,34 @@ export function useErrorEvents(limit = 100) {
   const queryKey = useScopedQueryKey("events", "errors", limit);
   return useQuery<QueryResult>({
     queryKey,
-    queryFn: () => getErrorEvents(limit),
+    queryFn: ({ signal }) => getErrorEvents(limit, { signal }),
+    refetchInterval: 15_000,
+    staleTime: 5_000,
+  });
+}
+
+export function useInfiniteErrorEvents(pageSize = 100) {
+  const queryKey = useScopedQueryKey("events", "errors-infinite", pageSize);
+  return useInfiniteQuery<QueryResult>({
+    queryKey,
+    initialPageParam: "",
+    queryFn: ({ pageParam, signal }) =>
+      getErrorEvents(pageSize, {
+        cursor: typeof pageParam === "string" && pageParam ? pageParam : undefined,
+        pageSize,
+        signal,
+      }),
+    getNextPageParam: (lastPage) =>
+      lastPage.has_more && lastPage.next_cursor ? lastPage.next_cursor : undefined,
+    staleTime: 5_000,
+  });
+}
+
+export function useErrorSummary() {
+  const queryKey = useScopedQueryKey("events", "errors-summary");
+  return useQuery<QueryResult>({
+    queryKey,
+    queryFn: ({ signal }) => getErrorSummary(signal),
     refetchInterval: 15_000,
     staleTime: 5_000,
   });

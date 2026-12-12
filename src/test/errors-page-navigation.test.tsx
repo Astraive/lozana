@@ -5,9 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type * as ReactRouterDOM from "react-router-dom"
 import ErrorsPage from "@/pages/errors"
 
-const { navigateMock, useErrorEventsMock } = vi.hoisted(() => ({
+const { navigateMock, useInfiniteErrorEventsMock, useErrorSummaryMock } = vi.hoisted(() => ({
   navigateMock: vi.fn(),
-  useErrorEventsMock: vi.fn(),
+  useInfiniteErrorEventsMock: vi.fn(),
+  useErrorSummaryMock: vi.fn(),
 }))
 
 vi.mock("react-router-dom", async (importOriginal) => {
@@ -16,7 +17,8 @@ vi.mock("react-router-dom", async (importOriginal) => {
 })
 
 vi.mock("@/lib/hooks", () => ({
-  useErrorEvents: useErrorEventsMock,
+  useInfiniteErrorEvents: useInfiniteErrorEventsMock,
+  useErrorSummary: useErrorSummaryMock,
 }))
 
 afterEach(() => {
@@ -25,17 +27,36 @@ afterEach(() => {
 
 beforeEach(() => {
   vi.clearAllMocks()
-  useErrorEventsMock.mockReturnValue({
+  useInfiniteErrorEventsMock.mockReturnValue({
     data: {
-      rows: [
+      pages: [
         {
-          service: "checkout-api",
-          error_type: "TypeError",
-          error_code: "ERR_500",
-          error_message: "request failed",
-          timestamp: "2026-11-20T09:00:00.000Z",
+          columns: ["service", "error_type", "error_code", "error_message", "timestamp"],
+          rows: [
+            {
+              service: "checkout-api",
+              error_type: "TypeError",
+              error_code: "ERR_500",
+              error_message: "request failed",
+              timestamp: "2026-11-20T09:00:00.000Z",
+            },
+          ],
+          has_more: false,
+          truncated: false,
+          next_cursor: "",
         },
       ],
+    },
+    hasNextPage: false,
+    isFetchingNextPage: false,
+    fetchNextPage: vi.fn(),
+    isLoading: false,
+    isError: false,
+  })
+  useErrorSummaryMock.mockReturnValue({
+    data: {
+      columns: ["total_errors", "distinct_signatures", "failing_services"],
+      rows: [{ total_errors: 1, distinct_signatures: 1, failing_services: 1 }],
     },
     isLoading: false,
     isError: false,

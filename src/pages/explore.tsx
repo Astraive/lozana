@@ -1,10 +1,10 @@
-import { useState, useCallback, useEffect, useRef } from "react";
+import { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import Editor, { type OnMount } from "@monaco-editor/react";
 import type * as MonacoType from "monaco-editor";
 import { listDatabaseConnections } from "@/lib/api/events";
 import { shouldSyncUrlQuery, resolveQueryError } from "@/lib/page-logic";
-import { useQueryEvents } from "@/lib/hooks";
+import { useInfiniteQueryEvents } from "@/lib/hooks";
 import { useQueryStore } from "@/stores/query.store";
 import { useAppStore } from "@/stores/app.store";
 import { registerLqlLanguage, LQL_LANGUAGE_ID } from "@/lib/lql/monaco-lql";
@@ -93,7 +93,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   useEffect(() => {
     listDatabaseConnections().then(setDatabaseConnections).catch(() => setDatabaseConnections([]));
   }, []);
-  const queryResult = useQueryEvents(
+  const queryResult = useInfiniteQueryEvents(
     submittedQuery,
     {},
     1000,
@@ -124,13 +124,34 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     setSearchParams({ q: current });
   }, [getActiveQuery, setSearchParams]);
 
-  // Record history on successful/failed query result
+  const pages = queryResult.data?.pages;
+  const rows = useMemo(
+    () => (pages ? pages.flatMap((page) => page.rows) : []),
+    [pages],
+  );
+  const columns = useMemo(() => {
+    if (!pages) return [];
+    const cols = new Set<string>();
+    for (const page of pages) {
+      for (const col of page.columns) {
+        cols.add(col);
+      }
+    }
+    return Array.from(cols);
+  }, [pages]);
+  const latestPage = pages && pages.length > 0 ? pages[pages.length - 1] : undefined;
+  const hasMore = Boolean(latestPage?.has_more || latestPage?.truncated);
+  const canLoadMore = Boolean(queryResult.hasNextPage);
+  const limitApplied = latestPage?.limit_applied ?? 1000;
+  const durationMs = latestPage?.duration_ms;
+
+  // Record history on initial page completion or failure
   useEffect(() => {
-    if (queryResult.isSuccess && queryResult.data) {
+    if (queryResult.isSuccess && pages && pages.length === 1) {
       addHistoryEntry({
         query: submittedQuery,
-        durationMs: queryResult.data.duration_ms || 0,
-        rowCount: queryResult.data.rows?.length || 0,
+        durationMs: pages[0]?.duration_ms || 0,
+        rowCount: pages[0]?.rows?.length || 0,
       });
     } else if (queryResult.isError) {
       addHistoryEntry({
@@ -140,7 +161,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
         error: queryResult.error?.message || "Execution error",
       });
     }
-  }, [queryResult.data, queryResult.isSuccess, queryResult.isError, queryResult.error, submittedQuery, addHistoryEntry]);
+  }, [pages, queryResult.isSuccess, queryResult.isError, queryResult.error, submittedQuery, addHistoryEntry]);
 
   // Monaco Editor Mount
   const handleEditorDidMount: OnMount = (editor, monaco) => {
@@ -153,9 +174,6 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
       handleExecute();
     });
   };
-
-  const rows = queryResult.data?.rows ?? [];
-  const columns = queryResult.data?.columns ?? [];
 
   // Filter injection from Facet Sidebar
   const handleAddFilterFromFacet = (field: string, operator: "=" | "!=", value: string) => {
@@ -425,13 +443,19 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
               </div>
 
               <div className="flex items-center gap-3 text-xs text-muted-foreground">
-                {queryResult.data?.duration_ms !== undefined && (
+                {durationMs !== undefined && (
                   <div className="flex items-center gap-1 font-mono">
                     <Zap className="h-3.5 w-3.5 text-amber-400" />
-                    <span>{queryResult.data.duration_ms}ms</span>
+                    <span>{durationMs}ms</span>
                   </div>
                 )}
-                <span className="font-mono">{rows.length} rows</span>
+                <span className="font-mono tabular-nums">{rows.length.toLocaleString()} rows</span>
+                {hasMore && (
+                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-amber-400 text-[10px] font-medium">
+                    <AlertTriangle className="h-2.5 w-2.5" />
+                    Truncated
+                  </span>
+                )}
               </div>
             </div>
           </CardContent>
@@ -450,6 +474,35 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
               • {message}
             </p>
           ))}
+        </div>
+      )}
+
+      {/* Truncation Notice Bar */}
+      {hasMore && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex items-center justify-between gap-3 px-3.5 py-2 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-400 text-xs flex-shrink-0"
+        >
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 shrink-0" />
+            <span>
+              Showing first {rows.length.toLocaleString()} rows. More matching events exist on the server.
+            </span>
+          </div>
+          {canLoadMore && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void queryResult.fetchNextPage()}
+              disabled={queryResult.isFetchingNextPage}
+              className="h-7 text-xs border-amber-500/40 bg-transparent text-amber-300 hover:bg-amber-500/15 hover:text-amber-200 shrink-0"
+            >
+              {queryResult.isFetchingNextPage
+                ? "Loading..."
+                : `Load next ${limitApplied.toLocaleString()}`}
+            </Button>
+          )}
         </div>
       )}
 
@@ -576,6 +629,25 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
               </pre>
             )}
           </div>
+
+          {/* Sticky Pagination Footer Bar */}
+          {rows.length > 0 && hasMore && (
+            <div className="flex items-center justify-between px-4 py-2 border-t border-border bg-card/80 flex-shrink-0">
+              <span className="font-mono text-xs text-muted-foreground tabular-nums">
+                Loaded {rows.length.toLocaleString()} rows · {canLoadMore ? "Cursor ready" : "More rows on server"}
+              </span>
+              {canLoadMore && (
+                <Button
+                  size="sm"
+                  onClick={() => void queryResult.fetchNextPage()}
+                  disabled={queryResult.isFetchingNextPage}
+                  className="h-7 text-xs bg-primary text-primary-foreground font-medium"
+                >
+                  {queryResult.isFetchingNextPage ? "Loading..." : "Load more"}
+                </Button>
+              )}
+            </div>
+          )}
         </div>
       </div>
 

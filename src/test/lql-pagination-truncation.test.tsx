@@ -1,0 +1,352 @@
+// @vitest-environment jsdom
+import * as React from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { queryLqlEvents, getErrorSummary } from "@/lib/api/events";
+import { EventDataGrid } from "@/components/explorer/EventDataGrid";
+import { TablePanel } from "@/components/panels/TablePanel";
+import ExplorePage from "@/pages/explore";
+import ErrorsPage from "@/pages/errors";
+import { useAppStore } from "@/stores/app.store";
+import type { Panel } from "@/types/dashboard";
+
+vi.mock("@monaco-editor/react", () => ({
+  default: ({ value, onChange }: { value?: string; onChange?: (v: string) => void }) => (
+    <textarea
+      aria-label="LQL Editor"
+      value={value ?? ""}
+      onChange={(e) => onChange?.(e.target.value)}
+    />
+  ),
+}));
+
+function renderWithProviders(ui: React.ReactElement, initialEntries = ["/"]) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={initialEntries}>{ui}</MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+beforeEach(() => {
+  vi.restoreAllMocks();
+  useAppStore.setState({
+    collectorUrl: "http://localhost:9308",
+    cortexUrl: "http://localhost:9312",
+    activeCollector: "",
+    activeEnvironment: "all",
+    apiKey: "",
+    cortexApiKey: "",
+    queryScopeRevision: 0,
+  });
+});
+
+afterEach(() => {
+  cleanup();
+});
+
+describe("queryLqlEvents cursor pagination & AbortSignal contract", () => {
+  it("sends cursor and page_size, forwards AbortSignal, and exposes truncation metadata", async () => {
+    const controller = new AbortController();
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        columns: ["timestamp", "service"],
+        rows: [{ timestamp: "2026-12-11T00:00:00Z", service: "checkout" }],
+        duration_ms: 19,
+        row_count: 1,
+        has_more: true,
+        truncated: true,
+        limit_applied: 500,
+        next_cursor: "cur_page_2",
+      }),
+    } as Response);
+
+    const result = await queryLqlEvents(
+      "from events | sort timestamp desc",
+      {},
+      500,
+      "primary",
+      { cursor: "cur_page_1", pageSize: 500, signal: controller.signal },
+    );
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body));
+    expect(body.cursor).toBe("cur_page_1");
+    expect(body.page_size).toBe(500);
+    expect(body.limit).toBe(500);
+    expect(body.connection).toBe("primary");
+
+    expect(result.has_more).toBe(true);
+    expect(result.truncated).toBe(true);
+    expect(result.limit_applied).toBe(500);
+    expect(result.next_cursor).toBe("cur_page_2");
+    expect(result.row_count).toBe(1);
+  });
+
+  it("queries server-side count() and dcount() in getErrorSummary", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        columns: ["total_errors", "distinct_signatures", "failing_services"],
+        rows: [{ total_errors: 2450, distinct_signatures: 18, failing_services: 6 }],
+        has_more: false,
+        truncated: false,
+        next_cursor: "",
+      }),
+    } as Response);
+
+    const summary = await getErrorSummary();
+    const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body));
+    expect(body.query).toContain("summarize");
+    expect(body.query).toContain("count()");
+    expect(body.query).toContain("dcount(");
+    expect(summary.rows[0]?.total_errors).toBe(2450);
+  });
+});
+
+describe("EventDataGrid sparse field discovery", () => {
+  it("discovers sparse attributes appearing after row 100 without dropping columns", () => {
+    const events = Array.from({ length: 130 }, (_, idx) => ({
+      event_id: `evt-${idx}`,
+      timestamp: `2026-12-11T00:00:${String(idx % 60).padStart(2, "0")}Z`,
+      service: "checkout",
+      ...(idx === 125 ? { late_sparse_attr: "discovered-after-100" } : {}),
+    }));
+
+    render(
+      <EventDataGrid
+        events={events}
+        columns={["event_id", "timestamp", "service"]}
+        onSelectEvent={() => {}}
+      />,
+    );
+
+    // 4 total columns discovered: 3 server columns + late_sparse_attr on row 125
+    expect(screen.getByRole("button", { name: /Columns \(4 of 4\)/ })).toBeTruthy();
+    expect(screen.getByText("late_sparse_attr")).toBeTruthy();
+  });
+});
+
+describe("TablePanel pagination, column selector, and truncation badge", () => {
+  const panel: Panel = {
+    id: "panel-table-1",
+    title: "Checkout Events",
+    type: "table",
+    query: 'from events | where service = "checkout"',
+    position: { x: 0, y: 0, w: 12, h: 6 },
+  };
+
+  it("paginates rows beyond 50, exposes column selector for >6 columns, and surfaces server truncation", async () => {
+    const columns = ["col1", "col2", "col3", "col4", "col5", "col6", "col7", "col8"];
+    const rows = Array.from({ length: 75 }, (_, idx) => ({
+      col1: `row-${idx + 1}`,
+      col2: "checkout",
+      col3: "info",
+      col4: 200,
+      col5: idx,
+      col6: "us-east-1",
+      col7: `hidden-${idx + 1}`,
+      col8: `extra-${idx + 1}`,
+    }));
+
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        columns,
+        rows,
+        duration_ms: 14,
+        row_count: 75,
+        has_more: true,
+        truncated: true,
+        limit_applied: 500,
+        next_cursor: "cur_next",
+      }),
+    } as Response);
+
+    renderWithProviders(<TablePanel panel={panel} />);
+
+    await waitFor(() => {
+      expect(screen.getByText("row-1")).toBeTruthy();
+    });
+
+    // Server truncation badge and notice are visible
+    expect(screen.getByText("Truncated")).toBeTruthy();
+    expect(screen.getByText(/Showing first 75 rows/)).toBeTruthy();
+
+    // Column selector exposes hidden columns beyond 6
+    expect(screen.getByRole("button", { name: /Columns \(6 of 8\)/ })).toBeTruthy();
+
+    // Pagination controls exist for rows beyond 50
+    expect(screen.getByText(/Showing 1–50 of 75 rows/)).toBeTruthy();
+    expect(screen.getByText("Page 1 of 2")).toBeTruthy();
+    expect(screen.queryByText("row-51")).toBeNull();
+
+    // Navigate to page 2
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    expect(screen.getByText("row-51")).toBeTruthy();
+    expect(screen.getByText("row-75")).toBeTruthy();
+    expect(screen.getByText("Page 2 of 2")).toBeTruthy();
+  });
+});
+
+describe("ExploreWorkspace cursor pagination and truncation banner", () => {
+  it("shows truncation banner and Load more when has_more is true, then hides both after loading remaining rows", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes("/database/connections")) {
+        return { ok: true, json: async () => ({ connections: [] }) } as Response;
+      }
+      const body = JSON.parse(String(init?.body ?? "{}"));
+      if (!body.cursor) {
+        return {
+          ok: true,
+          json: async () => ({
+            columns: ["event_id", "service", "level"],
+            rows: [
+              { event_id: "evt-1", service: "checkout", level: "error" },
+              { event_id: "evt-2", service: "checkout", level: "info" },
+            ],
+            duration_ms: 42,
+            row_count: 2,
+            has_more: true,
+            truncated: true,
+            limit_applied: 1000,
+            next_cursor: "cursor_page_2",
+          }),
+        } as Response;
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          columns: ["event_id", "service", "level"],
+          rows: [{ event_id: "evt-3", service: "checkout", level: "warn" }],
+          duration_ms: 18,
+          row_count: 1,
+          has_more: false,
+          truncated: false,
+          limit_applied: 1000,
+          next_cursor: "",
+        }),
+      } as Response;
+    });
+
+    renderWithProviders(
+      <ExplorePage />,
+      ['/explore?q=from%20events%20%7C%20where%20service%20%3D%20%22checkout%22'],
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/Showing first 2 rows\. More matching events exist on the server\./)).toBeTruthy();
+    });
+
+    const loadMoreBtn = screen.getByRole("button", { name: "Load more" });
+    expect(loadMoreBtn).toBeTruthy();
+
+    fireEvent.click(loadMoreBtn);
+
+    await waitFor(() => {
+      expect(screen.getByText("evt-3")).toBeTruthy();
+    });
+
+    // After loading the final page (has_more: false), banner and Load more are hidden
+    expect(screen.queryByText(/More matching events exist on the server/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+
+    // Verify second request sent next_cursor
+    const lqlCalls = fetchMock.mock.calls
+      .filter(([url]) => String(url).includes("/lql/query"))
+      .map(([, init]) => JSON.parse(String(init?.body ?? "{}")));
+    expect(lqlCalls).toHaveLength(2);
+    expect(lqlCalls[1]?.cursor).toBe("cursor_page_2");
+  });
+});
+
+describe("ErrorsPage server-aggregated KPIs and cursor pagination", () => {
+  it("displays server-side count() and dcount() KPIs even when total errors exceed 100 and supports Load more", async () => {
+    const page1Rows = Array.from({ length: 100 }, (_, idx) => ({
+      event_id: `err-${idx + 1}`,
+      service: idx % 2 === 0 ? "checkout" : "payments",
+      error_type: "TimeoutError",
+      error_code: "ERR_504",
+      error_message: `timeout ${idx + 1}`,
+      timestamp: "2026-12-11T10:00:00.000Z",
+    }));
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
+      const body = JSON.parse(String(init?.body ?? "{}"));
+      if (String(body.query).includes("summarize")) {
+        return {
+          ok: true,
+          json: async () => ({
+            columns: ["total_errors", "distinct_signatures", "failing_services"],
+            rows: [{ total_errors: 2450, distinct_signatures: 18, failing_services: 6 }],
+            has_more: false,
+            truncated: false,
+            next_cursor: "",
+          }),
+        } as Response;
+      }
+      if (!body.cursor) {
+        return {
+          ok: true,
+          json: async () => ({
+            columns: ["event_id", "service", "error_type", "error_code", "error_message", "timestamp"],
+            rows: page1Rows,
+            row_count: 100,
+            has_more: true,
+            truncated: true,
+            limit_applied: 100,
+            next_cursor: "err_cursor_2",
+          }),
+        } as Response;
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          columns: ["event_id", "service", "error_type", "error_code", "error_message", "timestamp"],
+          rows: [
+            {
+              event_id: "err-101",
+              service: "billing",
+              error_type: "StripeDeclinedError",
+              error_code: "ERR_402",
+              error_message: "card declined",
+              timestamp: "2026-12-11T09:59:00.000Z",
+            },
+          ],
+          row_count: 1,
+          has_more: false,
+          truncated: false,
+          limit_applied: 100,
+          next_cursor: "",
+        }),
+      } as Response;
+    });
+
+    renderWithProviders(<ErrorsPage />);
+
+    // Server-aggregated KPIs reflect global totals (> 100) rather than the 100-row sample
+    await waitFor(() => {
+      expect(screen.getByText("2,450")).toBeTruthy();
+      expect(screen.getByText("18")).toBeTruthy();
+      expect(screen.getByText("6")).toBeTruthy();
+    });
+
+    // Sample disclosure and Load more control are shown
+    expect(screen.getByText(/Showing 100 loaded error events/)).toBeTruthy();
+    expect(screen.getByText("Partial sample")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Load more error events" }));
+
+    await waitFor(() => {
+      expect(screen.getByText("StripeDeclinedError")).toBeTruthy();
+      expect(screen.getByText(/Showing 101 loaded error events/)).toBeTruthy();
+    });
+  });
+});

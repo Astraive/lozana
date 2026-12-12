@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useQueryEvents } from "@/lib/hooks";
 import { useDashboardStore } from "@/stores/dashboard.store";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   MoreVertical,
@@ -84,6 +85,15 @@ export function PanelWrapper({
         </div>
 
         <div className="flex items-center gap-1">
+          {(queryResult.data?.has_more || queryResult.data?.truncated) && (
+            <Badge
+              variant="outline"
+              className="text-[10px] px-1.5 py-0 border-amber-500/40 bg-amber-500/10 text-amber-400 mr-1 shrink-0"
+              title={`Showing first ${(queryResult.data.rows?.length ?? 0).toLocaleString()} rows. More matching rows exist on the server.`}
+            >
+              Truncated
+            </Badge>
+          )}
           {queryResult.data?.duration_ms !== undefined && (
             <span className="text-[10px] font-mono text-muted-foreground/80 flex items-center gap-0.5 mr-1">
               <Zap className="h-2.5 w-2.5 text-amber-400" />

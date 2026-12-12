@@ -54,11 +54,30 @@ export async function queryEvents(sql: string): Promise<QueryResult> {
     duration_ms: result.duration_ms,
   };
 }
+export interface LqlQueryOptions {
+  cursor?: string;
+  pageSize?: number;
+  signal?: AbortSignal;
+}
+
+interface RawLqlQueryResponse {
+  columns?: string[];
+  rows?: Record<string, unknown>[];
+  duration_ms?: number;
+  row_count?: number;
+  has_more?: boolean;
+  truncated?: boolean;
+  limit_applied?: number;
+  total_count?: number;
+  next_cursor?: string;
+}
+
 export async function queryLqlEvents(
   query: string,
   parameters: Record<string, LqlQueryValue> = {},
   limit = 1000,
   connection?: string,
+  options?: LqlQueryOptions,
 ): Promise<QueryResult> {
   try {
     const body: Record<string, unknown> = {
@@ -67,14 +86,28 @@ export async function queryLqlEvents(
       limit: normalizeLimit(limit, 1000),
     };
     if (connection) body.connection = connection;
-    const result = await postJSON<{ columns?: string[]; rows?: Record<string, unknown>[]; duration_ms?: number }>(
+    if (options?.pageSize !== undefined) {
+      body.page_size = normalizeLimit(options.pageSize, 1000);
+    }
+    if (options?.cursor) {
+      body.cursor = options.cursor;
+    }
+    const result = await postJSON<RawLqlQueryResponse>(
       "/lql/query",
-      body
+      body,
+      options?.signal ? { signal: options.signal } : undefined,
     );
+    const hasMore = Boolean(result.has_more);
     return {
       columns: result.columns || [],
       rows: result.rows || [],
       duration_ms: result.duration_ms,
+      row_count: result.row_count ?? result.rows?.length ?? 0,
+      has_more: hasMore,
+      truncated: result.truncated ?? hasMore,
+      limit_applied: result.limit_applied,
+      total_count: result.total_count,
+      next_cursor: result.next_cursor ?? "",
     };
   } catch (error) {
     if (error instanceof ApiError) {
@@ -129,9 +162,28 @@ export async function getServiceEvents(service: string, limit = 100): Promise<Qu
   return queryLqlEvents(`from events | where service = ${lqlStringLiteral(service)} | sort timestamp desc | take ${normalized}`, {}, normalized);
 }
 
-export async function getErrorEvents(limit = 100): Promise<QueryResult> {
+export async function getErrorEvents(
+  limit = 100,
+  options?: LqlQueryOptions,
+): Promise<QueryResult> {
   const normalized = normalizeLimit(limit);
-  return queryLqlEvents(`from events | where level = "error" or level = "fatal" | sort timestamp desc | take ${normalized}`, {}, normalized);
+  return queryLqlEvents(
+    `from events | where level = "error" or level = "fatal" | sort timestamp desc`,
+    {},
+    normalized,
+    undefined,
+    { ...options, pageSize: options?.pageSize ?? normalized },
+  );
+}
+
+export async function getErrorSummary(signal?: AbortSignal): Promise<QueryResult> {
+  return queryLqlEvents(
+    `from events | where level = "error" or level = "fatal" | summarize total_errors = count(), distinct_signatures = dcount(error.type), failing_services = dcount(service)`,
+    {},
+    1,
+    undefined,
+    { signal },
+  );
 }
 
 export async function getEventById(eventId: string): Promise<QueryResult> {
