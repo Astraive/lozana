@@ -612,7 +612,7 @@ export function IncidentWorkbench({
                 <p className="text-[11px] text-muted-foreground leading-relaxed">
                   {hist.resolution_summary}
                 </p>
-                <div className="flex items-center justify-between text-[10px] text-muted-foreground/70 font-mono">
+                <div className="flex items-center justify-between text-[10px] text-muted-foreground font-mono">
                   <span>{hist.id}</span>
                   <span>Resolved: {hist.resolved_at}</span>
                 </div>
