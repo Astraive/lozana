@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -9,6 +9,7 @@ import {
   parseVisualLql,
   type VisualQueryAggregate,
   type VisualQueryFilter,
+  type VisualQueryState,
 } from "@/lib/lql/query-contract";
 import {
   Plus,
@@ -28,6 +29,10 @@ export type QueryAggregate = VisualQueryAggregate;
 interface VisualQueryBuilderProps {
   /** Active LQL query to hydrate the builder from on mount. Unsupported clauses are ignored. */
   initialQuery?: string;
+  /** Optional per-tab saved visual builder state; takes precedence over parsing initialQuery. */
+  savedState?: VisualQueryState;
+  /** Called whenever the builder's internal state changes so tabs can preserve uncommitted edits. */
+  onStateChange?: (state: VisualQueryState) => void;
   onApply: (query: string) => void;
   onCancel?: () => void;
   availableCustomAttributes?: string[];
@@ -35,14 +40,15 @@ interface VisualQueryBuilderProps {
 
 export function VisualQueryBuilder({
   initialQuery,
+  savedState,
+  onStateChange,
   onApply,
   onCancel,
   availableCustomAttributes = [],
 }: VisualQueryBuilderProps) {
-  // Hydrate once on mount from the query that was active when the builder was
-  // opened; previously initialQuery was declared but never read, so switching
-  // to GUI mode silently replaced the active query with hardcoded defaults.
-  const [initialState] = useState(() => parseVisualLql(initialQuery));
+  // Hydrate once on mount from saved tab state or the query that was active when
+  // the builder was opened.
+  const [initialState] = useState(() => savedState ?? parseVisualLql(initialQuery));
   const [source] = useState(initialState.source);
   const [timePreset, setTimePreset] = useState<string>(initialState.timePreset);
   const [filters, setFilters] = useState<QueryFilter[]>(initialState.filters);
@@ -54,6 +60,39 @@ export function VisualQueryBuilder({
   const [sortField, setSortField] = useState<string>(initialState.sortField);
   const [sortDir, setSortDir] = useState<"asc" | "desc">(initialState.sortDir);
   const [limit, setLimit] = useState<number>(initialState.limit);
+
+  const onStateChangeRef = useRef(onStateChange);
+  useEffect(() => {
+    onStateChangeRef.current = onStateChange;
+  }, [onStateChange]);
+
+  useEffect(() => {
+    onStateChangeRef.current?.({
+      source,
+      timePreset,
+      filters,
+      isAggregate,
+      aggregates,
+      groupByField,
+      timeBucket,
+      useTimeBucket,
+      sortField,
+      sortDir,
+      limit,
+    });
+  }, [
+    source,
+    timePreset,
+    filters,
+    isAggregate,
+    aggregates,
+    groupByField,
+    timeBucket,
+    useTimeBucket,
+    sortField,
+    sortDir,
+    limit,
+  ]);
 
   const allFields = Array.from(new Set([...LQL_CANONICAL_FIELDS, ...availableCustomAttributes])).filter(isLqlIdentifier);
 

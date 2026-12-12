@@ -1,12 +1,38 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { queryLqlEvents } from "@/lib/api/events";
+import type { QueryResult } from "@/types/event";
+import type { VisualQueryState } from "@/lib/lql/query-contract";
+import type { ExploreViewMode } from "@/stores/saved-queries.store";
 
 export interface QueryTab {
   id: string;
   title: string;
   query: string;
   isPinned?: boolean;
+  activeView?: ExploreViewMode;
+  isVisualMode?: boolean;
 }
+
+export type TabExecutionStatus = "idle" | "running" | "success" | "error";
+
+export interface TabExecutionState {
+  submittedQuery: string;
+  status: TabExecutionStatus;
+  data: QueryResult | null;
+  error: unknown | null;
+  lastExecutedAt: number | null;
+  requestSeq: number;
+}
+
+export const EMPTY_TAB_EXECUTION: TabExecutionState = {
+  submittedQuery: "",
+  status: "idle",
+  data: null,
+  error: null,
+  lastExecutedAt: null,
+  requestSeq: 0,
+};
 
 export interface QueryHistoryEntry {
   id: string;
@@ -81,21 +107,39 @@ interface QueryStoreState {
   tabs: QueryTab[];
   activeTabId: string;
   history: QueryHistoryEntry[];
+  tabExecution: Record<string, TabExecutionState>;
+  tabVisualState: Record<string, VisualQueryState>;
 
   // Tab actions
-  addTab: (query?: string, title?: string) => string;
+  addTab: (
+    query?: string,
+    title?: string,
+    options?: { activeView?: ExploreViewMode; isVisualMode?: boolean }
+  ) => string;
   closeTab: (id: string) => void;
   setActiveTabId: (id: string) => void;
   updateActiveTabQuery: (query: string) => void;
+  setTabActiveView: (id: string, activeView: ExploreViewMode) => void;
+  setTabVisualMode: (id: string, isVisualMode: boolean) => void;
+  setTabVisualState: (id: string, state: VisualQueryState | null) => void;
   renameTab: (id: string, title: string) => void;
   pinTab: (id: string) => void;
+
+  // Execution actions
+  executeTabQuery: (
+    tabId: string,
+    query: string,
+    connection?: string,
+    limit?: number
+  ) => Promise<void>;
 
   // History actions
   addHistoryEntry: (entry: Omit<QueryHistoryEntry, "id" | "executedAt">) => void;
   clearHistory: () => void;
 
-  // Quick getter
+  // Quick getters
   getActiveQuery: () => string;
+  getTabExecution: (tabId: string) => TabExecutionState;
 }
 
 const DEFAULT_TAB: QueryTab = {
@@ -103,6 +147,8 @@ const DEFAULT_TAB: QueryTab = {
   title: "Query 1",
   query: "from events | limit 100",
   isPinned: false,
+  activeView: "table",
+  isVisualMode: false,
 };
 
 export const useQueryStore = create<QueryStoreState>()(
@@ -111,8 +157,10 @@ export const useQueryStore = create<QueryStoreState>()(
       tabs: [DEFAULT_TAB],
       activeTabId: "tab-1",
       history: [],
+      tabExecution: {},
+      tabVisualState: {},
 
-      addTab: (query = "from events | limit 100", title) => {
+      addTab: (query = "from events | limit 100", title, options) => {
         const nextId = "tab-" + Math.random().toString(36).substring(2, 9);
         const existingTitles = new Set(get().tabs.map((tab) => tab.title));
         let tabCount = get().tabs.length + 1;
@@ -121,6 +169,8 @@ export const useQueryStore = create<QueryStoreState>()(
           id: nextId,
           title: title || `Query ${tabCount}`,
           query,
+          activeView: options?.activeView ?? "table",
+          isVisualMode: options?.isVisualMode ?? false,
         };
         set((s) => ({
           tabs: [...s.tabs, newTab],
@@ -134,8 +184,10 @@ export const useQueryStore = create<QueryStoreState>()(
         if (currentTabs.length <= 1) {
           // Reset single tab
           set({
-            tabs: [{ id: "tab-1", title: "Query 1", query: "from events | limit 100" }],
+            tabs: [{ ...DEFAULT_TAB }],
             activeTabId: "tab-1",
+            tabExecution: {},
+            tabVisualState: {},
           });
           return;
         }
@@ -146,9 +198,17 @@ export const useQueryStore = create<QueryStoreState>()(
           nextActiveId = nextTabs[nextTabs.length - 1].id;
         }
 
-        set({
-          tabs: nextTabs,
-          activeTabId: nextActiveId,
+        set((s) => {
+          const nextExecution = { ...s.tabExecution };
+          delete nextExecution[id];
+          const nextVisual = { ...s.tabVisualState };
+          delete nextVisual[id];
+          return {
+            tabs: nextTabs,
+            activeTabId: nextActiveId,
+            tabExecution: nextExecution,
+            tabVisualState: nextVisual,
+          };
         });
       },
 
@@ -156,9 +216,38 @@ export const useQueryStore = create<QueryStoreState>()(
 
       updateActiveTabQuery: (query) => {
         const activeId = get().activeTabId;
+        set((s) => {
+          const nextVisual = { ...s.tabVisualState };
+          delete nextVisual[activeId];
+          return {
+            tabs: s.tabs.map((t) => (t.id === activeId ? { ...t, query } : t)),
+            tabVisualState: nextVisual,
+          };
+        });
+      },
+
+      setTabActiveView: (id, activeView) => {
         set((s) => ({
-          tabs: s.tabs.map((t) => (t.id === activeId ? { ...t, query } : t)),
+          tabs: s.tabs.map((t) => (t.id === id ? { ...t, activeView } : t)),
         }));
+      },
+
+      setTabVisualMode: (id, isVisualMode) => {
+        set((s) => ({
+          tabs: s.tabs.map((t) => (t.id === id ? { ...t, isVisualMode } : t)),
+        }));
+      },
+
+      setTabVisualState: (id, state) => {
+        set((s) => {
+          const nextVisual = { ...s.tabVisualState };
+          if (state === null) {
+            delete nextVisual[id];
+          } else {
+            nextVisual[id] = state;
+          }
+          return { tabVisualState: nextVisual };
+        });
       },
 
       renameTab: (id, title) => {
@@ -171,6 +260,88 @@ export const useQueryStore = create<QueryStoreState>()(
         set((s) => ({
           tabs: s.tabs.map((t) => (t.id === id ? { ...t, isPinned: !t.isPinned } : t)),
         }));
+      },
+
+      executeTabQuery: async (tabId, query, connection, limit = 1000) => {
+        const trimmed = query.trim();
+        if (!trimmed) {
+          set((s) => ({
+            tabExecution: {
+              ...s.tabExecution,
+              [tabId]: { ...EMPTY_TAB_EXECUTION },
+            },
+          }));
+          return;
+        }
+
+        const prev = get().tabExecution[tabId] ?? EMPTY_TAB_EXECUTION;
+        const requestSeq = prev.requestSeq + 1;
+
+        set((s) => ({
+          tabExecution: {
+            ...s.tabExecution,
+            [tabId]: {
+              ...prev,
+              submittedQuery: trimmed,
+              status: "running",
+              error: null,
+              requestSeq,
+            },
+          },
+        }));
+
+        try {
+          const result = await queryLqlEvents(trimmed, {}, limit, connection);
+          const latest = get().tabExecution[tabId];
+          // Discard stale or closed-tab responses
+          if (!latest || latest.requestSeq !== requestSeq) return;
+          if (!get().tabs.some((t) => t.id === tabId)) return;
+
+          set((s) => ({
+            tabExecution: {
+              ...s.tabExecution,
+              [tabId]: {
+                submittedQuery: trimmed,
+                status: "success",
+                data: result,
+                error: null,
+                lastExecutedAt: Date.now(),
+                requestSeq,
+              },
+            },
+          }));
+
+          get().addHistoryEntry({
+            query: trimmed,
+            durationMs: result.duration_ms || 0,
+            rowCount: result.rows?.length || 0,
+          });
+        } catch (err) {
+          const latest = get().tabExecution[tabId];
+          if (!latest || latest.requestSeq !== requestSeq) return;
+          if (!get().tabs.some((t) => t.id === tabId)) return;
+
+          set((s) => ({
+            tabExecution: {
+              ...s.tabExecution,
+              [tabId]: {
+                submittedQuery: trimmed,
+                status: "error",
+                data: latest.data,
+                error: err,
+                lastExecutedAt: Date.now(),
+                requestSeq,
+              },
+            },
+          }));
+
+          get().addHistoryEntry({
+            query: trimmed,
+            durationMs: 0,
+            rowCount: 0,
+            error: err instanceof Error ? err.message : "Execution error",
+          });
+        }
       },
 
       addHistoryEntry: (entry) => {
@@ -190,6 +361,10 @@ export const useQueryStore = create<QueryStoreState>()(
       getActiveQuery: () => {
         const activeTab = get().tabs.find((t) => t.id === get().activeTabId);
         return activeTab?.query || "from events | limit 100";
+      },
+
+      getTabExecution: (tabId) => {
+        return get().tabExecution[tabId] ?? EMPTY_TAB_EXECUTION;
       },
     }),
     {
