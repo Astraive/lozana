@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useCallback, useMemo, useState, type FormEvent } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import { useTraceEvents, useQueryEvents } from "@/lib/hooks";
 import { buildTraceTree, type TraceSpan } from "@/lib/traces/trace-builder";
@@ -31,7 +31,7 @@ function TraceSearchForm({ traceId, loading, onSearch }: TraceSearchFormProps) {
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const cleanTraceId = searchInput.trim();
-    if (cleanTraceId) onSearch(cleanTraceId);
+    if (cleanTraceId || traceId) onSearch(cleanTraceId);
   };
 
   return (
@@ -42,8 +42,21 @@ function TraceSearchForm({ traceId, loading, onSearch }: TraceSearchFormProps) {
           value={searchInput}
           onChange={(event) => setSearchInput(event.target.value)}
           placeholder="Search by Trace ID (e.g. tr_8f9a2e...)"
-          className="pl-8 text-xs h-8 font-mono"
+          className="pl-8 pr-7 text-xs h-8 font-mono"
         />
+        {(searchInput || traceId) && (
+          <button
+            type="button"
+            aria-label="Clear trace search"
+            onClick={() => {
+              setSearchInput("");
+              if (traceId) onSearch("");
+            }}
+            className="absolute right-2 top-2 text-muted-foreground hover:text-foreground transition-colors"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        )}
       </div>
       <Button type="submit" size="sm" className="h-8 text-xs gap-1.5" disabled={loading}>
         {loading ? (
@@ -61,8 +74,8 @@ export default function TracesPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
 
-  const activeTraceId = searchParams.get("trace_id") || "";
-  const activeService = (searchParams.get("service") || "").trim();
+  const activeTraceId = searchParams.get("trace_id")?.trim() ?? "";
+  const activeService = searchParams.get("service")?.trim() ?? "";
   const [selectedSpan, setSelectedSpan] = useState<TraceSpan | null>(null);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [previousTraceId, setPreviousTraceId] = useState(activeTraceId);
@@ -87,23 +100,32 @@ export default function TracesPage() {
   );
 
   const handleSearch = (traceId: string) => {
-    const nextParams = new URLSearchParams(searchParams);
-    nextParams.set("trace_id", traceId);
-    setSearchParams(nextParams);
+    const next = new URLSearchParams(searchParams);
+    if (traceId) {
+      next.set("trace_id", traceId);
+    } else {
+      next.delete("trace_id");
+    }
+    setSearchParams(next);
+  };
+
+  const handleClearServiceFilter = () => {
+    const next = new URLSearchParams(searchParams);
+    next.delete("service");
+    setSearchParams(next);
   };
 
   const handleSelectTraceSuggestion = (traceId: string) => {
     handleSearch(traceId);
   };
 
-  const handleClearServiceFilter = () => {
-    const nextParams = new URLSearchParams(searchParams);
-    nextParams.delete("service");
-    setSearchParams(nextParams);
-  };
+  const events = traceQuery.data?.rows;
+  const traceTree = useMemo(() => buildTraceTree(events ?? []), [events]);
 
-  const events = traceQuery.data?.rows ?? [];
-  const traceTree = buildTraceTree(events);
+  const handleSelectSpan = useCallback((span: TraceSpan) => {
+    setSelectedSpan(span);
+    setInspectorOpen(true);
+  }, [setSelectedSpan, setInspectorOpen]);
 
   return (
     <div className="flex flex-col h-[calc(100vh-4rem)] space-y-3 pb-2">
@@ -232,7 +254,7 @@ export default function TracesPage() {
             <p className="text-sm font-semibold">Failed to fetch trace events</p>
             <p className="text-xs font-mono text-muted-foreground">{traceQuery.error.message}</p>
           </div>
-        ) : events.length === 0 ? (
+        ) : !events || events.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center space-y-2 text-center p-6">
             <GitBranch className="h-10 w-10 text-muted-foreground/40" />
             <h3 className="text-sm font-semibold">No spans found for trace ID</h3>
@@ -241,12 +263,10 @@ export default function TracesPage() {
         ) : (
           /* Render Trace Waterfall */
           <TraceWaterfall
+            key={activeTraceId}
             traceTree={traceTree}
             selectedSpanId={selectedSpanForTrace?.id}
-            onSelectSpan={(span) => {
-              setSelectedSpan(span);
-              setInspectorOpen(true);
-            }}
+            onSelectSpan={handleSelectSpan}
           />
         )}
       </div>

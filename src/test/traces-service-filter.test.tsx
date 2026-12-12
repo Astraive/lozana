@@ -3,9 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { buildRecentTracesQuery, buildServiceTracesHref } from "@/lib/lql/explore-links";
+import { ServiceTopologyGraph } from "@/components/topology/ServiceTopologyGraph";
 
-const mockUseTraceEvents = vi.fn();
-const mockUseQueryEvents = vi.fn();
+const { mockUseTraceEvents, mockUseQueryEvents } = vi.hoisted(() => ({
+  mockUseTraceEvents: vi.fn(),
+  mockUseQueryEvents: vi.fn(),
+}));
 
 vi.mock("@/lib/hooks", () => ({
   useTraceEvents: (...args: unknown[]) => mockUseTraceEvents(...args),
@@ -13,7 +16,7 @@ vi.mock("@/lib/hooks", () => ({
 }));
 
 vi.mock("@/components/traces/TraceWaterfall", () => ({
-  TraceWaterfall: () => <div data-testid="waterfall" />,
+  TraceWaterfall: () => <div data-testid="trace-waterfall" />,
 }));
 
 vi.mock("@/components/traces/SpanDetailPanel", () => ({
@@ -47,11 +50,24 @@ function renderTraces(initialEntry: string) {
 
 describe("TracesPage service query filtering", () => {
   beforeEach(() => {
-    mockUseTraceEvents.mockReturnValue({
+    mockUseTraceEvents.mockImplementation((traceId: string) => ({
       isLoading: false,
       isError: false,
-      data: { rows: [] },
-    });
+      data: {
+        rows: traceId
+          ? [
+              {
+                span_id: "s1",
+                event_id: "e1",
+                trace_id: traceId,
+                timestamp: "2026-01-01T00:00:00Z",
+                service: "checkout-api",
+                duration_ms: 42,
+              },
+            ]
+          : [],
+      },
+    }));
     mockUseQueryEvents.mockReturnValue({
       isLoading: false,
       data: {
@@ -67,13 +83,40 @@ describe("TracesPage service query filtering", () => {
     vi.clearAllMocks();
   });
 
+  it("navigates from ServiceTopologyGraph to /traces?service=<name> without empty trace_id", () => {
+    render(
+      <MemoryRouter initialEntries={["/services"]}>
+        <LocationProbe />
+        <ServiceTopologyGraph
+          graph={{
+            nodes: [
+              {
+                id: "checkout-api",
+                name: "checkout-api",
+                health: "healthy",
+                request_rate: 120,
+                error_rate: 0.1,
+                p95_latency_ms: 45,
+                event_count: 1000,
+              },
+            ],
+            edges: [],
+          }}
+        />
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "View Service Traces" }));
+    expect(screen.getByTestId("location-probe").textContent).toBe("/traces?service=checkout-api");
+  });
+
   it("builds clean trace links without empty trace_id and escapes service literals in LQL", () => {
     expect(buildServiceTracesHref("payments")).toBe("/traces?service=payments");
     expect(buildServiceTracesHref("payments")).not.toContain("trace_id=");
 
-    const malicious = 'pay" | take 1 //';
+    const malicious = 'pay" | take 1 //\\';
     const lql = buildRecentTracesQuery(malicious, 6);
-    expect(lql).toContain('where trace_id != "" and service = "pay\\" | take 1 //"');
+    expect(lql).toContain('where trace_id != "" and service = "pay\\" | take 1 //\\\\"');
   });
 
   it("filters recent traces by the service query parameter and allows clearing the filter chip", () => {
@@ -86,6 +129,16 @@ describe("TracesPage service query filtering", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Clear service filter" }));
     expect(screen.getByTestId("location-probe").textContent).toBe("/traces");
+  });
+
+  it("preserves the service query parameter when searching and clearing a trace", () => {
+    renderTraces("/traces?service=checkout-api&trace_id=tr_existing");
+
+    expect(screen.getByTestId("trace-waterfall")).toBeTruthy();
+
+    fireEvent.click(screen.getByLabelText("Clear trace search"));
+    expect(screen.getByTestId("location-probe").textContent).toBe("/traces?service=checkout-api");
+    expect(screen.getByText("service: checkout-api")).toBeTruthy();
   });
 
   it("shows a scoped empty state with zero unfiltered fallback rows when a service has no traces", () => {

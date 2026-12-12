@@ -184,7 +184,10 @@ export default function ServicesPage() {
 
   const isDiscovering =
     topServicesQuery.isLoading && distinctServicesQuery.isLoading && discoveredServices.length === 0;
-
+  const discoveryFailed =
+    discoveredServices.length === 0 &&
+    !isDiscovering &&
+    (distinctServicesQuery.isError || topServicesQuery.isError);
   return (
     <div className="space-y-5 pb-16">
       {/* Header */}
@@ -357,6 +360,29 @@ export default function ServicesPage() {
                 <p className="text-sm text-muted-foreground">
                   Discovering active services from Collector…
                 </p>
+              </>
+            ) : discoveryFailed ? (
+              <>
+                <AlertCircle className="h-7 w-7 text-destructive" />
+                <div>
+                  <p className="text-sm font-semibold">Service discovery unavailable</p>
+                  <p className="mt-1 max-w-md text-xs text-muted-foreground">
+                    Could not load active services from the collector. You can still enter a root service name in the Root service picker above to query Cortex directly.
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    void topServicesQuery.refetch?.();
+                    void distinctServicesQuery.refetch?.();
+                  }}
+                  className="gap-1.5"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  Retry
+                </Button>
               </>
             ) : (
               <>
