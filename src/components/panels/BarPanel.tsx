@@ -1,4 +1,5 @@
 import { firstFiniteValue } from "@/lib/panel-math";
+import { getEventError, getServiceName } from "@/lib/events/normalize";
 import { PanelWrapper } from "./PanelWrapper";
 import { BarChart } from "@/components/charts/BarChart";
 import type { Panel } from "@/types/dashboard";
@@ -35,14 +36,28 @@ export function BarPanel({ panel, onEdit, onDelete, onDuplicate }: BarPanelProps
           const keys = Object.keys(r);
           const singleField = keys.length === 1 ? keys[0] : undefined;
           const nameKey =
-            keys.find((k) => k === "service" || k === "route" || k === "level" || k === "status_code" || k === "error_type") ||
+            keys.find(
+              (k) =>
+                k === "service" ||
+                k === "route" ||
+                k === "level" ||
+                k === "status_code" ||
+                k === "error.type" ||
+                k === "error_type"
+            ) ||
             keys[0];
           const valKey =
             keys.find((k) => k !== nameKey && (k.includes("count") || k.includes("duration") || k.includes("p95") || k.includes("avg"))) ||
             keys.find((k) => k !== nameKey) ||
             singleField;
           const value = valKey ? firstFiniteValue(r, [valKey]) : undefined;
-          const name = singleField ? singleField : String(r[nameKey] ?? "Item");
+          const rawLabel =
+            nameKey === "service"
+              ? getServiceName(r[nameKey], "Item")
+              : nameKey === "error"
+              ? getEventError(r)?.type ?? "Item"
+              : String(r[nameKey] ?? getEventError(r)?.type ?? "Item");
+          const name = singleField ? singleField : rawLabel;
           return value === undefined ? [] : [{ name, value }];
         }).slice(0, 15);
 

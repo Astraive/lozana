@@ -7,6 +7,7 @@ import {
 } from "./client";
 import { validateEndpointUrl } from "./endpoint-policy";
 import type { LozaEvent } from "@/types/event";
+import { getServiceName, normalizeLozaEvent } from "@/lib/events/normalize";
 import { compileSafeRegex, testRegexSafely } from "./safe-regex";
 
 export type StreamConnectionStatus =
@@ -484,14 +485,18 @@ export class LiveStreamClient {
 
   private processRawLine(line: string): void {
     try {
-      const event = JSON.parse(line) as LozaEvent;
+      const parsed = JSON.parse(line) as Record<string, unknown>;
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return;
+      }
+      const event = normalizeLozaEvent(parsed);
       if (!event.event_id || !event.timestamp) {
         return;
       }
 
-      if (this.filters.service && event.service !== this.filters.service) return;
+      if (this.filters.service && getServiceName(event.service) !== this.filters.service) return;
       if (this.filters.kind && event.kind !== this.filters.kind) return;
-      if (!matchesStreamLevel(this.filters.level, event.level)) return;
+      if (!matchesStreamLevel(this.filters.level, event.level ?? "")) return;
       if (this.filters.trace_id && event.trace_id !== this.filters.trace_id) return;
       if (this.filters.incident_id && event.incident_id !== this.filters.incident_id) return;
       if (this.searchRegex && !testRegexSafely(this.searchRegex, JSON.stringify(event))) return;

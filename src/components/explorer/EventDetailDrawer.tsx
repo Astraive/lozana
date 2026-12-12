@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import type { LozaEvent } from "@/types/event";
+import { getServiceName, normalizeLozaEvent } from "@/lib/events/normalize";
 import { writeTextWithFeedback } from "@/lib/clipboard";
 
 interface EventDetailDrawerProps {
@@ -41,14 +42,22 @@ export function EventDetailDrawer({
 
   if (!event) return null;
 
-  const eventId = String(event.event_id || "");
-  const traceId = String(event.trace_id || "");
-  const incidentId = String(event.incident_id || "");
-  const service = String(event.service || "unknown");
-  const level = String(event.level || "info").toLowerCase();
-  const timestamp = String(event.timestamp || "");
-  const durationMs = typeof event.duration_ms === "number" ? event.duration_ms : undefined;
-  const eventName = String(event.event || "");
+  const normalized = normalizeLozaEvent(event);
+  const eventId = normalized.event_id;
+  const traceId = normalized.trace_id || "";
+  const incidentId = normalized.incident_id || "";
+  const service = getServiceName(normalized.service, "unknown");
+  const level = (normalized.level || "info").toLowerCase();
+  const timestamp = normalized.timestamp;
+  const durationMs = normalized.duration_ms;
+  const eventName = normalized.event;
+  const statusCode = normalized.status_code ?? normalized.http?.status_code;
+  const environment = normalized.deployment?.environment ?? normalized.environment ?? "";
+  const region = normalized.deployment?.region;
+  const host = normalized.http?.host;
+  const httpRoute = normalized.route ?? normalized.http?.route ?? normalized.path ?? normalized.http?.path ?? "";
+  const httpMethod = normalized.method ?? normalized.http?.method ?? "";
+  const eventError = normalized.error;
 
   const handleCopy = (text: string, key: string) => {
     writeTextWithFeedback(text, key, navigator.clipboard, {
@@ -63,7 +72,7 @@ export function EventDetailDrawer({
     });
   };
 
-  const attrs = (event.attrs && typeof event.attrs === "object" ? event.attrs : {}) as Record<
+  const attrs = (normalized.attrs && typeof normalized.attrs === "object" ? normalized.attrs : {}) as Record<
     string,
     unknown
   >;
@@ -74,9 +83,11 @@ export function EventDetailDrawer({
       String(v).toLowerCase().includes(attrSearch.toLowerCase())
   );
 
-  const checkpoints = Array.isArray(event.checkpoints) ? event.checkpoints : [];
-  const processSteps = Array.isArray(event.process) ? event.process : [];
-  const hasError = Boolean(event.error_type || event.error_code || event.error_message || event.error_stack);
+  const checkpoints = Array.isArray(normalized.checkpoints) ? normalized.checkpoints : [];
+  const processSteps = Array.isArray(normalized.processes) ? normalized.processes : [];
+  const hasError = Boolean(
+    eventError?.type || eventError?.code || eventError?.message || eventError?.stack
+  );
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -106,9 +117,9 @@ export function EventDetailDrawer({
                     {durationMs.toFixed(1)}ms
                   </Badge>
                 )}
-                {Boolean(event.status_code) && (
+                {Boolean(statusCode) && (
                   <Badge variant="outline" className="font-mono text-xs">
-                    HTTP {String(event.status_code)}
+                    HTTP {String(statusCode)}
                   </Badge>
                 )}
               </div>
@@ -211,14 +222,14 @@ export function EventDetailDrawer({
                 {[
                   { label: "Event ID", val: eventId },
                   { label: "Trace ID", val: traceId },
-                  { label: "Span ID", val: event.span_id ? String(event.span_id) : "" },
+                  { label: "Span ID", val: normalized.span_id ? String(normalized.span_id) : "" },
                   { label: "Incident ID", val: incidentId },
-                  { label: "Environment", val: String(event.environment || "") },
-                  { label: "Release", val: String(event.release || "") },
-                  { label: "Region / Host", val: `${event.region || "—"} / ${event.host || "—"}` },
-                  { label: "Outcome / State", val: `${event.outcome || "—"} (${event.event_state || "—"})` },
-                  { label: "HTTP Route", val: String(event.route || event.path || "") },
-                  { label: "HTTP Method", val: String(event.method || "") },
+                  { label: "Environment", val: environment },
+                  { label: "Release", val: String(normalized.release || "") },
+                  { label: "Region / Host", val: `${region || "—"} / ${host || "—"}` },
+                  { label: "Outcome / State", val: `${normalized.outcome || "—"} (${normalized.event_state || "—"})` },
+                  { label: "HTTP Route", val: httpRoute },
+                  { label: "HTTP Method", val: httpMethod },
                 ].map(({ label, val }) => (
                   <div key={label} className="bg-card border border-border/70 p-2.5 rounded-lg space-y-1">
                     <span className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider block">
@@ -245,13 +256,13 @@ export function EventDetailDrawer({
                 ))}
               </div>
 
-              {Boolean(event.message) && (
+              {Boolean(normalized.message) && (
                 <div className="bg-card border border-border/70 p-3 rounded-lg space-y-1">
                   <span className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider block">
                     Message
                   </span>
                   <p className="text-xs font-mono text-foreground whitespace-pre-wrap">
-                    {String(event.message)}
+                    {String(normalized.message)}
                   </p>
                 </div>
               )}
@@ -348,7 +359,7 @@ export function EventDetailDrawer({
                             Step {step.step || idx + 1}: {String(step.name)}
                           </span>
                           <Badge variant="secondary" className="text-[10px] font-mono">
-                            {String(step.status)}
+                            {String(step.outcome ?? step.status ?? step.status_code ?? "ok")}
                           </Badge>
                         </div>
                         {step.duration_ms !== undefined && (
@@ -375,15 +386,15 @@ export function EventDetailDrawer({
                 <div className="flex items-center gap-2 text-red-400">
                   <AlertTriangle className="h-4 w-4" />
                   <span className="font-mono font-bold text-xs">
-                    {String(event.error_type || "Error")} ({String(event.error_code || "UNKNOWN")})
+                    {String(eventError?.type || "Error")} ({String(eventError?.code || "UNKNOWN")})
                   </span>
                 </div>
                 <p className="text-xs text-foreground font-mono">
-                  {String(event.error_message || event.message || "No error message provided")}
+                  {String(eventError?.message || normalized.message || "No error message provided")}
                 </p>
               </div>
 
-              {Boolean(event.error_stack) && (
+              {Boolean(eventError?.stack) && (
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between">
                     <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
@@ -392,7 +403,7 @@ export function EventDetailDrawer({
                     <Button
                       variant="ghost"
                       size="sm"
-                      onClick={() => handleCopy(String(event.error_stack), "stack")}
+                      onClick={() => handleCopy(String(eventError?.stack), "stack")}
                       className="h-6 text-xs gap-1"
                     >
                       {copiedKey === "stack" ? (
@@ -404,7 +415,7 @@ export function EventDetailDrawer({
                     </Button>
                   </div>
                   <pre className="p-3 rounded bg-muted/70 text-[11px] font-mono overflow-x-auto text-red-300 border border-border/70 leading-relaxed">
-                    {String(event.error_stack)}
+                    {String(eventError?.stack)}
                   </pre>
                 </div>
               )}

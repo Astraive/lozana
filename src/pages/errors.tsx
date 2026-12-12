@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import type { LozaEvent } from "@/types/event";
+import { getServiceName, normalizeLozaEvent } from "@/lib/events/normalize";
 import { buildErrorExploreQuery } from "@/lib/lql/explore-query";
 
 interface ErrorGroup {
@@ -48,11 +49,12 @@ export default function ErrorsPage() {
   const errorGroups: ErrorGroup[] = useMemo(() => {
     const map = new Map<string, ErrorGroup>();
 
-    for (const evt of rows) {
-      const type = String(evt.error_type || "UnhandledException");
-      const code = String(evt.error_code || "ERR_500");
-      const service = String(evt.service || "unknown");
-      const msg = String(evt.error_message || evt.message || "An unexpected error occurred");
+    for (const rawEvt of rows) {
+      const evt = normalizeLozaEvent(rawEvt);
+      const type = String(evt.error?.type || "UnhandledException");
+      const code = String(evt.error?.code || "ERR_500");
+      const service = getServiceName(evt.service, "unknown");
+      const msg = String(evt.error?.message || evt.message || "An unexpected error occurred");
       const timestamp = String(evt.timestamp || new Date().toISOString());
 
       const fingerprint = `${service}::${type}::${code}`;
@@ -261,9 +263,11 @@ export default function ErrorsPage() {
                   </div>
 
                   {/* Expanded Details: Stack Trace & Sample Events */}
-                  {isExpanded && (
+                  {isExpanded && (() => {
+                    const sampleError = normalizeLozaEvent(sample).error;
+                    return (
                     <div className="p-4 pt-0 border-t border-border/50 bg-muted/15 space-y-3">
-                      {Boolean(sample.error_stack) && (
+                      {Boolean(sampleError?.stack) && (
                         <div className="space-y-1.5 pt-3">
                           <div className="flex items-center justify-between">
                             <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
@@ -272,7 +276,7 @@ export default function ErrorsPage() {
                             <Button
                               variant="ghost"
                               size="sm"
-                              onClick={(e) => handleCopy(String(sample.error_stack), group.fingerprint, e)}
+                              onClick={(e) => handleCopy(String(sampleError?.stack), group.fingerprint, e)}
                               className="h-6 text-xs gap-1"
                             >
                               {copiedKey === group.fingerprint ? (
@@ -284,7 +288,7 @@ export default function ErrorsPage() {
                             </Button>
                           </div>
                           <pre className="p-3 rounded-lg bg-black/40 text-[11px] font-mono text-red-300 overflow-x-auto border border-border/70 leading-relaxed">
-                            {String(sample.error_stack)}
+                            {String(sampleError?.stack)}
                           </pre>
                         </div>
                       )}
@@ -308,7 +312,8 @@ export default function ErrorsPage() {
                         </Button>
                       </div>
                     </div>
-                  )}
+                    );
+                  })()}
                 </Card>
               );
             })}

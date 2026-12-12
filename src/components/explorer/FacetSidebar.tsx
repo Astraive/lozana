@@ -12,6 +12,7 @@ import {
   Filter,
 } from "lucide-react";
 import type { LozaEvent } from "@/types/event";
+import { getServiceName, normalizeLozaEvent } from "@/lib/events/normalize";
 import { isLqlIdentifier } from "@/lib/lql/query-contract";
 
 interface FacetValue {
@@ -55,7 +56,7 @@ export function FacetSidebar({
     const counts: Record<string, Record<string, number>> = {};
     const totalEvents = events.length;
 
-    // Standard facet keys to discover
+    // Standard canonical facet keys to discover
     const targetKeys = [
       "service",
       "level",
@@ -65,27 +66,56 @@ export function FacetSidebar({
       "status_code",
       "route",
       "method",
-      "host",
-      "error_type",
+      "http.host",
+      "error.type",
     ];
 
     for (const k of targetKeys) {
       counts[k] = {};
     }
 
+    const extractFacetValue = (normalized: LozaEvent, key: string): string | undefined => {
+      switch (key) {
+        case "service": {
+          const name = getServiceName(normalized.service);
+          return name || undefined;
+        }
+        case "environment":
+          return normalized.deployment?.environment ?? normalized.environment;
+        case "http.host":
+          return normalized.http?.host;
+        case "error.type":
+          return normalized.error?.type;
+        case "status_code": {
+          const code = normalized.status_code ?? normalized.http?.status_code;
+          return code !== undefined ? String(code) : undefined;
+        }
+        case "route":
+          return normalized.route ?? normalized.http?.route;
+        case "method":
+          return normalized.method ?? normalized.http?.method;
+        default: {
+          const val = (normalized as unknown as Record<string, unknown>)[key];
+          if (val !== undefined && val !== null && val !== "") {
+            return String(val);
+          }
+          return undefined;
+        }
+      }
+    };
+
     // Also scan dynamic attrs.*
     for (const evt of events) {
-      const record = evt as Record<string, unknown>;
+      const normalized = normalizeLozaEvent(evt);
       for (const k of targetKeys) {
-        const val = record[k];
-        if (val !== undefined && val !== null && val !== "") {
-          const strVal = String(val);
+        const strVal = extractFacetValue(normalized, k);
+        if (strVal) {
           counts[k][strVal] = (counts[k][strVal] || 0) + 1;
         }
       }
       // Check attrs object
-      if (evt.attrs && typeof evt.attrs === "object") {
-        for (const [attrKey, attrVal] of Object.entries(evt.attrs as Record<string, unknown>)) {
+      if (normalized.attrs && typeof normalized.attrs === "object") {
+        for (const [attrKey, attrVal] of Object.entries(normalized.attrs)) {
           const fullKey = `attrs.${attrKey}`;
           // Only expose keys that are valid LQL identifiers: an attr key containing
           // e.g. a pipe could otherwise be interpolated into a pipeline stage.

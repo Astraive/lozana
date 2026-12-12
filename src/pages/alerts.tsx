@@ -47,7 +47,7 @@ const PRESET_ALERTS = [
     name: "Collector Drops",
     description: "Alerts when events are being dropped by the pipeline",
     query:
-      'from events | where outcome = "dropped" | summarize count()',
+      'from events | where event_state = "dropped" | summarize count()',
     threshold: "> 0",
     severity: "critical" as const,
     icon: Activity,

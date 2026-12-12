@@ -24,6 +24,7 @@ import {
   RotateCw,
 } from "lucide-react";
 import type { LozaEvent } from "@/types/event";
+import { getServiceName } from "@/lib/events/normalize";
 
 export function LiveTailView() {
   const [client] = useState(() => new LiveStreamClient(1000));
@@ -125,8 +126,8 @@ export function LiveTailView() {
   // Filter events locally for display
   const displayEvents = useMemo(() => {
     return events.filter((evt) => {
-      if (serviceFilter && evt.service !== serviceFilter) return false;
-      if (!matchesStreamLevel(levelFilter, evt.level)) return false;
+      if (serviceFilter && getServiceName(evt.service) !== serviceFilter) return false;
+      if (!matchesStreamLevel(levelFilter, evt.level ?? "")) return false;
       if (displayRegex && !testRegexSafely(displayRegex, JSON.stringify(evt))) return false;
       return true;
     });
@@ -299,7 +300,7 @@ export function LiveTailView() {
           displayEvents.map((evt, idx) => {
             const time = evt.timestamp ? evt.timestamp.substring(11, 19) : "--:--:--";
             const level = String(evt.level || "info").toLowerCase();
-            const service = String(evt.service || "sys");
+            const service = getServiceName(evt.service, "sys");
             const eventName = String(evt.event || evt.message || JSON.stringify(evt.attrs || {}));
             const dur = typeof evt.duration_ms === "number" ? evt.duration_ms : undefined;
 
