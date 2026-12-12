@@ -2,8 +2,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
-import { getServiceGraph, reconstructIncident } from "@/lib/api/cortex";
+import {
+  adaptServiceGraph,
+  getIncidentGraph,
+  getIncidentsList,
+  getServiceGraph,
+  reconstructIncident,
+  submitIncidentFeedback,
+  submitRemediationFeedback,
+} from "@/lib/api/cortex";
 import { ServiceTopologyGraph } from "@/components/topology/ServiceTopologyGraph";
+import { IncidentGraphViewer } from "@/components/cortex/IncidentGraphViewer";
 import { IncidentWorkbench } from "@/components/cortex/IncidentWorkbench";
 import { useAppStore } from "@/stores/app.store";
 
@@ -145,5 +154,158 @@ describe("Cortex backend response contracts", () => {
     render(<IncidentWorkbench reconstruction={reconstruction} />);
     expect(screen.getByText("Incident incident-42")).toBeTruthy();
     expect(screen.getByText("Restart worker")).toBeTruthy();
+  });
+
+  it("handles empty or null nodes and edges safely in adaptServiceGraph", () => {
+    expect(adaptServiceGraph({ nodes: null, edges: null })).toEqual({
+      nodes: [],
+      edges: [],
+    });
+    expect(
+      adaptServiceGraph({
+        nodes: [backendGraph.nodes[0]],
+        edges: null,
+      })
+    ).toMatchObject({
+      nodes: [{ id: "api", name: "api" }],
+      edges: [],
+    });
+  });
+
+  it("adapts backend GraphView DTOs for getIncidentGraph and renders edges, labels, and culprit markers", async () => {
+    const fetchMock = stubJSONResponse({
+      nodes: [
+        {
+          id: "evt-deploy",
+          type: "deployment",
+          label: "deploy v2.4.1",
+          attributes: {
+            service: "payments-api",
+            is_culprit: true,
+            event_id: "evt-deploy",
+          },
+          created_at: "2026-01-01T00:00:00Z",
+          updated_at: "2026-01-01T00:00:00Z",
+        },
+        {
+          id: "evt-spike",
+          type: "metric",
+          label: "5xx error spike",
+          attributes: {
+            service: "checkout-web",
+            is_culprit: false,
+          },
+          created_at: "2026-01-01T00:01:00Z",
+          updated_at: "2026-01-01T00:01:00Z",
+        },
+      ],
+      edges: [
+        {
+          id: "edge-1",
+          from_node_id: "evt-deploy",
+          to_node_id: "evt-spike",
+          type: "caused_probably",
+          weight: 0.92,
+          attributes: null,
+          created_at: "2026-01-01T00:01:00Z",
+        },
+      ],
+    });
+
+    const graph = await getIncidentGraph("inc-42", 2);
+
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("http://localhost:9312/graph/incident/inc-42?depth=2");
+    expect(graph).toEqual({
+      incident_id: "inc-42",
+      nodes: [
+        {
+          id: "evt-deploy",
+          label: "deploy v2.4.1",
+          service: "payments-api",
+          type: "state_change",
+          timestamp: "2026-01-01T00:00:00Z",
+          level: undefined,
+          is_culprit: true,
+          event_id: "evt-deploy",
+        },
+        {
+          id: "evt-spike",
+          label: "5xx error spike",
+          service: "checkout-web",
+          type: "metric_anomaly",
+          timestamp: "2026-01-01T00:01:00Z",
+          level: undefined,
+          is_culprit: false,
+          event_id: undefined,
+        },
+      ],
+      edges: [
+        {
+          source: "evt-deploy",
+          target: "evt-spike",
+          relation: "caused",
+          confidence: 0.92,
+        },
+      ],
+    });
+
+    const { container } = render(<IncidentGraphViewer graph={graph} />);
+    expect(screen.getByText("payments-api")).toBeTruthy();
+    expect(screen.getByText("checkout-web")).toBeTruthy();
+    expect(screen.getByText("caused (92%)")).toBeTruthy();
+    expect(container.querySelector("path")).toBeTruthy();
+    expect(container.querySelector("circle.animate-ping")).toBeTruthy();
+  });
+
+  it("adapts GET /incidents summary responses and handles empty lists", async () => {
+    const fetchMock = stubJSONResponse({
+      incidents: [
+        {
+          id: "inc-101",
+          timestamp: "2026-05-20T10:00:00Z",
+          status: "active",
+          severity: "critical",
+          primary_service: "payment-service",
+          affected_services: ["payment-service", "auth-service"],
+          created_at: "2026-05-20T10:00:00Z",
+        },
+      ],
+    });
+
+    const result = await getIncidentsList(20);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("http://localhost:9312/incidents?limit=20");
+    expect(result.incidents).toHaveLength(1);
+    expect(result.incidents[0]).toMatchObject({
+      incident_id: "inc-101",
+      title: "Incident inc-101",
+      severity: "critical",
+      root_cause_service: "payment-service",
+      affected_services: ["payment-service", "auth-service"],
+    });
+
+    stubJSONResponse({ incidents: [] });
+    const empty = await getIncidentsList();
+    expect(empty.incidents).toEqual([]);
+  });
+
+  it("submits remediation votes and incident accuracy feedback to Cortex", async () => {
+    const remFetch = stubJSONResponse({ status: "recorded", success: true });
+    const remResp = await submitRemediationFeedback({
+      remediation_id: "inc-101-action-0",
+      incident_id: "inc-101",
+      vote: "helpful",
+      comment: "worked immediately",
+    });
+    expect(remFetch.mock.calls[0]?.[0]).toBe("http://localhost:9312/feedback/remediation");
+    expect(remResp.success).toBe(true);
+
+    const incFetch = stubJSONResponse({ status: "recorded", success: true });
+    const incResp = await submitIncidentFeedback({
+      incident_id: "inc-101",
+      accurate: true,
+      notes: "root cause matched",
+    });
+    expect(incFetch.mock.calls[0]?.[0]).toBe("http://localhost:9312/feedback/incident");
+    expect(incResp.success).toBe(true);
   });
 });
