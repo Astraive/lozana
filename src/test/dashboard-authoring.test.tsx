@@ -367,7 +367,7 @@ describe("PanelWrapper Open in Explore action", () => {
       </MemoryRouter>
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Panel actions for Checkout Errors" }));
+    fireEvent.click(screen.getByRole("button", { name: "Checkout Errors actions" }));
     fireEvent.click(screen.getByText("Open in Explore"));
 
     const expectedQuery = 'from events | where service = "checkout-api" and level = "error"';
@@ -394,7 +394,7 @@ describe("PanelWrapper Open in Explore action", () => {
       </MemoryRouter>
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Panel actions for Runbook" }));
+    fireEvent.click(screen.getByRole("button", { name: "Runbook actions" }));
     expect(screen.queryByText("Open in Explore")).toBeNull();
     expect(screen.getByText("Edit Panel")).toBeTruthy();
   });
