@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
@@ -77,6 +77,29 @@ export function SpanDetailPanel({
     };
   }, []);
 
+  const formattedAttrs = useMemo(() => {
+    const attrs = span?.attrs;
+    if (!attrs) return [];
+    return Object.entries(attrs).map(([key, value]) => {
+      const displayValue =
+        typeof value === "object" && value !== null ? JSON.stringify(value) : String(value);
+      return {
+        key,
+        displayValue,
+        searchKey: key.toLowerCase(),
+        searchValue: displayValue.toLowerCase(),
+      };
+    });
+  }, [span?.attrs]);
+
+  const filteredAttrs = useMemo(() => {
+    const query = attrSearch.toLowerCase();
+    if (!query) return formattedAttrs;
+    return formattedAttrs.filter(
+      (entry) => entry.searchKey.includes(query) || entry.searchValue.includes(query)
+    );
+  }, [formattedAttrs, attrSearch]);
+
   if (!span) return null;
 
   const handleCopy = async (text: string, key: string) => {
@@ -98,13 +121,6 @@ export function SpanDetailPanel({
       },
     });
   };
-
-  const attrs = span.attrs || {};
-  const filteredAttrs = Object.entries(attrs).filter(
-    ([k, v]) =>
-      k.toLowerCase().includes(attrSearch.toLowerCase()) ||
-      String(v).toLowerCase().includes(attrSearch.toLowerCase())
-  );
 
   const checkpoints = span.checkpoints || [];
   const processSteps = span.process || [];
@@ -195,7 +211,7 @@ export function SpanDetailPanel({
                 Steps ({processSteps.length})
               </TabsTrigger>
               <TabsTrigger value="attributes" className="text-xs">
-                Attrs ({Object.keys(attrs).length})
+                Attrs ({formattedAttrs.length})
               </TabsTrigger>
               <TabsTrigger value="errors" className="text-xs" disabled={!hasError}>
                 Error
@@ -314,16 +330,19 @@ export function SpanDetailPanel({
                 </div>
               ) : (
                 <div className="space-y-1.5">
-                  {filteredAttrs.map(([k, v]) => (
+                  {filteredAttrs.map(({ key, displayValue }) => (
                     <div
-                      key={k}
+                      key={key}
                       className="flex items-center justify-between p-2 rounded bg-card border border-border/60 text-xs"
                     >
                       <span className="font-mono font-semibold text-primary truncate max-w-[150px]">
-                        {k}
+                        {key}
                       </span>
-                      <span className="font-mono text-muted-foreground truncate max-w-[200px]" title={JSON.stringify(v)}>
-                        {typeof v === "object" ? JSON.stringify(v) : String(v)}
+                      <span
+                        className="font-mono text-muted-foreground truncate max-w-[200px]"
+                        title={displayValue}
+                      >
+                        {displayValue}
                       </span>
                     </div>
                   ))}

@@ -11,7 +11,6 @@ import {
   Server,
   LayoutGrid,
   ListChecks,
-  Bell,
   Activity,
   BrainCircuit,
   Settings,
@@ -27,7 +26,6 @@ const navItems = [
   { href: "/incidents", label: "Incidents", icon: BrainCircuit },
   { href: "/dashboards", label: "Dashboards", icon: LayoutGrid },
   { href: "/queries", label: "Queries", icon: ListChecks },
-  { href: "/alerts", label: "Alerts", icon: Bell },
   { href: "/collector", label: "Collector", icon: Activity },
   { href: "/settings", label: "Settings", icon: Settings },
 ]

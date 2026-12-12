@@ -52,52 +52,40 @@ type BaseUIMouseEvent = React.MouseEvent<HTMLButtonElement> & {
   preventBaseUIHandler?: () => void
 }
 
-interface SheetTriggerProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
+interface SheetTriggerProps extends React.ComponentProps<"button"> {
   asChild?: boolean
 }
 
 const SHEET_TRIGGER_FOCUS_CLASSES =
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
 
-const SheetTrigger = React.forwardRef<HTMLButtonElement, SheetTriggerProps>(
-  ({ children, asChild, className, onClick, type, "aria-haspopup": ariaHasPopup, ...props }, ref) => {
-    if (asChild && React.isValidElement(children)) {
-      const child = children as React.ReactElement<{
-        onClick?: React.MouseEventHandler<HTMLButtonElement>
-        className?: string
-        type?: React.ButtonHTMLAttributes<HTMLButtonElement>["type"]
-        "aria-haspopup"?: React.AriaAttributes["aria-haspopup"]
-        ref?: React.Ref<HTMLButtonElement>
-        [key: string]: unknown
-      }>
-      const childProps = child.props
-      const renderElement = React.cloneElement(child, {
-        className: undefined,
-        onClick: undefined,
-      })
-
-      const handleClick = (event: BaseUIMouseEvent) => {
-        childProps.onClick?.(event)
-        onClick?.(event)
-        if (event.defaultPrevented) {
-          event.preventBaseUIHandler?.()
-        }
-      }
-
-      return (
-        <Dialog.Trigger
-          ref={ref}
-          render={renderElement}
-          type={type ?? childProps.type ?? "button"}
-          aria-haspopup={ariaHasPopup ?? childProps["aria-haspopup"] ?? "dialog"}
-          className={cn(SHEET_TRIGGER_FOCUS_CLASSES, childProps.className, className)}
-          {...props}
-          onClick={handleClick}
-        />
-      )
-    }
+function SheetTrigger({
+  children,
+  asChild,
+  className,
+  onClick,
+  type,
+  "aria-haspopup": ariaHasPopup,
+  ref,
+  ...props
+}: SheetTriggerProps) {
+  if (asChild && React.isValidElement(children)) {
+    const child = children as React.ReactElement<{
+      onClick?: React.MouseEventHandler<HTMLButtonElement>
+      className?: string
+      type?: React.ButtonHTMLAttributes<HTMLButtonElement>["type"]
+      "aria-haspopup"?: React.AriaAttributes["aria-haspopup"]
+      ref?: React.Ref<HTMLButtonElement>
+      [key: string]: unknown
+    }>
+    const childProps = child.props
+    const renderElement = React.cloneElement(child, {
+      className: undefined,
+      onClick: undefined,
+    })
 
     const handleClick = (event: BaseUIMouseEvent) => {
+      childProps.onClick?.(event)
       onClick?.(event)
       if (event.defaultPrevented) {
         event.preventBaseUIHandler?.()
@@ -107,23 +95,41 @@ const SheetTrigger = React.forwardRef<HTMLButtonElement, SheetTriggerProps>(
     return (
       <Dialog.Trigger
         ref={ref}
-        type={type ?? "button"}
-        aria-haspopup={ariaHasPopup ?? "dialog"}
-        className={cn(SHEET_TRIGGER_FOCUS_CLASSES, className)}
+        render={renderElement}
+        type={type ?? childProps.type ?? "button"}
+        aria-haspopup={ariaHasPopup ?? childProps["aria-haspopup"] ?? "dialog"}
+        className={cn(SHEET_TRIGGER_FOCUS_CLASSES, childProps.className, className)}
         {...props}
         onClick={handleClick}
-      >
-        {children}
-      </Dialog.Trigger>
+      />
     )
-  },
-)
-SheetTrigger.displayName = "SheetTrigger"
+  }
+
+  const handleClick = (event: BaseUIMouseEvent) => {
+    onClick?.(event)
+    if (event.defaultPrevented) {
+      event.preventBaseUIHandler?.()
+    }
+  }
+
+  return (
+    <Dialog.Trigger
+      ref={ref}
+      type={type ?? "button"}
+      aria-haspopup={ariaHasPopup ?? "dialog"}
+      className={cn(SHEET_TRIGGER_FOCUS_CLASSES, className)}
+      {...props}
+      onClick={handleClick}
+    >
+      {children}
+    </Dialog.Trigger>
+  )
+}
 
 type SheetSide = "top" | "bottom" | "left" | "right"
 
 interface SheetContentProps
-  extends Omit<React.ComponentPropsWithoutRef<typeof Dialog.Popup>, "className"> {
+  extends Omit<React.ComponentProps<typeof Dialog.Popup>, "className"> {
   side?: SheetSide
   className?: string
 }
@@ -135,8 +141,14 @@ const sideStyles: Record<SheetSide, string> = {
   right: "inset-y-0 right-0 h-full w-3/4 border-l data-[open]:animate-in data-[closed]:animate-out data-[open]:slide-in-from-right data-[closed]:slide-out-to-right sm:max-w-sm",
 }
 
-const SheetContent = React.forwardRef<HTMLDivElement, SheetContentProps>(
-  ({ className, side = "right", children, ...props }, ref) => (
+function SheetContent({
+  className,
+  side = "right",
+  children,
+  ref,
+  ...props
+}: SheetContentProps) {
+  return (
     <Dialog.Portal>
       <Dialog.Backdrop className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm data-[open]:animate-in data-[closed]:animate-out data-[closed]:fade-out-0 data-[open]:fade-in-0" />
       <Dialog.Popup
@@ -170,9 +182,8 @@ const SheetContent = React.forwardRef<HTMLDivElement, SheetContentProps>(
         </Dialog.Close>
       </Dialog.Popup>
     </Dialog.Portal>
-  ),
-)
-SheetContent.displayName = "SheetContent"
+  )
+}
 
 function SheetHeader({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
   return <div className={cn("flex flex-col space-y-2 text-center sm:text-left", className)} {...props} />
@@ -210,28 +221,32 @@ function SheetFooter({ className, ...props }: React.HTMLAttributes<HTMLDivElemen
   return <div className={cn("flex flex-col-reverse sm:flex-row sm:justify-end sm:space-x-2", className)} {...props} />
 }
 
-const SheetClose = React.forwardRef<HTMLButtonElement, React.ButtonHTMLAttributes<HTMLButtonElement>>(
-  ({ children, className, onClick, type, ...props }, ref) => {
-    const handleClick = (event: BaseUIMouseEvent) => {
-      onClick?.(event)
-      if (event.defaultPrevented) {
-        event.preventBaseUIHandler?.()
-      }
+function SheetClose({
+  children,
+  className,
+  onClick,
+  type,
+  ref,
+  ...props
+}: React.ComponentProps<"button">) {
+  const handleClick = (event: BaseUIMouseEvent) => {
+    onClick?.(event)
+    if (event.defaultPrevented) {
+      event.preventBaseUIHandler?.()
     }
+  }
 
-    return (
-      <Dialog.Close
-        ref={ref}
-        type={type ?? "button"}
-        className={className}
-        {...props}
-        onClick={handleClick}
-      >
-        {children}
-      </Dialog.Close>
-    )
-  },
-)
-SheetClose.displayName = "SheetClose"
+  return (
+    <Dialog.Close
+      ref={ref}
+      type={type ?? "button"}
+      className={className}
+      {...props}
+      onClick={handleClick}
+    >
+      {children}
+    </Dialog.Close>
+  )
+}
 
 export { Sheet, SheetTrigger, SheetContent, SheetHeader, SheetTitle, SheetDescription, SheetFooter, SheetClose }
