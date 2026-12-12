@@ -242,7 +242,7 @@ describe("Cortex backend response contracts", () => {
     expect(screen.getByText("payment-service")).toBeTruthy();
     expect(screen.getByText("checkout-api")).toBeTruthy();
     expect(screen.getByText("caused (92%)")).toBeTruthy();
-    const marker = container.querySelector('marker[id$="causal-arrow"]');
+    const marker = container.querySelector('marker[id$="-causal-arrow"]');
     expect(marker).toBeTruthy();
     expect(container.querySelectorAll(`path[marker-end="url(#${marker!.id})"]`).length).toBe(1);
     expect(container.querySelector("circle.animate-ping")).toBeTruthy();
