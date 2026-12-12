@@ -169,4 +169,4 @@ Verdict: **BLOCK**
 
 ## License
 
-See [LICENSE](LICENSE) file.
+See [LICENSE](../LICENSE) file.
