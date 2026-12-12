@@ -31,7 +31,7 @@ function normalizeStatus(value: string | undefined): IncidentStatus | undefined 
 }
 
 function numericAttribute(
-  attributes: Record<string, unknown> | null,
+  attributes: Record<string, unknown> | null | undefined,
   key: string,
   fallback = 0
 ): number {
@@ -39,8 +39,16 @@ function numericAttribute(
   return typeof value === "number" && Number.isFinite(value) ? value : fallback;
 }
 
-function mapIncidentNodeType(type: string | undefined): IncidentGraphNode["type"] {
-  switch (type?.trim().toLowerCase()) {
+function stringAttribute(
+  attributes: Record<string, unknown> | null | undefined,
+  key: string
+): string | undefined {
+  const value = attributes?.[key];
+  return typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
+}
+
+function adaptIncidentNodeType(rawType: string | undefined): IncidentGraphNode["type"] {
+  switch (rawType?.trim().toLowerCase()) {
     case "metric":
     case "metric_anomaly":
       return "metric_anomaly";
@@ -54,8 +62,8 @@ function mapIncidentNodeType(type: string | undefined): IncidentGraphNode["type"
   }
 }
 
-function mapIncidentEdgeRelation(type: string | undefined): IncidentGraphEdge["relation"] {
-  switch (type?.trim().toLowerCase()) {
+function adaptIncidentEdgeRelation(rawType: string | undefined): IncidentGraphEdge["relation"] {
+  switch (rawType?.trim().toLowerCase()) {
     case "caused":
     case "caused_probably":
     case "inferred_causality":
@@ -63,6 +71,7 @@ function mapIncidentEdgeRelation(type: string | undefined): IncidentGraphEdge["r
     case "preceded":
     case "deployed_before":
     case "deployment_adjacent":
+    case "remediation_sequence":
       return "preceded";
     case "triggered":
     case "metric_spiked_after":
@@ -107,39 +116,33 @@ export function adaptIncidentGraph(
   incidentId: string,
   response: CortexGraphViewDTO
 ): IncidentGraph {
-  const rawNodes = response.nodes ?? [];
-  const rawEdges = response.edges ?? [];
-
-  const nodes: IncidentGraphNode[] = rawNodes.map((node) => {
-    const attrs = node.attributes;
-    const attrService =
-      typeof attrs?.service === "string" && attrs.service.trim()
-        ? attrs.service.trim()
-        : typeof attrs?.service_name === "string" && attrs.service_name.trim()
-          ? attrs.service_name.trim()
-          : "";
-    const service = attrService || (node.type === "service" ? node.label || node.id : node.label || node.id);
+  const nodes: IncidentGraphNode[] = (response.nodes ?? []).map((node) => {
+    const attributes = node.attributes;
+    const service =
+      stringAttribute(attributes, "service") ??
+      stringAttribute(attributes, "service_name") ??
+      (node.type === "service" ? node.label || node.id : "unknown");
     const isCulprit =
-      attrs?.is_culprit === true ||
-      attrs?.is_root_cause === true ||
-      attrs?.culprit === true;
+      attributes?.is_culprit === true ||
+      attributes?.is_root_cause === true ||
+      attributes?.culprit === true;
 
     return {
       id: node.id,
       label: node.label || node.id,
       service,
-      type: mapIncidentNodeType(node.type),
-      timestamp: typeof attrs?.timestamp === "string" && attrs.timestamp ? attrs.timestamp : node.created_at,
-      level: typeof attrs?.level === "string" ? attrs.level : undefined,
+      type: adaptIncidentNodeType(stringAttribute(attributes, "node_type") ?? node.type),
+      timestamp: stringAttribute(attributes, "timestamp") ?? node.created_at ?? "",
+      level: stringAttribute(attributes, "level"),
       is_culprit: isCulprit,
-      event_id: typeof attrs?.event_id === "string" ? attrs.event_id : undefined,
+      event_id: stringAttribute(attributes, "event_id"),
     };
   });
 
-  const edges: IncidentGraphEdge[] = rawEdges.map((edge) => ({
+  const edges: IncidentGraphEdge[] = (response.edges ?? []).map((edge) => ({
     source: edge.from_node_id,
     target: edge.to_node_id,
-    relation: mapIncidentEdgeRelation(edge.type),
+    relation: adaptIncidentEdgeRelation(edge.type),
     confidence: typeof edge.weight === "number" && Number.isFinite(edge.weight) ? edge.weight : 0,
   }));
 
@@ -150,7 +153,7 @@ export function adaptIncidentGraph(
   };
 }
 
-function adaptIncidentSummary(dto: CortexIncidentDTO): CortexIncidentSummary {
+export function adaptIncidentSummary(dto: CortexIncidentDTO): CortexIncidentSummary {
   return {
     id: dto.id,
     timestamp: dto.timestamp,

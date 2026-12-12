@@ -7,6 +7,8 @@ import {
   getIncidentsList,
   getServiceGraph,
   reconstructIncident,
+  submitIncidentFeedback,
+  submitRemediationFeedback,
 } from "@/lib/api/cortex";
 import { ServiceTopologyGraph } from "@/components/topology/ServiceTopologyGraph";
 import { IncidentGraphViewer } from "@/components/cortex/IncidentGraphViewer";
@@ -153,6 +155,19 @@ describe("Cortex backend response contracts", () => {
     expect(screen.getByText("Restart worker")).toBeTruthy();
   });
 
+  it("handles empty or null service graph arrays without throwing", async () => {
+    stubJSONResponse({ nodes: null, edges: null });
+
+    const graph = await getServiceGraph("isolated-service", 2);
+
+    expect(graph).toEqual({ nodes: [], edges: [] });
+    expect(() => render(
+      <MemoryRouter>
+        <ServiceTopologyGraph graph={graph} />
+      </MemoryRouter>
+    )).not.toThrow();
+  });
+
   it("adapts Cortex incident GraphView edges and renders relation labels and confidence in IncidentGraphViewer", async () => {
     const backendIncidentGraph = {
       nodes: [
@@ -215,9 +230,87 @@ describe("Cortex backend response contracts", () => {
     ]);
 
     const { container } = render(<IncidentGraphViewer graph={graph} />);
-    expect(container.querySelectorAll('svg[aria-label="Causal Chain DAG"] path').length).toBe(2);
+    expect(container.querySelectorAll('svg[role="group"] path').length).toBe(2);
     expect(screen.getByText("caused (94%)")).toBeTruthy();
     expect(screen.getByText("triggered (88%)")).toBeTruthy();
+  });
+
+  it("adapts backend GraphView DTOs for incident graphs and renders edges, labels, and culprits", async () => {
+    const fetchMock = stubJSONResponse({
+      nodes: [
+        {
+          id: "deploy-1",
+          type: "deployment",
+          label: "deploy v2.4.1",
+          attributes: { service: "payment-service", is_culprit: true, event_id: "evt-1" },
+          created_at: "2026-01-01T00:00:00Z",
+          updated_at: "2026-01-01T00:00:00Z",
+        },
+        {
+          id: "metric-1",
+          type: "metric",
+          label: "5xx error spike",
+          attributes: { service: "checkout-api" },
+          created_at: "2026-01-01T00:01:00Z",
+          updated_at: "2026-01-01T00:01:00Z",
+        },
+      ],
+      edges: [
+        {
+          id: "edge-1",
+          from_node_id: "deploy-1",
+          to_node_id: "metric-1",
+          type: "caused_probably",
+          weight: 0.92,
+          attributes: {},
+          created_at: "2026-01-01T00:01:00Z",
+        },
+      ],
+    });
+
+    const graph = await getIncidentGraph("inc-42", 2);
+
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("http://localhost:9312/graph/incident/inc-42?depth=2");
+    expect(graph).toEqual({
+      incident_id: "inc-42",
+      nodes: [
+        {
+          id: "deploy-1",
+          label: "deploy v2.4.1",
+          service: "payment-service",
+          type: "state_change",
+          timestamp: "2026-01-01T00:00:00Z",
+          level: undefined,
+          is_culprit: true,
+          event_id: "evt-1",
+        },
+        {
+          id: "metric-1",
+          label: "5xx error spike",
+          service: "checkout-api",
+          type: "metric_anomaly",
+          timestamp: "2026-01-01T00:01:00Z",
+          level: undefined,
+          is_culprit: false,
+          event_id: undefined,
+        },
+      ],
+      edges: [
+        {
+          source: "deploy-1",
+          target: "metric-1",
+          relation: "caused",
+          confidence: 0.92,
+        },
+      ],
+    });
+
+    const { container } = render(<IncidentGraphViewer graph={graph} />);
+    expect(screen.getByText("payment-service")).toBeTruthy();
+    expect(screen.getByText("checkout-api")).toBeTruthy();
+    expect(screen.getByText("caused (92%)")).toBeTruthy();
+    expect(container.querySelectorAll('path[marker-end*="causal-arrow"]').length).toBe(1);
+    expect(container.querySelector("circle.animate-ping")).toBeTruthy();
   });
 
   it("preserves real severity, warnings, explain_report, and renders clickable evidence links in IncidentWorkbench", async () => {
@@ -285,7 +378,7 @@ describe("Cortex backend response contracts", () => {
     expect(screen.getByText(/Upstream traffic surge/)).toBeTruthy();
   });
 
-  it("queries GET /incidents with filter parameters and adapts the response envelope", async () => {
+  it("queries GET /incidents with filter parameters, adapts the response envelope, and handles empty lists", async () => {
     const fetchMock = stubJSONResponse({
       incidents: [
         {
@@ -311,6 +404,46 @@ describe("Cortex backend response contracts", () => {
       status: "active",
       severity: "critical",
       primary_service: "payments-db",
+      affected_services: ["payments-db", "checkout-api"],
+    });
+
+    stubJSONResponse({ incidents: null });
+    const emptyResult = await getIncidentsList(10);
+    expect(emptyResult.incidents).toEqual([]);
+    expect(emptyResult.total).toBe(0);
+  });
+
+  it("submits remediation votes and incident accuracy feedback", async () => {
+    const remFetch = stubJSONResponse({ status: "recorded", success: true });
+    const remResp = await submitRemediationFeedback({
+      remediation_id: "inc-42-action-0",
+      incident_id: "inc-42",
+      vote: "helpful",
+      comment: "Resolved latency spike",
+    });
+    expect(remResp.success).toBe(true);
+    expect(remFetch.mock.calls[0]?.[0]).toBe("http://localhost:9312/feedback/remediation");
+    expect(JSON.parse(String(remFetch.mock.calls[0]?.[1]?.body))).toEqual({
+      remediation_id: "inc-42-action-0",
+      incident_id: "inc-42",
+      vote: "helpful",
+      comment: "Resolved latency spike",
+    });
+
+    const incFetch = stubJSONResponse({ status: "recorded", success: true });
+    const incResp = await submitIncidentFeedback({
+      incident_id: "inc-42",
+      accurate: false,
+      actual_root_cause: "db connection pool",
+      notes: "Confirmed in logs",
+    });
+    expect(incResp.success).toBe(true);
+    expect(incFetch.mock.calls[0]?.[0]).toBe("http://localhost:9312/feedback/incident");
+    expect(JSON.parse(String(incFetch.mock.calls[0]?.[1]?.body))).toEqual({
+      incident_id: "inc-42",
+      accurate: false,
+      actual_root_cause: "db connection pool",
+      notes: "Confirmed in logs",
     });
   });
 });

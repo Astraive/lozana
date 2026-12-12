@@ -189,8 +189,8 @@ export interface CortexGraphEdgeDTO {
 }
 
 export interface CortexGraphViewDTO {
-  nodes: CortexGraphNodeDTO[];
-  edges: CortexGraphEdgeDTO[];
+  nodes: CortexGraphNodeDTO[] | null;
+  edges: CortexGraphEdgeDTO[] | null;
 }
 
 export interface CortexCausalEventDTO {
