@@ -4,11 +4,23 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import {
   Activity,
+  Focus,
   Search,
+  ZoomIn,
+  ZoomOut,
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { buildServiceExploreHref } from "@/lib/lql/explore-links";
+import {
+  isEdgeInViewport,
+  isPointInViewport,
+  useSvgViewport,
+} from "@/lib/svg-viewport";
 import type { ServiceGraph, ServiceNode } from "@/types/cortex";
+
+const TOPOLOGY_BASE_WIDTH = 700;
+const TOPOLOGY_BASE_HEIGHT = 440;
+const TOPOLOGY_CULL_MARGIN = 60;
 
 interface ServiceTopologyGraphProps {
   graph: ServiceGraph;
@@ -21,6 +33,10 @@ export function ServiceTopologyGraph({
 }: ServiceTopologyGraphProps) {
   const navigate = useNavigate();
   const [selectedNode, setSelectedNode] = useState<ServiceNode | null>(null);
+  const viewport = useSvgViewport({
+    baseWidth: TOPOLOGY_BASE_WIDTH,
+    baseHeight: TOPOLOGY_BASE_HEIGHT,
+  });
 
   // Compute 2D node coordinates in a clean radial/layered layout
   const layoutNodes = useMemo(() => {
@@ -50,6 +66,37 @@ export function ServiceTopologyGraph({
     }
     return map;
   }, [layoutNodes]);
+
+  const visibleNodes = useMemo(
+    () =>
+      layoutNodes.filter((node) =>
+        isPointInViewport(node.x, node.y, viewport.bounds, TOPOLOGY_CULL_MARGIN)
+      ),
+    [layoutNodes, viewport.bounds]
+  );
+
+  const visibleEdges = useMemo(
+    () =>
+      graph.edges.flatMap((edge, idx) => {
+        const src = nodeMap.get(edge.source);
+        const tgt = nodeMap.get(edge.target);
+        if (!src || !tgt) return [];
+        if (
+          !isEdgeInViewport(
+            src.x,
+            src.y,
+            tgt.x,
+            tgt.y,
+            viewport.bounds,
+            TOPOLOGY_CULL_MARGIN
+          )
+        ) {
+          return [];
+        }
+        return [{ edge, src, tgt, idx }];
+      }),
+    [graph.edges, nodeMap, viewport.bounds]
+  );
 
   const handleNodeClick = (node: ServiceNode) => {
     setSelectedNode(node);
@@ -84,7 +131,7 @@ export function ServiceTopologyGraph({
       <div className="flex-1 bg-card border border-border rounded-xl p-4 flex flex-col items-center justify-center relative min-h-[420px] overflow-hidden shadow-sm">
         <div className="absolute top-3 left-3 flex items-center gap-2 text-xs text-muted-foreground z-10">
           <Badge variant="outline" className="text-[10px] font-mono gap-1">
-            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
             {graph.nodes.length} services
           </Badge>
           <Badge variant="outline" className="text-[10px] font-mono">
@@ -92,7 +139,13 @@ export function ServiceTopologyGraph({
           </Badge>
         </div>
 
-        <svg className="w-full h-full max-w-[700px] max-h-[440px] select-none" viewBox="0 0 700 440">
+        <svg
+          className={`w-full h-full max-w-[700px] max-h-[440px] select-none touch-none ${
+            viewport.isDragging ? "cursor-grabbing" : "cursor-grab"
+          }`}
+          viewBox={viewport.viewBox}
+          {...viewport.svgHandlers}
+        >
           <defs>
             <marker
               id="arrowhead"
@@ -107,11 +160,7 @@ export function ServiceTopologyGraph({
           </defs>
 
           {/* Directed Edges */}
-          {graph.edges.map((edge, idx) => {
-            const src = nodeMap.get(edge.source);
-            const tgt = nodeMap.get(edge.target);
-            if (!src || !tgt) return null;
-
+          {visibleEdges.map(({ edge, src, tgt, idx }) => {
             const isHighlighted =
               activeNode &&
               (src.id === activeNode.id || tgt.id === activeNode.id);
@@ -134,7 +183,7 @@ export function ServiceTopologyGraph({
           })}
 
           {/* Nodes */}
-          {layoutNodes.map((node) => {
+          {visibleNodes.map((node) => {
             const isSelected = activeNode?.id === node.id;
             const healthColor = getHealthColor(node.health);
 
@@ -145,15 +194,14 @@ export function ServiceTopologyGraph({
                 onClick={() => handleNodeClick(node)}
                 className="cursor-pointer group"
               >
-                {/* Glow ring when selected */}
+                {/* Static selection ring */}
                 {isSelected && (
                   <circle
-                    r="30"
+                    r="28"
                     fill="none"
-                    stroke={healthColor}
+                    stroke="#3b82f6"
                     strokeWidth="2"
-                    strokeOpacity="0.4"
-                    className="animate-ping"
+                    strokeOpacity="0.65"
                   />
                 )}
 
@@ -161,12 +209,12 @@ export function ServiceTopologyGraph({
                 <circle
                   r="22"
                   fill="#111827"
-                  stroke={healthColor}
+                  stroke={isSelected ? "#3b82f6" : healthColor}
                   strokeWidth={isSelected ? 3 : 2}
                   className="transition-all group-hover:scale-110 duration-200"
                 />
 
-                {/* Status Dot */}
+                {/* Static Status Dot */}
                 <circle cx="12" cy="-12" r="4" fill={healthColor} />
 
                 {/* Service Icon Text */}
@@ -198,6 +246,50 @@ export function ServiceTopologyGraph({
             );
           })}
         </svg>
+
+        {/* Bottom-Right Floating Viewport Control Bar */}
+        <div
+          className="absolute bottom-3 right-3 z-10 inline-flex items-center bg-card/95 border border-border rounded-lg p-1 gap-1 shadow-sm"
+          role="toolbar"
+          aria-label="Topology viewport controls"
+        >
+          <button
+            type="button"
+            onClick={viewport.zoomIn}
+            disabled={!viewport.canZoomIn}
+            aria-label="Zoom in"
+            title="Zoom in"
+            className="h-7 w-7 rounded flex items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40 disabled:pointer-events-none transition-colors"
+          >
+            <ZoomIn className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={viewport.zoomOut}
+            disabled={!viewport.canZoomOut}
+            aria-label="Zoom out"
+            title="Zoom out"
+            className="h-7 w-7 rounded flex items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40 disabled:pointer-events-none transition-colors"
+          >
+            <ZoomOut className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={viewport.resetView}
+            aria-label="Reset view"
+            title="Reset view"
+            className="h-7 w-7 rounded flex items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+          >
+            <Focus className="h-3.5 w-3.5" />
+          </button>
+          <div className="h-4 w-px bg-border mx-0.5" />
+          <span
+            className="px-1.5 text-[11px] font-mono text-muted-foreground tabular-nums"
+            data-testid="topology-zoom-indicator"
+          >
+            {viewport.zoomPercent}%
+          </span>
+        </div>
       </div>
 
       {/* Service Details Card (Right Sidebar) */}
