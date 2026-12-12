@@ -60,6 +60,9 @@ jobs:
       - name: Check env var docs/code agreement
         run: bun run check:env
 
+      - name: Check LQL manifest integrity
+        run: bun run check:lql-manifest
+
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
