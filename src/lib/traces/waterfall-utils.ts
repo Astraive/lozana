@@ -63,8 +63,14 @@ export function filterTraceTree(
   const matchedIds = new Set<string>();
   const ancestorsById = new Map<string, string[]>();
   const parentById = new Map<string, string>();
+  const visited = new Set<string>();
 
   function visit(span: TraceSpan, ancestors: string[]): boolean {
+    if (visited.has(span.id)) {
+      return visibleIds.has(span.id);
+    }
+    visited.add(span.id);
+
     ancestorsById.set(span.id, ancestors);
     if (ancestors.length > 0) {
       parentById.set(span.id, ancestors[ancestors.length - 1]);
@@ -119,7 +125,7 @@ export function filterTraceTree(
 
 /**
  * Produces the ordered flat list of currently visible spans (respecting active filters
- * and collapsed subtrees) for keyboard stepping and prev/next navigation.
+ * and collapsed subtrees) using iterative pre-order DFS with cycle protection.
  */
 export function flattenVisibleSpans(
   rootSpans: TraceSpan[],
@@ -127,18 +133,24 @@ export function flattenVisibleSpans(
   visibleIds: ReadonlySet<string>
 ): TraceSpan[] {
   const result: TraceSpan[] = [];
+  const visited = new Set<string>();
+  const stack: TraceSpan[] = [];
 
-  function walk(span: TraceSpan) {
-    if (!visibleIds.has(span.id)) return;
-    result.push(span);
-    if (collapsedSpans[span.id]) return;
-    for (const child of span.children) {
-      walk(child);
-    }
+  for (let i = rootSpans.length - 1; i >= 0; i--) {
+    stack.push(rootSpans[i]);
   }
 
-  for (const root of rootSpans) {
-    walk(root);
+  while (stack.length > 0) {
+    const span = stack.pop()!;
+    if (visited.has(span.id) || !visibleIds.has(span.id)) continue;
+    visited.add(span.id);
+    result.push(span);
+
+    if (!collapsedSpans[span.id] && span.children.length > 0) {
+      for (let i = span.children.length - 1; i >= 0; i--) {
+        stack.push(span.children[i]);
+      }
+    }
   }
 
   return result;

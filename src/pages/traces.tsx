@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import { useTraceEvents, useQueryEvents } from "@/lib/hooks";
+import { lqlStringLiteral } from "@/lib/lql/query-contract";
 import { buildTraceTree, type TraceSpan } from "@/lib/traces/trace-builder";
 import {
   TraceWaterfall,
@@ -18,6 +19,7 @@ import {
   ArrowRight,
   RefreshCw,
   AlertTriangle,
+  X,
 } from "lucide-react";
 
 const DESKTOP_MEDIA_QUERY = "(min-width: 1024px)";
@@ -62,7 +64,7 @@ function TraceSearchForm({ traceId, loading, onSearch }: TraceSearchFormProps) {
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const cleanTraceId = searchInput.trim();
-    if (cleanTraceId) onSearch(cleanTraceId);
+    if (cleanTraceId || traceId) onSearch(cleanTraceId);
   };
 
   return (
@@ -73,8 +75,21 @@ function TraceSearchForm({ traceId, loading, onSearch }: TraceSearchFormProps) {
           value={searchInput}
           onChange={(event) => setSearchInput(event.target.value)}
           placeholder="Search by Trace ID (e.g. tr_8f9a2e...)"
-          className="pl-8 text-xs h-8 font-mono"
+          className="pl-8 pr-7 text-xs h-8 font-mono"
         />
+        {(searchInput || traceId) && (
+          <button
+            type="button"
+            aria-label="Clear trace search"
+            onClick={() => {
+              setSearchInput("");
+              if (traceId) onSearch("");
+            }}
+            className="absolute right-2 top-2 text-muted-foreground hover:text-foreground transition-colors"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        )}
       </div>
       <Button type="submit" size="sm" className="h-8 text-xs gap-1.5" disabled={loading}>
         {loading ? (
@@ -93,7 +108,8 @@ export default function TracesPage() {
   const navigate = useNavigate();
   const isDesktop = useIsDesktop();
 
-  const activeTraceId = searchParams.get("trace_id") || "";
+  const activeTraceId = searchParams.get("trace_id")?.trim() ?? "";
+  const activeService = searchParams.get("service")?.trim() ?? "";
   const [selectedSpan, setSelectedSpan] = useState<TraceSpan | null>(null);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [visibleSpans, setVisibleSpans] = useState<TraceSpan[] | null>(null);
@@ -116,24 +132,40 @@ export default function TracesPage() {
   // TanStack query for trace events
   const traceQuery = useTraceEvents(activeTraceId);
 
-  // Fetch recent active traces for quick suggestions
+  // Fetch recent active traces for quick suggestions, filtered by active service when present
+  const recentTracesLql = activeService
+    ? `from events | where trace_id != "" | where service = ${lqlStringLiteral(activeService)} | summarize event_count = count(), max_duration_ms = max(duration_ms) by trace_id, service | sort max_duration_ms desc | take 6`
+    : 'from events | where trace_id != "" | summarize event_count = count(), max_duration_ms = max(duration_ms) by trace_id, service | sort max_duration_ms desc | take 6';
+
   const recentTracesQuery = useQueryEvents(
-    'from events | where trace_id != "" | summarize event_count = count(), max_duration_ms = max(duration_ms) by trace_id, service | sort max_duration_ms desc | take 6',
+    recentTracesLql,
     {},
     6,
     !activeTraceId
   );
 
   const handleSearch = (traceId: string) => {
-    setSearchParams({ trace_id: traceId });
+    const next = new URLSearchParams(searchParams);
+    if (traceId) {
+      next.set("trace_id", traceId);
+    } else {
+      next.delete("trace_id");
+    }
+    setSearchParams(next);
+  };
+
+  const handleClearServiceFilter = () => {
+    const next = new URLSearchParams(searchParams);
+    next.delete("service");
+    setSearchParams(next);
   };
 
   const handleSelectTraceSuggestion = (traceId: string) => {
     handleSearch(traceId);
   };
 
-  const events = useMemo(() => traceQuery.data?.rows ?? [], [traceQuery.data?.rows]);
-  const traceTree = useMemo(() => buildTraceTree(events), [events]);
+  const events = traceQuery.data?.rows;
+  const traceTree = useMemo(() => buildTraceTree(events ?? []), [events]);
 
   const effectiveVisibleSpans = visibleSpans ?? traceTree.all_spans;
 
@@ -151,10 +183,13 @@ export default function TracesPage() {
       ? `${currentSpanIndex + 1} / ${effectiveVisibleSpans.length}`
       : undefined;
 
-  const handleSelectSpan = useCallback((span: TraceSpan) => {
-    setSelectedSpan(span);
-    setInspectorOpen(true);
-  }, []);
+  const handleSelectSpan = useCallback(
+    (span: TraceSpan) => {
+      setSelectedSpan(span);
+      setInspectorOpen(true);
+    },
+    [setSelectedSpan, setInspectorOpen]
+  );
 
   const handleStepSpan = useCallback(
     (delta: 1 | -1) => {
@@ -174,7 +209,7 @@ export default function TracesPage() {
         setInspectorOpen(true);
       }
     },
-    [effectiveVisibleSpans, currentSpanIndex]
+    [effectiveVisibleSpans, currentSpanIndex, setSelectedSpan, setInspectorOpen]
   );
 
   const handlePreviousSpan = useCallback(() => {
@@ -214,8 +249,9 @@ export default function TracesPage() {
   }, []);
 
   // Global keyboard navigation when viewing a loaded trace
+  const eventCount = events?.length ?? 0;
   useEffect(() => {
-    if (!activeTraceId || events.length === 0) return;
+    if (!activeTraceId || eventCount === 0) return;
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey || event.altKey) return;
@@ -288,7 +324,7 @@ export default function TracesPage() {
     };
   }, [
     activeTraceId,
-    events.length,
+    eventCount,
     isInspectorVisible,
     selectedSpanForTrace,
     handleStepSpan,
@@ -344,12 +380,32 @@ export default function TracesPage() {
               </p>
             </div>
 
+            {/* Active Service Filter Badge */}
+            {activeService && (
+              <div className="w-full flex items-center justify-center">
+                <Badge
+                  variant="secondary"
+                  className="text-xs font-mono gap-1.5 py-1 px-2.5"
+                >
+                  <span>service: {activeService}</span>
+                  <button
+                    type="button"
+                    aria-label={`Remove service filter ${activeService}`}
+                    onClick={handleClearServiceFilter}
+                    className="rounded-sm hover:bg-muted-foreground/20 p-0.5 transition-colors cursor-pointer"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </Badge>
+              </div>
+            )}
+
             {/* Suggestions */}
-            {recentTracesQuery.data?.rows && recentTracesQuery.data.rows.length > 0 && (
+            {recentTracesQuery.data?.rows && recentTracesQuery.data.rows.length > 0 ? (
               <div className="w-full space-y-2 text-left pt-2">
                 <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
                   <Sparkles className="h-3.5 w-3.5 text-primary" />
-                  Recent Active Traces
+                  {activeService ? `Recent Traces for ${activeService}` : "Recent Active Traces"}
                 </span>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {recentTracesQuery.data.rows.map((r, i) => {
@@ -380,7 +436,11 @@ export default function TracesPage() {
                   })}
                 </div>
               </div>
-            )}
+            ) : activeService && !recentTracesQuery.isLoading ? (
+              <p className="text-xs text-muted-foreground">
+                No recent traces found for service <code className="font-mono text-foreground">{activeService}</code>.
+              </p>
+            ) : null}
           </div>
         ) : traceQuery.isLoading ? (
           <div className="h-full flex flex-col items-center justify-center space-y-3">
@@ -397,7 +457,7 @@ export default function TracesPage() {
               {traceQuery.error.message}
             </p>
           </div>
-        ) : events.length === 0 ? (
+        ) : !events || events.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center space-y-2 text-center p-6">
             <GitBranch className="h-10 w-10 text-muted-foreground/40" />
             <h3 className="text-sm font-semibold">No spans found for trace ID</h3>
