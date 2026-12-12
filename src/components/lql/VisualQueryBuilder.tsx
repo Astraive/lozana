@@ -198,7 +198,7 @@ export function VisualQueryBuilder({
         </div>
 
         {filters.length === 0 ? (
-          <div className="text-xs text-muted-foreground/60 italic py-2 bg-muted/20 border border-dashed border-border/60 rounded text-center">
+          <div className="text-xs text-muted-foreground italic py-2 bg-muted/20 border border-dashed border-border/60 rounded text-center">
             No custom filters added. (Matching all events in time range)
           </div>
         ) : (

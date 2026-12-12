@@ -341,7 +341,8 @@ describe("Page heading outlines and dynamic titles", () => {
       </MemoryRouter>,
     );
     await waitFor(() => {
-      expect(container.querySelectorAll("h2")).toHaveLength(6);
+      // Onboarding banner h2 (when unauthenticated) + 6 top-level section card h2s.
+      expect(container.querySelectorAll("h2")).toHaveLength(7);
     });
     assertValidHeadingOutline(container);
   });

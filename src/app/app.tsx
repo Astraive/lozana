@@ -6,6 +6,7 @@ import { ThemeProvider } from "@/components/layout/theme-provider";
 import { Toaster } from "@/components/ui/sonner";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { isAuthenticated } from "@/lib/auth/auth.client";
+import { buildRedirectTarget, saveRedirectTarget } from "@/lib/auth/redirect";
 import { resolveRouteTitle } from "@/lib/document-title";
 import { useAppStore } from "@/stores/app.store";
 
@@ -62,10 +63,23 @@ export function RequireAuth() {
   // Subscribe to the credential so the guard re-evaluates when it changes.
   const apiKey = useAppStore((state) => state.apiKey);
   const location = useLocation();
+  const authed = Boolean(apiKey) && isAuthenticated();
+  const redirectTarget = buildRedirectTarget(location);
 
-  if (!apiKey || !isAuthenticated()) {
-    const from = `${location.pathname}${location.search}${location.hash}`;
-    return <Navigate to="/settings" replace state={{ from }} />;
+  useEffect(() => {
+    if (!authed && redirectTarget) {
+      saveRedirectTarget(redirectTarget);
+    }
+  }, [authed, redirectTarget]);
+
+  if (!authed) {
+    return (
+      <Navigate
+        to="/settings"
+        replace
+        state={redirectTarget ? { from: redirectTarget } : undefined}
+      />
+    );
   }
 
   return <Outlet />;
