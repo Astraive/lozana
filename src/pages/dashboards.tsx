@@ -6,6 +6,7 @@ import { VariableBar } from "@/components/dashboard/VariableBar";
 import { PanelEditorModal } from "@/components/dashboard/PanelEditorModal";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { FormField } from "@/components/ui/form-field";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -269,24 +270,30 @@ export default function DashboardsPage() {
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3 pt-2">
-            <div className="space-y-1">
-              <label className="text-xs font-semibold text-muted-foreground uppercase">Title</label>
+            <FormField
+              label="Title"
+              className="space-y-1"
+              labelClassName="text-xs font-semibold text-muted-foreground uppercase"
+            >
               <Input
                 value={newTitle}
                 onChange={(e) => setNewTitle(e.target.value)}
                 placeholder="e.g. Payments & Checkout Reliability"
                 className="text-xs"
               />
-            </div>
-            <div className="space-y-1">
-              <label className="text-xs font-semibold text-muted-foreground uppercase">Description</label>
+            </FormField>
+            <FormField
+              label="Description"
+              className="space-y-1"
+              labelClassName="text-xs font-semibold text-muted-foreground uppercase"
+            >
               <Input
                 value={newDescription}
                 onChange={(e) => setNewDescription(e.target.value)}
                 placeholder="Optional description"
                 className="text-xs"
               />
-            </div>
+            </FormField>
             <div className="flex justify-end gap-2 pt-2">
               <Button variant="outline" size="sm" onClick={() => setCreateOpen(false)} className="text-xs">
                 Cancel

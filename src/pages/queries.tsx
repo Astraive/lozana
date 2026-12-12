@@ -2,6 +2,8 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { IconButton } from "@/components/ui/icon-button";
+import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -82,28 +84,30 @@ export default function QueriesPage() {
               </DialogTitle>
             </DialogHeader>
             <div className="space-y-4 pt-2">
-              <div className="space-y-2">
-                <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                  Query Name
-                </label>
+              <FormField
+                label="Query Name"
+                className="space-y-2"
+                labelClassName="text-xs font-medium text-muted-foreground uppercase tracking-wider"
+              >
                 <Input
                   placeholder="Recent errors"
                   value={newName}
                   onChange={(e) => setNewName(e.target.value)}
                   className="focus-visible:ring-primary/30"
                 />
-              </div>
-              <div className="space-y-2">
-                <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                  LQL Query
-                </label>
+              </FormField>
+              <FormField
+                label="LQL Query"
+                className="space-y-2"
+                labelClassName="text-xs font-medium text-muted-foreground uppercase tracking-wider"
+              >
                 <Textarea
                   className="w-full h-24 bg-background border-border font-mono text-sm resize-none focus-visible:ring-primary/30"
                   placeholder='from events | where level = "error" | limit 10'
                   value={newLql}
                   onChange={(e) => setNewLql(e.target.value)}
                 />
-              </div>
+              </FormField>
               <Button
                 onClick={handleAdd}
                 disabled={!newName.trim() || !newLql.trim()}
@@ -118,15 +122,23 @@ export default function QueriesPage() {
 
       {/* -- Search -------------------------------------------------------- */}
       {panels.length > 0 && (
-        <div className="relative">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-          <Input
-            value={searchFilter}
-            onChange={(e) => setSearchFilter(e.target.value)}
-            placeholder="Filter saved queries..."
-            className="h-9 text-sm bg-card border-border pl-9 focus-visible:ring-primary/30"
-          />
-        </div>
+        <FormField label="Filter saved queries" srOnly className="relative">
+          {({ id }) => (
+            <>
+              <Search
+                className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground"
+                aria-hidden="true"
+              />
+              <Input
+                id={id}
+                value={searchFilter}
+                onChange={(e) => setSearchFilter(e.target.value)}
+                placeholder="Filter saved queries..."
+                className="h-9 text-sm bg-card border-border pl-9 focus-visible:ring-primary/30"
+              />
+            </>
+          )}
+        </FormField>
       )}
 
       {/* -- Queries ------------------------------------------------------- */}
@@ -201,14 +213,15 @@ export default function QueriesPage() {
                       <Play className="h-3 w-3 mr-1" />
                       Run
                     </Link>
-                    <Button
+                    <IconButton
+                      label={`Delete saved query ${panel.title}`}
                       variant="ghost"
                       size="sm"
                       className="h-7 text-xs text-muted-foreground hover:text-destructive hover:bg-destructive/10"
                       onClick={() => removePanelFromActiveDashboard(panel.id)}
                     >
                       <Trash2 className="h-3 w-3" />
-                    </Button>
+                    </IconButton>
                   </div>
                 </div>
               </CardContent>

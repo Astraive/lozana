@@ -23,6 +23,9 @@ import { BarChart } from "@/components/charts/BarChart";
 import { PieChart } from "@/components/charts/PieChart";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { IconButton } from "@/components/ui/icon-button";
+import { ToggleButton } from "@/components/ui/toggle-button";
+import { Select } from "@/components/ui/select";
 import {
   Play,
   Terminal,
@@ -276,15 +279,18 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
               <span>{t.title}</span>
               {t.isPinned && <Pin className="h-2.5 w-2.5 text-primary" />}
               {tabs.length > 1 && (
-                <button
+                <IconButton
+                  label={`Close ${t.title}`}
+                  variant="ghost"
+                  size="sm"
                   onClick={(e) => {
                     e.stopPropagation();
                     closeTab(t.id);
                   }}
-                  className="text-muted-foreground hover:text-destructive p-0.5 rounded"
+                  className="h-auto w-auto text-muted-foreground hover:text-destructive p-0.5 rounded"
                 >
                   <X className="h-3 w-3" />
-                </button>
+                </IconButton>
               )}
             </div>
           ))}
@@ -301,15 +307,16 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
         </div>
 
         <div className="flex items-center gap-2">
-          <Button
+          <ToggleButton
+            pressed={isVisualMode}
             variant="outline"
             size="sm"
             onClick={() => setIsVisualMode((prev) => !prev)}
             className={`h-7 text-xs gap-1.5 ${isVisualMode ? "bg-primary/20 text-primary border-primary/40" : ""}`}
           >
-            <Sparkles className="h-3.5 w-3.5" />
+            <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
             {isVisualMode ? "Monaco Mode" : "Visual Builder"}
-          </Button>
+          </ToggleButton>
 
           <Button
             variant="outline"
@@ -385,7 +392,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
             </div>
 
             <div className="flex items-center justify-between pt-1">
-                <select
+                <Select
                   aria-label="Database connection"
                   value={activeDatabaseConnection}
                   onChange={(event) => setActiveDatabaseConnection(event.target.value)}
@@ -397,7 +404,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                       {connection.name} ({connection.backend})
                     </option>
                   ))}
-                </select>
+                </Select>
               <div className="flex items-center gap-3">
                 <Button
                   onClick={handleExecute}
@@ -467,7 +474,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
           {/* Result Toolbar */}
           <div className="flex items-center justify-between p-2 border-b border-border bg-card/60 flex-shrink-0">
             {/* View switcher */}
-            <div className="flex items-center gap-1 bg-muted p-0.5 rounded-md">
+            <div role="group" aria-label="Result view" className="flex items-center gap-1 bg-muted p-0.5 rounded-md">
               {[
                 { key: "table" as const, label: "Table", icon: TableIcon },
                 { key: "timeseries" as const, label: "Time Series", icon: LineChart },
@@ -475,18 +482,21 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                 { key: "pie" as const, label: "Pie", icon: PieIcon },
                 { key: "json" as const, label: "JSON", icon: FileJson },
               ].map(({ key, label, icon: Icon }) => (
-                <button
+                <ToggleButton
                   key={key}
+                  pressed={activeView === key}
+                  variant="ghost"
+                  size="sm"
                   onClick={() => setActiveView(key)}
-                  className={`flex items-center gap-1.5 px-2.5 py-1 text-xs rounded font-medium transition-colors ${
+                  className={`h-auto flex items-center gap-1.5 px-2.5 py-1 text-xs rounded font-medium transition-colors ${
                     activeView === key
-                      ? "bg-background shadow text-foreground"
+                      ? "bg-background shadow text-foreground hover:bg-background"
                       : "text-muted-foreground hover:text-foreground"
                   }`}
                 >
-                  <Icon className="h-3 w-3" />
+                  <Icon className="h-3 w-3" aria-hidden="true" />
                   <span>{label}</span>
-                </button>
+                </ToggleButton>
               ))}
             </div>
 

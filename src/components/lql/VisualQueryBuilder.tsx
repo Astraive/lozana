@@ -1,5 +1,10 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { IconButton } from "@/components/ui/icon-button";
+import { ToggleButton } from "@/components/ui/toggle-button";
+import { FormField } from "@/components/ui/form-field";
+import { Label } from "@/components/ui/label";
+import { Select } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { LQL_CANONICAL_FIELDS } from "@/lib/lql/monaco-lql";
@@ -54,6 +59,10 @@ export function VisualQueryBuilder({
   const [sortField, setSortField] = useState<string>(initialState.sortField);
   const [sortDir, setSortDir] = useState<"asc" | "desc">(initialState.sortDir);
   const [limit, setLimit] = useState<number>(initialState.limit);
+  const queryModeLabelId = useId();
+  const timeBucketCheckboxId = useId();
+  const timeBucketSelectId = useId();
+  const sortFieldId = useId();
 
   const allFields = Array.from(new Set([...LQL_CANONICAL_FIELDS, ...availableCustomAttributes])).filter(isLqlIdentifier);
 
@@ -137,43 +146,56 @@ export function VisualQueryBuilder({
 
       {/* Source and Time Window */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-        <div className="space-y-1.5">
-          <label className="text-xs font-medium text-muted-foreground flex items-center gap-1.5">
-            <Layers className="h-3.5 w-3.5" />
-            Data Source
-          </label>
-          <select
-            value={source}
-            disabled
-            className="w-full h-8 rounded-md bg-muted/50 border border-input px-2 text-xs"
-          >
-            <option value="events">events (Canonical wide events)</option>
-            {source !== "events" && <option value={source}>{source}</option>}
-          </select>
-        </div>
+        <FormField
+          label={
+            <>
+              <Layers className="h-3.5 w-3.5" aria-hidden="true" />
+              Data Source
+            </>
+          }
+          labelClassName="text-xs font-medium text-muted-foreground flex items-center gap-1.5"
+        >
+          {({ id }) => (
+            <Select
+              id={id}
+              value={source}
+              disabled
+              className="w-full h-8 rounded-md bg-muted/50 border border-input px-2 text-xs"
+            >
+              <option value="events">events (Canonical wide events)</option>
+              {source !== "events" && <option value={source}>{source}</option>}
+            </Select>
+          )}
+        </FormField>
 
-        <div className="space-y-1.5">
-          <label className="text-xs font-medium text-muted-foreground">Time Window</label>
-          <select
-            value={timePreset}
-            onChange={(e) => setTimePreset(e.target.value)}
-            className="w-full h-8 rounded-md bg-muted/50 border border-input px-2 text-xs"
-          >
-            <option value="15m">Last 15 minutes</option>
-            <option value="1h">Last 1 hour</option>
-            <option value="6h">Last 6 hours</option>
-            <option value="24h">Last 24 hours</option>
-            <option value="7d">Last 7 days</option>
-            <option value="all">All time</option>
-          </select>
-        </div>
+        <FormField label="Time Window">
+          {({ id }) => (
+            <Select
+              id={id}
+              value={timePreset}
+              onChange={(e) => setTimePreset(e.target.value)}
+              className="w-full h-8 rounded-md bg-muted/50 border border-input px-2 text-xs"
+            >
+              <option value="15m">Last 15 minutes</option>
+              <option value="1h">Last 1 hour</option>
+              <option value="6h">Last 6 hours</option>
+              <option value="24h">Last 24 hours</option>
+              <option value="7d">Last 7 days</option>
+              <option value="all">All time</option>
+            </Select>
+          )}
+        </FormField>
 
-        <div className="space-y-1.5">
-          <label className="text-xs font-medium text-muted-foreground flex items-center gap-1.5">
-            <Hash className="h-3.5 w-3.5" />
-            Limit
-          </label>
-          <input
+        <FormField
+          label={
+            <>
+              <Hash className="h-3.5 w-3.5" aria-hidden="true" />
+              Limit
+            </>
+          }
+          labelClassName="text-xs font-medium text-muted-foreground flex items-center gap-1.5"
+        >
+          <Input
             type="number"
             value={limit}
             onChange={(e) => setLimit(Number(e.target.value) || 100)}
@@ -181,18 +203,18 @@ export function VisualQueryBuilder({
             min={1}
             max={10000}
           />
-        </div>
+        </FormField>
       </div>
 
       {/* Filters Section */}
       <div className="space-y-2">
         <div className="flex items-center justify-between">
-          <label className="text-xs font-semibold text-muted-foreground flex items-center gap-1.5 uppercase tracking-wider">
-            <Filter className="h-3.5 w-3.5 text-primary" />
+          <span className="text-xs font-semibold text-muted-foreground flex items-center gap-1.5 uppercase tracking-wider">
+            <Filter className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
             Filters ({filters.length})
-          </label>
+          </span>
           <Button variant="outline" size="sm" onClick={addFilter} className="h-7 text-xs gap-1">
-            <Plus className="h-3 w-3" />
+            <Plus className="h-3 w-3" aria-hidden="true" />
             Add Filter
           </Button>
         </div>
@@ -203,9 +225,10 @@ export function VisualQueryBuilder({
           </div>
         ) : (
           <div className="space-y-2">
-            {filters.map((f) => (
+            {filters.map((f, index) => (
               <div key={f.id} className="flex items-center gap-2 bg-muted/30 p-2 rounded-md border border-border/40">
-                <select
+                <Select
+                  aria-label={`Filter ${index + 1} field`}
                   value={f.field}
                   onChange={(e) => updateFilter(f.id, { field: e.target.value })}
                   className="h-8 rounded bg-background border border-input px-2 text-xs flex-1"
@@ -215,9 +238,10 @@ export function VisualQueryBuilder({
                       {field}
                     </option>
                   ))}
-                </select>
+                </Select>
 
-                <select
+                <Select
+                  aria-label={`Filter ${index + 1} operator`}
                   value={f.operator}
                   onChange={(e) =>
                     updateFilter(f.id, {
@@ -233,23 +257,25 @@ export function VisualQueryBuilder({
                   <option value="<">&lt;</option>
                   <option value=">=">&gt;=</option>
                   <option value="<=">&lt;=</option>
-                </select>
+                </Select>
 
                 <Input
+                  aria-label={`Filter ${index + 1} value`}
                   value={f.value}
                   onChange={(e) => updateFilter(f.id, { value: e.target.value })}
                   placeholder="value (e.g. error, 500, checkout)"
                   className="h-8 text-xs flex-1 font-mono"
                 />
 
-                <Button
+                <IconButton
+                  label={`Remove filter ${index + 1}`}
                   variant="ghost"
                   size="sm"
                   onClick={() => removeFilter(f.id)}
                   className="h-8 w-8 p-0 text-muted-foreground hover:text-destructive"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
-                </Button>
+                </IconButton>
               </div>
             ))}
           </div>
@@ -259,29 +285,36 @@ export function VisualQueryBuilder({
       {/* Mode Switch: Raw vs Aggregate */}
       <div className="border-t border-border/50 pt-3 space-y-3">
         <div className="flex items-center gap-3">
-          <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider flex items-center gap-1.5">
-            <BarChart3 className="h-3.5 w-3.5 text-primary" />
+          <span
+            id={queryModeLabelId}
+            className="text-xs font-semibold text-muted-foreground uppercase tracking-wider flex items-center gap-1.5"
+          >
+            <BarChart3 className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
             Query Mode
-          </label>
-          <div className="flex items-center gap-1 bg-muted p-0.5 rounded-md">
-            <button
-              type="button"
+          </span>
+          <div role="group" aria-labelledby={queryModeLabelId} className="flex items-center gap-1 bg-muted p-0.5 rounded-md">
+            <ToggleButton
+              pressed={!isAggregate}
+              variant="ghost"
+              size="sm"
               onClick={() => setIsAggregate(false)}
-              className={`px-3 py-1 text-xs rounded font-medium transition-colors ${
-                !isAggregate ? "bg-background shadow text-foreground" : "text-muted-foreground"
+              className={`h-auto px-3 py-1 text-xs rounded font-medium transition-colors ${
+                !isAggregate ? "bg-background shadow text-foreground hover:bg-background" : "text-muted-foreground"
               }`}
             >
               Raw Event Stream
-            </button>
-            <button
-              type="button"
+            </ToggleButton>
+            <ToggleButton
+              pressed={isAggregate}
+              variant="ghost"
+              size="sm"
               onClick={() => setIsAggregate(true)}
-              className={`px-3 py-1 text-xs rounded font-medium transition-colors ${
-                isAggregate ? "bg-background shadow text-foreground" : "text-muted-foreground"
+              className={`h-auto px-3 py-1 text-xs rounded font-medium transition-colors ${
+                isAggregate ? "bg-background shadow text-foreground hover:bg-background" : "text-muted-foreground"
               }`}
             >
               Summarize & Aggregate
-            </button>
+            </ToggleButton>
           </div>
         </div>
 
@@ -292,12 +325,13 @@ export function VisualQueryBuilder({
               <div className="flex items-center justify-between">
                 <span className="text-xs font-medium text-muted-foreground">Aggregations</span>
                 <Button variant="outline" size="sm" onClick={addAggregate} className="h-6 text-[11px] gap-1">
-                  <Plus className="h-2.5 w-2.5" /> Add Metric
+                  <Plus className="h-2.5 w-2.5" aria-hidden="true" /> Add Metric
                 </Button>
               </div>
-              {aggregates.map((agg) => (
+              {aggregates.map((agg, index) => (
                 <div key={agg.id} className="flex items-center gap-2">
-                  <select
+                  <Select
+                    aria-label={`Metric ${index + 1} function`}
                     value={agg.fn}
                     onChange={(e) =>
                       updateAggregate(agg.id, {
@@ -315,10 +349,11 @@ export function VisualQueryBuilder({
                     <option value="min">min()</option>
                     <option value="max">max()</option>
                     <option value="dcount">dcount()</option>
-                  </select>
+                  </Select>
 
                   {agg.fn !== "count" && (
-                    <select
+                    <Select
+                      aria-label={`Metric ${index + 1} field`}
                       value={agg.field || "duration_ms"}
                       onChange={(e) => updateAggregate(agg.id, { field: e.target.value })}
                       className="h-7 rounded bg-background border border-input px-2 text-xs flex-1"
@@ -332,18 +367,19 @@ export function VisualQueryBuilder({
                             {f}
                           </option>
                         ))}
-                    </select>
+                    </Select>
                   )}
 
                   {aggregates.length > 1 && (
-                    <Button
+                    <IconButton
+                      label={`Remove metric ${index + 1}`}
                       variant="ghost"
                       size="sm"
                       onClick={() => removeAggregate(agg.id)}
                       className="h-7 w-7 p-0 text-muted-foreground hover:text-destructive"
                     >
                       <Trash2 className="h-3 w-3" />
-                    </Button>
+                    </IconButton>
                   )}
                 </div>
               ))}
@@ -351,37 +387,41 @@ export function VisualQueryBuilder({
 
             {/* Group By Controls */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t border-border/40">
-              <div className="space-y-1">
-                <label className="text-xs font-medium text-muted-foreground">Group By Field</label>
-                <select
-                  value={groupByField}
-                  onChange={(e) => setGroupByField(e.target.value)}
-                  className="w-full h-7 rounded bg-background border border-input px-2 text-xs"
-                >
-                  <option value="">(None)</option>
-                  <option value="service">service</option>
-                  <option value="level">level</option>
-                  <option value="kind">kind</option>
-                  <option value="outcome">outcome</option>
-                  <option value="environment">environment</option>
-                  <option value="status_code">status_code</option>
-                  <option value="route">route</option>
-                  <option value="error.type">error.type</option>
-                </select>
-              </div>
+              <FormField label="Group By Field" className="space-y-1">
+                {({ id }) => (
+                  <Select
+                    id={id}
+                    value={groupByField}
+                    onChange={(e) => setGroupByField(e.target.value)}
+                    className="w-full h-7 rounded bg-background border border-input px-2 text-xs"
+                  >
+                    <option value="">(None)</option>
+                    <option value="service">service</option>
+                    <option value="level">level</option>
+                    <option value="kind">kind</option>
+                    <option value="outcome">outcome</option>
+                    <option value="environment">environment</option>
+                    <option value="status_code">status_code</option>
+                    <option value="route">route</option>
+                    <option value="error.type">error.type</option>
+                  </Select>
+                )}
+              </FormField>
 
               <div className="space-y-1">
                 <div className="flex items-center justify-between">
-                  <label className="text-xs font-medium text-muted-foreground">Time Bucket</label>
+                  <Label htmlFor={timeBucketSelectId}>Time Bucket</Label>
                   <input
                     type="checkbox"
                     checked={useTimeBucket}
                     onChange={(e) => setUseTimeBucket(e.target.checked)}
-                    id="useTimeBucket"
+                    id={timeBucketCheckboxId}
+                    aria-label="Enable time bucket"
                     className="rounded text-primary"
                   />
                 </div>
-                <select
+                <Select
+                  id={timeBucketSelectId}
                   value={timeBucket}
                   onChange={(e) => setTimeBucket(e.target.value)}
                   disabled={!useTimeBucket}
@@ -392,16 +432,17 @@ export function VisualQueryBuilder({
                   <option value="15m">15 minutes</option>
                   <option value="1h">1 hour</option>
                   <option value="1d">1 day</option>
-                </select>
+                </Select>
               </div>
             </div>
           </div>
         ) : (
           /* Raw Sort Controls */
           <div className="flex items-center gap-2 bg-muted/20 p-2.5 rounded-lg border border-border/60">
-            <ArrowUpDown className="h-3.5 w-3.5 text-muted-foreground" />
-            <span className="text-xs font-medium text-muted-foreground">Sort by:</span>
-            <select
+            <ArrowUpDown className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+            <Label htmlFor={sortFieldId}>Sort by:</Label>
+            <Select
+              id={sortFieldId}
               value={sortField}
               onChange={(e) => setSortField(e.target.value)}
               className="h-7 rounded bg-background border border-input px-2 text-xs"
@@ -410,15 +451,16 @@ export function VisualQueryBuilder({
               <option value="duration_ms">duration_ms</option>
               <option value="level">level</option>
               <option value="service">service</option>
-            </select>
-            <select
+            </Select>
+            <Select
+              aria-label="Sort direction"
               value={sortDir}
               onChange={(e) => setSortDir(e.target.value as "asc" | "desc")}
               className="h-7 rounded bg-background border border-input px-2 text-xs"
             >
               <option value="desc">desc (Newest / Highest first)</option>
               <option value="asc">asc (Oldest / Lowest first)</option>
-            </select>
+            </Select>
           </div>
         )}
       </div>

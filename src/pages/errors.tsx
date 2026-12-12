@@ -5,6 +5,8 @@ import { errorMessage } from "@/lib/page-logic";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { IconButton } from "@/components/ui/icon-button";
+import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import {
   Search,
@@ -124,15 +126,20 @@ export default function ErrorsPage() {
           </div>
         </div>
 
-        <div className="relative w-72">
-          <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
-          <Input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search error signatures..."
-            className="pl-8 text-xs h-8"
-          />
-        </div>
+        <FormField label="Search error signatures" srOnly className="relative w-72">
+          {({ id }) => (
+            <>
+              <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+              <Input
+                id={id}
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search error signatures..."
+                className="pl-8 text-xs h-8"
+              />
+            </>
+          )}
+        </FormField>
       </div>
 
       {/* Summary KPI Cards */}
@@ -207,13 +214,23 @@ export default function ErrorsPage() {
                     className="p-4 flex items-center justify-between gap-4 cursor-pointer hover:bg-accent/30 transition-colors"
                   >
                     <div className="flex items-center gap-3 overflow-hidden">
-                      <button className="text-muted-foreground p-0.5">
+                      <IconButton
+                        label={
+                          isExpanded
+                            ? `Collapse ${group.error_type} error group`
+                            : `Expand ${group.error_type} error group`
+                        }
+                        aria-expanded={isExpanded}
+                        variant="ghost"
+                        size="sm"
+                        className="h-auto w-auto text-muted-foreground p-0.5"
+                      >
                         {isExpanded ? (
                           <ChevronDown className="h-4 w-4" />
                         ) : (
                           <ChevronRight className="h-4 w-4" />
                         )}
-                      </button>
+                      </IconButton>
 
                       <div className="space-y-1 overflow-hidden">
                         <div className="flex items-center gap-2 flex-wrap">

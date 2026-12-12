@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useQueryEvents } from "@/lib/hooks";
 import { useDashboardStore } from "@/stores/dashboard.store";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
+import { IconButton } from "@/components/ui/icon-button";
 import {
   MoreVertical,
   Edit2,
@@ -95,21 +95,28 @@ export function PanelWrapper({
             <RefreshCw className="h-3 w-3 animate-spin text-muted-foreground mr-1" />
           )}
 
-          <Button
+          <IconButton
+            label={isFullscreen ? `Exit fullscreen for ${panel.title}` : `Expand ${panel.title} to fullscreen`}
+            pressed={isFullscreen}
             variant="ghost"
             size="sm"
             onClick={toggleFullscreen}
             className="h-6 w-6 p-0 text-muted-foreground hover:text-foreground"
           >
             {isFullscreen ? <Minimize2 className="h-3 w-3" /> : <Maximize2 className="h-3 w-3" />}
-          </Button>
+          </IconButton>
 
           {(onEdit || onDelete || onDuplicate) && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="sm" className="h-6 w-6 p-0 text-muted-foreground">
+                <IconButton
+                  label={`Panel actions for ${panel.title}`}
+                  variant="ghost"
+                  size="sm"
+                  className="h-6 w-6 p-0 text-muted-foreground"
+                >
                   <MoreVertical className="h-3.5 w-3.5" />
-                </Button>
+                </IconButton>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-36 text-xs">
                 {onEdit && (

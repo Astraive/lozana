@@ -11,7 +11,10 @@ import { compileSafeRegex, testRegexSafely } from "@/lib/api/safe-regex";
 import { EventDetailDrawer } from "@/components/explorer/EventDetailDrawer";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ToggleButton } from "@/components/ui/toggle-button";
 import { Input } from "@/components/ui/input";
+import { FormField } from "@/components/ui/form-field";
+import { Select } from "@/components/ui/select";
 import {
   Play,
   Pause,
@@ -186,15 +189,16 @@ export function LiveTailView() {
               </Button>
             )}
 
-            <Button
+            <ToggleButton
+              pressed={isPaused}
               variant={isPaused ? "default" : "outline"}
               size="sm"
               onClick={togglePlayPause}
               className="h-7 text-xs gap-1.5"
             >
-              {isPaused ? <Play className="h-3 w-3" /> : <Pause className="h-3 w-3" />}
+              {isPaused ? <Play className="h-3 w-3" aria-hidden="true" /> : <Pause className="h-3 w-3" aria-hidden="true" />}
               {isPaused ? "Resume Stream" : "Pause Stream"}
-            </Button>
+            </ToggleButton>
 
             <Button
               variant="outline"
@@ -202,11 +206,12 @@ export function LiveTailView() {
               onClick={handleClear}
               className="h-7 text-xs gap-1 text-muted-foreground hover:text-foreground"
             >
-              <Trash2 className="h-3 w-3" />
+              <Trash2 className="h-3 w-3" aria-hidden="true" />
               Clear
             </Button>
 
-            <Button
+            <ToggleButton
+              pressed={autoScroll}
               variant="outline"
               size="sm"
               onClick={() => setAutoScroll((p) => !p)}
@@ -214,66 +219,88 @@ export function LiveTailView() {
                 autoScroll ? "bg-primary/10 text-primary border-primary/30" : "text-muted-foreground"
               }`}
             >
-              <ArrowDown className="h-3 w-3" />
+              <ArrowDown className="h-3 w-3" aria-hidden="true" />
               Auto-Scroll
-            </Button>
+            </ToggleButton>
 
             {/* Buffer Size Selector */}
-            <select
-              value={stats.bufferCapacity}
-              onChange={(e) => handleCapacityChange(Number(e.target.value))}
-              className="h-7 rounded bg-background border border-input px-2 text-xs font-mono"
-            >
-              <option value="500">500 max</option>
-              <option value="1000">1,000 max</option>
-              <option value="2000">2,000 max</option>
-              <option value="5000">5,000 max</option>
-            </select>
+            <FormField label="Buffer capacity" srOnly>
+              {({ id }) => (
+                <Select
+                  id={id}
+                  value={stats.bufferCapacity}
+                  onChange={(e) => handleCapacityChange(Number(e.target.value))}
+                  className="h-7 rounded bg-background border border-input px-2 text-xs font-mono"
+                >
+                  <option value="500">500 max</option>
+                  <option value="1000">1,000 max</option>
+                  <option value="2000">2,000 max</option>
+                  <option value="5000">5,000 max</option>
+                </Select>
+              )}
+            </FormField>
           </div>
         </div>
 
         {/* Live Filters & Highlights Row */}
         <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 pt-1">
-          <div className="relative">
-            <Search className="absolute left-2 top-2 h-3 w-3 text-muted-foreground" />
+          <FormField label="Regex search filter" srOnly className="relative">
+            {({ id }) => (
+              <>
+                <Search className="absolute left-2 top-2 h-3 w-3 text-muted-foreground" aria-hidden="true" />
+                <Input
+                  id={id}
+                  value={searchRegex}
+                  onChange={(e) => setSearchRegex(e.target.value)}
+                  placeholder="Regex search filter..."
+                  aria-invalid={searchRegexError ? "true" : undefined}
+                  aria-describedby={searchRegexError ? "live-tail-regex-error" : undefined}
+                  className={`h-7 text-xs pl-7 font-mono ${searchRegexError ? "border-destructive" : ""}`}
+                />
+              </>
+            )}
+          </FormField>
+
+          <FormField label="Highlight keyword" srOnly className="relative">
+            {({ id }) => (
+              <>
+                <Highlighter className="absolute left-2 top-2 h-3 w-3 text-amber-400" aria-hidden="true" />
+                <Input
+                  id={id}
+                  value={highlightKeyword}
+                  onChange={(e) => setHighlightKeyword(e.target.value)}
+                  placeholder="Highlight keyword (e.g. panic, 500)..."
+                  className="h-7 text-xs pl-7 font-mono"
+                />
+              </>
+            )}
+          </FormField>
+
+          <FormField label="Filter by service" srOnly>
             <Input
-              value={searchRegex}
-              onChange={(e) => setSearchRegex(e.target.value)}
-              placeholder="Regex search filter..."
-              aria-invalid={searchRegexError ? "true" : undefined}
-              aria-describedby={searchRegexError ? "live-tail-regex-error" : undefined}
-              className={`h-7 text-xs pl-7 font-mono ${searchRegexError ? "border-destructive" : ""}`}
+              value={serviceFilter}
+              onChange={(e) => setServiceFilter(e.target.value)}
+              placeholder="Filter by service..."
+              className="h-7 text-xs font-mono"
             />
-          </div>
+          </FormField>
 
-          <div className="relative">
-            <Highlighter className="absolute left-2 top-2 h-3 w-3 text-amber-400" />
-            <Input
-              value={highlightKeyword}
-              onChange={(e) => setHighlightKeyword(e.target.value)}
-              placeholder="Highlight keyword (e.g. panic, 500)..."
-              className="h-7 text-xs pl-7 font-mono"
-            />
-          </div>
-
-          <Input
-            value={serviceFilter}
-            onChange={(e) => setServiceFilter(e.target.value)}
-            placeholder="Filter by service..."
-            className="h-7 text-xs font-mono"
-          />
-
-          <select
-            value={levelFilter}
-            onChange={(e) => setLevelFilter(e.target.value)}
-            className="h-7 rounded bg-background border border-input px-2 text-xs font-mono"
-          >
-            <option value="">All Levels</option>
-            <option value="error-fatal">Error & Fatal</option>
-            <option value="warn">Warn</option>
-            <option value="info">Info</option>
-            <option value="debug">Debug</option>
-          </select>
+          <FormField label="Filter by level" srOnly>
+            {({ id }) => (
+              <Select
+                id={id}
+                value={levelFilter}
+                onChange={(e) => setLevelFilter(e.target.value)}
+                className="h-7 w-full rounded bg-background border border-input px-2 text-xs font-mono"
+              >
+                <option value="">All Levels</option>
+                <option value="error-fatal">Error & Fatal</option>
+                <option value="warn">Warn</option>
+                <option value="info">Info</option>
+                <option value="debug">Debug</option>
+              </Select>
+            )}
+          </FormField>
         </div>
         {searchRegexError && (
           <p id="live-tail-regex-error" role="alert" className="text-xs text-destructive">

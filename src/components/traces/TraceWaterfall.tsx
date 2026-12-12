@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { IconButton } from "@/components/ui/icon-button";
+import { ToggleButton } from "@/components/ui/toggle-button";
 import {
   ChevronRight,
   ChevronDown,
@@ -74,16 +76,24 @@ export function TraceWaterfall({
             style={{ paddingLeft: `${Math.max(8, span.depth * 20 + 8)}px` }}
           >
             {hasChildren ? (
-              <button
+              <IconButton
+                label={
+                  isCollapsed
+                    ? `Expand child spans for ${span.name}`
+                    : `Collapse child spans for ${span.name}`
+                }
+                aria-expanded={!isCollapsed}
+                variant="ghost"
+                size="sm"
                 onClick={(e) => toggleCollapse(span.id, e)}
-                className="h-5 w-5 rounded flex items-center justify-center text-muted-foreground hover:text-foreground mr-1 flex-shrink-0"
+                className="h-5 w-5 p-0 rounded flex items-center justify-center text-muted-foreground hover:text-foreground mr-1 flex-shrink-0"
               >
                 {isCollapsed ? (
                   <ChevronRight className="h-3.5 w-3.5" />
                 ) : (
                   <ChevronDown className="h-3.5 w-3.5" />
                 )}
-              </button>
+              </IconButton>
             ) : (
               <div className="w-5 mr-1 flex-shrink-0" />
             )}
@@ -218,7 +228,8 @@ export function TraceWaterfall({
           </div>
 
           <div className="flex items-center gap-2">
-            <Button
+            <ToggleButton
+              pressed={highlightCriticalPath}
               variant="outline"
               size="sm"
               onClick={() => setHighlightCriticalPath((p) => !p)}
@@ -226,9 +237,9 @@ export function TraceWaterfall({
                 highlightCriticalPath ? "bg-amber-500/20 text-amber-400 border-amber-500/40" : ""
               }`}
             >
-              <Flame className="h-3.5 w-3.5" />
+              <Flame className="h-3.5 w-3.5" aria-hidden="true" />
               Critical Path
-            </Button>
+            </ToggleButton>
 
             <Button variant="ghost" size="sm" onClick={expandAll} className="h-7 text-xs">
               Expand All

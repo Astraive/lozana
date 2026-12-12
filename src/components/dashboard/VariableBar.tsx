@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { useDashboardStore } from "@/stores/dashboard.store";
 import { queryLqlEvents } from "@/lib/api/events";
 import { Input } from "@/components/ui/input";
+import { FormField } from "@/components/ui/form-field";
+import { Select } from "@/components/ui/select";
 import { AlertTriangle, Filter } from "lucide-react";
 import type { DashboardVariable } from "@/types/dashboard";
 import { resolveVariableValue } from "@/lib/dashboard/variable-value";
@@ -57,43 +59,55 @@ export function VariableBar({ variables }: VariableBarProps) {
             : v.options || [];
         const queryError = v.type === "query" ? queryErrors[v.name] : undefined;
 
+        const displayLabel = v.label || v.name;
+
         return (
-          <div key={v.id || v.name} className="flex items-center gap-1.5 text-xs">
-            <span className="font-medium text-foreground/80">{v.label || v.name}:</span>
+          <FormField
+            key={v.id || v.name}
+            label={`${displayLabel}:`}
+            inline
+            className="flex items-center gap-1.5 text-xs"
+            labelClassName="font-medium text-foreground/80"
+          >
+            {({ id }) => (
+              <>
+                {queryError && (
+                  <span
+                    role="alert"
+                    title={`Failed to load options for "${v.name}": ${queryError}`}
+                    className="inline-flex items-center gap-1 text-[10px] text-destructive"
+                  >
+                    <AlertTriangle className="h-3 w-3" aria-hidden="true" />
+                    <span>options unavailable</span>
+                  </span>
+                )}
 
-            {queryError && (
-              <span
-                role="alert"
-                title={`Failed to load options for "${v.name}": ${queryError}`}
-                className="inline-flex items-center gap-1 text-[10px] text-destructive"
-              >
-                <AlertTriangle className="h-3 w-3" aria-hidden="true" />
-                <span>options unavailable</span>
-              </span>
+                {v.type === "textbox" ? (
+                  <Input
+                    id={id}
+                    value={currentValue}
+                    onChange={(e) => setVariableValue(v.name, e.target.value)}
+                    placeholder="value..."
+                    className="h-7 w-28 text-xs font-mono bg-background"
+                  />
+                ) : (
+                  <Select
+                    id={id}
+                    value={currentValue}
+                    onChange={(e) => setVariableValue(v.name, e.target.value)}
+                    className="h-7 rounded-md bg-background border border-input px-2 text-xs font-mono"
+                  >
+                    {v.includeAll && <option value="all">all</option>}
+                    {options.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </Select>
+                )}
+              </>
             )}
-
-            {v.type === "textbox" ? (
-              <Input
-                value={currentValue}
-                onChange={(e) => setVariableValue(v.name, e.target.value)}
-                placeholder="value..."
-                className="h-7 w-28 text-xs font-mono bg-background"
-              />
-            ) : (
-              <select
-                value={currentValue}
-                onChange={(e) => setVariableValue(v.name, e.target.value)}
-                className="h-7 rounded-md bg-background border border-input px-2 text-xs font-mono focus:ring-1 focus:ring-primary"
-              >
-                {v.includeAll && <option value="all">all</option>}
-                {options.map((opt) => (
-                  <option key={opt} value={opt}>
-                    {opt}
-                  </option>
-                ))}
-              </select>
-            )}
-          </div>
+          </FormField>
         );
       })}
     </div>

@@ -1,6 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { ToggleButton } from "@/components/ui/toggle-button";
+import { FormField } from "@/components/ui/form-field";
+import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { useTheme } from "@/components/layout/theme-provider";
@@ -53,6 +56,10 @@ function useSynchronizedDraft<T>(storeValue: T) {
 export default function SettingsPage() {
   const { theme, setTheme } = useTheme();
   const store = useAppStore();
+  const dbRadioIdPrefix = useId();
+  const envGroupLabelId = useId();
+  const themeGroupLabelId = useId();
+  const refreshGroupLabelId = useId();
 
   const [collectorUrl, setCollectorUrl] = useSynchronizedDraft(store.collectorUrl);
   const [cortexUrl, setCortexUrl] = useSynchronizedDraft(store.cortexUrl);
@@ -245,32 +252,34 @@ export default function SettingsPage() {
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                Collector HTTP URL
-              </label>
+            <FormField
+              label="Collector HTTP URL"
+              labelClassName="text-xs font-medium text-muted-foreground uppercase tracking-wider"
+            >
               <Input
                 value={collectorUrl}
                 onChange={(e) => setCollectorUrl(e.target.value)}
                 placeholder="http://localhost:9308"
                 className="font-mono text-sm"
               />
-            </div>
+            </FormField>
 
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                Scoped Collector Tenancy
-              </label>
+            <FormField
+              label="Scoped Collector Tenancy"
+              labelClassName="text-xs font-medium text-muted-foreground uppercase tracking-wider"
+              description={
+                <>
+                  Routes queries to <code>/collectors/{activeCollector || "{id}"}/lql/query</code>
+                </>
+              }
+            >
               <Input
                 value={activeCollector}
                 onChange={(e) => setActiveCollector(e.target.value)}
                 placeholder="default (leave blank for unscoped root)"
                 className="font-mono text-sm"
               />
-              <p className="text-[11px] text-muted-foreground">
-                Routes queries to <code>/collectors/{activeCollector || "{id}"}/lql/query</code>
-              </p>
-            </div>
+            </FormField>
 
             <Button
               variant="secondary"
@@ -305,39 +314,48 @@ export default function SettingsPage() {
             {!databaseLoading && databaseConnections.length === 0 && (
               <p className="text-sm text-muted-foreground">No configured database connections.</p>
             )}
-            {databaseConnections.map((connection) => {
-              const test = databaseTest[connection.name];
-              return (
-                <div key={connection.name} className="flex flex-wrap items-center gap-3 rounded-md border border-border p-3">
-                  <input
-                    type="radio"
-                    name="active-database-connection"
-                    checked={store.activeDatabaseConnection === connection.name}
-                    onChange={() => store.setActiveDatabaseConnection(connection.name)}
-                  />
-                  <div className="min-w-48 flex-1">
-                    <div className="flex items-center gap-2">
-                      <span className="font-medium">{connection.name}</span>
-                      <Badge variant="outline" className="text-xs">{connection.backend}</Badge>
-                      {connection.primary && <Badge className="text-xs">Primary</Badge>}
+            {databaseConnections.length > 0 && (
+              <fieldset className="space-y-3">
+                <legend className="sr-only">Active database connection</legend>
+                {databaseConnections.map((connection) => {
+                  const test = databaseTest[connection.name];
+                  const radioId = `${dbRadioIdPrefix}-${connection.name}`;
+                  return (
+                    <div key={connection.name} className="flex flex-wrap items-center gap-3 rounded-md border border-border p-3">
+                      <input
+                        id={radioId}
+                        type="radio"
+                        name="active-database-connection"
+                        checked={store.activeDatabaseConnection === connection.name}
+                        onChange={() => store.setActiveDatabaseConnection(connection.name)}
+                      />
+                      <div className="min-w-48 flex-1">
+                        <div className="flex items-center gap-2">
+                          <Label htmlFor={radioId} className="font-medium text-sm text-foreground cursor-pointer">
+                            {connection.name}
+                          </Label>
+                          <Badge variant="outline" className="text-xs">{connection.backend}</Badge>
+                          {connection.primary && <Badge className="text-xs">Primary</Badge>}
+                        </div>
+                        <p className="text-xs text-muted-foreground">
+                          {connection.path || [connection.host, connection.port].filter(Boolean).join(":") || "server-managed"}
+                          {connection.database ? ` · ${connection.database}` : ""}
+                        </p>
+                      </div>
+                      <Badge variant={connection.health === "healthy" ? "default" : "secondary"}>{connection.health}</Badge>
+                      {test?.tested && (
+                        <span className="text-xs text-muted-foreground">
+                          {test.ok ? `${test.latencyMs}ms` : test.error || `HTTP ${test.status}`}
+                        </span>
+                      )}
+                      <Button size="sm" variant="secondary" onClick={() => handleTestDatabase(connection.name)} disabled={test?.testing}>
+                        {test?.testing ? "Testing..." : "Test"}
+                      </Button>
                     </div>
-                    <p className="text-xs text-muted-foreground">
-                      {connection.path || [connection.host, connection.port].filter(Boolean).join(":") || "server-managed"}
-                      {connection.database ? ` · ${connection.database}` : ""}
-                    </p>
-                  </div>
-                  <Badge variant={connection.health === "healthy" ? "default" : "secondary"}>{connection.health}</Badge>
-                  {test?.tested && (
-                    <span className="text-xs text-muted-foreground">
-                      {test.ok ? `${test.latencyMs}ms` : test.error || `HTTP ${test.status}`}
-                    </span>
-                  )}
-                  <Button size="sm" variant="secondary" onClick={() => handleTestDatabase(connection.name)} disabled={test?.testing}>
-                    {test?.testing ? "Testing..." : "Test"}
-                  </Button>
-                </div>
-              );
-            })}
+                  );
+                })}
+              </fieldset>
+            )}
           </CardContent>
         </Card>
 
@@ -362,29 +380,29 @@ export default function SettingsPage() {
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                Cortex HTTP URL
-              </label>
+            <FormField
+              label="Cortex HTTP URL"
+              labelClassName="text-xs font-medium text-muted-foreground uppercase tracking-wider"
+            >
               <Input
                 value={cortexUrl}
                 onChange={(e) => setCortexUrl(e.target.value)}
                 placeholder="http://localhost:9312"
                 className="font-mono text-sm"
               />
-            </div>
+            </FormField>
 
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                WebSocket Stream URL
-              </label>
+            <FormField
+              label="WebSocket Stream URL"
+              labelClassName="text-xs font-medium text-muted-foreground uppercase tracking-wider"
+            >
               <Input
                 value={wsUrl}
                 onChange={(e) => setWsUrl(e.target.value)}
                 placeholder="ws://localhost:9308/ws/tail"
                 className="font-mono text-sm"
               />
-            </div>
+            </FormField>
 
             <Button
               variant="secondary"
@@ -420,30 +438,39 @@ export default function SettingsPage() {
         <CardContent className="space-y-4">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="space-y-2">
-              <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+              <span
+                id={envGroupLabelId}
+                className="text-xs font-medium text-muted-foreground uppercase tracking-wider block"
+              >
                 Target Environment
-              </label>
-              <div className="grid grid-cols-4 gap-2">
+              </span>
+              <div role="group" aria-labelledby={envGroupLabelId} className="grid grid-cols-4 gap-2">
                 {(["all", "production", "staging", "dev"] as const).map((env) => (
-                  <Button
+                  <ToggleButton
                     key={env}
-                    type="button"
+                    pressed={activeEnvironment === env}
                     variant={activeEnvironment === env ? "default" : "outline"}
                     size="sm"
                     onClick={() => setActiveEnvironment(env)}
                     className="capitalize text-xs"
                   >
                     {env}
-                  </Button>
+                  </ToggleButton>
                 ))}
               </div>
             </div>
 
-            <div className="space-y-2">
-              <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider flex items-center gap-1.5">
-                <Key className="h-3.5 w-3.5" />
-                API Token / Bearer Key
-              </label>
+            <FormField
+              label={
+                <>
+                  <Key className="h-3.5 w-3.5" aria-hidden="true" />
+                  API Token / Bearer Key
+                </>
+              }
+              className="space-y-2"
+              labelClassName="text-xs font-medium text-muted-foreground uppercase tracking-wider flex items-center gap-1.5"
+              description="Stored only for this browser session; never written to durable browser storage."
+            >
               <Input
                 type="password"
                 value={apiKey}
@@ -451,17 +478,20 @@ export default function SettingsPage() {
                 placeholder="lz_secret_••••••••••••"
                 className="font-mono text-sm"
               />
-              <p className="text-[11px] text-muted-foreground">
-                Stored only for this browser session; never written to durable browser storage.
-              </p>
-            </div>
+            </FormField>
           </div>
 
-          <div className="space-y-2 border-t border-border pt-4">
-            <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider flex items-center gap-1.5">
-              <BrainCircuit className="h-3.5 w-3.5" />
-              Cortex API Token (separate trust domain)
-            </label>
+          <FormField
+            label={
+              <>
+                <BrainCircuit className="h-3.5 w-3.5" aria-hidden="true" />
+                Cortex API Token (separate trust domain)
+              </>
+            }
+            className="space-y-2 border-t border-border pt-4"
+            labelClassName="text-xs font-medium text-muted-foreground uppercase tracking-wider flex items-center gap-1.5"
+            description="Used only for Cortex requests. The collector key above is never forwarded to Cortex."
+          >
             <Input
               type="password"
               value={cortexApiKey}
@@ -469,10 +499,7 @@ export default function SettingsPage() {
               placeholder="Optional — distinct from the collector key"
               className="font-mono text-sm"
             />
-            <p className="text-[11px] text-muted-foreground">
-              Used only for Cortex requests. The collector key above is never forwarded to Cortex.
-            </p>
-          </div>
+          </FormField>
         </CardContent>
       </Card>
 
@@ -489,18 +516,21 @@ export default function SettingsPage() {
         <CardContent className="space-y-4">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="space-y-2">
-              <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+              <span
+                id={themeGroupLabelId}
+                className="text-xs font-medium text-muted-foreground uppercase tracking-wider block"
+              >
                 Theme
-              </label>
-              <div className="grid grid-cols-3 gap-2">
+              </span>
+              <div role="group" aria-labelledby={themeGroupLabelId} className="grid grid-cols-3 gap-2">
                 {[
                   { mode: "dark" as const, label: "Dark", icon: Moon },
                   { mode: "light" as const, label: "Light", icon: Sun },
                   { mode: "system" as const, label: "System", icon: Monitor },
                 ].map(({ mode, label, icon: Icon }) => (
-                  <Button
+                  <ToggleButton
                     key={mode}
-                    type="button"
+                    pressed={theme === mode}
                     variant={theme === mode ? "default" : "outline"}
                     size="sm"
                     onClick={() => {
@@ -509,18 +539,21 @@ export default function SettingsPage() {
                     }}
                     className="gap-1.5 text-xs"
                   >
-                    <Icon className="h-3.5 w-3.5" />
+                    <Icon className="h-3.5 w-3.5" aria-hidden="true" />
                     {label}
-                  </Button>
+                  </ToggleButton>
                 ))}
               </div>
             </div>
 
             <div className="space-y-2">
-              <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+              <span
+                id={refreshGroupLabelId}
+                className="text-xs font-medium text-muted-foreground uppercase tracking-wider block"
+              >
                 Auto-Refresh Interval
-              </label>
-              <div className="grid grid-cols-5 gap-1.5">
+              </span>
+              <div role="group" aria-labelledby={refreshGroupLabelId} className="grid grid-cols-5 gap-1.5">
                 {[
                   { value: 0, label: "Off" },
                   { value: 5, label: "5s" },
@@ -528,16 +561,16 @@ export default function SettingsPage() {
                   { value: 30, label: "30s" },
                   { value: 60, label: "1m" },
                 ].map(({ value, label }) => (
-                  <Button
+                  <ToggleButton
                     key={value}
-                    type="button"
+                    pressed={autoRefreshInterval === value}
                     variant={autoRefreshInterval === value ? "default" : "outline"}
                     size="sm"
                     onClick={() => setAutoRefreshInterval(value)}
                     className="text-xs"
                   >
                     {label}
-                  </Button>
+                  </ToggleButton>
                 ))}
               </div>
             </div>
