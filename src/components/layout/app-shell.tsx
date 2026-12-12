@@ -1,13 +1,19 @@
 import { useState, useCallback, useEffect, type ReactNode } from "react"
 import { Sidebar } from "@/components/layout/sidebar"
+import { DesktopContextBar } from "@/components/layout/desktop-context-bar"
 import { CommandMenu } from "@/components/layout/command-menu"
 import { CommandMenuProvider } from "@/components/layout/command-menu-context"
+import { cn } from "@/lib/cn"
+import { isSidebarToggleShortcut } from "@/lib/ui-utils"
+import { useAppStore } from "@/stores/app.store"
 import { Menu } from "lucide-react"
 
 export function AppShell({ children }: { children: ReactNode }) {
   const [sidebarOpen, setSidebarOpen] = useState(false)
+  const sidebarCollapsed = useAppStore((s) => s.sidebarCollapsed)
+  const toggleDesktopSidebar = useAppStore((s) => s.toggleSidebar)
 
-  const toggleSidebar = useCallback(() => setSidebarOpen((v) => !v), [])
+  const toggleMobileSidebar = useCallback(() => setSidebarOpen((v) => !v), [])
   const closeSidebar = useCallback(() => setSidebarOpen(false), [])
 
   // Close sidebar on Escape when open (mobile)
@@ -19,6 +25,18 @@ export function AppShell({ children }: { children: ReactNode }) {
     document.addEventListener("keydown", handler)
     return () => document.removeEventListener("keydown", handler)
   }, [sidebarOpen, closeSidebar])
+
+  // Toggle desktop sidebar on Cmd/Ctrl+B (outside inputs and editors)
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if (isSidebarToggleShortcut(e)) {
+        e.preventDefault()
+        toggleDesktopSidebar()
+      }
+    }
+    window.addEventListener("keydown", handler)
+    return () => window.removeEventListener("keydown", handler)
+  }, [toggleDesktopSidebar])
 
   // Lock body scroll when mobile sidebar is open
   useEffect(() => {
@@ -54,7 +72,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         {/* Mobile topbar -- only visible below lg to house hamburger */}
         <header className="fixed inset-x-0 top-0 z-20 flex h-12 items-center border-b border-border bg-background/80 px-4 backdrop-blur-md lg:hidden">
           <button
-            onClick={toggleSidebar}
+            onClick={toggleMobileSidebar}
             className="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background"
             aria-label="Toggle sidebar"
           >
@@ -66,7 +84,16 @@ export function AppShell({ children }: { children: ReactNode }) {
         </header>
 
         {/* Main content area -- offset by sidebar width on desktop, by mobile topbar height on mobile */}
-        <div className="flex h-full flex-col pt-12 lg:ml-56 lg:pt-0">
+        <div
+          data-testid="app-shell-content"
+          className={cn(
+            "flex h-full flex-col pt-12 transition-[margin] duration-200 ease-in-out lg:pt-0",
+            sidebarCollapsed ? "lg:ml-14" : "lg:ml-56"
+          )}
+        >
+          {/* Persistent 44px desktop context bar */}
+          <DesktopContextBar />
+
           {/* Scrollable content area */}
           <main id="main-content" className="flex-1 overflow-y-auto" tabIndex={-1}>
             <div className="mx-auto w-full max-w-[1600px] p-4 lg:p-6">
