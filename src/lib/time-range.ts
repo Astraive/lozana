@@ -102,5 +102,7 @@ export function toRefetchInterval(
   override?: number | false,
 ): number | false {
   if (override !== undefined) return override;
-  return autoRefreshSeconds > 0 ? autoRefreshSeconds * 1000 : false;
+  return Number.isFinite(autoRefreshSeconds) && autoRefreshSeconds > 0
+    ? autoRefreshSeconds * 1000
+    : false;
 }

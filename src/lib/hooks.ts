@@ -1,8 +1,8 @@
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { queryLqlEvents, getTraceEvents, getRecentEvents, getEventsOverTime, getTopServices, getTopErrors, getErrorEvents, getEventById } from "@/lib/api/events";
+import { queryLqlEvents, getTraceEvents, getRecentEvents, getEventsOverTime, getTopServices, getTopErrors, getErrorEvents, getEventById, getDistinctServices } from "@/lib/api/events";
 import { getCollectorHealth, getCollectorVersion } from "@/lib/api/collector";
-import { getServiceGraph } from "@/lib/api/cortex";
-import type { ServiceGraph } from "@/types/cortex";
+import { getIncidentsList, getServiceGraph } from "@/lib/api/cortex";
+import type { CortexReconstruction, ServiceGraph } from "@/types/cortex";
 import type { QueryResult, CollectorHealth } from "@/types/event";
 import { scopedQueryKey } from "@/lib/query-client";
 import { toRefetchInterval } from "@/lib/time-range";
@@ -11,6 +11,13 @@ import { useAppStore } from "@/stores/app.store";
 function useScopedQueryKey(...parts: readonly unknown[]): readonly unknown[] {
   const scopeRevision = useAppStore((state) => state.queryScopeRevision);
   return scopedQueryKey(scopeRevision, ...parts);
+}
+
+export { toRefetchInterval };
+
+export function useAutoRefreshInterval(): number | false {
+  const autoRefreshInterval = useAppStore((state) => state.autoRefreshInterval);
+  return toRefetchInterval(autoRefreshInterval);
 }
 
 function useEffectiveRefetchInterval(override?: number | false): number | false {
@@ -112,6 +119,15 @@ export function useEventById(eventId: string) {
   });
 }
 
+export function useDistinctServices() {
+  const queryKey = useScopedQueryKey("events", "distinct-services");
+  return useQuery<string[]>({
+    queryKey,
+    queryFn: getDistinctServices,
+    staleTime: 30_000,
+  });
+}
+
 // ── Traces ─────────────────────────────────────────────────────────────────
 
 export function useTraceEvents(traceId: string, refetchInterval?: number | false) {
@@ -155,6 +171,16 @@ export function useServiceGraph(service: string, depth = 2) {
     queryKey,
     queryFn: () => getServiceGraph(service, depth),
     enabled: Boolean(service),
+    staleTime: 30_000,
+  });
+}
+
+export function useIncidentsList(limit = 20, enabled = true) {
+  const queryKey = useScopedQueryKey("cortex", "incidents", limit);
+  return useQuery<{ incidents: CortexReconstruction[] }>({
+    queryKey,
+    queryFn: () => getIncidentsList(limit),
+    enabled,
     staleTime: 30_000,
   });
 }
