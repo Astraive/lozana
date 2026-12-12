@@ -35,21 +35,26 @@ export function extractCustomAttributes(
   return Array.from(found).sort();
 }
 
-const FUNCTION_DOCS: Record<string, { desc: string; syntax: string; example: string }> = {
+const LQL_SYMBOL_OPERATORS = ["=~", "!~"];
+
+const FUNCTION_DOCS: Record<string, { desc: string; syntax: string; example: string; snippet?: string }> = {
   bin: {
     desc: "Rounds values down to an integer multiple of the given bin size. Commonly used for time-series aggregation.",
     syntax: "bin(timestamp, duration)",
     example: "summarize count() by bin(timestamp, 5m)",
+    snippet: "bin(${1:timestamp}, ${2:5m})",
   },
   ago: {
     desc: "Subtracts the given duration from the current time.",
     syntax: "ago(duration)",
     example: "where timestamp >= ago(1h)",
+    snippet: "ago(${1:1h})",
   },
   now: {
     desc: "Returns the current UTC timestamp.",
     syntax: "now()",
-    example: "where timestamp >= ago(24h)",
+    example: "where timestamp <= now()",
+    snippet: "now()",
   },
   count: {
     desc: "Returns the count of events in each group.",
@@ -79,7 +84,134 @@ const FUNCTION_DOCS: Record<string, { desc: string; syntax: string; example: str
   coalesce: {
     desc: "Returns the first non-null argument.",
     syntax: "coalesce(expr1, expr2, ...)",
-    example: "extend user_id = coalesce(user.id, tenant.id, 'anonymous')",
+    example: 'extend user_id = coalesce(user.id, tenant.id, "anonymous")',
+    snippet: "coalesce(${1:expr1}, ${2:expr2})",
+  },
+  if: {
+    desc: "Evaluates a condition and returns the second argument when true, or the third argument otherwise.",
+    syntax: "if(condition, then_expr, else_expr)",
+    example: 'extend status_class = if(status_code >= 500, "5xx", "ok")',
+    snippet: "if(${1:condition}, ${2:then_expr}, ${3:else_expr})",
+  },
+  isempty: {
+    desc: "Returns true if the argument is null or an empty string.",
+    syntax: "isempty(expr)",
+    example: "where isempty(error.message)",
+    snippet: "isempty(${1:field})",
+  },
+  isnotempty: {
+    desc: "Returns true if the argument is neither null nor an empty string.",
+    syntax: "isnotempty(expr)",
+    example: "where isnotempty(error.message)",
+    snippet: "isnotempty(${1:field})",
+  },
+  strlen: {
+    desc: "Returns the character length of a string.",
+    syntax: "strlen(str)",
+    example: "extend msg_len = strlen(message)",
+    snippet: "strlen(${1:field})",
+  },
+  tolower: {
+    desc: "Converts a string to lowercase.",
+    syntax: "tolower(str)",
+    example: 'where tolower(level) = "error"',
+    snippet: "tolower(${1:field})",
+  },
+  toupper: {
+    desc: "Converts a string to uppercase.",
+    syntax: "toupper(str)",
+    example: "extend method_upper = toupper(http.method)",
+    snippet: "toupper(${1:field})",
+  },
+  trim: {
+    desc: "Removes leading and trailing whitespace from a string.",
+    syntax: "trim(str)",
+    example: "extend clean_msg = trim(message)",
+    snippet: "trim(${1:field})",
+  },
+  substring: {
+    desc: "Extracts a substring starting at the given offset with the specified length.",
+    syntax: "substring(str, start, length)",
+    example: "extend trace_prefix = substring(trace_id, 0, 8)",
+    snippet: "substring(${1:field}, ${2:0}, ${3:10})",
+  },
+  replace: {
+    desc: "Replaces occurrences of a target substring with a replacement string.",
+    syntax: "replace(str, from, to)",
+    example: 'extend normalized = replace(path, "/v1/", "/v2/")',
+    snippet: 'replace(${1:field}, ${2:"old"}, ${3:"new"})',
+  },
+  split: {
+    desc: "Splits a string into an array of substrings using the given delimiter.",
+    syntax: "split(str, delimiter)",
+    example: 'extend segments = split(path, "/")',
+    snippet: 'split(${1:field}, ${2:","})',
+  },
+  array_length: {
+    desc: "Returns the number of elements in an array.",
+    syntax: "array_length(array)",
+    example: "extend error_count = array_length(errors)",
+    snippet: "array_length(${1:field})",
+  },
+  typeof: {
+    desc: "Returns the runtime type name of an expression.",
+    syntax: "typeof(expr)",
+    example: "extend payload_type = typeof(attrs.payload)",
+    snippet: "typeof(${1:field})",
+  },
+  to_string: {
+    desc: "Converts an expression to a string.",
+    syntax: "to_string(expr)",
+    example: "extend status_text = to_string(status_code)",
+    snippet: "to_string(${1:field})",
+  },
+  to_int: {
+    desc: "Converts an expression to a 64-bit integer.",
+    syntax: "to_int(expr)",
+    example: "extend retries = to_int(attrs.retries)",
+    snippet: "to_int(${1:field})",
+  },
+  to_float: {
+    desc: "Converts an expression to a floating-point number.",
+    syntax: "to_float(expr)",
+    example: "extend latency_sec = to_float(duration_ms) / 1000",
+    snippet: "to_float(${1:field})",
+  },
+  abs: {
+    desc: "Returns the absolute value of a numeric expression.",
+    syntax: "abs(num)",
+    example: "extend abs_delta = abs(duration_ms - 100)",
+    snippet: "abs(${1:field})",
+  },
+  round: {
+    desc: "Rounds a numeric expression to the nearest integer or specified decimal places.",
+    syntax: "round(num[, precision])",
+    example: "extend rounded_ms = round(duration_ms, 2)",
+    snippet: "round(${1:field})",
+  },
+  floor: {
+    desc: "Rounds a numeric expression down to the nearest integer.",
+    syntax: "floor(num)",
+    example: "extend floor_ms = floor(duration_ms)",
+    snippet: "floor(${1:field})",
+  },
+  ceil: {
+    desc: "Rounds a numeric expression up to the nearest integer.",
+    syntax: "ceil(num)",
+    example: "extend ceil_ms = ceil(duration_ms)",
+    snippet: "ceil(${1:field})",
+  },
+  log: {
+    desc: "Returns the natural logarithm of a positive numeric expression.",
+    syntax: "log(num)",
+    example: "extend log_duration = log(duration_ms)",
+    snippet: "log(${1:field})",
+  },
+  sqrt: {
+    desc: "Returns the square root of a non-negative numeric expression.",
+    syntax: "sqrt(num)",
+    example: "extend root_duration = sqrt(duration_ms)",
+    snippet: "sqrt(${1:field})",
   },
 };
 
@@ -207,7 +339,7 @@ export function registerLqlCompletionProvider(
         });
       }
 
-      for (const operator of LQL_OPERATORS) {
+      for (const operator of [...LQL_OPERATORS, ...LQL_SYMBOL_OPERATORS]) {
         suggestions.push({
           label: operator,
           kind: monaco.languages.CompletionItemKind.Operator,
@@ -239,7 +371,7 @@ export function registerLqlCompletionProvider(
         suggestions.push({
           label: fn,
           kind: monaco.languages.CompletionItemKind.Function,
-          insertText: fn === "now" ? "now()" : `${fn}(\${1:arg})`,
+          insertText: doc?.snippet ?? `${fn}(\${1:arg})`,
           insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
           detail: doc?.syntax || `Function: ${fn}()`,
           documentation: doc ? `${doc.desc}\n\nExample: \`${doc.example}\`` : undefined,

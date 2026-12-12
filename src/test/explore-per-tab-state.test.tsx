@@ -67,6 +67,7 @@ vi.mock("@monaco-editor/react", () => {
             return { dispose: vi.fn() };
           }),
           registerHoverProvider: vi.fn(() => ({ dispose: vi.fn() })),
+          registerDocumentFormattingEditProvider: vi.fn(() => ({ dispose: vi.fn() })),
         },
         editor: {
           defineTheme: vi.fn(),
