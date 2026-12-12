@@ -1,3 +1,7 @@
+import { clearStoredValue, readStoredValue, writeStoredValue } from "@/lib/storage";
+
+export const AUTH_REDIRECT_STORAGE_KEY = "loza-auth-redirect";
+
 const DUMMY_ORIGIN = "https://lozana.invalid";
 
 function hasControlChars(value: string): boolean {
@@ -9,23 +13,25 @@ function hasControlChars(value: string): boolean {
 }
 
 /**
- * Validates that a redirect target from router state is a safe internal app
- * path (same-origin, relative, non-`/settings`) to prevent open redirects and
- * `/settings` redirect loops.
+ * Validates and normalizes an internal post-authentication redirect target.
+ * Rejects external origins, protocol-relative paths (`//...` or `/\...`),
+ * backslashes in paths, control characters, and `/settings` itself to prevent
+ * open redirects or redirect loops.
  */
-export function getSafeRedirectTarget(rawFrom: unknown): string | null {
-  if (typeof rawFrom !== "string") return null;
-  if (rawFrom.length === 0 || hasControlChars(rawFrom)) return null;
-  if (!rawFrom.startsWith("/") || rawFrom.startsWith("//") || rawFrom.startsWith("/\\")) {
+export function sanitizeRedirectTarget(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed || hasControlChars(trimmed)) return null;
+  if (!trimmed.startsWith("/") || trimmed.startsWith("//") || trimmed.startsWith("/\\")) {
     return null;
   }
 
-  const pathPortion = rawFrom.split(/[?#]/, 1)[0] ?? "";
+  const pathPortion = trimmed.split(/[?#]/, 1)[0] ?? "";
   if (pathPortion.includes("\\")) return null;
 
   let parsed: URL;
   try {
-    parsed = new URL(rawFrom, DUMMY_ORIGIN);
+    parsed = new URL(trimmed, DUMMY_ORIGIN);
   } catch {
     return null;
   }
@@ -39,9 +45,50 @@ export function getSafeRedirectTarget(rawFrom: unknown): string | null {
   return `${parsed.pathname}${parsed.search}${parsed.hash}`;
 }
 
-export function extractRedirectFrom(locationState: unknown): string | null {
-  if (typeof locationState !== "object" || locationState === null || !("from" in locationState)) {
+export const getSafeRedirectTarget = sanitizeRedirectTarget;
+
+export function buildRedirectTarget(location: {
+  pathname: string;
+  search?: string;
+  hash?: string;
+}): string | null {
+  return sanitizeRedirectTarget(`${location.pathname}${location.search ?? ""}${location.hash ?? ""}`);
+}
+
+export function saveRedirectTarget(target: string | null | undefined): string | null {
+  const sanitized = sanitizeRedirectTarget(target);
+  if (!sanitized) {
+    clearStoredValue(AUTH_REDIRECT_STORAGE_KEY, "session");
     return null;
   }
-  return getSafeRedirectTarget((locationState as { from?: unknown }).from);
+  writeStoredValue(AUTH_REDIRECT_STORAGE_KEY, sanitized, "session");
+  return sanitized;
+}
+
+export function readRedirectTargetFromState(locationState: unknown): string | null {
+  if (!locationState || typeof locationState !== "object" || !("from" in locationState)) {
+    return null;
+  }
+  return sanitizeRedirectTarget((locationState as { from?: unknown }).from);
+}
+
+export const extractRedirectFrom = readRedirectTargetFromState;
+
+export function readRedirectTarget(locationState?: unknown): string | null {
+  const fromState = readRedirectTargetFromState(locationState);
+  if (fromState) return fromState;
+
+  const stored = readStoredValue(AUTH_REDIRECT_STORAGE_KEY, "session");
+  if (!stored) return null;
+
+  const sanitized = sanitizeRedirectTarget(stored);
+  if (!sanitized) {
+    clearStoredValue(AUTH_REDIRECT_STORAGE_KEY, "session");
+    return null;
+  }
+  return sanitized;
+}
+
+export function clearRedirectTarget(): void {
+  clearStoredValue(AUTH_REDIRECT_STORAGE_KEY, "session");
 }

@@ -370,7 +370,7 @@ export default function OverviewPage() {
                 <div className="flex flex-col items-center justify-center h-[220px]">
                   <CheckCircle className="h-8 w-8 text-primary opacity-30 mb-2" />
                   <p className="text-sm text-muted-foreground">No errors detected</p>
-                  <p className="text-xs text-muted-foreground/60">All systems nominal</p>
+                  <p className="text-xs text-muted-foreground">All systems nominal</p>
                 </div>
               )}
             </CardContent>
@@ -426,7 +426,7 @@ export default function OverviewPage() {
                 <div className="flex flex-col items-center justify-center h-[220px]">
                   <Activity className="h-8 w-8 text-muted-foreground opacity-20 mb-2" />
                   <p className="text-sm text-muted-foreground">No services detected yet</p>
-                  <p className="text-xs text-muted-foreground/60">Events will appear here once services start sending data</p>
+                  <p className="text-xs text-muted-foreground">Events will appear here once services start sending data</p>
                 </div>
               )}
             </CardContent>

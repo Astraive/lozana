@@ -131,13 +131,10 @@ export default function TracesPage() {
   const events = traceQuery.data?.rows;
   const traceTree = useMemo(() => buildTraceTree(events ?? []), [events]);
 
-  const handleSelectSpan = useCallback(
-    (span: TraceSpan) => {
-      setSelectedSpan(span);
-      setInspectorOpen(true);
-    },
-    [setSelectedSpan, setInspectorOpen],
-  );
+  const handleSelectSpan = useCallback((span: TraceSpan) => {
+    setSelectedSpan(span);
+    setInspectorOpen(true);
+  }, [setSelectedSpan, setInspectorOpen]);
 
   return (
     <div className="flex flex-col h-[calc(100vh-8.75rem)] lg:h-[calc(100vh-6rem)] space-y-3 pb-2">
