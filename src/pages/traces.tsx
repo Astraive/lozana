@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useCallback, useMemo, useState, type FormEvent } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import { useTraceEvents, useQueryEvents } from "@/lib/hooks";
 import { lqlStringLiteral } from "@/lib/lql/query-contract";
@@ -122,8 +122,13 @@ export default function TracesPage() {
     handleSearch(traceId);
   };
 
-  const events = traceQuery.data?.rows ?? [];
-  const traceTree = buildTraceTree(events);
+  const events = traceQuery.data?.rows;
+  const traceTree = useMemo(() => buildTraceTree(events ?? []), [events]);
+
+  const handleSelectSpan = useCallback((span: TraceSpan) => {
+    setSelectedSpan(span);
+    setInspectorOpen(true);
+  }, []);
 
   return (
     <div className="flex flex-col h-[calc(100vh-4rem)] space-y-3 pb-2">
@@ -237,7 +242,7 @@ export default function TracesPage() {
             <p className="text-sm font-semibold">Failed to fetch trace events</p>
             <p className="text-xs font-mono text-muted-foreground">{traceQuery.error.message}</p>
           </div>
-        ) : events.length === 0 ? (
+        ) : !events || events.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center space-y-2 text-center p-6">
             <GitBranch className="h-10 w-10 text-muted-foreground/40" />
             <h3 className="text-sm font-semibold">No spans found for trace ID</h3>
@@ -246,12 +251,10 @@ export default function TracesPage() {
         ) : (
           /* Render Trace Waterfall */
           <TraceWaterfall
+            key={activeTraceId}
             traceTree={traceTree}
             selectedSpanId={selectedSpanForTrace?.id}
-            onSelectSpan={(span) => {
-              setSelectedSpan(span);
-              setInspectorOpen(true);
-            }}
+            onSelectSpan={handleSelectSpan}
           />
         )}
       </div>
