@@ -2,9 +2,9 @@ import { clearStoredValue, readStoredValue, writeStoredValue } from "@/lib/stora
 
 export const AUTH_REDIRECT_STORAGE_KEY = "loza-auth-redirect";
 
-const SYNTHETIC_ORIGIN = "http://lozana.local";
+const DUMMY_ORIGIN = "https://lozana.invalid";
 
-function hasControlChar(value: string): boolean {
+function hasControlChars(value: string): boolean {
   for (let i = 0; i < value.length; i += 1) {
     const code = value.charCodeAt(i);
     if (code <= 0x1f || code === 0x7f) return true;
@@ -15,30 +15,37 @@ function hasControlChar(value: string): boolean {
 /**
  * Validates and normalizes an internal post-authentication redirect target.
  * Rejects external origins, protocol-relative paths (`//...` or `/\...`),
- * control characters, and `/settings` itself to prevent open redirects or loops.
+ * backslashes in paths, control characters, and `/settings` itself to prevent
+ * open redirects or redirect loops.
  */
 export function sanitizeRedirectTarget(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
   const trimmed = raw.trim();
-  if (!trimmed || hasControlChar(trimmed)) return null;
+  if (!trimmed || hasControlChars(trimmed)) return null;
   if (!trimmed.startsWith("/") || trimmed.startsWith("//") || trimmed.startsWith("/\\")) {
     return null;
   }
 
+  const pathPortion = trimmed.split(/[?#]/, 1)[0] ?? "";
+  if (pathPortion.includes("\\")) return null;
+
   let parsed: URL;
   try {
-    parsed = new URL(trimmed, SYNTHETIC_ORIGIN);
+    parsed = new URL(trimmed, DUMMY_ORIGIN);
   } catch {
     return null;
   }
 
-  if (parsed.origin !== SYNTHETIC_ORIGIN) return null;
+  if (parsed.origin !== DUMMY_ORIGIN) return null;
+  if (!parsed.pathname.startsWith("/")) return null;
   if (parsed.pathname === "/settings" || parsed.pathname.startsWith("/settings/")) {
     return null;
   }
 
   return `${parsed.pathname}${parsed.search}${parsed.hash}`;
 }
+
+export const getSafeRedirectTarget = sanitizeRedirectTarget;
 
 export function buildRedirectTarget(location: {
   pathname: string;
@@ -64,6 +71,8 @@ export function readRedirectTargetFromState(locationState: unknown): string | nu
   }
   return sanitizeRedirectTarget((locationState as { from?: unknown }).from);
 }
+
+export const extractRedirectFrom = readRedirectTargetFromState;
 
 export function readRedirectTarget(locationState?: unknown): string | null {
   const fromState = readRedirectTargetFromState(locationState);

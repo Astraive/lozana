@@ -248,7 +248,7 @@ describe("Deep-link auth redirect and SettingsPage onboarding", () => {
       "/explore?q=level%3Aerror&range=1h"
     );
 
-    const saveButton = screen.getByRole("button", { name: /Save and Continue/i });
+    const saveButton = screen.getByRole("button", { name: /Save & Continue/i });
     expect(saveButton).toBeTruthy();
 
     const apiKeyInput = screen.getByLabelText(/API Token \/ Bearer Key/i);
@@ -288,7 +288,7 @@ describe("Deep-link auth redirect and SettingsPage onboarding", () => {
 
     const apiKeyInput = screen.getByLabelText(/API Token \/ Bearer Key/i);
     fireEvent.change(apiKeyInput, { target: { value: "lz_reloaded_key" } });
-    fireEvent.click(screen.getByRole("button", { name: /Save and Continue/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Save & Continue/i }));
 
     const probe = await screen.findByTestId("location-probe");
     expect(probe.textContent).toBe("traces:/traces?trace_id=abc123#span-9");
