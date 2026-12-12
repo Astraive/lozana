@@ -183,7 +183,7 @@ export function CommandMenu() {
           ) : (
             Object.entries(grouped).map(([category, cmds]) => (
               <div key={category} role="group" aria-label={category}>
-                <div className="px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/60">
+                <div className="px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
                   {category}
                 </div>
                 <ul role="presentation">
@@ -228,7 +228,7 @@ export function CommandMenu() {
         </div>
 
         {/* Footer hint */}
-        <div className="flex items-center gap-3 border-t border-border px-4 py-2 text-[11px] text-muted-foreground/70">
+        <div className="flex items-center gap-3 border-t border-border px-4 py-2 text-[11px] text-muted-foreground">
           <span className="flex items-center gap-1">
             <kbd className="inline-flex h-4 items-center rounded border border-border bg-muted/50 px-1 font-mono text-[10px]">
               &uarr;&darr;

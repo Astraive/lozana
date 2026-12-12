@@ -156,7 +156,7 @@ export function LiveTailView() {
               </span>
             </div>
 
-            <Badge variant="outline" className="text-xs font-mono text-emerald-400 border-emerald-500/30 gap-1">
+            <Badge variant="outline" className="text-xs font-mono text-emerald-700 dark:text-emerald-400 border-emerald-500/30 gap-1">
               <Zap className="h-3 w-3" />
               {stats.eventsPerSecond} events/sec
             </Badge>
@@ -285,13 +285,13 @@ export function LiveTailView() {
       {/* Real-time Streaming Event Log Stream Table */}
       <div
         ref={listRef}
-        className="flex-1 overflow-y-auto font-mono text-[11px] p-2 bg-black/40 space-y-0.5"
+        className="flex-1 overflow-y-auto font-mono text-[11px] p-2 bg-background dark:bg-black/40 space-y-0.5"
       >
         {displayEvents.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-full text-center space-y-2 text-muted-foreground py-20">
             <Activity className="h-8 w-8 animate-pulse text-muted-foreground/50" />
             <p className="text-xs">Waiting for live wide events to stream from Collector (:9308)...</p>
-            <span className="text-[10px] text-muted-foreground/60 font-mono">
+            <span className="text-[10px] text-muted-foreground font-mono">
               Endpoint: /ws/tail (WebSocket)
             </span>
           </div>
@@ -324,7 +324,7 @@ export function LiveTailView() {
                     : "text-foreground/90"
                 }`}
               >
-                <span className="text-muted-foreground/60 text-[10px] select-none flex-shrink-0 w-16">
+                <span className="text-muted-foreground text-[10px] select-none flex-shrink-0 w-16">
                   {time}
                 </span>
 

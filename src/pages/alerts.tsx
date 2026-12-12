@@ -68,14 +68,14 @@ export default function AlertsPage() {
       </div>
 
       {/* -- Coming Soon Banner -------------------------------------------- */}
-      <Card className="bg-card border-[#FFF1F1]/20">
+      <Card className="bg-card border-foreground/20">
         <CardContent className="p-6">
           <div className="flex items-start gap-4">
-            <div className="h-12 w-12 rounded-lg bg-[#FFF1F1]/10 flex items-center justify-center shrink-0">
-              <BellOff className="h-6 w-6 text-[#FFF1F1]" />
+            <div className="h-12 w-12 rounded-lg bg-foreground/10 flex items-center justify-center shrink-0">
+              <BellOff className="h-6 w-6 text-foreground" />
             </div>
             <div className="flex-1">
-              <h3 className="text-sm font-medium text-[#FFF1F1] mb-1">
+              <h3 className="text-sm font-medium text-foreground mb-1">
                 Alert engine not connected
               </h3>
               <p className="text-sm text-muted-foreground mb-4">
@@ -88,13 +88,13 @@ export default function AlertsPage() {
                 <Button
                   variant="outline"
                   size="sm"
-                  className="text-xs border-[#FFF1F1]/30 text-[#FFF1F1] hover:bg-[#FFF1F1]/10"
+                  className="text-xs border-foreground/30 text-foreground hover:bg-foreground/10"
                   disabled
                 >
                   <Server className="h-3.5 w-3.5 mr-1.5" />
                   Connect Cortex
                 </Button>
-                <span className="text-xs text-muted-foreground/60">
+                <span className="text-xs text-muted-foreground">
                   Coming in a future release
                 </span>
               </div>
@@ -138,13 +138,13 @@ export default function AlertsPage() {
                           "h-9 w-9 rounded-md flex items-center justify-center",
                           isCritical
                             ? "bg-destructive/10"
-                            : "bg-[#FFF1F1]/10",
+                            : "bg-amber-500/10",
                         )}
                       >
                         <Icon
                           className={cn(
                             "h-4.5 w-4.5",
-                            isCritical ? "text-destructive" : "text-[#FFF1F1]",
+                            isCritical ? "text-destructive" : "text-amber-700 dark:text-amber-300",
                           )}
                         />
                       </div>
@@ -163,7 +163,7 @@ export default function AlertsPage() {
                         "text-[10px] shrink-0",
                         isCritical
                           ? "text-destructive border-destructive/30"
-                          : "text-[#FFF1F1] border-[#FFF1F1]/30",
+                          : "text-amber-700 dark:text-amber-300 border-amber-500/30",
                       )}
                     >
                       {alert.severity}
@@ -171,7 +171,7 @@ export default function AlertsPage() {
                   </div>
 
                   <div className="bg-background/50 rounded-md border border-border/50 p-2.5 mb-3">
-                    <code className="text-xs font-mono text-accent block truncate">
+                    <code className="text-xs font-mono text-primary block truncate">
                       {alert.query}
                     </code>
                   </div>

@@ -13,7 +13,7 @@ const badgeVariants = cva(
         secondary:
           "border-transparent bg-secondary text-secondary-foreground",
         destructive:
-          "border-transparent bg-destructive text-white shadow-sm shadow-destructive/20",
+          "border-transparent bg-destructive text-destructive-foreground shadow-sm shadow-destructive/20",
         outline:
           "border-border text-foreground",
       },

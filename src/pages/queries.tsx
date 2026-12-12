@@ -90,7 +90,6 @@ export default function QueriesPage() {
                   placeholder="Recent errors"
                   value={newName}
                   onChange={(e) => setNewName(e.target.value)}
-                  className="focus-visible:ring-primary/30"
                 />
               </div>
               <div className="space-y-2">
@@ -98,7 +97,7 @@ export default function QueriesPage() {
                   LQL Query
                 </label>
                 <Textarea
-                  className="w-full h-24 bg-background border-border font-mono text-sm resize-none focus-visible:ring-primary/30"
+                  className="w-full h-24 bg-background font-mono text-sm resize-none"
                   placeholder='from events | where level = "error" | limit 10'
                   value={newLql}
                   onChange={(e) => setNewLql(e.target.value)}
@@ -124,7 +123,7 @@ export default function QueriesPage() {
             value={searchFilter}
             onChange={(e) => setSearchFilter(e.target.value)}
             placeholder="Filter saved queries..."
-            className="h-9 text-sm bg-card border-border pl-9 focus-visible:ring-primary/30"
+            className="h-9 text-sm bg-card pl-9"
           />
         </div>
       )}
@@ -139,7 +138,7 @@ export default function QueriesPage() {
             <p className="text-sm font-medium text-muted-foreground mb-1">
               No saved queries yet
             </p>
-            <p className="text-xs text-muted-foreground/60 max-w-sm">
+            <p className="text-xs text-muted-foreground max-w-sm">
               Save frequently-used LQL queries from the Explore page for quick
               access. Your queries are stored locally in your browser.
             </p>
@@ -152,7 +151,7 @@ export default function QueriesPage() {
             <p className="text-sm font-medium text-muted-foreground mb-1">
               No matching queries
             </p>
-            <p className="text-xs text-muted-foreground/60">
+            <p className="text-xs text-muted-foreground">
               Try adjusting your search filter
             </p>
           </CardContent>
@@ -169,8 +168,8 @@ export default function QueriesPage() {
               <CardContent className="p-4">
                 <div className="flex items-center gap-4">
                   {/* Index */}
-                  <div className="h-8 w-8 rounded-md bg-accent/10 flex items-center justify-center shrink-0">
-                    <span className="text-xs font-mono font-bold text-accent">
+                  <div className="h-8 w-8 rounded-md bg-primary/10 flex items-center justify-center shrink-0">
+                    <span className="text-xs font-mono font-bold text-primary">
                       {String(i + 1).padStart(2, "0")}
                     </span>
                   </div>
