@@ -87,7 +87,7 @@ export function LogStreamPanel({ panel, onEdit, onDelete, onDuplicate }: LogStre
               className="flex-1 overflow-y-auto space-y-1 font-mono text-[11px] p-1 bg-black/30 rounded border border-border/40"
             >
               {rows.length === 0 ? (
-                <div className="text-center py-6 text-muted-foreground/60">
+                <div className="text-center py-6 text-muted-foreground">
                   Waiting for live events...
                 </div>
               ) : (
@@ -99,7 +99,7 @@ export function LogStreamPanel({ panel, onEdit, onDelete, onDuplicate }: LogStre
 
                   return (
                     <div key={i} className="flex items-start gap-2 leading-tight py-0.5 hover:bg-white/5 rounded px-1">
-                      <span className="text-muted-foreground/60 text-[10px] select-none">{time}</span>
+                      <span className="text-muted-foreground text-[10px] select-none">{time}</span>
                       <Badge
                         variant="outline"
                         className={`text-[9px] uppercase px-1 py-0 ${
