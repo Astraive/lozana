@@ -12,6 +12,15 @@ function useScopedQueryKey(...parts: readonly unknown[]): readonly unknown[] {
   return scopedQueryKey(scopeRevision, ...parts);
 }
 
+export function toRefetchInterval(seconds: number): number | false {
+  return Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : false;
+}
+
+export function useAutoRefreshInterval(): number | false {
+  const autoRefreshInterval = useAppStore((state) => state.autoRefreshInterval);
+  return toRefetchInterval(autoRefreshInterval);
+}
+
 // ── Events ─────────────────────────────────────────────────────────────────
 
 export function useQueryEvents(
@@ -20,64 +29,71 @@ export function useQueryEvents(
   limit = 1000,
   enabled = true,
   connection?: string,
-  refetchInterval: number | false = false,
+  refetchInterval?: number | false,
 ) {
   const queryKey = useScopedQueryKey("events", "lql", query, parameters, limit, connection);
+  const defaultRefetchInterval = useAutoRefreshInterval();
+  const effectiveRefetchInterval = refetchInterval ?? defaultRefetchInterval;
   return useQuery<QueryResult>({
     queryKey,
     queryFn: () => queryLqlEvents(query, parameters, limit, connection),
     enabled: enabled && query.trim().length > 0,
     staleTime: 30_000,
-    refetchInterval,
+    refetchInterval: effectiveRefetchInterval,
   });
 }
 
 export function useRecentEvents(limit = 50) {
   const queryKey = useScopedQueryKey("events", "recent", limit);
+  const refetchInterval = useAutoRefreshInterval();
   return useQuery<QueryResult>({
     queryKey,
     queryFn: () => getRecentEvents(limit),
-    refetchInterval: 10_000,
+    refetchInterval,
     staleTime: 5_000,
   });
 }
 
 export function useEventsOverTime(intervalMinutes = 5, hours = 24) {
   const queryKey = useScopedQueryKey("events", "over-time", intervalMinutes, hours);
+  const refetchInterval = useAutoRefreshInterval();
   return useQuery<QueryResult>({
     queryKey,
     queryFn: () => getEventsOverTime(intervalMinutes, hours),
-    refetchInterval: 30_000,
+    refetchInterval,
     staleTime: 15_000,
   });
 }
 
 export function useTopServices(limit = 10) {
   const queryKey = useScopedQueryKey("events", "top-services", limit);
+  const refetchInterval = useAutoRefreshInterval();
   return useQuery<QueryResult>({
     queryKey,
     queryFn: () => getTopServices(limit),
-    refetchInterval: 30_000,
+    refetchInterval,
     staleTime: 15_000,
   });
 }
 
 export function useTopErrors(limit = 10) {
   const queryKey = useScopedQueryKey("events", "top-errors", limit);
+  const refetchInterval = useAutoRefreshInterval();
   return useQuery<QueryResult>({
     queryKey,
     queryFn: () => getTopErrors(limit),
-    refetchInterval: 30_000,
+    refetchInterval,
     staleTime: 15_000,
   });
 }
 
 export function useErrorEvents(limit = 100) {
   const queryKey = useScopedQueryKey("events", "errors", limit);
+  const refetchInterval = useAutoRefreshInterval();
   return useQuery<QueryResult>({
     queryKey,
     queryFn: () => getErrorEvents(limit),
-    refetchInterval: 15_000,
+    refetchInterval,
     staleTime: 5_000,
   });
 }

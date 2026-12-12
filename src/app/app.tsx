@@ -15,7 +15,6 @@ const ErrorsPage = lazy(() => import("@/pages/errors"));
 const ServicesPage = lazy(() => import("@/pages/services"));
 const DashboardsPage = lazy(() => import("@/pages/dashboards"));
 const QueriesPage = lazy(() => import("@/pages/queries"));
-const AlertsPage = lazy(() => import("@/pages/alerts"));
 const CollectorPage = lazy(() => import("@/pages/collector"));
 const IncidentsPage = lazy(() => import("@/pages/incidents"));
 const SettingsPage = lazy(() => import("@/pages/settings"));
@@ -73,7 +72,7 @@ export default function App() {
                   <Route path="/services" element={<ServicesPage />} />
                   <Route path="/dashboards" element={<DashboardsPage />} />
                   <Route path="/queries" element={<QueriesPage />} />
-                  <Route path="/alerts" element={<AlertsPage />} />
+                  <Route path="/alerts" element={<Navigate to="/" replace />} />
                   <Route path="/collector" element={<CollectorPage />} />
                   <Route path="/incidents" element={<IncidentsPage />} />
                 </Route>
