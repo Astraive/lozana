@@ -1,4 +1,4 @@
-import { useState, type ComponentProps } from "react";
+import { memo, useState, type ComponentProps } from "react";
 import {
   ResponsiveContainer,
   LineChart as RechartsLineChart,
@@ -125,12 +125,36 @@ function TimeSeriesChartWithToggle(props: TimeSeriesChartProps) {
   )
 }
 
-export function TimeSeriesChart({
+const DEFAULT_COLOR = "var(--primary)"
+const CHART_MARGIN = { top: 5, right: 10, left: 10, bottom: 5 } as const
+const AXIS_TICK = {
+  fontSize: 11,
+  fill: "var(--muted-foreground)",
+  fontFamily: "var(--font-mono)",
+} as const
+const TOOLTIP_CONTENT_STYLE = {
+  backgroundColor: "var(--card)",
+  border: "1px solid var(--border)",
+  borderRadius: "var(--radius)",
+  fontSize: "0.75rem",
+  fontFamily: "var(--font-mono)",
+  boxShadow: "0 4px 12px rgba(50, 224, 196, 0.05)",
+} as const
+const TOOLTIP_LABEL_STYLE = { color: "var(--foreground)", marginBottom: 4 } as const
+const TOOLTIP_ITEM_STYLE = { color: "var(--muted-foreground)" } as const
+const DEFAULT_ACTIVE_DOT = {
+  r: 4,
+  fill: DEFAULT_COLOR,
+  stroke: "var(--background)",
+  strokeWidth: 2,
+} as const
+
+export const TimeSeriesChart = memo(function TimeSeriesChart({
   data,
   xField,
   yField,
   height = 300,
-  color = "var(--primary)",
+  color = DEFAULT_COLOR,
   chartType = "line",
   className,
   gridVertical = true,
@@ -161,6 +185,10 @@ export function TimeSeriesChart({
   }
 
   const ChartComponent = chartType === "area" ? RechartsAreaChart : RechartsLineChart
+  const activeDot =
+    color === DEFAULT_COLOR
+      ? DEFAULT_ACTIVE_DOT
+      : { r: 4, fill: color, stroke: "var(--background)", strokeWidth: 2 }
   const chartTitle = title || "Time series chart"
   const resolvedSummary = summary ?? buildTimeSeriesSummary(data, xField, yField)
   const summaryId = `ts-summary-${chartTitle.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${xField}-${yField}`
@@ -176,7 +204,7 @@ export function TimeSeriesChart({
         {resolvedSummary}
       </p>
       <ResponsiveContainer width="100%" height={height}>
-        <ChartComponent data={data} margin={{ top: 5, right: 10, left: 10, bottom: 5 }}>
+        <ChartComponent data={data} margin={CHART_MARGIN}>
           <CartesianGrid
             strokeDasharray="3 3"
             stroke="var(--chart-grid)"
@@ -184,26 +212,19 @@ export function TimeSeriesChart({
           />
           <XAxis
             dataKey={xField}
-            tick={{ fontSize: 11, fill: "var(--muted-foreground)", fontFamily: "var(--font-mono)" }}
+            tick={AXIS_TICK}
             tickLine={false}
             axisLine={false}
           />
           <YAxis
-            tick={{ fontSize: 11, fill: "var(--muted-foreground)", fontFamily: "var(--font-mono)" }}
+            tick={AXIS_TICK}
             tickLine={false}
             axisLine={false}
           />
           <Tooltip
-            contentStyle={{
-              backgroundColor: "var(--card)",
-              border: "1px solid var(--border)",
-              borderRadius: "var(--radius)",
-              fontSize: "0.75rem",
-              fontFamily: "var(--font-mono)",
-              boxShadow: "0 4px 12px rgba(50, 224, 196, 0.05)",
-            }}
-            labelStyle={{ color: "var(--foreground)", marginBottom: 4 }}
-            itemStyle={{ color: "var(--muted-foreground)" }}
+            contentStyle={TOOLTIP_CONTENT_STYLE}
+            labelStyle={TOOLTIP_LABEL_STYLE}
+            itemStyle={TOOLTIP_ITEM_STYLE}
             cursor={tooltipCursor}
           />
           {chartType === "area" ? (
@@ -215,7 +236,8 @@ export function TimeSeriesChart({
               fill={color}
               fillOpacity={0.2}
               dot={false}
-              activeDot={{ r: 4, fill: color, stroke: "var(--background)", strokeWidth: 2 }}
+              activeDot={activeDot}
+              isAnimationActive={false}
             />
           ) : (
             <Line
@@ -224,11 +246,12 @@ export function TimeSeriesChart({
               stroke={color}
               strokeWidth={2}
               dot={false}
-              activeDot={{ r: 4, fill: color, stroke: "var(--background)", strokeWidth: 2 }}
+              activeDot={activeDot}
+              isAnimationActive={false}
             />
           )}
         </ChartComponent>
       </ResponsiveContainer>
     </div>
   )
-}
+})
