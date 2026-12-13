@@ -5,6 +5,11 @@ import {
   splitTopLevelByDelimiter,
   stripLqlLineComments,
 } from "./scanner";
+import {
+  isValidAbsoluteRange,
+  parseUtcInput,
+  type TimeRange,
+} from "@/lib/time-range";
 
 export const LQL_QUERY_CONTRACT_VERSION = "0.4";
 
@@ -128,7 +133,7 @@ function lqlValue(value: string): string {
  * and append further pipeline stages.
  */
 export function buildLqlWhere(field: string, operator: QueryOperator, value: string): string {
-  return `where ${requireIdentifier(field)} ${operator} ${lqlValue(value)}`;
+  return `where ${requireIdentifier(field)} ${requireOperator(operator)} ${lqlValue(value)}`;
 }
 
 /**
@@ -136,6 +141,46 @@ export function buildLqlWhere(field: string, operator: QueryOperator, value: str
  */
 export function buildLqlCountBy(field: string): string {
   return `summarize count() by ${requireIdentifier(field)}`;
+}
+
+const POST_SUMMARIZE_STAGE = /^(?:sort|take|limit)\b/i;
+
+/**
+ * Insert a validated `where` stage into an LQL pipeline before the first
+ * aggregation, projection, ordering, or limiting stage.
+ */
+export function insertLqlWhere(
+  query: string,
+  field: string,
+  operator: QueryOperator,
+  value: string,
+): string {
+  return insertLqlWhereStage(query, buildLqlWhere(field, operator, value));
+}
+
+/**
+ * Insert a validated `summarize count() by <field>` stage before the first
+ * `sort`, `take`, or `limit` stage. If the stage immediately preceding that
+ * position is already a `summarize` stage, replace it in place.
+ */
+export function insertLqlGroupBy(query: string, field: string): string {
+  const groupByStage = buildLqlCountBy(field);
+  const rawStages = splitPipelineStages(query);
+  const stages = rawStages.length > 0 ? rawStages : ["from events"];
+  const firstPostIndex = stages.findIndex((stage) =>
+    POST_SUMMARIZE_STAGE.test(getStageKeyword(stage)),
+  );
+  const insertIndex = firstPostIndex === -1 ? stages.length : firstPostIndex;
+
+  if (
+    insertIndex > 0 &&
+    getStageKeyword(stages[insertIndex - 1]) === "summarize"
+  ) {
+    stages[insertIndex - 1] = groupByStage;
+  } else {
+    stages.splice(insertIndex, 0, groupByStage);
+  }
+  return stages.join(" | ");
 }
 
 /**
@@ -201,6 +246,114 @@ function joinPipelineStages(stages: string[]): string {
   return result;
 }
 
+function stripCommentsAndQuotes(text: string): string {
+  let result = "";
+  let quote: string | null = null;
+  let escaped = false;
+
+  for (let i = 0; i < text.length; i += 1) {
+    const char = text[i];
+    if (quote) {
+      if (escaped) escaped = false;
+      else if (char === "\\") escaped = true;
+      else if (char === quote) quote = null;
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      quote = char;
+      result += '""';
+      continue;
+    }
+    if (char === "#" || (char === "/" && text[i + 1] === "/")) {
+      while (i < text.length && text[i] !== "\n") i += 1;
+      if (i < text.length) result += "\n";
+      continue;
+    }
+    result += char;
+  }
+  return result;
+}
+
+const TIMESTAMP_FILTER_LEFT_RE = /\btimestamp\b\s*(?:>=|<=|!=|==|=|>|<|\bbetween\b|\bin\b)/i;
+const TIMESTAMP_FILTER_RIGHT_RE = /(?:>=|<=|!=|==|=|>|<)\s*\btimestamp\b/i;
+
+/**
+ * Returns true when an LQL query already contains an explicit `timestamp`
+ * comparison inside any `where` stage (ignoring comments, string literals,
+ * `sort timestamp`, and `bin(timestamp, ...)` clauses).
+ */
+export function hasLqlTimestampFilter(query: string): boolean {
+  const cleaned = stripCommentsAndQuotes(query);
+  const stages = splitPipelineStages(cleaned);
+  for (const stage of stages) {
+    if (getStageKeyword(stage) !== "where") continue;
+    const body = stage.replace(/^where\s+/i, "");
+    if (
+      TIMESTAMP_FILTER_LEFT_RE.test(body) ||
+      TIMESTAMP_FILTER_RIGHT_RE.test(body)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export interface ScopedLqlQueryResult {
+  query: string;
+  windowApplied: boolean;
+  hasCustomTimestampFilter: boolean;
+}
+
+/**
+ * Injects `where timestamp >= ago(<window>)` immediately after the `from`
+ * stage when `window` is a valid LQL duration (not `"none"`) and the query
+ * does not already contain an explicit timestamp filter.
+ */
+export function scopeLqlQueryToWindow(
+  query: string,
+  window: string,
+): ScopedLqlQueryResult {
+  const trimmed = query.trim();
+  if (!trimmed) {
+    return {
+      query: trimmed,
+      windowApplied: false,
+      hasCustomTimestampFilter: false,
+    };
+  }
+
+  const hasCustomTimestampFilter = hasLqlTimestampFilter(trimmed);
+  if (window === "none" || !DURATION.test(window) || hasCustomTimestampFilter) {
+    return {
+      query: trimmed,
+      windowApplied: false,
+      hasCustomTimestampFilter,
+    };
+  }
+
+  const stages = splitPipelineStages(trimmed);
+  if (stages.length === 0) {
+    return {
+      query: trimmed,
+      windowApplied: false,
+      hasCustomTimestampFilter: false,
+    };
+  }
+
+  const clause = `where timestamp >= ago(${window})`;
+  const fromIndex = stages.findIndex((stage) => getStageKeyword(stage) === "from");
+  if (fromIndex >= 0) {
+    stages.splice(fromIndex + 1, 0, clause);
+  } else {
+    stages.unshift(clause);
+  }
+
+  return {
+    query: joinPipelineStages(stages),
+    windowApplied: true,
+    hasCustomTimestampFilter: false,
+  };
+}
 /**
  * Filter a `sort` (or `order`) stage after a `summarize` stage so that sort keys
  * referencing columns dropped by the aggregation are removed. Returns `null` if
@@ -668,4 +821,117 @@ export function parseVisualLql(query?: string | null): VisualQueryState {
     if (take) state.limit = Math.min(10_000, Math.max(1, Math.trunc(Number(take[1]))));
   }
   return state;
+}
+
+/**
+ * Strip single- and double-quoted LQL string literals from a clause so
+ * identifier matching cannot be fooled by `"timestamp"` inside a string value.
+ */
+function stripStringLiterals(text: string): string {
+  let result = "";
+  let quote: string | null = null;
+  let escaped = false;
+  for (const char of text) {
+    if (quote) {
+      if (escaped) escaped = false;
+      else if (char === "\\") escaped = true;
+      else if (char === quote) quote = null;
+      result += " ";
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      quote = char;
+      result += " ";
+      continue;
+    }
+    result += char;
+  }
+  return result;
+}
+
+/**
+ * Return true when an LQL pipeline already contains an explicit `timestamp`
+ * predicate inside a `where` stage (ignoring `timestamp` in `sort`, `project`,
+ * `bin(timestamp, ...)`, quoted literals, or dotted paths like `attrs.timestamp`).
+ */
+export function hasExplicitTimestampPredicate(query: string): boolean {
+  if (!query || !query.trim()) return false;
+  for (const stage of splitTopLevel(query, "|")) {
+    const cleaned = stage.replace(/^\/\/.*$/gm, "").trim();
+    if (!/^where\b/i.test(cleaned)) continue;
+    const body = stripStringLiterals(cleaned.slice(5));
+    if (/(?<![.\w])timestamp(?![.\w])/i.test(body)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export interface ScopedLqlQuery {
+  query: string;
+  parameters: Record<string, { type?: string; value: unknown }>;
+  applied: boolean;
+}
+
+/**
+ * Inject the active global time range into an LQL query at execution time
+ * without mutating the editor text.
+ *
+ * - Skips injection when the query is empty, does not start with `from ...`,
+ *   or already filters on `timestamp` in a `where` stage.
+ * - Relative ranges inject `where timestamp >= ago(<preset>)` immediately
+ *   after the `from <source>` stage.
+ * - Absolute ranges validate `from < to`, inject parameterized
+ *   `where timestamp >= $time_from and timestamp <= $time_to`, and bind
+ *   typed LQL `timestamp` parameters.
+ */
+export function applyTimeRangeToLql(
+  query: string,
+  timeRange: TimeRange,
+  existingParameters: Record<string, { type?: string; value: unknown }> = {},
+): ScopedLqlQuery {
+  const trimmed = query.trim();
+  if (!trimmed) {
+    return { query, parameters: existingParameters, applied: false };
+  }
+
+  const stages = splitTopLevel(trimmed, "|");
+  const firstStageClean = stages[0]?.replace(/^\/\/.*$/gm, "").trim() ?? "";
+  if (!/^from\s+[A-Za-z_][A-Za-z0-9_.]*$/i.test(firstStageClean)) {
+    return { query, parameters: existingParameters, applied: false };
+  }
+
+  if (hasExplicitTimestampPredicate(trimmed)) {
+    return { query, parameters: existingParameters, applied: false };
+  }
+
+  let timeClause: string;
+  let parameters: Record<string, { type?: string; value: unknown }> = existingParameters;
+
+  if (timeRange.type === "relative") {
+    if (!DURATION.test(timeRange.preset)) {
+      throw new Error(`invalid LQL duration: ${timeRange.preset}`);
+    }
+    timeClause = `where timestamp >= ago(${timeRange.preset})`;
+  } else {
+    if (!isValidAbsoluteRange(timeRange.from, timeRange.to)) {
+      throw new Error("Absolute time range start must precede end");
+    }
+    const fromIso = parseUtcInput(timeRange.from)!;
+    const toIso = parseUtcInput(timeRange.to)!;
+    timeClause = "where timestamp >= $time_from and timestamp <= $time_to";
+    parameters = {
+      ...existingParameters,
+      time_from: { type: "timestamp", value: fromIso },
+      time_to: { type: "timestamp", value: toIso },
+    };
+  }
+
+  const normalizedStages = stages.map((stage) => stage.trim());
+  const scopedStages = [normalizedStages[0], timeClause, ...normalizedStages.slice(1)];
+  return {
+    query: scopedStages.join(" | "),
+    parameters,
+    applied: true,
+  };
 }
