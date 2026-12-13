@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Sheet, SheetContent } from "@/components/ui/sheet";
+import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -95,7 +95,7 @@ export function SpanDetailPanel({
   open,
   onOpenChange,
   onReconstructCortex,
-  mode = "docked",
+  mode = "drawer",
   onPreviousSpan,
   onNextSpan,
   hasPreviousSpan = false,
@@ -181,15 +181,26 @@ export function SpanDetailPanel({
       data-inspector-mode={mode}
     >
       {/* Header */}
-      <div className="p-4 border-b border-border bg-card/90 space-y-3 shrink-0">
+      <div
+        className={`p-4 ${mode === "drawer" ? "pr-12 " : ""}border-b border-border bg-card/90 space-y-3 shrink-0`}
+      >
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0 space-y-1.5">
-            <h2
-              className="text-sm font-bold font-mono text-foreground truncate"
-              title={span.name}
-            >
-              {span.name}
-            </h2>
+            {mode === "drawer" ? (
+              <SheetTitle
+                className="text-sm font-bold font-mono text-foreground truncate normal-case tracking-normal"
+                title={span.name}
+              >
+                {span.name}
+              </SheetTitle>
+            ) : (
+              <h2
+                className="text-sm font-bold font-mono text-foreground truncate"
+                title={span.name}
+              >
+                {span.name}
+              </h2>
+            )}
 
             <div className="flex items-center gap-1.5 flex-wrap">
               <Badge
