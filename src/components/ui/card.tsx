@@ -25,9 +25,20 @@ function CardHeader({ className, ref, ...props }: React.ComponentProps<"div">) {
   )
 }
 
-function CardTitle({ className, ref, ...props }: React.ComponentProps<"h3">) {
+type CardTitleHeading = "h2" | "h3" | "h4" | "h5" | "h6"
+
+export interface CardTitleProps extends React.ComponentProps<"h3"> {
+  as?: CardTitleHeading
+}
+
+function CardTitle({
+  as: Component = "h3",
+  className,
+  ref,
+  ...props
+}: CardTitleProps) {
   return (
-    <h3
+    <Component
       ref={ref}
       className={cn(
         "text-sm font-semibold leading-none uppercase tracking-wider",

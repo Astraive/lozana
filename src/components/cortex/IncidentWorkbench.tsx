@@ -148,9 +148,9 @@ export function IncidentWorkbench({
                 </Badge>
               </div>
 
-              <h1 className="text-xl font-bold text-foreground">
+              <h2 className="text-xl font-bold text-foreground">
                 {reconstruction.title}
-              </h1>
+              </h2>
 
               <p className="text-xs text-muted-foreground font-mono flex items-center gap-1.5">
                 <Clock className="h-3.5 w-3.5" />
@@ -297,7 +297,7 @@ export function IncidentWorkbench({
               <Card key={rem.id} className="bg-card border-border shadow-sm space-y-2">
                 <CardHeader className="p-4 pb-2">
                   <div className="flex items-center justify-between">
-                    <CardTitle className="text-sm font-bold">{rem.action}</CardTitle>
+                    <CardTitle as="h4" className="text-sm font-bold">{rem.action}</CardTitle>
                     <Badge
                       variant={rem.urgency === "immediate" ? "error" : "info"}
                       className="text-[10px] uppercase font-mono"
