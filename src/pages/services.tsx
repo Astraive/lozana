@@ -282,9 +282,9 @@ export default function ServicesPage() {
               <CardContent className="p-4 space-y-3">
                 <div className="flex items-start justify-between">
                   <div>
-                    <h3 className="text-sm font-bold font-mono group-hover:text-primary transition-colors">
+                    <h2 className="text-sm font-bold font-mono group-hover:text-primary transition-colors">
                       {svc.name}
-                    </h3>
+                    </h2>
                     {svc.version && (
                       <span className="text-[10px] text-muted-foreground font-mono">v{svc.version}</span>
                     )}
