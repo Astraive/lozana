@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import {
   RingBuffer,
   LiveStreamClient,
+  MAX_NDJSON_LINE_BYTES,
   buildTailWebSocketUrl,
   buildWebSocketProtocols,
   getEventSearchJson,
@@ -638,6 +639,61 @@ describe("NDJSON tail contract", () => {
       expect(client.getEvents()).toHaveLength(1);
     });
     expect(client.getEvents().map((event) => event.event_id)).toEqual(["evt-only"]);
+    client.disconnect();
+  });
+
+  it("drops oversized NDJSON lines exceeding 1 MiB across chunks without closing the stream", async () => {
+    const oversizedPart1 = "x".repeat(Math.floor(MAX_NDJSON_LINE_BYTES * 0.6));
+    const oversizedPart2 = "y".repeat(Math.floor(MAX_NDJSON_LINE_BYTES * 0.6));
+    const validAfter = JSON.stringify({
+      event_id: "evt-after-oversized",
+      timestamp: "2026-08-24T05:02:00Z",
+      service: "checkout",
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        ndjsonResponse([oversizedPart1, `${oversizedPart2}\n${validAfter}\n`])
+      )
+    );
+
+    const client = new LiveStreamClient();
+    const received: string[] = [];
+    client.onEvent((event) => received.push(event.event_id));
+    client.connect(false);
+
+    await vi.waitFor(() => {
+      expect(received).toEqual(["evt-after-oversized"]);
+    });
+    expect(client.getStats().droppedCount).toBe(1);
+    expect(client.getEvents().map((event) => event.event_id)).toEqual([
+      "evt-after-oversized",
+    ]);
+    client.disconnect();
+  });
+
+  it("drops a single-chunk oversized NDJSON line and still delivers subsequent valid lines", async () => {
+    const oversizedSingle = `${"z".repeat(MAX_NDJSON_LINE_BYTES + 128)}\n`;
+    const validEvent = JSON.stringify({
+      event_id: "evt-survives",
+      timestamp: "2026-08-24T05:03:00Z",
+      service: "billing",
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ndjsonResponse([`${oversizedSingle}${validEvent}\n`]))
+    );
+
+    const client = new LiveStreamClient();
+    client.connect(false);
+
+    await vi.waitFor(() => {
+      expect(client.getEvents()).toHaveLength(1);
+    });
+    expect(client.getStats().droppedCount).toBe(1);
+    expect(client.getEvents()[0]?.event_id).toBe("evt-survives");
     client.disconnect();
   });
 });

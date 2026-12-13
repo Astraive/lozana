@@ -14,20 +14,24 @@ export interface CollectorProxyOptions {
 export function createCollectorProxyConfig(
   target: string,
   apiKey?: string,
-  options?: CollectorProxyOptions
+  options: CollectorProxyOptions = {}
 ): ProxyOptions {
   return {
     target,
     changeOrigin: true,
-    ...(options?.ws ? { ws: true } : {}),
+    ...(options.ws ? { ws: true } : {}),
     configure(proxy) {
       if (!apiKey) return;
       const events = proxy as unknown as {
-        on(event: "proxyReq", listener: (proxyReq: HeaderSink) => void): void;
+        on(event: "proxyReq" | "proxyReqWs", listener: (proxyReq: HeaderSink) => void): void;
       };
-      events.on("proxyReq", (proxyReq) => {
+      const attachAuth = (proxyReq: HeaderSink) => {
         proxyReq.setHeader("Authorization", `Bearer ${apiKey}`);
-      });
+      };
+      events.on("proxyReq", attachAuth);
+      if (options.ws) {
+        events.on("proxyReqWs", attachAuth);
+      }
     },
   };
 }
