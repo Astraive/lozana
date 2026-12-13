@@ -1,4 +1,4 @@
-import { useState, useMemo, useRef, useEffect, useCallback, type ReactNode } from "react";
+import { memo, useState, useMemo, useRef, useEffect, useCallback, type ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -62,6 +62,7 @@ const DEFAULT_VISIBLE_COLUMNS = [
 const ROW_HEIGHT = 36;
 const OVERSCAN = 10;
 const DEFAULT_VIEWPORT_HEIGHT = 600;
+const EMPTY_DIFF_EVENTS: (LozaEvent | Record<string, unknown>)[] = [];
 
 const CANONICAL_COLUMN_SET = new Set([
   "event_id",
@@ -173,7 +174,7 @@ function resolveDefaultVisibleColumns(allColumns: string[]): string[] {
   return allColumns.slice(0, 8);
 }
 
-export function EventDataGrid({
+export const EventDataGrid = memo(function EventDataGrid({
   events,
   columns: providedColumns,
   onSelectEvent,
@@ -181,7 +182,7 @@ export function EventDataGrid({
   onFilterByValue,
   onGroupBy,
   selectedEventId,
-  selectedForDiff = [],
+  selectedForDiff = EMPTY_DIFF_EVENTS,
   onToggleDiffSelect,
 }: EventDataGridProps) {
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -294,6 +295,16 @@ export function EventDataGrid({
         : String(bVal).localeCompare(String(aVal));
     });
   }, [events, effectiveSortColumn, sortDirection]);
+
+  const sortedRowKeys = useMemo(
+    () => sortedEvents.map((evt) => getStableRowKey(evt)),
+    [sortedEvents],
+  );
+
+  const selectedDiffKeys = useMemo(
+    () => new Set(selectedForDiff.map((evt) => getStableRowKey(evt))),
+    [selectedForDiff],
+  );
 
   // Measure scroll viewport height for row virtualization
   useEffect(() => {
@@ -826,12 +837,10 @@ export function EventDataGrid({
                 {visibleRows.map((evt, offset) => {
                   const idx = startIndex + offset;
                   const eventId = getEventRowId(evt, idx);
-                  const rowKey = getStableRowKey(evt);
+                  const rowKey = sortedRowKeys[idx];
                   const isSelected = Boolean(selectedEventId) && selectedEventId === rowKey;
                   const isFocused = idx === activeFocusedIndex;
-                  const isDiffSelected = selectedForDiff.some(
-                    (d) => getStableRowKey(d) === rowKey
-                  );
+                  const isDiffSelected = selectedDiffKeys.has(rowKey);
 
                   return (
                     <TableRow
@@ -922,4 +931,4 @@ export function EventDataGrid({
       </div>
     </div>
   );
-}
+});

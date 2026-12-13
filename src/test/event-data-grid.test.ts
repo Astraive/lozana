@@ -717,4 +717,61 @@ describe("EventDataGrid schema sync, overrides, sort fallback, and diff keys", (
     fireEvent.click(checkboxes[0]);
     expect(onToggleDiffSelect).toHaveBeenCalledWith(rows[1]);
   });
+
+  it("memoizes stable row keys and selectedForDiff keys across scroll updates without re-serializing", () => {
+    let nestedReads = 0;
+    const makeRow = (i: number) => {
+      const row: Record<string, unknown> = {
+        service: `svc-${String(i).padStart(4, "0")}`,
+        event_count: 1000 - i,
+      };
+      Object.defineProperty(row, "meta", {
+        enumerable: true,
+        get() {
+          nestedReads += 1;
+          return { idx: i };
+        },
+      });
+      return row;
+    };
+    const rows = Array.from({ length: 100 }, (_, i) => makeRow(i));
+    const selectedForDiff = [rows[0], rows[1]];
+    const onSelectEvent = vi.fn();
+    const onToggleDiffSelect = vi.fn();
+
+    const { container, rerender } = render(
+      createElement(EventDataGrid, {
+        events: rows,
+        columns: ["service", "event_count"],
+        onSelectEvent,
+        selectedForDiff,
+        onToggleDiffSelect,
+      }),
+    );
+
+    const readsAfterInitialRender = nestedReads;
+    expect(readsAfterInitialRender).toBeGreaterThan(0);
+
+    // Scroll updates should NOT re-run getStableRowKey serialization
+    const scrollContainer = container.querySelector("div.overflow-auto") as HTMLDivElement;
+    Object.defineProperty(scrollContainer, "scrollTop", {
+      configurable: true,
+      writable: true,
+      value: 1440,
+    });
+    fireEvent.scroll(scrollContainer);
+    expect(nestedReads).toBe(readsAfterInitialRender);
+
+    // Re-rendering with the same events & selectedForDiff references must not re-serialize
+    rerender(
+      createElement(EventDataGrid, {
+        events: rows,
+        columns: ["service", "event_count"],
+        onSelectEvent,
+        selectedForDiff,
+        onToggleDiffSelect,
+      }),
+    );
+    expect(nestedReads).toBe(readsAfterInitialRender);
+  });
 });

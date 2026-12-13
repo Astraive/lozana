@@ -1,19 +1,101 @@
 // @vitest-environment jsdom
+import { memo, useEffect, useRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen, fireEvent } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
-const { mockUseQueryEvents, mockToastSuccess, mockToastError } = vi.hoisted(() => ({
+const {
+  mockUseQueryEvents,
+  mockToastSuccess,
+  mockToastError,
+  monacoHandlers,
+  renderCounts,
+} = vi.hoisted(() => ({
   mockUseQueryEvents: vi.fn(),
   mockToastSuccess: vi.fn(),
   mockToastError: vi.fn(),
+  monacoHandlers: {
+    ctrlEnter: null as (() => void) | null,
+    blur: null as (() => void) | null,
+  },
+  renderCounts: {
+    grid: 0,
+    facets: 0,
+  },
 }));
 
-vi.mock("@monaco-editor/react", () => ({
-  default: ({ value }: { value?: string }) => (
-    <textarea data-testid="mock-monaco" readOnly value={value ?? ""} />
-  ),
-}));
+vi.mock("@monaco-editor/react", () => {
+  function MockMonacoEditor({
+    value,
+    onChange,
+    onMount,
+  }: {
+    value?: string;
+    onChange?: (val: string) => void;
+    onMount?: (editor: unknown, monaco: unknown) => void;
+  }) {
+    const mountedRef = useRef(false);
+    useEffect(() => {
+      if (mountedRef.current) return;
+      mountedRef.current = true;
+      onMount?.(
+        {
+          getValue: () => value ?? "",
+          setValue: () => {},
+          addCommand: (_keybinding: number, handler: () => void) => {
+            monacoHandlers.ctrlEnter = handler;
+          },
+          onDidBlurEditorWidget: (handler: () => void) => {
+            monacoHandlers.blur = handler;
+            return { dispose: () => {} };
+          },
+        },
+        {
+          KeyMod: { CtrlCmd: 2048 },
+          KeyCode: { Enter: 3 },
+          languages: {
+            getLanguages: () => [],
+            register: () => {},
+            setMonarchTokensProvider: () => {},
+            setLanguageConfiguration: () => {},
+            registerCompletionItemProvider: () => ({ dispose: () => {} }),
+            registerHoverProvider: () => ({ dispose: () => {} }),
+            registerDocumentFormattingEditProvider: () => ({ dispose: () => {} }),
+          },
+          editor: {
+            defineTheme: () => {},
+          },
+        },
+      );
+    }, [onMount, value]);
+    return (
+      <textarea
+        data-testid="mock-monaco"
+        value={value ?? ""}
+        onChange={(e) => onChange?.(e.target.value)}
+      />
+    );
+  }
+  return { default: MockMonacoEditor };
+});
+
+vi.mock("@/components/explorer/EventDataGrid", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/components/explorer/EventDataGrid")>();
+  const TrackedGrid = memo((props: Parameters<typeof actual.EventDataGrid>[0]) => {
+    renderCounts.grid += 1;
+    return <actual.EventDataGrid {...props} />;
+  });
+  return { ...actual, EventDataGrid: TrackedGrid };
+});
+
+vi.mock("@/components/explorer/FacetSidebar", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/components/explorer/FacetSidebar")>();
+  const TrackedFacets = memo((props: Parameters<typeof actual.FacetSidebar>[0]) => {
+    renderCounts.facets += 1;
+    return <actual.FacetSidebar {...props} />;
+  });
+  return { ...actual, FacetSidebar: TrackedFacets };
+});
 
 vi.mock("@/lib/api/events", () => ({
   listDatabaseConnections: vi.fn().mockResolvedValue([]),
@@ -157,6 +239,94 @@ describe("ExplorePage instant facet execution", () => {
       1000,
       true,
       undefined,
+    );
+  });
+
+  it("isolates keystrokes from EventDataGrid and FacetSidebar and flushes drafts on blur, Run LQL, Ctrl+Enter, tab switch, Visual Builder, and Save Query", () => {
+    monacoHandlers.ctrlEnter = null;
+    monacoHandlers.blur = null;
+
+    render(
+      <MemoryRouter initialEntries={["/explore"]}>
+        <ExplorePage />
+      </MemoryRouter>,
+    );
+
+    const editor = screen.getByTestId("mock-monaco") as HTMLTextAreaElement;
+    renderCounts.grid = 0;
+    renderCounts.facets = 0;
+
+    // Typing updates local draft without mutating store or re-rendering grid/facets
+    fireEvent.change(editor, { target: { value: "from events | where level = \"error\"" } });
+    fireEvent.change(editor, { target: { value: "from events | where level = \"error\" | limit 25" } });
+
+    expect(editor.value).toBe('from events | where level = "error" | limit 25');
+    expect(useQueryStore.getState().getActiveQuery()).toBe("from events | limit 100");
+    expect(renderCounts.grid).toBe(0);
+    expect(renderCounts.facets).toBe(0);
+
+    // Blur flushes draft to store
+    fireEvent.blur(editor);
+    expect(useQueryStore.getState().getActiveQuery()).toBe(
+      'from events | where level = "error" | limit 25',
+    );
+
+    // Run LQL flushes new draft and executes it
+    fireEvent.change(editor, { target: { value: "from events | limit 42" } });
+    expect(useQueryStore.getState().getActiveQuery()).toBe(
+      'from events | where level = "error" | limit 25',
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Run LQL/i }));
+    expect(useQueryStore.getState().getActiveQuery()).toBe("from events | limit 42");
+    expect(mockUseQueryEvents).toHaveBeenLastCalledWith(
+      "from events | where timestamp >= ago(1h) | limit 42",
+      {},
+      1000,
+      true,
+      undefined,
+    );
+
+    // Ctrl+Enter flushes draft and executes it
+    fireEvent.change(editor, { target: { value: "from events | limit 77" } });
+    expect(monacoHandlers.ctrlEnter).toBeTypeOf("function");
+    act(() => {
+      monacoHandlers.ctrlEnter?.();
+    });
+    expect(useQueryStore.getState().getActiveQuery()).toBe("from events | limit 77");
+    expect(mockUseQueryEvents).toHaveBeenLastCalledWith(
+      "from events | where timestamp >= ago(1h) | limit 77",
+      {},
+      1000,
+      true,
+      undefined,
+    );
+
+    // Tab switch flushes pending draft before switching away and restores it when switching back
+    fireEvent.change(editor, { target: { value: "from events | limit 88" } });
+    fireEvent.click(screen.getByRole("button", { name: /New Tab/i }));
+    expect(useQueryStore.getState().tabs[0]?.query).toBe("from events | limit 88");
+    fireEvent.click(screen.getByText("Query 1"));
+    expect((screen.getByTestId("mock-monaco") as HTMLTextAreaElement).value).toBe(
+      "from events | limit 88",
+    );
+
+    // Save Query flushes pending draft before opening SaveQueryDialog
+    fireEvent.change(screen.getByTestId("mock-monaco"), {
+      target: { value: "from events | limit 99" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Save Query/i }));
+    expect(useQueryStore.getState().getActiveQuery()).toBe("from events | limit 99");
+    const saveQueryTextarea = screen.getByLabelText(/LQL Query/i) as HTMLTextAreaElement;
+    expect(saveQueryTextarea.value).toBe("from events | limit 99");
+    fireEvent.click(screen.getByRole("button", { name: /Cancel/i }));
+
+    // Visual Builder flushes pending draft before switching modes
+    fireEvent.change(screen.getByTestId("mock-monaco"), {
+      target: { value: 'from events | where service = "billing" | limit 15' },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Visual Builder/i }));
+    expect(useQueryStore.getState().getActiveQuery()).toBe(
+      'from events | where service = "billing" | limit 15',
     );
   });
 });
