@@ -1,10 +1,8 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import Editor, { type BeforeMount, type OnMount } from "@monaco-editor/react";
+import type { OnMount } from "@monaco-editor/react";
 import type * as MonacoType from "monaco-editor";
-import { useAppStore } from "@/stores/app.store";
-import { LQL_LANGUAGE_ID } from "@/lib/lql/monaco-lql";
-import { initializeLqlMonaco } from "@/lib/lql/setup";
+import { LqlEditor } from "@/components/lql/LqlEditor";
 import { cn } from "@/lib/cn";
 
 export interface LqlCodeEditorFooterControls {
@@ -54,7 +52,6 @@ export function LqlCodeEditor({
   options,
   renderFooter,
 }: LqlCodeEditorProps) {
-  const { theme } = useAppStore();
   const descriptionId = useId();
 
   const [tabFocusMode, setTabFocusMode] = useState<boolean>(defaultTabFocusMode);
@@ -63,12 +60,7 @@ export function LqlCodeEditor({
   const editorRef = useRef<MonacoType.editor.IStandaloneCodeEditor | null>(null);
   const monacoRef = useRef<typeof MonacoType | null>(null);
   const configDisposableRef = useRef<MonacoType.IDisposable | null>(null);
-  const onExecuteRef = useRef<(() => void) | undefined>(onExecute);
   const tabFocusModeRef = useRef<boolean>(tabFocusMode);
-
-  useEffect(() => {
-    onExecuteRef.current = onExecute;
-  }, [onExecute]);
 
   useEffect(() => {
     tabFocusModeRef.current = tabFocusMode;
@@ -124,16 +116,10 @@ export function LqlCodeEditor({
     toggleTabFocusModeRef.current = toggleTabFocusMode;
   }, [toggleTabFocusMode]);
 
-  const handleBeforeMount: BeforeMount = useCallback((monaco) => {
-    initializeLqlMonaco(monaco);
-  }, []);
-
   const handleMount: OnMount = useCallback(
     (editor, monaco) => {
       editorRef.current = editor;
       monacoRef.current = monaco;
-
-      initializeLqlMonaco(monaco);
 
       const domNode = typeof editor.getDomNode === "function" ? editor.getDomNode() : null;
       attachAriaDescribedBy(domNode, descriptionId);
@@ -162,12 +148,6 @@ export function LqlCodeEditor({
         editor.addCommand(monaco.KeyMod.WinCtrl | monaco.KeyCode.KeyM, () => {
           toggleTabFocusModeRef.current();
         });
-
-        if (onExecuteRef.current) {
-          editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
-            onExecuteRef.current?.();
-          });
-        }
       }
 
       onMount?.(editor, monaco);
@@ -177,15 +157,6 @@ export function LqlCodeEditor({
 
   const mergedOptions = useMemo<MonacoType.editor.IStandaloneEditorConstructionOptions>(
     () => ({
-      minimap: { enabled: false },
-      fontSize: 13,
-      lineNumbers: "on",
-      lineNumbersMinChars: 3,
-      scrollBeyondLastLine: false,
-      wordWrap: "on",
-      automaticLayout: true,
-      padding: { top: 6, bottom: 6 },
-      suggestOnTriggerCharacters: true,
       ...options,
       ariaLabel,
       tabFocusMode,
@@ -229,17 +200,15 @@ export function LqlCodeEditor({
     <div className={cn("space-y-2", className)}>
       <div
         className={cn(
-          "rounded-md overflow-hidden border border-border/80 transition-colors focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/50",
+          "rounded-md overflow-hidden border border-border/80 bg-editor-surface transition-colors focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/50",
           editorClassName
         )}
       >
-        <Editor
+        <LqlEditor
           height={height}
-          language={LQL_LANGUAGE_ID}
-          theme={theme === "light" ? "lozana-light" : "lozana-dark"}
           value={value}
-          onChange={(val) => onChange(val || "")}
-          beforeMount={handleBeforeMount}
+          onChange={onChange}
+          onExecute={onExecute}
           onMount={handleMount}
           options={mergedOptions}
         />
