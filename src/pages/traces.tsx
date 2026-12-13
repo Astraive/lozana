@@ -1,8 +1,12 @@
-import { useCallback, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import { useTraceEvents, useQueryEvents } from "@/lib/hooks";
+import {
+  buildTraceSearchQuery,
+  type TraceSearchTimeRange,
+  type TraceStatusFilter,
+} from "@/lib/api/events";
 import { buildTraceTree, type TraceSpan } from "@/lib/traces/trace-builder";
-import { buildRecentTracesQuery } from "@/lib/lql/explore-links";
 import { TraceWaterfall } from "@/components/traces/TraceWaterfall";
 import { SpanDetailPanel } from "@/components/traces/SpanDetailPanel";
 import { Input } from "@/components/ui/input";
@@ -13,11 +17,27 @@ import {
   GitBranch,
   Sparkles,
   ArrowRight,
+  ArrowLeft,
   RefreshCw,
   AlertTriangle,
   Server,
   X,
 } from "lucide-react";
+
+const TIME_RANGE_OPTIONS: { value: TraceSearchTimeRange; label: string }[] = [
+  { value: "15m", label: "Last 15m" },
+  { value: "1h", label: "Last 1h" },
+  { value: "6h", label: "Last 6h" },
+  { value: "24h", label: "Last 24h" },
+  { value: "7d", label: "Last 7d" },
+];
+
+function parseMinDurationInput(raw: string): number | undefined {
+  const cleaned = raw.trim().replace(/ms$/i, "").trim();
+  if (!cleaned) return undefined;
+  const parsed = Number(cleaned);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
+}
 
 interface TraceSearchFormProps {
   traceId: string;
@@ -75,61 +95,206 @@ export default function TracesPage() {
   const navigate = useNavigate();
 
   const activeTraceId = searchParams.get("trace_id")?.trim() ?? "";
-  const activeService = searchParams.get("service")?.trim() ?? "";
-  const [selectedSpan, setSelectedSpan] = useState<TraceSpan | null>(null);
-  const [inspectorOpen, setInspectorOpen] = useState(false);
-  const [previousTraceId, setPreviousTraceId] = useState(activeTraceId);
-  if (previousTraceId !== activeTraceId) {
-    setPreviousTraceId(activeTraceId);
-    setSelectedSpan(null);
-    setInspectorOpen(false);
+  const urlService = searchParams.get("service")?.trim() ?? "";
+  const urlSpanId = searchParams.get("span_id")?.trim() ?? "";
+
+  // Structured trace filter state (draft + applied)
+  const [serviceFilter, setServiceFilter] = useState(urlService);
+  const [operationFilter, setOperationFilter] = useState("");
+  const [errorsOnlyFilter, setErrorsOnlyFilter] = useState(false);
+  const [statusClassFilter, setStatusClassFilter] = useState<TraceStatusFilter>("all");
+  const [minDurationInput, setMinDurationInput] = useState("");
+  const [timeRangeFilter, setTimeRangeFilter] = useState<TraceSearchTimeRange>("1h");
+  const [traceIdFilterInput, setTraceIdFilterInput] = useState("");
+
+  // Sync service filter when URL ?service= changes externally (e.g. from ServiceTopologyGraph)
+  const [previousUrlService, setPreviousUrlService] = useState(urlService);
+  if (previousUrlService !== urlService) {
+    setPreviousUrlService(urlService);
+    setServiceFilter(urlService);
   }
-
-  const selectedSpanForTrace =
-    selectedSpan?.trace_id === activeTraceId ? selectedSpan : null;
-
-  // TanStack query for trace events
+  // TanStack query for active trace events
   const traceQuery = useTraceEvents(activeTraceId);
 
-  // Fetch recent active traces for quick suggestions (filtered by service when set)
-  const recentTracesQuery = useQueryEvents(
-    buildRecentTracesQuery(activeService, 6),
-    {},
-    6,
-    !activeTraceId
+  const parsedMinDurationMs = parseMinDurationInput(minDurationInput);
+
+  const traceSearchLql = useMemo(
+    () =>
+      buildTraceSearchQuery({
+        service: serviceFilter || undefined,
+        operation: operationFilter || undefined,
+        errorsOnly: errorsOnlyFilter,
+        statusClass: statusClassFilter,
+        minDurationMs: parsedMinDurationMs,
+        timeRange: timeRangeFilter,
+        limit: 25,
+      }),
+    [
+      serviceFilter,
+      operationFilter,
+      errorsOnlyFilter,
+      statusClassFilter,
+      parsedMinDurationMs,
+      timeRangeFilter,
+    ]
   );
 
-  const handleSearch = (traceId: string) => {
-    const next = new URLSearchParams(searchParams);
-    if (traceId) {
-      next.set("trace_id", traceId);
-    } else {
-      next.delete("trace_id");
+  // Structured LQL trace search query (runs when browsing/searching traces)
+  const traceSearchQuery = useQueryEvents(traceSearchLql, {}, 25, !activeTraceId);
+
+  // Distinct services for the filter dropdown
+  const distinctServicesQuery = useQueryEvents(
+    "from events | distinct service | take 100",
+    {},
+    100,
+    true
+  );
+
+  const serviceOptions = useMemo(() => {
+    const set = new Set<string>();
+    const rows = distinctServicesQuery.data?.rows ?? [];
+    for (const row of rows) {
+      const name = String(row.service || row.distinct_service || "").trim();
+      if (name) set.add(name);
     }
-    setSearchParams(next);
-  };
-
-  const handleClearServiceFilter = () => {
-    const next = new URLSearchParams(searchParams);
-    next.delete("service");
-    setSearchParams(next);
-  };
-
-  const handleSelectTraceSuggestion = (traceId: string) => {
-    handleSearch(traceId);
-  };
+    if (serviceFilter) set.add(serviceFilter);
+    return Array.from(set).sort();
+  }, [distinctServicesQuery.data?.rows, serviceFilter]);
 
   const events = traceQuery.data?.rows;
   const traceTree = useMemo(() => buildTraceTree(events ?? []), [events]);
 
+  // Resolve selected span from ?span_id= when traceTree loads
+  const selectedSpanForTrace = useMemo(() => {
+    if (!activeTraceId || !urlSpanId) return null;
+    return (
+      traceTree.all_spans.find(
+        (span) => span.id === urlSpanId || span.span_id === urlSpanId
+      ) ?? null
+    );
+  }, [activeTraceId, urlSpanId, traceTree.all_spans]);
+
+  const isInspectorOpen = selectedSpanForTrace !== null;
+
+  const updateUrlParams = useCallback(
+    (updates: {
+      trace_id?: string | null;
+      service?: string | null;
+      span_id?: string | null;
+    }) => {
+      setSearchParams((prev) => {
+        const next = new URLSearchParams(prev);
+        for (const [key, value] of Object.entries(updates)) {
+          if (value) {
+            next.set(key, value);
+          } else {
+            next.delete(key);
+          }
+        }
+        return next;
+      });
+    },
+    [setSearchParams]
+  );
+
+  const handleSearchTraceId = (traceId: string) => {
+    updateUrlParams({
+      trace_id: traceId || null,
+      span_id: null,
+      service: serviceFilter || null,
+    });
+  };
+
+  const handleClearServiceFilter = () => {
+    setServiceFilter("");
+    updateUrlParams({ service: null });
+  };
+
+  const handleSelectTraceSuggestion = (traceId: string) => {
+    handleSearchTraceId(traceId);
+  };
+
+  const handleFilterSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const directTraceId = traceIdFilterInput.trim();
+    if (directTraceId) {
+      handleSearchTraceId(directTraceId);
+      return;
+    }
+    updateUrlParams({
+      trace_id: null,
+      span_id: null,
+      service: serviceFilter || null,
+    });
+  };
+
+  const handleServiceChange = (nextService: string) => {
+    setServiceFilter(nextService);
+    updateUrlParams({
+      service: nextService || null,
+    });
+  };
+
+  const handleClearFilters = () => {
+    setServiceFilter("");
+    setOperationFilter("");
+    setErrorsOnlyFilter(false);
+    setStatusClassFilter("all");
+    setMinDurationInput("");
+    setTimeRangeFilter("1h");
+    setTraceIdFilterInput("");
+    updateUrlParams({
+      service: null,
+      trace_id: null,
+      span_id: null,
+    });
+  };
+
+  const setSearchParamsRef = useRef(setSearchParams);
+  useEffect(() => {
+    setSearchParamsRef.current = setSearchParams;
+  }, [setSearchParams]);
+
   const handleSelectSpan = useCallback((span: TraceSpan) => {
-    setSelectedSpan(span);
-    setInspectorOpen(true);
-  }, [setSelectedSpan, setInspectorOpen]);
+    setSearchParamsRef.current((prev) => {
+      const next = new URLSearchParams(prev);
+      const traceId = prev.get("trace_id")?.trim() || span.trace_id;
+      if (traceId) {
+        next.set("trace_id", traceId);
+      } else {
+        next.delete("trace_id");
+      }
+      const spanId = span.span_id || span.id;
+      if (spanId) {
+        next.set("span_id", spanId);
+      } else {
+        next.delete("span_id");
+      }
+      return next;
+    });
+  }, []);
+
+  const handleInspectorOpenChange = (open: boolean) => {
+    if (!open && urlSpanId) {
+      updateUrlParams({ span_id: null });
+    }
+  };
+
+  const hasActiveSearchFilters = Boolean(
+    serviceFilter ||
+      operationFilter.trim() ||
+      errorsOnlyFilter ||
+      statusClassFilter !== "all" ||
+      parsedMinDurationMs !== undefined ||
+      timeRangeFilter !== "1h" ||
+      traceIdFilterInput.trim()
+  );
+
+  const traceResults = traceSearchQuery.data?.rows ?? [];
 
   return (
     <div className="flex flex-col h-[calc(100vh-4rem)] space-y-3 pb-2">
-      {/* Header & Search Bar */}
+      {/* Header & Quick Trace ID Lookup */}
       <div className="flex items-center justify-between gap-4 border-b border-border pb-3">
         <div className="flex items-center gap-3">
           <div className="h-8 w-8 rounded-lg bg-primary/10 flex items-center justify-center text-primary">
@@ -143,116 +308,349 @@ export default function TracesPage() {
           </div>
         </div>
 
-        {/* Trace ID Search Form */}
+        {/* Quick Trace ID Search Form */}
         <TraceSearchForm
           key={activeTraceId}
           traceId={activeTraceId}
-          loading={traceQuery.isLoading}
-          onSearch={handleSearch}
+          loading={Boolean(traceQuery.isLoading)}
+          onSearch={handleSearchTraceId}
         />
       </div>
 
-      {/* Active Service Filter Bar */}
-      {activeService && (
-        <div className="flex items-center gap-2 text-xs">
-          <span className="text-muted-foreground">Active filter:</span>
-          <Badge
-            variant="outline"
-            className="gap-1.5 pl-2.5 pr-1.5 py-0.5 text-xs font-mono border-primary/40 bg-primary/10 text-foreground"
+      {/* Structured Trace Filter Bar */}
+      <form
+        onSubmit={handleFilterSubmit}
+        aria-label="Trace Filters"
+        className="bg-card border border-border rounded-lg px-3 py-2 flex flex-wrap items-center gap-2"
+      >
+        {/* Service Dropdown */}
+        <div className="flex items-center gap-1.5">
+          <label
+            htmlFor="trace-filter-service"
+            className="text-[11px] font-medium text-muted-foreground"
           >
-            <Server className="h-3 w-3 text-primary" />
-            <span>service: {activeService}</span>
-            <button
-              type="button"
-              onClick={handleClearServiceFilter}
-              aria-label="Clear service filter"
-              className="ml-0.5 rounded-sm p-0.5 text-muted-foreground hover:text-foreground hover:bg-primary/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <X className="h-3 w-3" />
-            </button>
-          </Badge>
+            Service
+          </label>
+          <select
+            id="trace-filter-service"
+            aria-label="Service"
+            value={serviceFilter}
+            onChange={(event) => handleServiceChange(event.target.value)}
+            className="h-7 rounded-md border border-border bg-background px-2 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+          >
+            <option value="">All Services</option>
+            {serviceOptions.map((svc) => (
+              <option key={svc} value={svc}>
+                {svc}
+              </option>
+            ))}
+          </select>
         </div>
-      )}
+
+        {/* Operation / Route Input */}
+        <Input
+          value={operationFilter}
+          onChange={(event) => setOperationFilter(event.target.value)}
+          placeholder="Operation or route..."
+          aria-label="Operation or route"
+          className="h-7 w-40 text-xs font-mono"
+        />
+
+        {/* Errors Only Toggle */}
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          aria-pressed={errorsOnlyFilter}
+          onClick={() => setErrorsOnlyFilter((prev) => !prev)}
+          className={`h-7 text-xs gap-1.5 ${
+            errorsOnlyFilter
+              ? "border-rose-500/40 bg-rose-500/15 text-rose-300 hover:bg-rose-500/25"
+              : ""
+          }`}
+        >
+          <span
+            className={`h-1.5 w-1.5 rounded-full ${
+              errorsOnlyFilter ? "bg-rose-400" : "bg-muted-foreground/60"
+            }`}
+          />
+          Errors Only
+        </Button>
+
+        {/* Status Class Dropdown */}
+        <select
+          aria-label="Status class"
+          value={statusClassFilter}
+          onChange={(event) =>
+            setStatusClassFilter(event.target.value as TraceStatusFilter)
+          }
+          className="h-7 rounded-md border border-border bg-background px-2 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+        >
+          <option value="all">All Status</option>
+          <option value="error">Errors</option>
+          <option value="4xx">4xx</option>
+          <option value="5xx">5xx</option>
+        </select>
+
+        {/* Min Duration */}
+        <div className="flex items-center gap-1.5">
+          <label
+            htmlFor="trace-filter-min-duration"
+            className="text-[11px] font-medium text-muted-foreground"
+          >
+            Min Duration
+          </label>
+          <Input
+            id="trace-filter-min-duration"
+            value={minDurationInput}
+            onChange={(event) => setMinDurationInput(event.target.value)}
+            placeholder="e.g. 200ms"
+            aria-label="Min Duration"
+            className="h-7 w-24 text-xs font-mono"
+          />
+        </div>
+
+        {/* Time Range */}
+        <div className="flex items-center gap-1.5">
+          <label
+            htmlFor="trace-filter-range"
+            className="text-[11px] font-medium text-muted-foreground"
+          >
+            Range
+          </label>
+          <select
+            id="trace-filter-range"
+            aria-label="Time range"
+            value={timeRangeFilter}
+            onChange={(event) =>
+              setTimeRangeFilter(event.target.value as TraceSearchTimeRange)
+            }
+            className="h-7 rounded-md border border-border bg-background px-2 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+          >
+            {TIME_RANGE_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {/* Direct Trace ID Filter */}
+        <Input
+          value={traceIdFilterInput}
+          onChange={(event) => setTraceIdFilterInput(event.target.value)}
+          placeholder="Filter by Trace ID..."
+          aria-label="Filter by Trace ID"
+          className="h-7 flex-1 min-w-[140px] text-xs font-mono"
+        />
+
+        <Button type="submit" size="sm" className="h-7 text-xs px-3">
+          Search
+        </Button>
+
+        {hasActiveSearchFilters && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={handleClearFilters}
+            className="h-7 text-xs px-2 gap-1"
+          >
+            <X className="h-3 w-3" />
+            Reset
+          </Button>
+        )}
+
+        {activeTraceId && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => updateUrlParams({ trace_id: null, span_id: null })}
+            className="h-7 text-xs gap-1"
+          >
+            <ArrowLeft className="h-3 w-3" />
+            All Traces
+          </Button>
+        )}
+      </form>
 
       {/* Main Workspace */}
       <div className="flex-1 overflow-hidden">
         {!activeTraceId ? (
-          /* Empty Search State with Quick Suggestions */
-          <div className="h-full flex flex-col items-center justify-center space-y-6 max-w-xl mx-auto text-center p-6">
-            <div className="h-16 w-16 rounded-full bg-primary/10 flex items-center justify-center text-primary">
-              <GitBranch className="h-8 w-8" />
-            </div>
-
-            <div className="space-y-2">
-              <h2 className="text-lg font-bold">
-                {activeService ? `Recent Traces for ${activeService}` : "Inspect Distributed Traces"}
-              </h2>
-              <p className="text-xs text-muted-foreground">
-                Enter a <code>trace_id</code> above to reconstruct the entire parent-child span hierarchy and visualize checkpoint milestones on the micro-Gantt waterfall.
-              </p>
-            </div>
-
-            {/* Suggestions */}
-            {recentTracesQuery.isLoading ? (
-              <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                <RefreshCw className="h-3.5 w-3.5 animate-spin text-primary" />
-                <span>Loading recent traces…</span>
+          /* Trace Discovery & Search Results */
+          <div className="h-full overflow-y-auto p-2">
+            {/* Active Service Filter Badge */}
+            {serviceFilter && (
+              <div className="max-w-4xl mx-auto flex items-center gap-2 pb-2">
+                <Badge
+                  variant="secondary"
+                  className="text-xs font-mono gap-1.5 py-1 px-2.5"
+                >
+                  <Server className="h-3 w-3 text-primary" />
+                  <span>service: {serviceFilter}</span>
+                  <button
+                    type="button"
+                    aria-label="Clear service filter"
+                    onClick={handleClearServiceFilter}
+                    className="rounded-sm hover:bg-muted-foreground/20 p-0.5 transition-colors cursor-pointer"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </Badge>
               </div>
-            ) : recentTracesQuery.data?.rows && recentTracesQuery.data.rows.length > 0 ? (
-              <div className="w-full space-y-2 text-left pt-2">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
-                  <Sparkles className="h-3.5 w-3.5 text-primary" />
-                  {activeService ? `Recent Traces · ${activeService}` : "Recent Active Traces"}
+            )}
+
+            {traceSearchQuery.isLoading ? (
+              <div className="h-full flex flex-col items-center justify-center space-y-3">
+                <RefreshCw className="h-7 w-7 animate-spin text-primary" />
+                <span className="text-xs text-muted-foreground font-mono">
+                  Searching traces...
                 </span>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {recentTracesQuery.data.rows.map((r, i) => {
+              </div>
+            ) : traceSearchQuery.isError ? (
+              <div className="h-full flex flex-col items-center justify-center space-y-3 text-destructive p-6">
+                <AlertTriangle className="h-10 w-10" />
+                <p className="text-sm font-semibold">Failed to search traces</p>
+                <p className="text-xs font-mono text-muted-foreground">
+                  {traceSearchQuery.error?.message || "Unexpected error while querying traces"}
+                </p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => traceSearchQuery.refetch?.()}
+                  className="h-8 text-xs gap-1.5"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  Retry
+                </Button>
+              </div>
+            ) : traceResults.length > 0 ? (
+              <div className="max-w-4xl mx-auto space-y-3 py-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+                    <Sparkles className="h-3.5 w-3.5 text-primary" />
+                    {serviceFilter
+                      ? `Matching Traces for ${serviceFilter}`
+                      : hasActiveSearchFilters
+                      ? "Matching Traces"
+                      : "Recent Active Traces"}
+                  </span>
+                  <Badge variant="secondary" className="text-[10px] font-mono">
+                    {traceResults.length} {traceResults.length === 1 ? "trace" : "traces"}
+                  </Badge>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                  {traceResults.map((r, i) => {
                     const tid = String(r.trace_id || "");
                     const svc = String(r.service || "service");
                     const dur = Number(r.max_duration_ms || 0);
+                    const count = Number(r.event_count || 0);
 
                     return (
                       <div
-                        key={i}
+                        key={`${tid}-${svc}-${i}`}
                         onClick={() => handleSelectTraceSuggestion(tid)}
-                        className="p-2.5 rounded-lg border border-border bg-card hover:bg-accent/40 cursor-pointer transition-colors space-y-1 group"
+                        className="p-3 rounded-lg border border-border bg-card hover:bg-accent/40 cursor-pointer transition-colors space-y-1.5 group"
                       >
-                        <div className="flex items-center justify-between text-xs font-mono">
-                          <span className="font-semibold text-primary truncate max-w-[130px]">{tid.substring(0, 14)}…</span>
-                          <Badge variant="outline" className="text-[10px] text-emerald-400">
+                        <div className="flex items-center justify-between gap-2 text-xs font-mono">
+                          <span
+                            className="font-semibold text-primary truncate max-w-[150px]"
+                            title={tid}
+                          >
+                            {tid.substring(0, 14)}…
+                          </span>
+                          <Badge
+                            variant="outline"
+                            className={`text-[10px] ${
+                              dur >= 500
+                                ? "text-amber-400 border-amber-500/40"
+                                : "text-emerald-400 border-emerald-500/30"
+                            }`}
+                          >
                             {dur}ms
                           </Badge>
                         </div>
-                        <div className="flex items-center justify-between text-[10px] text-muted-foreground">
-                          <span>{svc}</span>
-                          <ArrowRight className="h-3 w-3 opacity-0 group-hover:opacity-100 transition-opacity" />
+                        <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="font-mono truncate">{svc}</span>
+                            {count > 0 && (
+                              <span className="text-[10px] text-muted-foreground/80">
+                                • {count} spans
+                              </span>
+                            )}
+                          </div>
+                          <ArrowRight className="h-3 w-3 opacity-0 group-hover:opacity-100 transition-opacity flex-shrink-0" />
                         </div>
                       </div>
                     );
                   })}
                 </div>
               </div>
-            ) : activeService ? (
-              <div className="w-full rounded-lg border border-border bg-card/60 p-4 space-y-2.5">
-                <p className="text-xs text-muted-foreground">
-                  No recent traces found for service <code className="font-mono text-foreground">{activeService}</code>.
-                </p>
-                <Button variant="outline" size="sm" onClick={handleClearServiceFilter} className="h-7 text-xs gap-1.5">
-                  <X className="h-3 w-3" />
-                  Clear service filter
-                </Button>
+            ) : (
+              <div className="h-full flex flex-col items-center justify-center space-y-4 max-w-xl mx-auto text-center p-6">
+                <div className="h-14 w-14 rounded-full bg-primary/10 flex items-center justify-center text-primary">
+                  <GitBranch className="h-7 w-7" />
+                </div>
+                <div className="space-y-1.5">
+                  <h2 className="text-lg font-bold">
+                    {hasActiveSearchFilters
+                      ? "No matching traces found"
+                      : "Inspect Distributed Traces"}
+                  </h2>
+                  <p className="text-xs text-muted-foreground">
+                    {serviceFilter ? (
+                      <>
+                        No recent traces found for service{" "}
+                        <code className="font-mono text-foreground">{serviceFilter}</code>.
+                      </>
+                    ) : hasActiveSearchFilters ? (
+                      "Try widening your time window, lowering the duration threshold, or clearing active filters."
+                    ) : (
+                      "Filter by service, operation, status, or duration above, or enter a trace_id to reconstruct the span waterfall."
+                    )}
+                  </p>
+                </div>
+                {hasActiveSearchFilters && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={handleClearFilters}
+                    className="h-8 text-xs"
+                  >
+                    Clear Filters
+                  </Button>
+                )}
               </div>
-            ) : null}
+            )}
           </div>
         ) : traceQuery.isLoading ? (
           <div className="h-full flex flex-col items-center justify-center space-y-3">
             <RefreshCw className="h-8 w-8 animate-spin text-primary" />
-            <span className="text-xs text-muted-foreground font-mono">Reconstructing trace waterfall...</span>
+            <span className="text-xs text-muted-foreground font-mono">
+              Reconstructing trace waterfall...
+            </span>
           </div>
         ) : traceQuery.isError ? (
           <div className="h-full flex flex-col items-center justify-center space-y-3 text-destructive p-6">
             <AlertTriangle className="h-10 w-10" />
             <p className="text-sm font-semibold">Failed to fetch trace events</p>
-            <p className="text-xs font-mono text-muted-foreground">{traceQuery.error.message}</p>
+            <p className="text-xs font-mono text-muted-foreground">
+              {traceQuery.error?.message || "Unexpected error while loading trace"}
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => traceQuery.refetch?.()}
+              className="h-8 text-xs gap-1.5"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              Retry
+            </Button>
           </div>
         ) : !events || events.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center space-y-2 text-center p-6">
@@ -274,9 +672,11 @@ export default function TracesPage() {
       {/* Slide-over Span & Lifecycle Inspector */}
       <SpanDetailPanel
         span={selectedSpanForTrace}
-        open={inspectorOpen && selectedSpanForTrace !== null}
-        onOpenChange={setInspectorOpen}
-        onReconstructCortex={(id) => navigate(`/incidents?incident_id=${encodeURIComponent(id)}`)}
+        open={isInspectorOpen}
+        onOpenChange={handleInspectorOpenChange}
+        onReconstructCortex={(id) =>
+          navigate(`/incidents?incident_id=${encodeURIComponent(id)}`)
+        }
       />
     </div>
   );

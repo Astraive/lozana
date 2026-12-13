@@ -123,7 +123,8 @@ describe("TracesPage service query filtering", () => {
     renderTraces("/traces?service=payments");
 
     const passedQuery = mockUseQueryEvents.mock.calls[0]?.[0] as string;
-    expect(passedQuery).toContain('where trace_id != "" and service = "payments"');
+    expect(passedQuery).toContain('where trace_id != ""');
+    expect(passedQuery).toContain('where service = "payments"');
     expect(screen.getByText("service: payments")).toBeTruthy();
     expect(screen.getByText("tr_payments_00…")).toBeTruthy();
 
@@ -150,7 +151,7 @@ describe("TracesPage service query filtering", () => {
     renderTraces("/traces?service=quiet-service");
 
     expect(screen.getByText(/No recent traces found for service/i)).toBeTruthy();
-    expect(screen.getByText("quiet-service")).toBeTruthy();
+    expect(screen.getAllByText("quiet-service").length).toBeGreaterThan(0);
     expect(screen.queryByText("Recent Active Traces")).toBeNull();
   });
 });
