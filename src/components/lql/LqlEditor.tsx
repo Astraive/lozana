@@ -1,20 +1,17 @@
 import { useEffect, useRef } from "react";
-import Editor, { type OnMount } from "@monaco-editor/react";
+import Editor, { type BeforeMount, type OnMount } from "@monaco-editor/react";
 import type * as MonacoType from "monaco-editor";
-import { useAppStore } from "@/stores/app.store";
+import { useTheme } from "@/components/layout/theme-provider";
 import { LQL_LANGUAGE_ID } from "@/lib/lql/monaco-lql";
 import { initializeLqlMonaco } from "@/lib/lql/setup";
-import {
-  registerLqlModelCustomAttributes,
-  unregisterLqlModelCustomAttributes,
-} from "@/lib/lql/completion-provider";
+import * as completionProvider from "@/lib/lql/completion-provider";
 import { LQL_MARKER_OWNER, mapLqlDiagnosticsToMarkers } from "@/lib/lql/diagnostics";
 import type { LqlDiagnostic } from "@/lib/api/events";
 import { cn } from "@/lib/utils";
 
 export interface LqlEditorProps {
   value: string;
-  onChange: (value: string) => void;
+  onChange?: (value: string) => void;
   height?: string | number;
   className?: string;
   ariaLabel?: string;
@@ -24,6 +21,22 @@ export interface LqlEditorProps {
   onExecute?: () => void;
   onMount?: OnMount;
   options?: MonacoType.editor.IStandaloneEditorConstructionOptions;
+}
+
+const DEFAULT_OPTIONS: MonacoType.editor.IStandaloneEditorConstructionOptions = {
+  minimap: { enabled: false },
+  fontSize: 13,
+  lineNumbers: "on",
+  lineNumbersMinChars: 3,
+  scrollBeyondLastLine: false,
+  wordWrap: "on",
+  automaticLayout: true,
+  padding: { top: 6, bottom: 6 },
+  suggestOnTriggerCharacters: true,
+};
+
+export function resolveMonacoLqlTheme(resolvedTheme: "dark" | "light"): "lozana-dark" | "lozana-light" {
+  return resolvedTheme === "light" ? "lozana-light" : "lozana-dark";
 }
 
 export function LqlEditor({
@@ -39,7 +52,8 @@ export function LqlEditor({
   onMount,
   options,
 }: LqlEditorProps) {
-  const { theme } = useAppStore();
+  const { resolvedTheme } = useTheme();
+  const monacoTheme = resolveMonacoLqlTheme(resolvedTheme);
 
   const editorRef = useRef<MonacoType.editor.IStandaloneCodeEditor | null>(null);
   const monacoRef = useRef<typeof MonacoType | null>(null);
@@ -95,12 +109,16 @@ export function LqlEditor({
   useEffect(() => {
     return () => {
       if (modelUriRef.current) {
-        unregisterLqlModelCustomAttributes(modelUriRef.current);
+        completionProvider.unregisterLqlModelCustomAttributes?.(modelUriRef.current);
         modelUriRef.current = null;
       }
       clearMarkers();
     };
   }, []);
+
+  const handleBeforeMount: BeforeMount = (monaco) => {
+    initializeLqlMonaco(monaco);
+  };
 
   const handleMount: OnMount = (editor, monaco) => {
     editorRef.current = editor;
@@ -108,17 +126,19 @@ export function LqlEditor({
 
     initializeLqlMonaco(monaco, () => [...customAttributesRef.current]);
 
-    const model = typeof editor.getModel === "function" ? editor.getModel() : null;
+    const model = typeof editor?.getModel === "function" ? editor.getModel() : null;
     const uri = typeof model?.uri?.toString === "function" ? model.uri.toString() : null;
     if (uri) {
       modelUriRef.current = uri;
-      registerLqlModelCustomAttributes(uri, () => [...customAttributesRef.current]);
+      completionProvider.registerLqlModelCustomAttributes?.(uri, () => [
+        ...customAttributesRef.current,
+      ]);
     }
 
     if (
-      typeof editor.addCommand === "function" &&
-      monaco.KeyMod &&
-      monaco.KeyCode
+      typeof editor?.addCommand === "function" &&
+      monaco?.KeyMod &&
+      monaco?.KeyCode
     ) {
       editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
         onExecuteRef.current?.();
@@ -130,7 +150,7 @@ export function LqlEditor({
       model &&
       diagnostics &&
       diagnostics.length > 0 &&
-      typeof monaco.editor?.setModelMarkers === "function"
+      typeof monaco?.editor?.setModelMarkers === "function"
     ) {
       const markers = mapLqlDiagnosticsToMarkers(valueRef.current, diagnostics, {
         executedQuery,
@@ -145,7 +165,7 @@ export function LqlEditor({
   const handleChange = (nextValue: string | undefined) => {
     // Clear stale inline error markers as soon as the user edits the query.
     clearMarkers();
-    onChange(nextValue ?? "");
+    onChange?.(nextValue ?? "");
   };
 
   return (
@@ -153,20 +173,21 @@ export function LqlEditor({
       <Editor
         height={height}
         language={LQL_LANGUAGE_ID}
-        theme={theme === "light" ? "lozana-light" : "lozana-dark"}
+        theme={monacoTheme}
         value={value}
         onChange={handleChange}
+        beforeMount={handleBeforeMount}
         onMount={handleMount}
+        loading={
+          <div
+            aria-busy="true"
+            className="h-full w-full bg-editor-surface text-muted-foreground flex items-center px-3 font-mono text-xs"
+          >
+            Loading LQL editor...
+          </div>
+        }
         options={{
-          minimap: { enabled: false },
-          fontSize: 13,
-          lineNumbers: "on",
-          lineNumbersMinChars: 3,
-          scrollBeyondLastLine: false,
-          wordWrap: "on",
-          automaticLayout: true,
-          padding: { top: 6, bottom: 6 },
-          suggestOnTriggerCharacters: true,
+          ...DEFAULT_OPTIONS,
           ariaLabel,
           ...options,
         }}

@@ -261,7 +261,7 @@ function PanelEditorForm({ panel, open, onOpenChange, onSave }: PanelEditorModal
                 <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
                   LQL Query
                 </label>
-                <div className="h-32 rounded border border-border/80 overflow-hidden">
+                <div className="h-32 rounded border border-border/80 overflow-hidden bg-editor-surface">
                   <LqlEditor
                     value={query}
                     onChange={(val) => setQuery(val)}
