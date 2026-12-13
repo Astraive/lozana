@@ -1,4 +1,20 @@
-import { toFiniteNumber } from "@/lib/explore-schema";
+/**
+ * Nullish-safe finite number parser.
+ * Preserves `0` and numeric strings like `"0"` or `"42.5"`.
+ * Rejects `null`, `undefined`, booleans, empty/whitespace strings, NaN, and Infinity.
+ */
+export function toFiniteNumber(value: unknown): number | undefined {
+  if (typeof value === "number") {
+    return Number.isFinite(value) ? value : undefined;
+  }
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (trimmed === "") return undefined;
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) ? parsed : undefined;
+  }
+  return undefined;
+}
 
 /**
  * Value columns a time-series query can emit, in priority order.
@@ -89,11 +105,11 @@ export function resolveMetricValue(row: Record<string, unknown>, valueField?: st
   return toFiniteNumber(raw) ?? 0;
 }
 
-export interface TimeSeriesPoint {
+export type TimeSeriesPoint = {
   timestamp: string;
   value: number;
   service: string;
-}
+};
 
 /** Map query rows into the normalized shape consumed by TimeSeriesChart. */
 export function buildTimeSeriesData(

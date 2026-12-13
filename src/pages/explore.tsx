@@ -1,14 +1,11 @@
 import { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
-import Editor, { type OnMount } from "@monaco-editor/react";
 import type * as MonacoType from "monaco-editor";
 import { listDatabaseConnections } from "@/lib/api/events";
 import { shouldSyncUrlQuery, resolveQueryError } from "@/lib/page-logic";
 import { useQueryEvents } from "@/lib/hooks";
 import { useQueryStore } from "@/stores/query.store";
 import { useAppStore } from "@/stores/app.store";
-import { LQL_LANGUAGE_ID } from "@/lib/lql/monaco-lql";
-import { initializeLqlMonaco } from "@/lib/lql/setup";
 import {
   analyzeQueryResultSchema,
   buildExploreBarData,
@@ -29,6 +26,7 @@ import {
   clearLqlFilterAndGroupStages,
   applyTimeRangeToLql,
 } from "@/lib/lql/query-contract";
+import { LqlEditor } from "@/components/lql/LqlEditor";
 import {
   parseTimeRangeFromSearchParams,
   timeRangeEquals,
@@ -51,6 +49,7 @@ import { BarChart } from "@/components/charts/BarChart";
 import { PieChart } from "@/components/charts/PieChart";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { Sheet, SheetContent } from "@/components/ui/sheet";
 import {
   Play,
   AlignLeft,
@@ -72,6 +71,7 @@ import {
   Split,
   AlertTriangle,
   RefreshCw,
+  Filter,
 } from "lucide-react";
 import { toast } from "sonner";
 import type { LozaEvent } from "@/types/event";
@@ -89,7 +89,6 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const {
-    theme,
     activeDatabaseConnection,
     setActiveDatabaseConnection,
     timeRange,
@@ -106,7 +105,6 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     updateActiveTabQuery,
     togglePinFacet,
     addHistoryEntry,
-    saveQuery,
     getActiveQuery,
   } = useQueryStore();
 
@@ -121,6 +119,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   // Drawers & Modals
   const [snippetsOpen, setSnippetsOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [facetsOpen, setFacetsOpen] = useState(false);
   const [saveDialogOpen, setSaveDialogOpen] = useState(false);
   const [selectedEvent, setSelectedEvent] = useState<LozaEvent | Record<string, unknown> | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -245,15 +244,9 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   }, []);
 
   // Monaco Editor Mount
-  const handleEditorDidMount: OnMount = (editor, monaco) => {
+  const handleEditorDidMount = useCallback((editor: MonacoType.editor.IStandaloneCodeEditor) => {
     editorRef.current = editor;
-    initializeLqlMonaco(monaco);
-
-    // Keyboard shortcut: Ctrl+Enter or Cmd+Enter to execute
-    editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
-      handleExecute();
-    });
-  };
+  }, []);
 
   const rows = useMemo(() => queryResult.data?.rows ?? [], [queryResult.data?.rows]);
   const columns = useMemo(() => queryResult.data?.columns ?? [], [queryResult.data?.columns]);
@@ -452,15 +445,17 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const queryErrorDisplay = resolveQueryError(queryResult.error);
 
   return (
-    <div className="flex flex-col h-[calc(100vh-4rem)] space-y-3">
+    <>
+      <h1 className="sr-only">Explore</h1>
+      <div className="flex flex-col min-h-[calc(100vh-4rem)] lg:h-[calc(100vh-4rem)] space-y-3 min-w-0">
       {/* Top Header & Tab Bar */}
-      <div className="flex items-center justify-between border-b border-border pb-2 px-1">
-        <div className="flex items-center gap-1.5 overflow-x-auto flex-1 mr-4">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-border pb-2 px-1">
+        <div className="flex items-center gap-1.5 overflow-x-auto min-w-0 flex-1">
           {tabs.map((t) => (
             <div
               key={t.id}
               onClick={() => setActiveTabId(t.id)}
-              className={`flex items-center gap-2 px-3 py-1.5 rounded-t-md text-xs font-medium cursor-pointer border border-b-0 transition-colors ${
+              className={`flex items-center gap-2 px-3 py-1.5 rounded-t-md text-xs font-medium cursor-pointer border border-b-0 transition-colors shrink-0 ${
                 t.id === activeTabId
                   ? "bg-card text-foreground border-border shadow-sm"
                   : "bg-muted/40 text-muted-foreground border-transparent hover:bg-muted/70"
@@ -487,14 +482,14 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
             variant="ghost"
             size="sm"
             onClick={() => addTab()}
-            className="h-7 text-xs px-2 gap-1 text-muted-foreground hover:text-foreground"
+            className="h-7 text-xs px-2 gap-1 text-muted-foreground hover:text-foreground shrink-0"
           >
             <Plus className="h-3.5 w-3.5" />
             New Tab
           </Button>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap shrink-0">
           <Button
             variant="outline"
             size="sm"
@@ -529,9 +524,9 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
             variant="outline"
             size="sm"
             onClick={() => setSaveDialogOpen(true)}
-            className="h-7 text-xs gap-1.5 border-primary/40 text-primary hover:bg-primary/10"
+            className="h-7 text-xs gap-1.5"
           >
-            <Bookmark className="h-3.5 w-3.5" />
+            <Bookmark className="h-3.5 w-3.5 text-primary" />
             Save Query
           </Button>
 
@@ -573,34 +568,22 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
       ) : (
         <Card className="bg-card border-border shadow-sm flex-shrink-0">
           <CardContent className="p-3 space-y-2">
-            <div className="h-28 rounded-md overflow-hidden border border-border/80">
-              <Editor
-                height="100%"
-                language={LQL_LANGUAGE_ID}
-                theme={theme === "light" ? "lozana-light" : "lozana-dark"}
+            <div className="h-28 rounded-md overflow-hidden border border-border/80 bg-editor-surface">
+              <LqlEditor
                 value={activeQuery}
-                onChange={(val) => updateActiveTabQuery(val || "")}
+                onChange={(val) => updateActiveTabQuery(val)}
+                onExecute={handleExecute}
                 onMount={handleEditorDidMount}
-                options={{
-                  minimap: { enabled: false },
-                  fontSize: 13,
-                  lineNumbers: "on",
-                  lineNumbersMinChars: 3,
-                  scrollBeyondLastLine: false,
-                  wordWrap: "on",
-                  automaticLayout: true,
-                  padding: { top: 6, bottom: 6 },
-                  suggestOnTriggerCharacters: true,
-                }}
               />
             </div>
 
-            <div className="flex items-center justify-between pt-1">
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
                 <select
                   aria-label="Database connection"
                   value={activeDatabaseConnection}
                   onChange={(event) => setActiveDatabaseConnection(event.target.value)}
-                  className="h-8 rounded-md border border-border bg-background px-2 text-xs"
+                  className="h-8 max-w-full rounded-md border border-border bg-background px-2 text-xs"
                 >
                   <option value="">Primary connection</option>
                   {databaseConnections.map((connection) => (
@@ -609,12 +592,11 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                     </option>
                   ))}
                 </select>
-              <div className="flex items-center gap-3">
                 <Button
                   onClick={() => handleExecute()}
                   disabled={queryResult.isLoading}
                   size="sm"
-                  className="h-8 gap-1.5 bg-primary text-primary-foreground font-semibold"
+                  className="h-8 gap-1.5 bg-primary text-primary-foreground font-semibold shrink-0"
                 >
                   {queryResult.isLoading ? (
                     <RefreshCw className="h-3.5 w-3.5 animate-spin" />
@@ -629,13 +611,13 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                   size="sm"
                   onClick={handleFormat}
                   title="Format LQL (Shift+Alt+F)"
-                  className="h-8 gap-1.5 text-xs"
+                  className="h-8 gap-1.5 text-xs shrink-0"
                 >
                   <AlignLeft className="h-3.5 w-3.5" />
                   Format
                 </Button>
 
-                <span className="text-[11px] text-muted-foreground flex items-center gap-1">
+                <span className="hidden sm:flex text-[11px] text-muted-foreground items-center gap-1">
                   <kbd className="px-1.5 py-0.5 rounded border border-border bg-muted/60 text-[10px] font-mono">
                     Ctrl
                   </kbd>
@@ -646,10 +628,10 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                 </span>
               </div>
 
-              <div className="flex items-center gap-3 text-xs text-muted-foreground">
+              <div className="flex items-center gap-3 text-xs text-muted-foreground shrink-0">
                 {queryResult.data?.duration_ms !== undefined && (
                   <div className="flex items-center gap-1 font-mono">
-                    <Zap className="h-3.5 w-3.5 text-amber-400" />
+                    <Zap className="h-3.5 w-3.5 text-warning" />
                     <span>{queryResult.data.duration_ms}ms</span>
                   </div>
                 )}
@@ -676,18 +658,20 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
       )}
 
       {/* Results Workspace: Facet Sidebar + Visualizations */}
-      <div className="flex-1 flex gap-3 overflow-hidden">
-        {/* Facet Discovery Sidebar */}
-        <FacetSidebar
-          events={rows}
-          onAddFilter={handleAddFilterFromFacet}
-          onGroupBy={handleGroupByFromFacet}
-          pinnedFacets={pinnedFacets}
-          onTogglePinFacet={togglePinFacet}
-        />
+      <div className="flex-1 flex gap-3 overflow-hidden min-w-0">
+        {/* Desktop Facet Discovery Sidebar */}
+        <div className="hidden lg:flex shrink-0 h-full">
+          <FacetSidebar
+            events={rows}
+            onAddFilter={handleAddFilterFromFacet}
+            onGroupBy={handleGroupByFromFacet}
+            pinnedFacets={pinnedFacets}
+            onTogglePinFacet={togglePinFacet}
+          />
+        </div>
 
         {/* Center Results Container */}
-        <div className="flex-1 flex flex-col overflow-hidden bg-card border border-border rounded-lg shadow-sm">
+        <div className="flex-1 min-w-0 flex flex-col overflow-hidden bg-card border border-border rounded-lg shadow-sm">
           {/* Active Filters & Grouping Chip Strip */}
           {activeQueryChips.length > 0 && (
             <div
@@ -725,62 +709,73 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
               </button>
             </div>
           )}
-
           {/* Result Toolbar */}
-          <div className="flex items-center justify-between p-2 border-b border-border bg-card/60 flex-shrink-0">
-            {/* View switcher */}
-            <div className="flex items-center gap-1 bg-muted p-0.5 rounded-md">
-              {[
-                { key: "table" as const, label: "Table", icon: TableIcon },
-                { key: "timeseries" as const, label: "Time Series", icon: LineChart },
-                { key: "bar" as const, label: "Bar", icon: BarChart2 },
-                { key: "pie" as const, label: "Pie", icon: PieIcon },
-                { key: "json" as const, label: "JSON", icon: FileJson },
-              ].map(({ key, label, icon: Icon }) => {
-                const availability = viewAvailability[key];
-                const isDisabled = !availability.enabled;
-                const isSelected = effectiveView === key;
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 p-2 border-b border-border bg-card/60 flex-shrink-0">
+            {/* Mobile Facets trigger + View switcher */}
+            <div className="flex items-center gap-2 min-w-0">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setFacetsOpen(true)}
+                className="lg:hidden h-7 text-xs gap-1.5 shrink-0"
+              >
+                <Filter className="h-3.5 w-3.5 text-primary" />
+                Facets
+              </Button>
 
-                return (
-                  <div
-                    key={key}
-                    className="relative group"
-                    title={isDisabled ? availability.reason : undefined}
-                  >
-                    <button
-                      type="button"
-                      disabled={isDisabled}
-                      aria-selected={isSelected}
-                      aria-disabled={isDisabled}
-                      onClick={() => {
-                        if (!isDisabled) setActiveView(key);
-                      }}
-                      className={`flex items-center gap-1.5 px-2.5 py-1 text-xs rounded font-medium transition-colors ${
-                        isDisabled
-                          ? "text-muted-foreground opacity-40 cursor-not-allowed"
-                          : isSelected
-                            ? "bg-primary/15 text-primary border border-primary/30 shadow-xs"
-                            : "text-muted-foreground hover:text-foreground"
-                      }`}
+              <div className="flex items-center flex-wrap gap-1 bg-muted p-0.5 rounded-md max-w-full">
+                {[
+                  { key: "table" as const, label: "Table", icon: TableIcon },
+                  { key: "timeseries" as const, label: "Time Series", icon: LineChart },
+                  { key: "bar" as const, label: "Bar", icon: BarChart2 },
+                  { key: "pie" as const, label: "Pie", icon: PieIcon },
+                  { key: "json" as const, label: "JSON", icon: FileJson },
+                ].map(({ key, label, icon: Icon }) => {
+                  const availability = viewAvailability[key];
+                  const isDisabled = !availability.enabled;
+                  const isSelected = effectiveView === key;
+
+                  return (
+                    <div
+                      key={key}
+                      className="relative group shrink-0"
+                      title={isDisabled ? availability.reason : undefined}
                     >
-                      <Icon className="h-3 w-3" />
-                      <span>{label}</span>
-                    </button>
-                    {isDisabled && availability.reason && (
-                      <div
-                        role="tooltip"
-                        className="pointer-events-none hidden group-hover:block group-focus-within:block absolute left-1/2 -translate-x-1/2 top-full mt-1.5 z-30 whitespace-nowrap px-2.5 py-1 rounded bg-popover border border-border text-[11px] text-popover-foreground shadow-lg"
+                      <button
+                        type="button"
+                        disabled={isDisabled}
+                        aria-selected={isSelected}
+                        aria-disabled={isDisabled}
+                        onClick={() => {
+                          if (!isDisabled) setActiveView(key);
+                        }}
+                        className={`flex items-center gap-1.5 px-2.5 py-1 text-xs rounded font-medium transition-colors whitespace-nowrap ${
+                          isDisabled
+                            ? "text-muted-foreground opacity-40 cursor-not-allowed"
+                            : isSelected
+                              ? "bg-primary/15 text-primary border border-primary/30 shadow-xs"
+                              : "text-muted-foreground hover:text-foreground"
+                        }`}
                       >
-                        {availability.reason}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
+                        <Icon className="h-3 w-3" />
+                        <span>{label}</span>
+                      </button>
+                      {isDisabled && availability.reason && (
+                        <div
+                          role="tooltip"
+                          className="pointer-events-none hidden group-hover:block group-focus-within:block absolute left-1/2 -translate-x-1/2 top-full mt-1.5 z-30 whitespace-nowrap px-2.5 py-1 rounded bg-popover border border-border text-[11px] text-popover-foreground shadow-lg"
+                        >
+                          {availability.reason}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             </div>
 
             {/* Export & Actions */}
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center justify-end gap-1.5 flex-wrap shrink-0">
               <Button variant="outline" size="sm" onClick={handleExportCsv} className="h-7 text-xs gap-1">
                 <Download className="h-3 w-3" />
                 CSV
@@ -810,7 +805,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
           )}
 
           {/* View Content Area */}
-          <div className="flex-1 overflow-auto p-2">
+          <div className="flex-1 overflow-auto p-2 min-w-0">
             {effectiveView === "table" && (
               <EventDataGrid
                 events={rows}
@@ -838,6 +833,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                     showLegend={timeSeriesResult.series.length > 0}
                     height={340}
                     title="Time Series Chart"
+                    titleAs="h2"
                     enableTableToggle
                   />
                 </div>
@@ -854,6 +850,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                     showLegend={barResult.series.length > 1}
                     height={340}
                     title="Bar Aggregation Chart"
+                    titleAs="h2"
                     enableTableToggle
                   />
                 </div>
@@ -867,6 +864,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                     data={pieResult.data}
                     height={340}
                     title="Distribution Pie Chart"
+                    titleAs="h2"
                     enableTableToggle
                   />
                 </div>
@@ -881,6 +879,26 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
           </div>
         </div>
       </div>
+
+      {/* Mobile Facet Sidebar Drawer */}
+      <Sheet open={facetsOpen} onOpenChange={setFacetsOpen}>
+        <SheetContent side="left" className="w-[85vw] max-w-xs p-0 pt-10 flex flex-col">
+          <FacetSidebar
+            events={rows}
+            onAddFilter={(field, op, value) => {
+              handleAddFilterFromFacet(field, op, value);
+              setFacetsOpen(false);
+            }}
+            onGroupBy={(field) => {
+              handleGroupByFromFacet(field);
+              setFacetsOpen(false);
+            }}
+            pinnedFacets={pinnedFacets}
+            onTogglePinFacet={togglePinFacet}
+            className="w-full border-r-0 bg-transparent"
+          />
+        </SheetContent>
+      </Sheet>
 
       {/* Drawers and Modals */}
       <QuerySnippetsDrawer
@@ -916,19 +934,12 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
         onOpenChange={setDiffModalOpen}
         onClearDiff={() => setDiffState({ query: submittedQuery, events: [] })}
       />
-
       <SaveQueryDialog
         open={saveDialogOpen}
         onOpenChange={setSaveDialogOpen}
-        mode="create"
         initialQuery={activeQuery}
-        onSave={(title, query) => {
-          const saved = saveQuery({ title, query });
-          if (saved) {
-            toast.success(`Saved query "${saved.title}"`);
-          }
-        }}
       />
-    </div>
+      </div>
+    </>
   );
 }

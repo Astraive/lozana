@@ -1,3 +1,7 @@
+import { toFiniteNumber } from "@/lib/timeseries-data";
+
+export { toFiniteNumber };
+
 export type ColumnRole = "temporal" | "numeric" | "categorical";
 
 export type ExploreViewKey = "table" | "timeseries" | "bar" | "pie" | "json";
@@ -144,24 +148,6 @@ const TIME_ONLY_RE = /^\d{2}:\d{2}(?::\d{2})?$/;
 
 export function getSeriesColor(index: number): string {
   return CHART_SERIES_COLORS[index % CHART_SERIES_COLORS.length];
-}
-
-/**
- * Nullish-safe finite number parser.
- * Preserves `0` and numeric strings like `"0"` or `"42.5"`.
- * Rejects `null`, `undefined`, booleans, empty/whitespace strings, NaN, and Infinity.
- */
-export function toFiniteNumber(value: unknown): number | undefined {
-  if (typeof value === "number") {
-    return Number.isFinite(value) ? value : undefined;
-  }
-  if (typeof value === "string") {
-    const trimmed = value.trim();
-    if (trimmed === "") return undefined;
-    const parsed = Number(trimmed);
-    return Number.isFinite(parsed) ? parsed : undefined;
-  }
-  return undefined;
 }
 
 function isTemporalColumnName(name: string): boolean {

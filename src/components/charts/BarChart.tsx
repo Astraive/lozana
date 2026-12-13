@@ -35,6 +35,8 @@ export interface BarChartProps {
   summary?: string
   /** When true, renders a compact Chart / Table view toggle for standalone usage. */
   enableTableToggle?: boolean
+  /** Heading level used for the standalone title when enableTableToggle is true. Defaults to "h4". */
+  titleAs?: "h2" | "h3" | "h4" | "h5" | "h6"
 }
 
 const CHART_TABLE_OPTIONS = [
@@ -77,8 +79,10 @@ export function BarChart({
   title,
   summary,
   enableTableToggle = false,
+  titleAs = "h4",
 }: BarChartProps) {
   const [viewMode, setViewMode] = useState<"chart" | "table">("chart")
+  const TitleTag = titleAs
   const summaryId = useId()
   const resolvedSeries: ChartSeriesDescriptor[] =
     series && series.length > 0
@@ -120,7 +124,7 @@ export function BarChart({
       {enableTableToggle && (
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">
-            {title && <h4 className="text-xs font-semibold text-foreground truncate">{title}</h4>}
+            {title && <TitleTag className="text-xs font-semibold text-foreground truncate">{title}</TitleTag>}
             <p className="text-[11px] font-mono text-muted-foreground truncate">{resolvedSummary}</p>
           </div>
           <ViewModeToggle
