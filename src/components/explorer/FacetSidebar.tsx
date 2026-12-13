@@ -12,8 +12,10 @@ import {
   Filter,
 } from "lucide-react";
 import type { LozaEvent } from "@/types/event";
+import { getServiceName, normalizeLozaEvent } from "@/lib/events/normalize";
 import { LQL_CANONICAL_FIELDS } from "@/lib/lql/monaco-lql";
 import { isLqlIdentifier } from "@/lib/lql/query-contract";
+import { cn } from "@/lib/utils";
 
 interface FacetValue {
   value: string;
@@ -34,6 +36,7 @@ interface FacetSidebarProps {
   onGroupBy?: (field: string) => void;
   pinnedFacets?: string[];
   onTogglePinFacet?: (facetKey: string) => void;
+  className?: string;
 }
 
 export const MAX_ATTR_FLATTEN_DEPTH = 3;
@@ -68,37 +71,6 @@ export const STANDARD_FACET_FIELDS: readonly StandardFacetField[] =
   RAW_STANDARD_FACET_FIELDS.filter((field) =>
     CANONICAL_LQL_FIELD_SET.has(field.canonicalKey),
   );
-
-function readScalarAtPath(record: Record<string, unknown>, path: string): string | null {
-  const direct = toScalarFacetValue(record[path]);
-  if (direct !== null) {
-    return direct;
-  }
-  if (!path.includes(".")) {
-    return null;
-  }
-  let current: unknown = record;
-  for (const segment of path.split(".")) {
-    if (!isPlainObject(current)) {
-      return null;
-    }
-    current = current[segment];
-  }
-  return toScalarFacetValue(current);
-}
-
-function resolveStandardFacetValue(
-  record: Record<string, unknown>,
-  field: StandardFacetField,
-): string | null {
-  for (const path of field.sourcePaths) {
-    const scalar = readScalarAtPath(record, path);
-    if (scalar !== null) {
-      return scalar;
-    }
-  }
-  return null;
-}
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -179,6 +151,7 @@ export function FacetSidebar({
   onGroupBy,
   pinnedFacets = ["service", "level", "environment", "kind", "status_code"],
   onTogglePinFacet,
+  className,
 }: FacetSidebarProps) {
   const [search, setSearch] = useState("");
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
@@ -198,17 +171,44 @@ export function FacetSidebar({
       counts[field.canonicalKey] = {};
     }
 
+    const extractFacetValue = (normalized: LozaEvent, key: string): string | undefined => {
+      switch (key) {
+        case "service": {
+          const name = getServiceName(normalized.service);
+          return name || undefined;
+        }
+        case "environment":
+          return normalized.deployment?.environment ?? normalized.environment;
+        case "http.host":
+          return normalized.http?.host;
+        case "error.type":
+          return normalized.error?.type;
+        case "status_code": {
+          const code = normalized.status_code ?? normalized.http?.status_code;
+          return code !== undefined ? String(code) : undefined;
+        }
+        case "route":
+          return normalized.route ?? normalized.http?.route;
+        case "method":
+          return normalized.method ?? normalized.http?.method;
+        default: {
+          const val = (normalized as unknown as Record<string, unknown>)[key];
+          return toScalarFacetValue(val) ?? undefined;
+        }
+      }
+    };
+
     // Also scan dynamic attrs.*
     for (const evt of events) {
-      const record = evt as Record<string, unknown>;
+      const normalized = normalizeLozaEvent(evt);
       for (const field of STANDARD_FACET_FIELDS) {
-        const strVal = resolveStandardFacetValue(record, field);
-        if (strVal !== null) {
+        const strVal = extractFacetValue(normalized, field.canonicalKey);
+        if (strVal) {
           counts[field.canonicalKey][strVal] = (counts[field.canonicalKey][strVal] || 0) + 1;
         }
       }
       // Flatten nested plain objects in attrs up to depth 3
-      const attrEntries = flattenEventAttrs(evt.attrs, {
+      const attrEntries = flattenEventAttrs(normalized.attrs, {
         maxDepth: MAX_ATTR_FLATTEN_DEPTH,
         maxKeys: MAX_DISCOVERED_ATTR_KEYS,
         discoveredKeys: discoveredAttrKeys,
@@ -271,7 +271,12 @@ export function FacetSidebar({
   }, [facetGroups, search]);
 
   return (
-    <div className="w-64 border-r border-border bg-card/60 flex flex-col h-full overflow-hidden select-none">
+    <div
+      className={cn(
+        "w-64 border-r border-border bg-card/60 flex flex-col h-full overflow-hidden select-none",
+        className
+      )}
+    >
       {/* Header */}
       <div className="p-3 border-b border-border space-y-2">
         <div className="flex items-center justify-between">
