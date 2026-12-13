@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { AppShell } from "@/components/layout/app-shell";
 import { useAppStore } from "@/stores/app.store";
@@ -193,7 +193,9 @@ describe("Desktop context bar and collapsible sidebar", () => {
     expect(useAppStore.getState().sidebarCollapsed).toBe(true);
   });
 
-  it("preserves mobile off-canvas drawer toggle and Escape key dismissal", () => {
+  it("preserves mobile off-canvas drawer toggle and Escape key dismissal", async () => {
+    useAppStore.setState({ sidebarCollapsed: true });
+
     render(
       <MemoryRouter initialEntries={["/explore"]}>
         <AppShell>
@@ -202,13 +204,15 @@ describe("Desktop context bar and collapsible sidebar", () => {
       </MemoryRouter>,
     );
 
-    const aside = document.querySelector("aside")!;
-    expect(aside.className).toContain("-translate-x-full");
+    expect(screen.queryByRole("dialog", { name: "Navigation" })).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Toggle sidebar" }));
-    expect(aside.className).toContain("translate-x-0");
+    const dialog = await screen.findByRole("dialog", { name: "Navigation" });
+    expect(dialog.id).toBe("mobile-navigation-drawer");
 
-    fireEvent.keyDown(document, { key: "Escape" });
-    expect(aside.className).toContain("-translate-x-full");
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "Navigation" })).toBeNull();
+    });
   });
 });
