@@ -158,6 +158,12 @@ describe("Service-filtered Traces navigation and query escaping", () => {
         <TracesPage />
       </MemoryRouter>,
     );
-    expect(screen.getByText('No recent traces found for service "checkout".')).toBeTruthy();
+    expect(
+      screen.getByText(
+        (_, element) =>
+          element?.tagName === "P" &&
+          element.textContent === "No recent traces found for service checkout.",
+      ),
+    ).toBeTruthy();
   });
 });
