@@ -122,7 +122,7 @@ describe("Settings connection test uses draft values (LOZ-BUG-003)", () => {
       status: 200,
     } as Response);
     await testCollectorConnection("http://draft-collector:9308/");
-    expect(String(fetchMock.mock.calls[0]?.[0])).toBe("http://draft-collector:9308/health");
+    expect(String(fetchMock.mock.calls[0]?.[0])).toBe("http://draft-collector:9308/status");
   });
 
   it("tests the draft cortex URL rather than the saved one", async () => {
@@ -140,6 +140,40 @@ describe("Settings connection test uses draft values (LOZ-BUG-003)", () => {
       status: 200,
     } as Response);
     await testCollectorConnection();
-    expect(String(fetchMock.mock.calls[0]?.[0])).toBe("http://127.0.0.1:9308/health");
+    expect(String(fetchMock.mock.calls[0]?.[0])).toBe("http://127.0.0.1:9308/status");
+  });
+
+  it("uses draft credentials and tenancy overrides without falling back on explicit empty key", async () => {
+    useAppStore.setState({
+      apiKey: "saved_key",
+      activeCollector: "saved-collector",
+      activeEnvironment: "staging",
+    });
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      status: 200,
+    } as Response);
+
+    await testCollectorConnection("http://127.0.0.1:9309/", {
+      apiKey: "draft_key",
+      activeCollector: "edge-1",
+      activeEnvironment: "production",
+    });
+    expect(String(fetchMock.mock.calls[0]?.[0])).toBe("http://127.0.0.1:9309/collectors/edge-1/status");
+    const firstHeaders = new Headers(fetchMock.mock.calls[0]?.[1]?.headers);
+    expect(firstHeaders.get("Authorization")).toBe("Bearer draft_key");
+    expect(firstHeaders.get("X-Loza-Collector")).toBe("edge-1");
+    expect(firstHeaders.get("X-Loza-Env")).toBe("production");
+
+    await testCollectorConnection("http://127.0.0.1:9309/", {
+      apiKey: "",
+      activeCollector: "",
+      activeEnvironment: "all",
+    });
+    expect(String(fetchMock.mock.calls[1]?.[0])).toBe("http://127.0.0.1:9309/status");
+    const secondHeaders = new Headers(fetchMock.mock.calls[1]?.[1]?.headers);
+    expect(secondHeaders.has("Authorization")).toBe(false);
+    expect(secondHeaders.has("X-Loza-Collector")).toBe(false);
+    expect(secondHeaders.has("X-Loza-Env")).toBe(false);
   });
 });

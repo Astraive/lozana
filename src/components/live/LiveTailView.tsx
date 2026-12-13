@@ -15,8 +15,9 @@ import { VirtualizedLogList } from "@/components/common/VirtualizedLogList";
 import { useAppStore } from "@/stores/app.store";
 import { EventDetailDrawer } from "@/components/explorer/EventDetailDrawer";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { cn } from "@/lib/cn";
 import {
   Play,
   Pause,
@@ -458,9 +459,12 @@ export function LiveTailView() {
               <RotateCw className="h-3 w-3" />
               Reconnect
             </Button>
-            <Button variant="outline" size="sm" asChild className="h-6 px-2.5 text-xs">
-              <Link to="/settings">Check Settings</Link>
-            </Button>
+            <Link
+              to="/settings"
+              className={cn(buttonVariants({ variant: "outline", size: "sm" }), "h-6 px-2.5 text-xs")}
+            >
+              Check Settings
+            </Link>
             <Button
               variant="ghost"
               size="icon"
@@ -515,9 +519,12 @@ export function LiveTailView() {
                     <RotateCw className="h-3.5 w-3.5" />
                     Reconnect
                   </Button>
-                  <Button variant="outline" size="sm" asChild>
-                    <Link to="/settings">Check Settings</Link>
-                  </Button>
+                  <Link
+                    to="/settings"
+                    className={buttonVariants({ variant: "outline", size: "sm" })}
+                  >
+                    Check Settings
+                  </Link>
                 </div>
               </div>
             </div>
@@ -549,9 +556,12 @@ export function LiveTailView() {
                     <RotateCw className="h-3.5 w-3.5" />
                     Reconnect
                   </Button>
-                  <Button variant="outline" size="sm" asChild>
-                    <Link to="/settings">Check Settings</Link>
-                  </Button>
+                  <Link
+                    to="/settings"
+                    className={buttonVariants({ variant: "outline", size: "sm" })}
+                  >
+                    Check Settings
+                  </Link>
                 </div>
               </div>
             </div>
