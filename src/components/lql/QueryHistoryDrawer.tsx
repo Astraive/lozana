@@ -29,7 +29,7 @@ export function QueryHistoryDrawer({
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent className="w-full sm:max-w-md overflow-y-auto">
-        <SheetHeader className="pb-3">
+        <SheetHeader className="pb-3 pr-8">
           <div className="flex items-center justify-between">
             <SheetTitle className="flex items-center gap-2 text-base">
               <History className="h-4 w-4 text-primary" />
