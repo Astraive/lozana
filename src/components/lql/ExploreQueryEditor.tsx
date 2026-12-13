@@ -8,8 +8,8 @@ import {
 } from "react";
 import Editor, { type OnMount } from "@monaco-editor/react";
 import type * as MonacoType from "monaco-editor";
-import { registerLqlLanguage, LQL_LANGUAGE_ID } from "@/lib/lql/monaco-lql";
-import { registerLqlCompletionProvider } from "@/lib/lql/completion-provider";
+import { LQL_LANGUAGE_ID } from "@/lib/lql/monaco-lql";
+import { initializeLqlMonaco } from "@/lib/lql/setup";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { AlignLeft, Play, RefreshCw, Zap } from "lucide-react";
@@ -163,8 +163,7 @@ export const ExploreQueryEditor = memo(
     const handleEditorDidMount: OnMount = useCallback(
       (editor, monaco) => {
         editorRef.current = editor;
-        registerLqlLanguage(monaco);
-        registerLqlCompletionProvider(monaco);
+        initializeLqlMonaco(monaco);
 
         if (editor.getValue() !== draftRef.current) {
           editor.setValue(draftRef.current);
