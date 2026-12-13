@@ -211,16 +211,16 @@ export default function DashboardsPage() {
 
           {/* Active Dashboard Switcher Dropdown */}
           <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="outline" size="sm" className="h-9 gap-2 text-sm font-semibold">
-                <span className="truncate max-w-[200px]">{activeDashboard?.title || "Dashboards"}</span>
-                {activeDashboard?.isPreset && (
-                  <Badge variant="secondary" className="text-[10px] h-4 px-1 bg-primary/10 text-primary">
-                    Preset
-                  </Badge>
-                )}
-                <ChevronDown className="h-3.5 w-3.5 opacity-60" />
-              </Button>
+            <DropdownMenuTrigger
+              render={<Button variant="outline" size="sm" className="h-9 gap-2 text-sm font-semibold" />}
+            >
+              <span className="truncate max-w-[200px]">{activeDashboard?.title || "Dashboards"}</span>
+              {activeDashboard?.isPreset && (
+                <Badge variant="secondary" className="text-[10px] h-4 px-1 bg-primary/10 text-primary">
+                  Preset
+                </Badge>
+              )}
+              <ChevronDown className="h-3.5 w-3.5 opacity-60" />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" className="w-72 max-h-96 overflow-y-auto">
               <div className="p-2 text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
@@ -279,10 +279,10 @@ export default function DashboardsPage() {
           <div className="h-5 w-px bg-border mx-0.5 hidden sm:block" aria-hidden="true" />
 
           <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="outline" size="sm" className="h-8 text-xs gap-1">
-                Actions <ChevronDown className="h-3 w-3 opacity-60" />
-              </Button>
+            <DropdownMenuTrigger
+              render={<Button variant="outline" size="sm" className="h-8 text-xs gap-1" />}
+            >
+              Actions <ChevronDown className="h-3 w-3 opacity-60" />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-48 text-xs">
               <DropdownMenuItem onClick={handleExportDashboard} className="gap-2">
