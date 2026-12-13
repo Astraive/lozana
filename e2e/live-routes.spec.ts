@@ -315,11 +315,11 @@ test.describe(`Lozana live E2E suite (${MODE} mode)`, () => {
     await wsInput.fill(WS_URL);
     await apiKeyInput.fill(ADMIN_KEY);
 
-    const healthPingPromise = page.waitForResponse(
-      (res) => res.url().includes("/health") && res.status() === 200
+    const statusPingPromise = page.waitForResponse(
+      (res) => new URL(res.url()).pathname.endsWith("/status") && res.status() === 200
     );
     await page.getByRole("button", { name: /Test Collector Ping/i }).click();
-    await healthPingPromise;
+    await statusPingPromise;
 
     const saveButton = page.getByRole("button", { name: /Save & Continue|Save Changes/i });
     await saveButton.click();
