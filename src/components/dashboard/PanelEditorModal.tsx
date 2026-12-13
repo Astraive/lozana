@@ -1,11 +1,9 @@
 import { useState } from "react";
-import Editor from "@monaco-editor/react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { useAppStore } from "@/stores/app.store";
-import { LQL_LANGUAGE_ID } from "@/lib/lql/monaco-lql";
-import { initializeLqlMonaco } from "@/lib/lql/setup";
+import { useQueryStore } from "@/stores/query.store";
+import { LqlEditor } from "@/components/lql/LqlEditor";
 import { PanelRenderer } from "@/components/panels/PanelRenderer";
 import type { Panel, PanelType } from "@/types/dashboard";
 import {
@@ -43,7 +41,7 @@ const PANEL_TYPES: { type: PanelType; label: string; icon: typeof LineChart }[] 
 ];
 
 function PanelEditorForm({ panel, open, onOpenChange, onSave }: PanelEditorModalProps) {
-  const { theme } = useAppStore();
+  const discoveredAttributes = useQueryStore((state) => state.discoveredAttributes);
 
   const [title, setTitle] = useState(panel?.title || "New Panel");
   const [description, setDescription] = useState(panel?.description || "");
@@ -264,19 +262,12 @@ function PanelEditorForm({ panel, open, onOpenChange, onSave }: PanelEditorModal
                   LQL Query
                 </label>
                 <div className="h-32 rounded border border-border/80 overflow-hidden">
-                  <Editor
-                    height="100%"
-                    language={LQL_LANGUAGE_ID}
-                    theme={theme === "light" ? "lozana-light" : "lozana-dark"}
+                  <LqlEditor
                     value={query}
-                    onMount={(_editor, monaco) => initializeLqlMonaco(monaco)}
-                    onChange={(val) => setQuery(val || "")}
+                    onChange={(val) => setQuery(val)}
+                    customAttributes={discoveredAttributes}
                     options={{
-                      minimap: { enabled: false },
                       fontSize: 12,
-                      lineNumbers: "on",
-                      scrollBeyondLastLine: false,
-                      wordWrap: "on",
                       padding: { top: 4, bottom: 4 },
                     }}
                   />

@@ -32,12 +32,14 @@ vi.mock("@monaco-editor/react", () => ({
   default: ({
     value,
     onChange,
+    options,
   }: {
     value?: string;
     onChange?: (value: string) => void;
+    options?: { ariaLabel?: string };
   }) => (
     <textarea
-      aria-label="LQL editor"
+      aria-label={options?.ariaLabel ?? "LQL editor"}
       value={value}
       onChange={(event) => onChange?.(event.target.value)}
     />

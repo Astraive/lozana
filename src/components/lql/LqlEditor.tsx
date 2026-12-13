@@ -1,0 +1,176 @@
+import { useEffect, useRef } from "react";
+import Editor, { type OnMount } from "@monaco-editor/react";
+import type * as MonacoType from "monaco-editor";
+import { useAppStore } from "@/stores/app.store";
+import { LQL_LANGUAGE_ID } from "@/lib/lql/monaco-lql";
+import { initializeLqlMonaco } from "@/lib/lql/setup";
+import {
+  registerLqlModelCustomAttributes,
+  unregisterLqlModelCustomAttributes,
+} from "@/lib/lql/completion-provider";
+import { LQL_MARKER_OWNER, mapLqlDiagnosticsToMarkers } from "@/lib/lql/diagnostics";
+import type { LqlDiagnostic } from "@/lib/api/events";
+import { cn } from "@/lib/utils";
+
+export interface LqlEditorProps {
+  value: string;
+  onChange: (value: string) => void;
+  height?: string | number;
+  className?: string;
+  ariaLabel?: string;
+  customAttributes?: readonly string[];
+  diagnostics?: readonly LqlDiagnostic[];
+  executedQuery?: string;
+  onExecute?: () => void;
+  onMount?: OnMount;
+  options?: MonacoType.editor.IStandaloneEditorConstructionOptions;
+}
+
+export function LqlEditor({
+  value,
+  onChange,
+  height = "100%",
+  className,
+  ariaLabel = "LQL Query",
+  customAttributes = [],
+  diagnostics,
+  executedQuery,
+  onExecute,
+  onMount,
+  options,
+}: LqlEditorProps) {
+  const { theme } = useAppStore();
+
+  const editorRef = useRef<MonacoType.editor.IStandaloneCodeEditor | null>(null);
+  const monacoRef = useRef<typeof MonacoType | null>(null);
+  const modelUriRef = useRef<string | null>(null);
+  const customAttributesRef = useRef<readonly string[]>(customAttributes);
+  const onExecuteRef = useRef<(() => void) | undefined>(onExecute);
+  const valueRef = useRef<string>(value);
+
+  useEffect(() => {
+    customAttributesRef.current = customAttributes;
+  }, [customAttributes]);
+
+  useEffect(() => {
+    onExecuteRef.current = onExecute;
+  }, [onExecute]);
+
+  useEffect(() => {
+    valueRef.current = value;
+  }, [value]);
+
+  const clearMarkers = () => {
+    const editor = editorRef.current;
+    const monaco = monacoRef.current;
+    if (!editor || !monaco || typeof monaco.editor?.setModelMarkers !== "function") return;
+    const model = typeof editor.getModel === "function" ? editor.getModel() : null;
+    if (model) {
+      monaco.editor.setModelMarkers(model, LQL_MARKER_OWNER, []);
+    }
+  };
+
+  // Sync diagnostics -> Monaco inline markers. Automatically clears when
+  // diagnostics become empty or undefined (e.g. after a valid query runs).
+  useEffect(() => {
+    const editor = editorRef.current;
+    const monaco = monacoRef.current;
+    if (!editor || !monaco || typeof monaco.editor?.setModelMarkers !== "function") return;
+    const model = typeof editor.getModel === "function" ? editor.getModel() : null;
+    if (!model) return;
+
+    if (!diagnostics || diagnostics.length === 0) {
+      monaco.editor.setModelMarkers(model, LQL_MARKER_OWNER, []);
+      return;
+    }
+
+    const markers = mapLqlDiagnosticsToMarkers(valueRef.current, diagnostics, {
+      executedQuery,
+      markerSeverity: monaco.MarkerSeverity,
+    });
+    monaco.editor.setModelMarkers(model, LQL_MARKER_OWNER, markers);
+  }, [diagnostics, executedQuery]);
+
+  // Unregister per-model dynamic attributes and clear markers on unmount.
+  useEffect(() => {
+    return () => {
+      if (modelUriRef.current) {
+        unregisterLqlModelCustomAttributes(modelUriRef.current);
+        modelUriRef.current = null;
+      }
+      clearMarkers();
+    };
+  }, []);
+
+  const handleMount: OnMount = (editor, monaco) => {
+    editorRef.current = editor;
+    monacoRef.current = monaco;
+
+    initializeLqlMonaco(monaco, () => [...customAttributesRef.current]);
+
+    const model = typeof editor.getModel === "function" ? editor.getModel() : null;
+    const uri = typeof model?.uri?.toString === "function" ? model.uri.toString() : null;
+    if (uri) {
+      modelUriRef.current = uri;
+      registerLqlModelCustomAttributes(uri, () => [...customAttributesRef.current]);
+    }
+
+    if (
+      typeof editor.addCommand === "function" &&
+      monaco.KeyMod &&
+      monaco.KeyCode
+    ) {
+      editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
+        onExecuteRef.current?.();
+      });
+    }
+
+    // Apply any diagnostics already present when the editor finishes mounting.
+    if (
+      model &&
+      diagnostics &&
+      diagnostics.length > 0 &&
+      typeof monaco.editor?.setModelMarkers === "function"
+    ) {
+      const markers = mapLqlDiagnosticsToMarkers(valueRef.current, diagnostics, {
+        executedQuery,
+        markerSeverity: monaco.MarkerSeverity,
+      });
+      monaco.editor.setModelMarkers(model, LQL_MARKER_OWNER, markers);
+    }
+
+    onMount?.(editor, monaco);
+  };
+
+  const handleChange = (nextValue: string | undefined) => {
+    // Clear stale inline error markers as soon as the user edits the query.
+    clearMarkers();
+    onChange(nextValue ?? "");
+  };
+
+  return (
+    <div className={cn("h-full w-full overflow-hidden", className)}>
+      <Editor
+        height={height}
+        language={LQL_LANGUAGE_ID}
+        theme={theme === "light" ? "lozana-light" : "lozana-dark"}
+        value={value}
+        onChange={handleChange}
+        onMount={handleMount}
+        options={{
+          minimap: { enabled: false },
+          fontSize: 13,
+          lineNumbers: "on",
+          lineNumbersMinChars: 3,
+          scrollBeyondLastLine: false,
+          wordWrap: "on",
+          automaticLayout: true,
+          padding: { top: 6, bottom: 6 },
+          suggestOnTriggerCharacters: true,
+          ariaLabel,
+          ...options,
+        }}
+      />
+    </div>
+  );
+}

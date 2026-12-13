@@ -11,6 +11,233 @@ import {
 
 let isCompletionProviderRegistered = false;
 let isHoverProviderRegistered = false;
+let defaultCustomAttributesGetter: (() => string[]) | undefined;
+const modelCustomAttributesGetters = new Map<string, () => string[]>();
+
+export function registerLqlModelCustomAttributes(
+  modelUri: string,
+  getCustomAttributes: () => string[]
+): void {
+  modelCustomAttributesGetters.set(modelUri, getCustomAttributes);
+}
+
+export function unregisterLqlModelCustomAttributes(modelUri: string): void {
+  modelCustomAttributesGetters.delete(modelUri);
+}
+
+const STAGE_KEYWORDS = new Set([
+  "where",
+  "summarize",
+  "sort",
+  "limit",
+  "offset",
+  "distinct",
+  "project",
+  "extend",
+  "top",
+  "timeseries",
+]);
+
+const LOGICAL_KEYWORDS = new Set(["and", "or", "not"]);
+const VALUE_KEYWORDS = new Set(["true", "false", "null"]);
+const SORT_DIR_KEYWORDS = new Set(["asc", "desc", "nulls"]);
+const WHERE_EXTRA_OPERATORS = new Set(["in", "between"]);
+const ALL_COMPARISON_OPERATORS = ["=", "!=", ">", "<", ">=", "<=", "=~", "!~"] as const;
+const FIELD_IDENTIFIER_RE = /^[a-zA-Z_][a-zA-Z0-9_.]*$/;
+const OPERATOR_TOKEN_SET = new Set<string>([
+  ...LQL_MANIFEST.operators.infix,
+  ...ALL_COMPARISON_OPERATORS,
+  "in",
+  "between",
+  ...LQL_MANIFEST.aliases
+    .filter((a) => a.category === "operator")
+    .map((a) => a.alias.toLowerCase()),
+]);
+
+export type LqlCompletionContext =
+  | "start"
+  | "stage"
+  | "source"
+  | "field"
+  | "operator"
+  | "value"
+  | "logical"
+  | "aggregate"
+  | "summarize_after_expr"
+  | "sort_direction"
+  | "string"
+  | "all";
+
+function stripCommentsAndMaskStrings(text: string): { masked: string; inString: boolean } {
+  let masked = "";
+  let quote: string | null = null;
+  let escaped = false;
+
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (quote) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === "\\") {
+        escaped = true;
+      } else if (ch === quote) {
+        quote = null;
+        masked += '""';
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      continue;
+    }
+    if (ch === "#") {
+      while (i < text.length && text[i] !== "\n") i += 1;
+      if (i < text.length) masked += "\n";
+      continue;
+    }
+    masked += ch;
+  }
+
+  return { masked, inString: quote !== null };
+}
+
+function getLastTopLevelStage(text: string): { stage: string; hasPipe: boolean } {
+  let depth = 0;
+  let lastPipe = -1;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (ch === "(" || ch === "[" || ch === "{") depth += 1;
+    else if (ch === ")" || ch === "]" || ch === "}") depth = Math.max(0, depth - 1);
+    else if (ch === "|" && depth === 0) lastPipe = i;
+  }
+  if (lastPipe === -1) {
+    return { stage: text, hasPipe: false };
+  }
+  return { stage: text.slice(lastPipe + 1), hasPipe: true };
+}
+
+function getParenDepth(text: string): number {
+  let depth = 0;
+  for (const ch of text) {
+    if (ch === "(") depth += 1;
+    else if (ch === ")") depth = Math.max(0, depth - 1);
+  }
+  return depth;
+}
+
+/**
+ * Determine the syntactic LQL completion context at the cursor from the text
+ * preceding the cursor position.
+ */
+export function detectLqlCompletionContext(textBeforeCursor: string): LqlCompletionContext {
+  const { masked, inString } = stripCommentsAndMaskStrings(textBeforeCursor);
+  if (inString) return "string";
+
+  const { stage, hasPipe } = getLastTopLevelStage(masked);
+  const trimmedStart = stage.trimStart();
+
+  // Empty stage or typing the first keyword of a stage
+  if (!trimmedStart || /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(trimmedStart)) {
+    return hasPipe ? "stage" : "start";
+  }
+
+  const stageMatch = trimmedStart.match(/^([a-zA-Z_][a-zA-Z0-9_]*)\s+([\s\S]*)$/);
+  if (!stageMatch) {
+    return hasPipe ? "stage" : "start";
+  }
+
+  const stageKw = stageMatch[1].toLowerCase();
+  const rest = stageMatch[2];
+
+  if (stageKw === "from") {
+    return "source";
+  }
+
+  if (stageKw === "summarize") {
+    // Check for top-level `by` followed by whitespace
+    let depth = 0;
+    let byIndex = -1;
+    for (let i = 0; i < rest.length; i += 1) {
+      const ch = rest[i];
+      if (ch === "(") depth += 1;
+      else if (ch === ")") depth = Math.max(0, depth - 1);
+      else if (depth === 0 && /^by\s/i.test(rest.slice(i)) && (i === 0 || /\s/.test(rest[i - 1]))) {
+        byIndex = i;
+      }
+    }
+    if (byIndex >= 0) {
+      return "field";
+    }
+    if (getParenDepth(rest) > 0) {
+      return "field";
+    }
+    // After a completed aggregate expression like `summarize count() ` -> suggest `by` / `as`
+    const trimmedRest = rest.replace(/[a-zA-Z0-9_.$]*$/, "").trimEnd();
+    if (trimmedRest.endsWith(")")) {
+      return "summarize_after_expr";
+    }
+    return "aggregate";
+  }
+
+  if (stageKw === "where") {
+    if (getParenDepth(rest) > 0) {
+      return "field";
+    }
+    // Remove a partial identifier currently being typed at the cursor
+    const beforeCurrentWord = rest.replace(/[a-zA-Z0-9_.$]*$/, "");
+    const tokens =
+      beforeCurrentWord
+        .trim()
+        .match(/""|=~|!~|!=|<=|>=|<|>|=|[(),]|[a-zA-Z_][a-zA-Z0-9_.]*|\d+(?:\.\d+)?(?:ms|s|m|h|d|w)?|\$[a-zA-Z0-9_]+/g) ?? [];
+
+    if (tokens.length === 0) return "field";
+
+    // Look at tokens since the last logical keyword or `(`
+    let clauseStart = 0;
+    for (let i = tokens.length - 1; i >= 0; i -= 1) {
+      const lower = tokens[i].toLowerCase();
+      if (lower === "and" || lower === "or" || lower === "not" || tokens[i] === "(") {
+        clauseStart = i + 1;
+        break;
+      }
+    }
+    const clauseTokens = tokens.slice(clauseStart);
+    if (clauseTokens.length === 0) return "field";
+
+    const last = clauseTokens[clauseTokens.length - 1];
+    const lastLower = last.toLowerCase();
+
+    if (OPERATOR_TOKEN_SET.has(lastLower)) {
+      return "value";
+    }
+    if (clauseTokens.length === 1 && FIELD_IDENTIFIER_RE.test(last) && !VALUE_KEYWORDS.has(lastLower)) {
+      return "operator";
+    }
+    return "logical";
+  }
+
+  if (stageKw === "sort") {
+    const afterComma = rest.slice(rest.lastIndexOf(",") + 1);
+    const beforeCurrentWord = afterComma.replace(/[a-zA-Z0-9_.$]*$/, "").trim();
+    if (!beforeCurrentWord) return "field";
+    return "sort_direction";
+  }
+
+  if (stageKw === "top") {
+    if (/\bby\s+/i.test(rest)) {
+      const afterBy = rest.slice(rest.toLowerCase().lastIndexOf("by") + 2);
+      const beforeCurrentWord = afterBy.replace(/[a-zA-Z0-9_.$]*$/, "").trim();
+      return beforeCurrentWord ? "sort_direction" : "field";
+    }
+    return "field";
+  }
+
+  if (stageKw === "by" || stageKw === "distinct" || stageKw === "project" || stageKw === "extend") {
+    return "field";
+  }
+
+  return "all";
+}
 
 const LQL_SYMBOL_OPERATORS = LQL_MANIFEST.operators.comparison.filter(
   (op) => op === "=~" || op === "!~"
@@ -519,10 +746,14 @@ export function registerLqlCompletionProvider(
   monaco: typeof MonacoType,
   getCustomAttributes?: () => string[]
 ): void {
+  if (getCustomAttributes) {
+    defaultCustomAttributesGetter = getCustomAttributes;
+  }
   if (isCompletionProviderRegistered && isHoverProviderRegistered) return;
 
   if (!isCompletionProviderRegistered) {
     monaco.languages.registerCompletionItemProvider(LQL_LANGUAGE_ID, {
+      triggerCharacters: ["|", " ", "."],
       provideCompletionItems: (model, position) => {
         const word = model.getWordUntilPosition(position);
         const range = {
@@ -532,72 +763,223 @@ export function registerLqlCompletionProvider(
           endColumn: word.endColumn,
         };
 
+        let context: LqlCompletionContext = "all";
+        if (typeof model.getValueInRange === "function") {
+          const textBeforeCursor = model.getValueInRange({
+            startLineNumber: 1,
+            startColumn: 1,
+            endLineNumber: position.lineNumber,
+            endColumn: position.column,
+          });
+          context = detectLqlCompletionContext(textBeforeCursor);
+        }
+
+        if (context === "string") {
+          return { suggestions: [] };
+        }
+
         const suggestions: MonacoType.languages.CompletionItem[] = [];
 
-        for (const snippet of SNIPPETS) {
-          suggestions.push({
-            label: snippet.label,
-            kind: monaco.languages.CompletionItemKind.Snippet,
-            insertText: snippet.insertText,
-            insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
-            detail: snippet.detail,
-            documentation: snippet.documentation,
-            range,
-          });
-        }
+        const includeSnippets =
+          context === "all" || context === "stage" || context === "start";
+        const includeStageKeywords = context === "all" || context === "stage";
+        const includeStartKeyword = context === "all" || context === "start";
+        const includeOperators = context === "all" || context === "operator";
+        const includeAggregates = context === "all" || context === "aggregate";
+        const includeFunctions =
+          context === "all" || context === "field" || context === "value";
+        const includeFields =
+          context === "all" || context === "field" || context === "value";
 
-        for (const kw of LQL_MANIFEST.keywords) {
+        if (context === "source") {
           suggestions.push({
-            label: kw,
+            label: "events",
             kind: monaco.languages.CompletionItemKind.Keyword,
-            insertText: kw,
-            documentation: KEYWORD_DOCS[kw],
+            insertText: "events",
+            detail: "Canonical wide events table",
             range,
           });
+          return { suggestions };
         }
 
-        for (const operator of [...LQL_MANIFEST.operators.infix, ...LQL_SYMBOL_OPERATORS]) {
-          suggestions.push({
-            label: operator,
-            kind: monaco.languages.CompletionItemKind.Operator,
-            insertText: operator,
-            detail: `LQL infix operator: field ${operator} value`,
-            documentation: OPERATOR_DOCS[operator],
-            range,
-          });
+        if (context === "logical") {
+          for (const kw of ["and", "or"]) {
+            suggestions.push({
+              label: kw,
+              kind: monaco.languages.CompletionItemKind.Keyword,
+              insertText: kw,
+              documentation: KEYWORD_DOCS[kw],
+              range,
+            });
+          }
+          return { suggestions };
         }
 
-        for (const agg of LQL_MANIFEST.aggregates) {
-          const doc = AGGREGATE_DOCS[agg];
-          suggestions.push({
-            label: agg,
-            kind: monaco.languages.CompletionItemKind.Function,
-            insertText: doc?.snippet ?? `${agg}(\${1:field})`,
-            insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
-            detail: doc ? `Aggregate: ${doc.syntax}` : `Aggregate: ${agg}()`,
-            documentation: doc ? `${doc.desc}\n\nExample: \`${doc.example}\`` : undefined,
-            range,
-          });
+        if (context === "sort_direction") {
+          for (const kw of SORT_DIR_KEYWORDS) {
+            suggestions.push({
+              label: kw,
+              kind: monaco.languages.CompletionItemKind.Keyword,
+              insertText: kw,
+              documentation: KEYWORD_DOCS[kw],
+              range,
+            });
+          }
+          return { suggestions };
         }
 
-        for (const fn of LQL_MANIFEST.functions) {
-          const doc = SCALAR_FUNCTION_DOCS[fn.name];
-          const signature = formatFunctionSignature(fn);
-          suggestions.push({
-            label: fn.name,
-            kind: monaco.languages.CompletionItemKind.Function,
-            insertText: buildFunctionSnippet(fn),
-            insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
-            detail: signature,
-            documentation: doc
-              ? `${doc.desc}\n\nArity: ${formatArityLabel(fn.arity)}\n\nExample: \`${doc.example}\``
-              : `Arity: ${formatArityLabel(fn.arity)}`,
-            range,
-          });
+        if (context === "summarize_after_expr") {
+          for (const kw of ["by", "as"]) {
+            suggestions.push({
+              label: kw,
+              kind: monaco.languages.CompletionItemKind.Keyword,
+              insertText: kw,
+              documentation: KEYWORD_DOCS[kw],
+              range,
+            });
+          }
+          return { suggestions };
+        }
+
+        if (includeSnippets) {
+          for (const snippet of SNIPPETS) {
+            suggestions.push({
+              label: snippet.label,
+              kind: monaco.languages.CompletionItemKind.Snippet,
+              insertText: snippet.insertText,
+              insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+              detail: snippet.detail,
+              documentation: snippet.documentation,
+              range,
+            });
+          }
+        }
+
+        if (context === "all") {
+          for (const kw of LQL_MANIFEST.keywords) {
+            suggestions.push({
+              label: kw,
+              kind: monaco.languages.CompletionItemKind.Keyword,
+              insertText: kw,
+              documentation: KEYWORD_DOCS[kw],
+              range,
+            });
+          }
+        } else {
+          if (includeStartKeyword) {
+            suggestions.push({
+              label: "from",
+              kind: monaco.languages.CompletionItemKind.Keyword,
+              insertText: "from",
+              documentation: KEYWORD_DOCS.from,
+              range,
+            });
+          }
+          if (includeStageKeywords) {
+            for (const kw of LQL_MANIFEST.keywords) {
+              if (STAGE_KEYWORDS.has(kw)) {
+                suggestions.push({
+                  label: kw,
+                  kind: monaco.languages.CompletionItemKind.Keyword,
+                  insertText: kw,
+                  documentation: KEYWORD_DOCS[kw],
+                  range,
+                });
+              }
+            }
+          }
+          if (context === "field") {
+            suggestions.push({
+              label: "not",
+              kind: monaco.languages.CompletionItemKind.Keyword,
+              insertText: "not",
+              documentation: KEYWORD_DOCS.not,
+              range,
+            });
+          }
+          if (context === "value") {
+            for (const kw of VALUE_KEYWORDS) {
+              suggestions.push({
+                label: kw,
+                kind: monaco.languages.CompletionItemKind.Keyword,
+                insertText: kw,
+                documentation: KEYWORD_DOCS[kw],
+                range,
+              });
+            }
+          }
+          if (context === "operator") {
+            for (const kw of WHERE_EXTRA_OPERATORS) {
+              suggestions.push({
+                label: kw,
+                kind: monaco.languages.CompletionItemKind.Operator,
+                insertText: kw,
+                documentation: KEYWORD_DOCS[kw],
+                range,
+              });
+            }
+            for (const op of ALL_COMPARISON_OPERATORS) {
+              if (op === "=~" || op === "!~") continue;
+              suggestions.push({
+                label: op,
+                kind: monaco.languages.CompletionItemKind.Operator,
+                insertText: op,
+                detail: `LQL comparison operator: field ${op} value`,
+                range,
+              });
+            }
+          }
+        }
+
+        if (includeOperators) {
+          for (const operator of [...LQL_MANIFEST.operators.infix, ...LQL_SYMBOL_OPERATORS]) {
+            suggestions.push({
+              label: operator,
+              kind: monaco.languages.CompletionItemKind.Operator,
+              insertText: operator,
+              detail: `LQL infix operator: field ${operator} value`,
+              documentation: OPERATOR_DOCS[operator],
+              range,
+            });
+          }
+        }
+
+        if (includeAggregates) {
+          for (const agg of LQL_MANIFEST.aggregates) {
+            const doc = AGGREGATE_DOCS[agg];
+            suggestions.push({
+              label: agg,
+              kind: monaco.languages.CompletionItemKind.Function,
+              insertText: doc?.snippet ?? `${agg}(\${1:field})`,
+              insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+              detail: doc ? `Aggregate: ${doc.syntax}` : `Aggregate: ${agg}()`,
+              documentation: doc ? `${doc.desc}\n\nExample: \`${doc.example}\`` : undefined,
+              range,
+            });
+          }
+        }
+
+        if (includeFunctions) {
+          for (const fn of LQL_MANIFEST.functions) {
+            const doc = SCALAR_FUNCTION_DOCS[fn.name];
+            const signature = formatFunctionSignature(fn);
+            suggestions.push({
+              label: fn.name,
+              kind: monaco.languages.CompletionItemKind.Function,
+              insertText: buildFunctionSnippet(fn),
+              insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+              detail: signature,
+              documentation: doc
+                ? `${doc.desc}\n\nArity: ${formatArityLabel(fn.arity)}\n\nExample: \`${doc.example}\``
+                : `Arity: ${formatArityLabel(fn.arity)}`,
+              range,
+            });
+          }
         }
 
         for (const aliasEntry of LQL_MANIFEST.aliases) {
           if (aliasEntry.category === "aggregate") {
+            if (!includeAggregates) continue;
             const aggDoc = AGGREGATE_DOCS[aliasEntry.canonical];
             const snippet = aggDoc
               ? aggDoc.snippet.replace(aliasEntry.canonical, aliasEntry.alias)
@@ -612,6 +994,7 @@ export function registerLqlCompletionProvider(
               range,
             });
           } else if (aliasEntry.category === "operator") {
+            if (!includeOperators) continue;
             suggestions.push({
               label: aliasEntry.alias,
               kind: monaco.languages.CompletionItemKind.Operator,
@@ -621,6 +1004,9 @@ export function registerLqlCompletionProvider(
               range,
             });
           } else {
+            const isStageAlias = STAGE_KEYWORDS.has(aliasEntry.canonical);
+            if (context !== "all" && !(includeStageKeywords && isStageAlias)) continue;
+            if (LOGICAL_KEYWORDS.has(aliasEntry.canonical) && context !== "all") continue;
             suggestions.push({
               label: aliasEntry.alias,
               kind: monaco.languages.CompletionItemKind.Keyword,
@@ -632,28 +1018,35 @@ export function registerLqlCompletionProvider(
           }
         }
 
-        for (const field of LQL_MANIFEST.canonical_fields) {
-          suggestions.push({
-            label: field.name,
-            kind: monaco.languages.CompletionItemKind.Field,
-            insertText: field.name,
-            detail: `${field.field_type} (${field.physical.storage})`,
-            documentation: `Type: \`${field.field_type}\` | Nullable: \`${field.nullable}\` | Structured: \`${field.structured}\` | Storage: \`${field.physical.storage}\``,
-            range,
-          });
-        }
-
-        if (getCustomAttributes) {
-          const customAttrs = getCustomAttributes();
-          for (const attr of customAttrs) {
-            const fullName = attr.startsWith("attrs.") ? attr : `attrs.${attr}`;
+        if (includeFields) {
+          for (const field of LQL_MANIFEST.canonical_fields) {
             suggestions.push({
-              label: fullName,
-              kind: monaco.languages.CompletionItemKind.Property,
-              insertText: fullName,
-              detail: "Dynamic Event Attribute",
+              label: field.name,
+              kind: monaco.languages.CompletionItemKind.Field,
+              insertText: field.name,
+              detail: `${field.field_type} (${field.physical.storage})`,
+              documentation: `Type: \`${field.field_type}\` | Nullable: \`${field.nullable}\` | Structured: \`${field.structured}\` | Storage: \`${field.physical.storage}\``,
               range,
             });
+          }
+
+          const modelUri = typeof model.uri?.toString === "function" ? model.uri.toString() : "";
+          const modelGetter = modelUri ? modelCustomAttributesGetters.get(modelUri) : undefined;
+          const activeGetter = modelGetter ?? defaultCustomAttributesGetter;
+          if (activeGetter) {
+            const seen = new Set<string>();
+            for (const attr of activeGetter()) {
+              const fullName = attr.startsWith("attrs.") ? attr : `attrs.${attr}`;
+              if (seen.has(fullName)) continue;
+              seen.add(fullName);
+              suggestions.push({
+                label: fullName,
+                kind: monaco.languages.CompletionItemKind.Property,
+                insertText: fullName,
+                detail: "Dynamic Event Attribute",
+                range,
+              });
+            }
           }
         }
 

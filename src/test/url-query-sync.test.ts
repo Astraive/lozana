@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { resolveUrlQuerySync } from "@/lib/url-query-sync";
+import { resolveUrlQuerySync, shouldOpenNewTabForQuery } from "@/lib/url-query-sync";
 
 const NAV_QUERY = "from events | limit 100";
 
@@ -73,5 +73,37 @@ describe("URL query -> active tab sync", () => {
         lastSyncedUrlQuery: null,
       })
     ).toEqual({ lastSyncedUrlQuery: NAV_QUERY, queryToApply: null });
+  });
+});
+
+describe("shouldOpenNewTabForQuery", () => {
+  it("opens a new tab when the active tab is pinned or modified", () => {
+    expect(
+      shouldOpenNewTabForQuery(
+        { query: NAV_QUERY, isPinned: true },
+        'from events | where level = "error"',
+      ),
+    ).toBe(true);
+    expect(
+      shouldOpenNewTabForQuery(
+        { query: 'from events | where service = "checkout"', isPinned: false },
+        'from events | where level = "error"',
+      ),
+    ).toBe(true);
+  });
+
+  it("reuses the active tab when it is unpinned at the default query or already matches", () => {
+    expect(
+      shouldOpenNewTabForQuery(
+        { query: NAV_QUERY, isPinned: false },
+        'from events | where level = "error"',
+      ),
+    ).toBe(false);
+    expect(
+      shouldOpenNewTabForQuery(
+        { query: 'from events | where level = "error"', isPinned: true },
+        'from events | where level = "error"',
+      ),
+    ).toBe(false);
   });
 });

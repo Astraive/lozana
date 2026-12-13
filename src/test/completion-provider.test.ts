@@ -152,4 +152,113 @@ describe("LQL completion provider registration", () => {
     expect(byLabel.get("replace")?.insertText).toBe('replace(${1:field}, ${2:"old"}, ${3:"new"})');
     expect(byLabel.get("split")?.insertText).toBe('split(${1:field}, ${2:","})');
   });
+
+  it("filters completions by cursor stage context and injects dynamic attrs.* fields", async () => {
+    vi.resetModules();
+    const {
+      detectLqlCompletionContext,
+      registerLqlCompletionProvider,
+      registerLqlModelCustomAttributes,
+      unregisterLqlModelCustomAttributes,
+    } = await import("@/lib/lql/completion-provider");
+
+    expect(detectLqlCompletionContext("from events | ")).toBe("stage");
+    expect(detectLqlCompletionContext("from events | wh")).toBe("stage");
+    expect(detectLqlCompletionContext("from events | where ")).toBe("field");
+    expect(detectLqlCompletionContext("from events | where service ")).toBe("operator");
+    expect(detectLqlCompletionContext("from events | where service = ")).toBe("value");
+    expect(detectLqlCompletionContext('from events | where service = "api" ')).toBe("logical");
+    expect(detectLqlCompletionContext("from events | summarize ")).toBe("aggregate");
+    expect(detectLqlCompletionContext("from events | summarize count() by ")).toBe("field");
+    expect(detectLqlCompletionContext("from events | sort ")).toBe("field");
+    expect(detectLqlCompletionContext("from events | sort timestamp ")).toBe("sort_direction");
+
+    let completionProvider: MonacoType.languages.CompletionItemProvider | undefined;
+    const monaco = {
+      languages: {
+        CompletionItemKind: {
+          Snippet: 1,
+          Keyword: 2,
+          Operator: 3,
+          Function: 4,
+          Field: 5,
+          Property: 6,
+        },
+        CompletionItemInsertTextRule: { InsertAsSnippet: 4 },
+        registerCompletionItemProvider: vi.fn(
+          (_id: string, provider: MonacoType.languages.CompletionItemProvider) => {
+            completionProvider = provider;
+            return { dispose: vi.fn() };
+          },
+        ),
+        registerHoverProvider: vi.fn(() => ({ dispose: vi.fn() })),
+      },
+    } as unknown as typeof MonacoType;
+
+    registerLqlCompletionProvider(monaco);
+    registerLqlModelCustomAttributes("inmemory://model/1", () => [
+      "attrs.checkout_region",
+      "tenant_id",
+    ]);
+
+    const completeAt = async (text: string) => {
+      const model = {
+        uri: { toString: () => "inmemory://model/1" },
+        getWordUntilPosition: () => ({ startColumn: text.length + 1, endColumn: text.length + 1 }),
+        getValueInRange: () => text,
+      } as unknown as MonacoType.editor.ITextModel;
+      const position = { lineNumber: 1, column: text.length + 1 } as MonacoType.Position;
+      const res = await completionProvider!.provideCompletionItems(
+        model,
+        position,
+        {} as MonacoType.languages.CompletionContext,
+        {} as MonacoType.CancellationToken,
+      );
+      return (res?.suggestions ?? []).map((item) => String(item.label));
+    };
+
+    // After pipe: only stage keywords and snippets
+    const pipeLabels = await completeAt("from events | ");
+    expect(pipeLabels).toContain("where");
+    expect(pipeLabels).toContain("summarize");
+    expect(pipeLabels).toContain("sort");
+    expect(pipeLabels).toContain("extend");
+    expect(pipeLabels).not.toContain("service");
+    expect(pipeLabels).not.toContain("attrs.checkout_region");
+    expect(pipeLabels).not.toContain("contains");
+    expect(pipeLabels).not.toContain("p95");
+
+    // After where: canonical fields + discovered attrs.*
+    const whereLabels = await completeAt("from events | where ");
+    expect(whereLabels).toContain("service");
+    expect(whereLabels).toContain("duration_ms");
+    expect(whereLabels).toContain("attrs.checkout_region");
+    expect(whereLabels).toContain("attrs.tenant_id");
+    expect(whereLabels).not.toContain("summarize");
+    expect(whereLabels).not.toContain("contains");
+
+    // After field name in where: operators
+    const opLabels = await completeAt("from events | where service ");
+    expect(opLabels).toContain("=");
+    expect(opLabels).toContain("=~");
+    expect(opLabels).toContain("contains");
+    expect(opLabels).toContain("in");
+    expect(opLabels).not.toContain("service");
+    expect(opLabels).not.toContain("summarize");
+
+    // After summarize: aggregates
+    const aggLabels = await completeAt("from events | summarize ");
+    expect(aggLabels).toContain("count");
+    expect(aggLabels).toContain("p95");
+    expect(aggLabels).not.toContain("service");
+    expect(aggLabels).not.toContain("where");
+
+    // After summarize ... by: fields + attrs.*
+    const byLabels = await completeAt("from events | summarize count() by ");
+    expect(byLabels).toContain("service");
+    expect(byLabels).toContain("attrs.checkout_region");
+    expect(byLabels).not.toContain("summarize");
+
+    unregisterLqlModelCustomAttributes("inmemory://model/1");
+  });
 });

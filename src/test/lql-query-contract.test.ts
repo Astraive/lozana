@@ -17,6 +17,7 @@ import {
   removeLqlStageAt,
   type VisualQueryState,
 } from "@/lib/lql/query-contract";
+import { PRESET_SNIPPETS } from "@/stores/query.store";
 
 const baseState: VisualQueryState = {
   source: "events",
@@ -182,8 +183,8 @@ describe("parseVisualLql (visual builder initialQuery)", () => {
     ]);
     expect(parsed.isAggregate).toBe(true);
     expect(parsed.aggregates).toEqual([
-      { id: "1", fn: "count", field: "" },
-      { id: "2", fn: "p95", field: "duration_ms" },
+      { id: "1", fn: "count", field: "", alias: "event_count" },
+      { id: "2", fn: "p95", field: "duration_ms", alias: "p95_duration" },
     ]);
     expect(parsed.useTimeBucket).toBe(true);
     expect(parsed.timeBucket).toBe("5m");
@@ -234,6 +235,7 @@ describe("parseVisualLql (visual builder initialQuery)", () => {
       sortField: "timestamp",
       sortDir: "desc",
       limit: 100,
+      preservedClauses: [],
     });
     expect(parseVisualLql("this is not LQL | take ???").limit).toBe(100);
     expect(parseVisualLql('from events | where service = "unterminated').filters).toEqual([]);
@@ -280,6 +282,87 @@ describe("parseVisualLql (visual builder initialQuery)", () => {
     expect(parsed.filters).toEqual([
       { id: "1", field: "message", operator: "=", value: 'line1\nline2\t\\"\'\\r\\u0041\\d' },
     ]);
+  });
+
+  it("preserves every or predicate, alias, trace_id grouping, and stage across all PRESET_SNIPPETS", () => {
+    for (const preset of PRESET_SNIPPETS) {
+      const parsed = parseVisualLql(preset.query);
+      const rebuilt = buildVisualLql(parsed);
+
+      if (preset.id === "err-rate-service") {
+        expect(parsed.preservedClauses.map((c) => c.raw)).toEqual([
+          'where level = "error" or level = "fatal"',
+        ]);
+        expect(rebuilt).toContain('where level = "error" or level = "fatal"');
+        expect(rebuilt).toContain("summarize event_count = count() by service");
+        expect(rebuilt).toContain("sort event_count desc");
+      } else if (preset.id === "slow-endpoints") {
+        expect(rebuilt).toContain('where route != ""');
+        expect(rebuilt).toContain("event_count = count()");
+        expect(rebuilt).toContain("p50_duration_ms = p50(duration_ms)");
+        expect(rebuilt).toContain("p95_duration_ms = p95(duration_ms)");
+        expect(rebuilt).toContain("p99_duration_ms = p99(duration_ms)");
+        expect(rebuilt).toContain("by route");
+        expect(rebuilt).toContain("sort p95_duration_ms desc");
+        expect(rebuilt).toContain("take 20");
+      } else if (preset.id === "http-status-breakdown") {
+        expect(rebuilt).toContain("where status_code > 0");
+        expect(rebuilt).toContain("event_count = count()");
+        expect(rebuilt).toContain("bin(timestamp, 5m)");
+        expect(rebuilt).toContain("status_code");
+        expect(rebuilt).toContain("sort bin asc");
+      } else if (preset.id === "unhandled-panics") {
+        expect(parsed.preservedClauses.map((c) => c.raw)).toEqual([
+          'where error.type != "" or error.stack != ""',
+        ]);
+        expect(rebuilt).toContain('where error.type != "" or error.stack != ""');
+        expect(rebuilt).toContain("sort timestamp desc");
+        expect(rebuilt).toContain("take 50");
+      } else if (preset.id === "latency-timeseries") {
+        expect(rebuilt).toContain("p50_duration_ms = p50(duration_ms)");
+        expect(rebuilt).toContain("p95_duration_ms = p95(duration_ms)");
+        expect(rebuilt).toContain("p99_duration_ms = p99(duration_ms)");
+        expect(rebuilt).toContain("by bin(timestamp, 5m)");
+        expect(rebuilt).toContain("sort bin asc");
+      } else if (preset.id === "active-traces") {
+        expect(parsed.groupByField).toBe("trace_id");
+        expect(rebuilt).toContain('where trace_id != ""');
+        expect(rebuilt).toContain("event_count = count(), max_duration_ms = max(duration_ms) by trace_id");
+        expect(rebuilt).toContain("sort max_duration_ms desc");
+        expect(rebuilt).toContain("take 50");
+      } else if (preset.id === "collector-throughput") {
+        expect(rebuilt).toContain("summarize event_count = count() by service");
+        expect(rebuilt).toContain("sort event_count desc");
+      }
+    }
+  });
+
+  it("preserves regex operators, extend/project stages, secondary group-by fields, and custom aliases", () => {
+    const query =
+      'from events | where level = "error" or level = "fatal" | where route =~ "^/api/v[0-9]+" | where attrs.checkout_region = "us-east-1" | extend latency_s = duration_ms / 1000 | summarize total = count(), p95_lat = p95(duration_ms) by attrs.checkout_region, service | project attrs.checkout_region, service, total, p95_lat | take 100';
+
+    const parsed = parseVisualLql(query);
+    expect(parsed.filters).toEqual([
+      { id: "1", field: "attrs.checkout_region", operator: "=", value: "us-east-1" },
+    ]);
+    expect(parsed.groupByField).toBe("attrs.checkout_region");
+    expect(parsed.extraGroupByFields).toEqual(["service"]);
+    expect(parsed.preservedClauses.map((c) => c.raw)).toEqual([
+      'where level = "error" or level = "fatal"',
+      'where route =~ "^/api/v[0-9]+"',
+      "extend latency_s = duration_ms / 1000",
+      "by service",
+      "project attrs.checkout_region, service, total, p95_lat",
+    ]);
+
+    const rebuilt = buildVisualLql(parsed);
+    expect(rebuilt).toContain('where level = "error" or level = "fatal"');
+    expect(rebuilt).toContain('where route =~ "^/api/v[0-9]+"');
+    expect(rebuilt).toContain('where attrs.checkout_region = "us-east-1"');
+    expect(rebuilt).toContain("extend latency_s = duration_ms / 1000");
+    expect(rebuilt).toContain("summarize total = count(), p95_lat = p95(duration_ms) by attrs.checkout_region, service");
+    expect(rebuilt).toContain("project attrs.checkout_region, service, total, p95_lat");
+    expect(rebuilt).toContain("take 100");
   });
 });
 

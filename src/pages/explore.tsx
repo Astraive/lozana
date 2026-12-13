@@ -1,14 +1,14 @@
 import { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
-import Editor, { type OnMount } from "@monaco-editor/react";
 import type * as MonacoType from "monaco-editor";
 import { listDatabaseConnections } from "@/lib/api/events";
+import { extractLqlDiagnostics } from "@/lib/lql/diagnostics";
 import { shouldSyncUrlQuery, resolveQueryError } from "@/lib/page-logic";
+import { shouldOpenNewTabForQuery } from "@/lib/url-query-sync";
 import { useQueryEvents } from "@/lib/hooks";
 import { useQueryStore } from "@/stores/query.store";
 import { useAppStore } from "@/stores/app.store";
-import { LQL_LANGUAGE_ID } from "@/lib/lql/monaco-lql";
-import { initializeLqlMonaco } from "@/lib/lql/setup";
+import { discoverCustomAttributes } from "@/lib/lql/custom-attributes";
 import { resolveMetricValue } from "@/lib/timeseries-data";
 import {
   buildLqlWhere,
@@ -27,6 +27,7 @@ import {
 } from "@/lib/time-range";
 import { TimeRangePicker } from "@/components/common/TimeRangePicker";
 import { AutoRefreshControl } from "@/components/common/AutoRefreshControl";
+import { LqlEditor } from "@/components/lql/LqlEditor";
 import { VisualQueryBuilder } from "@/components/lql/VisualQueryBuilder";
 import { QuerySnippetsDrawer } from "@/components/lql/QuerySnippetsDrawer";
 import { QueryHistoryDrawer } from "@/components/lql/QueryHistoryDrawer";
@@ -78,7 +79,6 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const {
-    theme,
     activeDatabaseConnection,
     setActiveDatabaseConnection,
     timeRange,
@@ -94,6 +94,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     setActiveTabId,
     updateActiveTabQuery,
     togglePinFacet,
+    setDiscoveredAttributes,
     addHistoryEntry,
     getActiveQuery,
   } = useQueryStore();
@@ -184,10 +185,16 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   useEffect(() => {
     if (!shouldSyncUrlQuery(urlQuery, lastSyncedUrlQueryRef.current)) return;
     lastSyncedUrlQueryRef.current = urlQuery;
-    updateActiveTabQuery(urlQuery);
+    const storeState = useQueryStore.getState();
+    const activeTab = storeState.tabs.find((t) => t.id === storeState.activeTabId);
+    if (shouldOpenNewTabForQuery(activeTab, urlQuery)) {
+      addTab(urlQuery);
+    } else {
+      updateActiveTabQuery(urlQuery);
+    }
     setSubmittedQuery(urlQuery);
     setQueryEnabled(true);
-  }, [urlQuery, updateActiveTabQuery]);
+  }, [urlQuery, addTab, updateActiveTabQuery]);
 
   // Execute query handler — accepts an optional query override to avoid
   // racing Zustand state reads immediately after updateActiveTabQuery().
@@ -232,19 +239,24 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     void editorRef.current?.getAction("editor.action.formatDocument")?.run();
   }, []);
 
-  // Monaco Editor Mount
-  const handleEditorDidMount: OnMount = (editor, monaco) => {
-    editorRef.current = editor;
-    initializeLqlMonaco(monaco);
-
-    // Keyboard shortcut: Ctrl+Enter or Cmd+Enter to execute
-    editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
-      handleExecute();
-    });
-  };
-
-  const rows = queryResult.data?.rows ?? [];
+  const rows = useMemo(() => queryResult.data?.rows ?? [], [queryResult.data?.rows]);
   const columns = queryResult.data?.columns ?? [];
+
+  const discoveredCustomAttributes = useMemo(
+    () => discoverCustomAttributes(rows),
+    [rows],
+  );
+
+  useEffect(() => {
+    if (discoveredCustomAttributes.length > 0) {
+      setDiscoveredAttributes(discoveredCustomAttributes);
+    }
+  }, [discoveredCustomAttributes, setDiscoveredAttributes]);
+
+  const queryDiagnostics = useMemo(
+    () => extractLqlDiagnostics(queryResult.error),
+    [queryResult.error],
+  );
 
   const applyAndExecuteQuery = useCallback(
     (nextQuery: string) => {
@@ -506,6 +518,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
       {isVisualMode ? (
         <VisualQueryBuilder
           initialQuery={activeQuery}
+          availableCustomAttributes={discoveredCustomAttributes}
           onApply={(lql) => {
             setIsVisualMode(false);
             applyAndExecuteQuery(lql);
@@ -516,23 +529,16 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
         <Card className="bg-card border-border shadow-sm flex-shrink-0">
           <CardContent className="p-3 space-y-2">
             <div className="h-28 rounded-md overflow-hidden border border-border/80">
-              <Editor
-                height="100%"
-                language={LQL_LANGUAGE_ID}
-                theme={theme === "light" ? "lozana-light" : "lozana-dark"}
+              <LqlEditor
+                ariaLabel="Explore LQL Editor"
                 value={activeQuery}
-                onChange={(val) => updateActiveTabQuery(val || "")}
-                onMount={handleEditorDidMount}
-                options={{
-                  minimap: { enabled: false },
-                  fontSize: 13,
-                  lineNumbers: "on",
-                  lineNumbersMinChars: 3,
-                  scrollBeyondLastLine: false,
-                  wordWrap: "on",
-                  automaticLayout: true,
-                  padding: { top: 6, bottom: 6 },
-                  suggestOnTriggerCharacters: true,
+                onChange={(val) => updateActiveTabQuery(val)}
+                customAttributes={discoveredCustomAttributes}
+                diagnostics={queryDiagnostics}
+                executedQuery={scopedExecution.query}
+                onExecute={() => handleExecute()}
+                onMount={(editor) => {
+                  editorRef.current = editor;
                 }}
               />
             </div>
@@ -823,6 +829,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
         open={saveDialogOpen}
         onOpenChange={setSaveDialogOpen}
         initialQuery={activeQuery}
+        customAttributes={discoveredCustomAttributes}
       />
       </div>
     </>

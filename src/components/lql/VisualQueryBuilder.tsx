@@ -20,6 +20,7 @@ import {
   ArrowUpDown,
   Hash,
   Sparkles,
+  AlertTriangle,
 } from "lucide-react";
 
 export type QueryFilter = VisualQueryFilter;
@@ -54,8 +55,18 @@ export function VisualQueryBuilder({
   const [sortField, setSortField] = useState<string>(initialState.sortField);
   const [sortDir, setSortDir] = useState<"asc" | "desc">(initialState.sortDir);
   const [limit, setLimit] = useState<number>(initialState.limit);
+  const preservedClauses = initialState.preservedClauses;
 
-  const allFields = Array.from(new Set([...LQL_CANONICAL_FIELDS, ...availableCustomAttributes])).filter(isLqlIdentifier);
+  const allFields = Array.from(
+    new Set([
+      ...LQL_CANONICAL_FIELDS,
+      ...availableCustomAttributes,
+      ...filters.map((f) => f.field),
+      ...aggregates.map((a) => a.field).filter(Boolean),
+      ...(groupByField ? [groupByField] : []),
+      ...(sortField ? [sortField] : []),
+    ])
+  ).filter(isLqlIdentifier);
 
   const addFilter = () => {
     setFilters((prev) => [
@@ -108,6 +119,10 @@ export function VisualQueryBuilder({
     sortField,
     sortDir,
     limit,
+    preservedClauses,
+    preservedAggregates: initialState.preservedAggregates,
+    extraGroupByFields: initialState.extraGroupByFields,
+    hasPreservedSort: initialState.hasPreservedSort,
   });
 
   const handleApply = () => {
@@ -134,6 +149,43 @@ export function VisualQueryBuilder({
           </Button>
         </div>
       </div>
+
+      {preservedClauses.length > 0 && (
+        <div
+          role="status"
+          data-testid="preserved-raw-clauses-banner"
+          className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-md bg-amber-500/10 dark:bg-amber-950/25 border border-amber-500/35 dark:border-amber-700/40 text-xs"
+        >
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <AlertTriangle className="h-4 w-4 text-amber-500 dark:text-amber-400 shrink-0" />
+            <span className="font-semibold text-amber-800 dark:text-amber-200">
+              Preserved Raw Clauses ({preservedClauses.length})
+            </span>
+            <span className="text-amber-700/90 dark:text-amber-300/80">
+              Unsupported LQL clauses stay intact when you apply.
+            </span>
+            {preservedClauses.map((clause) => (
+              <code
+                key={clause.id}
+                className="px-2 py-0.5 rounded bg-background/80 dark:bg-[#14110b] border border-amber-500/35 dark:border-amber-700/40 font-mono text-[11px] text-amber-900 dark:text-amber-200"
+              >
+                {clause.raw}
+              </code>
+            ))}
+          </div>
+          {onCancel && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={onCancel}
+              className="h-7 px-2.5 text-[11px] font-medium text-amber-800 dark:text-amber-200 hover:text-amber-900 dark:hover:text-amber-100 hover:bg-amber-500/15 border border-amber-500/35 dark:border-amber-700/40 shrink-0"
+            >
+              Edit in Monaco Mode
+            </Button>
+          )}
+        </div>
+      )}
 
       {/* Source and Time Window */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
@@ -319,19 +371,16 @@ export function VisualQueryBuilder({
 
                   {agg.fn !== "count" && (
                     <select
+                      aria-label="Aggregate Field"
                       value={agg.field || "duration_ms"}
                       onChange={(e) => updateAggregate(agg.id, { field: e.target.value })}
-                      className="h-7 rounded bg-background border border-input px-2 text-xs flex-1"
+                      className="h-7 rounded bg-background border border-input px-2 text-xs flex-1 font-mono"
                     >
-                      <option value="duration_ms">duration_ms</option>
-                      <option value="status_code">status_code</option>
-                      {allFields
-                        .filter((f) => f.includes("duration") || f.includes("ms") || f.includes("count") || f.includes("bytes") || f.includes("size"))
-                        .map((f) => (
-                          <option key={f} value={f}>
-                            {f}
-                          </option>
-                        ))}
+                      {allFields.map((f) => (
+                        <option key={f} value={f}>
+                          {f}
+                        </option>
+                      ))}
                     </select>
                   )}
 
@@ -354,19 +403,17 @@ export function VisualQueryBuilder({
               <div className="space-y-1">
                 <label className="text-xs font-medium text-muted-foreground">Group By Field</label>
                 <select
+                  aria-label="Group By Field"
                   value={groupByField}
                   onChange={(e) => setGroupByField(e.target.value)}
-                  className="w-full h-7 rounded bg-background border border-input px-2 text-xs"
+                  className="w-full h-7 rounded bg-background border border-input px-2 text-xs font-mono"
                 >
                   <option value="">(None)</option>
-                  <option value="service">service</option>
-                  <option value="level">level</option>
-                  <option value="kind">kind</option>
-                  <option value="outcome">outcome</option>
-                  <option value="environment">environment</option>
-                  <option value="status_code">status_code</option>
-                  <option value="route">route</option>
-                  <option value="error.type">error.type</option>
+                  {allFields.map((field) => (
+                    <option key={field} value={field}>
+                      {field}
+                    </option>
+                  ))}
                 </select>
               </div>
 
@@ -402,14 +449,16 @@ export function VisualQueryBuilder({
             <ArrowUpDown className="h-3.5 w-3.5 text-muted-foreground" />
             <span className="text-xs font-medium text-muted-foreground">Sort by:</span>
             <select
+              aria-label="Sort Field"
               value={sortField}
               onChange={(e) => setSortField(e.target.value)}
-              className="h-7 rounded bg-background border border-input px-2 text-xs"
+              className="h-7 rounded bg-background border border-input px-2 text-xs font-mono"
             >
-              <option value="timestamp">timestamp</option>
-              <option value="duration_ms">duration_ms</option>
-              <option value="level">level</option>
-              <option value="service">service</option>
+              {allFields.map((field) => (
+                <option key={field} value={field}>
+                  {field}
+                </option>
+              ))}
             </select>
             <select
               value={sortDir}

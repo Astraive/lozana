@@ -30,9 +30,17 @@ vi.mock("@/lib/hooks", () => ({
 }));
 
 vi.mock("@monaco-editor/react", () => ({
-  default: ({ value, onChange }: { value?: string; onChange?: (value: string) => void }) => (
+  default: ({
+    value,
+    onChange,
+    options,
+  }: {
+    value?: string;
+    onChange?: (value: string) => void;
+    options?: { ariaLabel?: string };
+  }) => (
     <textarea
-      aria-label="LQL Monaco Editor"
+      aria-label={options?.ariaLabel ?? "LQL Monaco Editor"}
       value={value}
       onChange={(event) => onChange?.(event.target.value)}
     />
@@ -139,8 +147,10 @@ describe("QueriesPage", () => {
       `/explore?q=${encodeURIComponent('from events | where service = "checkout" and status_code >= 500')}`
     );
 
-    // Delete saved query
+    // Delete saved query (requires confirmation)
     fireEvent.click(screen.getByRole("button", { name: "Delete Checkout 5xx by Route" }));
+    expect(useSavedQueriesStore.getState().queries).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: /^Delete$/i }));
     expect(useSavedQueriesStore.getState().queries).toHaveLength(0);
     expect(toastMocks.success).toHaveBeenCalledWith('Deleted saved query "Checkout 5xx by Route"');
 

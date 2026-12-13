@@ -16,6 +16,7 @@ export interface VisualQueryFilter {
   field: string;
   operator: QueryOperator;
   value: string;
+  allowEmptyValue?: boolean;
 }
 
 export interface VisualQueryAggregate {
@@ -23,6 +24,14 @@ export interface VisualQueryAggregate {
   fn: AggregateFunction;
   field: string;
   alias?: string;
+}
+
+export type PreservedClausePlacement = "where" | "pre-summarize" | "post-summarize" | "tail" | "inline";
+
+export interface PreservedLqlClause {
+  id: string;
+  raw: string;
+  placement: PreservedClausePlacement;
 }
 
 export interface VisualQueryState {
@@ -37,6 +46,14 @@ export interface VisualQueryState {
   sortField: string;
   sortDir: "asc" | "desc";
   limit: number;
+  preservedClauses?: PreservedLqlClause[];
+  preservedAggregates?: string[];
+  extraGroupByFields?: string[];
+  hasPreservedSort?: boolean;
+}
+
+export interface ParsedVisualQueryState extends VisualQueryState {
+  preservedClauses: PreservedLqlClause[];
 }
 const RESERVED_ALIAS = new Set([
   "from", "where", "project", "extend", "summarize", "by", "sort", "asc", "desc",
@@ -530,18 +547,32 @@ export function clearLqlFilterAndGroupStages(query: string): string {
 
 export function buildVisualLql(state: VisualQueryState): string {
   const parts = [`from ${requireIdentifier(state.source)}`];
+  const preserved = state.preservedClauses ?? [];
+  const wherePreserved = preserved.filter((c) => c.placement === "where");
+  const preSummarizePreserved = preserved.filter((c) => c.placement === "pre-summarize");
+  const postSummarizePreserved = preserved.filter((c) => c.placement === "post-summarize");
+  const tailPreserved = preserved.filter((c) => c.placement === "tail");
+
   if (state.timePreset && state.timePreset !== "all") {
     if (!DURATION.test(state.timePreset)) throw new Error(`invalid LQL duration: ${state.timePreset}`);
     parts.push(`where timestamp >= ago(${state.timePreset})`);
   }
 
+  for (const clause of wherePreserved) {
+    if (clause.raw.trim()) parts.push(clause.raw.trim());
+  }
+
   for (const filter of state.filters) {
-    if (!filter.value) continue;
+    if (filter.value === "" && !filter.allowEmptyValue) continue;
     const field = requireIdentifier(filter.field);
     const operator = requireOperator(filter.operator);
     parts.push(operator === "contains"
       ? `where ${field} contains ${lqlStringLiteral(filter.value)}`
       : `where ${field} ${operator} ${lqlValue(filter.value)}`);
+  }
+
+  for (const clause of preSummarizePreserved) {
+    if (clause.raw.trim()) parts.push(clause.raw.trim());
   }
 
   if (state.isAggregate) {
@@ -559,7 +590,12 @@ export function buildVisualLql(state: VisualQueryState): string {
       const expression = aggregate.fn === "count" ? "count()" : `${aggregate.fn}(${field})`;
       return { expression: `${alias} = ${expression}`, alias };
     });
-    if (aggregateExpressions.length === 0) aggregateExpressions.push({ expression: "event_count = count()", alias: "event_count" });
+    const preservedAggs = (state.preservedAggregates ?? [])
+      .map((expr) => expr.trim())
+      .filter((expr) => expr.length > 0);
+    if (aggregateExpressions.length === 0 && preservedAggs.length === 0) {
+      aggregateExpressions.push({ expression: "event_count = count()", alias: "event_count" });
+    }
 
     const groups: string[] = [];
     if (state.useTimeBucket) {
@@ -567,13 +603,48 @@ export function buildVisualLql(state: VisualQueryState): string {
       groups.push(`bin(timestamp, ${state.timeBucket})`);
     }
     if (state.groupByField) groups.push(requireIdentifier(state.groupByField));
-    parts.push(`summarize ${aggregateExpressions.map(({ expression }) => expression).join(", ")}${groups.length ? ` by ${groups.join(", ")}` : ""}`);
-    parts.push(state.useTimeBucket ? "sort bin asc" : `sort ${aggregateExpressions[0].alias} desc`);
-  } else if (state.sortField) {
+    for (const extra of state.extraGroupByFields ?? []) {
+      const trimmedExtra = extra.trim();
+      if (trimmedExtra && !groups.includes(trimmedExtra)) {
+        groups.push(trimmedExtra);
+      }
+    }
+
+    const allAggExpressions = [
+      ...aggregateExpressions.map(({ expression }) => expression),
+      ...preservedAggs,
+    ];
+    parts.push(`summarize ${allAggExpressions.join(", ")}${groups.length ? ` by ${groups.join(", ")}` : ""}`);
+
+    if (!state.hasPreservedSort) {
+      const validAggregateSortFields = new Set<string>([
+        ...(state.useTimeBucket ? ["bin"] : []),
+        ...aggregateExpressions.map(({ alias }) => alias),
+        ...(state.groupByField ? [state.groupByField] : []),
+        ...(state.extraGroupByFields ?? []).filter(isLqlIdentifier),
+      ]);
+      if (state.sortField && validAggregateSortFields.has(state.sortField)) {
+        parts.push(`sort ${state.sortField} ${state.sortDir}`);
+      } else if (state.useTimeBucket) {
+        parts.push("sort bin asc");
+      } else if (aggregateExpressions.length > 0) {
+        parts.push(`sort ${aggregateExpressions[0].alias} desc`);
+      }
+    }
+  } else if (state.sortField && !state.hasPreservedSort) {
     parts.push(`sort ${requireIdentifier(state.sortField)} ${state.sortDir}`);
   }
 
+  for (const clause of postSummarizePreserved) {
+    if (clause.raw.trim()) parts.push(clause.raw.trim());
+  }
+
   if (state.limit > 0) parts.push(`take ${Math.min(Math.max(1, Math.trunc(state.limit)), 10_000)}`);
+
+  for (const clause of tailPreserved) {
+    if (clause.raw.trim()) parts.push(clause.raw.trim());
+  }
+
   return parts.join(" | ");
 }
 
@@ -693,11 +764,25 @@ function stripLineComments(text: string): string {
 }
 
 function parseWherePredicates(
+  fullStage: string,
   predicates: string,
-  state: VisualQueryState,
+  state: ParsedVisualQueryState,
   nextId: () => string,
+  addPreserved: (raw: string, placement: PreservedClausePlacement) => void,
+  seenSummarize: boolean,
 ): void {
-  for (const part of splitByKeyword(predicates, "and")) {
+  const placement: PreservedClausePlacement = seenSummarize ? "post-summarize" : "where";
+  const trimmedBody = predicates.trim();
+  if (!trimmedBody) return;
+
+  // Post-summarize filters or filters containing top-level `or` must be kept
+  // verbatim to preserve boolean precedence and pipeline ordering.
+  if (seenSummarize || findTopLevelKeyword(trimmedBody, "or") >= 0) {
+    addPreserved(fullStage, placement);
+    return;
+  }
+
+  for (const part of splitByKeyword(trimmedBody, "and")) {
     const text = part.trim();
     if (!text) continue;
 
@@ -705,62 +790,125 @@ function parseWherePredicates(
     if (ago) { state.timePreset = ago[1]; continue; }
 
     const comparison = text.match(/^([A-Za-z_][A-Za-z0-9_.]*)\s*(>=|<=|!=|=(?![=~])|>|<|contains)\s*(.+)$/i);
-    if (!comparison) continue;
+    if (!comparison) {
+      addPreserved(`where ${text}`, placement);
+      continue;
+    }
     const operator = comparison[2].toLowerCase() as QueryOperator;
-    if (!QUERY_OPERATORS.has(operator)) continue;
-    const value = comparison[3].trim();
-    // The builder only models one scalar comparison per filter. Skip compound
-    // expressions so re-serializing cannot silently corrupt the user's query.
-    if (!value || /[()]/.test(value) || /\s+(?:and|or)\s+/i.test(value)) continue;
-    if ((value[0] === '"' || value[0] === "'") && value[value.length - 1] !== value[0]) continue;
-    state.filters.push({ id: nextId(), field: comparison[1], operator, value: unquoteLqlLiteral(value) });
+    if (!QUERY_OPERATORS.has(operator)) {
+      addPreserved(`where ${text}`, placement);
+      continue;
+    }
+    const rawValue = comparison[3].trim();
+    // The builder only models one scalar comparison per filter. Preserve
+    // compound expressions, function calls, or unterminated literals verbatim.
+    if (!rawValue || /[()]/.test(rawValue) || /\s+(?:and|or)\s+/i.test(rawValue)) {
+      addPreserved(`where ${text}`, placement);
+      continue;
+    }
+    if ((rawValue[0] === '"' || rawValue[0] === "'") && rawValue[rawValue.length - 1] !== rawValue[0]) {
+      addPreserved(`where ${text}`, placement);
+      continue;
+    }
+    const unquoted = unquoteLqlLiteral(rawValue);
+    const isExplicitEmptyString =
+      (rawValue === '""' || rawValue === "''") && unquoted === "";
+    state.filters.push({
+      id: nextId(),
+      field: comparison[1],
+      operator,
+      value: unquoted,
+      ...(isExplicitEmptyString ? { allowEmptyValue: true } : {}),
+    });
   }
 }
 
 function parseSummarizeClause(
   body: string,
-  state: VisualQueryState,
+  state: ParsedVisualQueryState,
   nextId: () => string,
+  addPreserved: (raw: string, placement: PreservedClausePlacement) => void,
 ): void {
   const byIndex = findTopLevelKeyword(body, "by");
   const aggregatePart = byIndex >= 0 ? body.slice(0, byIndex) : body;
   const groupPart = byIndex >= 0 ? body.slice(byIndex + 2) : "";
 
   const aggregates: VisualQueryAggregate[] = [];
+  const preservedAggregates: string[] = [];
   for (const expression of splitTopLevel(aggregatePart, ",")) {
-    const match = expression.trim().match(
+    const trimmedExpr = expression.trim();
+    if (!trimmedExpr) continue;
+    const match = trimmedExpr.match(
       /^(?:([A-Za-z_][A-Za-z0-9_.]*)\s*=\s*)?([A-Za-z_][A-Za-z0-9_]*)\s*\(\s*([^()]*)\s*\)$/,
     );
-    if (!match) continue;
+    if (!match) {
+      preservedAggregates.push(trimmedExpr);
+      addPreserved(`summarize ${trimmedExpr}`, "inline");
+      continue;
+    }
+    const rawAlias = match[1]?.trim();
     const fn = match[2].toLowerCase() as AggregateFunction;
-    if (!AGGREGATE_FUNCTIONS.has(fn)) continue;
+    if (!AGGREGATE_FUNCTIONS.has(fn)) {
+      preservedAggregates.push(trimmedExpr);
+      addPreserved(`summarize ${trimmedExpr}`, "inline");
+      continue;
+    }
     const field = match[3].trim();
-    if (fn !== "count" && !isLqlIdentifier(field)) continue;
-    aggregates.push({ id: nextId(), fn, field: fn === "count" ? "" : field });
+    if ((fn === "count" && field !== "") || (fn !== "count" && !isLqlIdentifier(field))) {
+      preservedAggregates.push(trimmedExpr);
+      addPreserved(`summarize ${trimmedExpr}`, "inline");
+      continue;
+    }
+    const validAlias =
+      rawAlias && isLqlIdentifier(rawAlias) && !RESERVED_ALIAS.has(rawAlias.toLowerCase())
+        ? rawAlias
+        : undefined;
+    aggregates.push({
+      id: nextId(),
+      fn,
+      field: fn === "count" ? "" : field,
+      ...(validAlias ? { alias: validAlias } : {}),
+    });
   }
-  if (aggregates.length === 0) aggregates.push({ id: "1", fn: "count", field: "" });
+  if (aggregates.length === 0 && preservedAggregates.length === 0) {
+    aggregates.push({ id: "1", fn: "count", field: "" });
+  }
   state.aggregates = aggregates;
+  if (preservedAggregates.length > 0) {
+    state.preservedAggregates = preservedAggregates;
+  }
   state.isAggregate = true;
 
   state.groupByField = "";
+  const extraGroups: string[] = [];
   for (const group of splitTopLevel(groupPart, ",")) {
     const text = group.trim();
     if (!text) continue;
     const bin = text.match(/^bin\s*\(\s*timestamp\s*,\s*(\d+(?:ms|s|m|h|d|w))\s*\)$/i);
     if (bin) { state.useTimeBucket = true; state.timeBucket = bin[1]; continue; }
-    if (!state.groupByField && isLqlIdentifier(text)) state.groupByField = text;
+    if (!state.groupByField && isLqlIdentifier(text)) {
+      state.groupByField = text;
+    } else {
+      extraGroups.push(text);
+    }
+  }
+  if (extraGroups.length > 0) {
+    state.extraGroupByFields = extraGroups;
+    addPreserved(`by ${extraGroups.join(", ")}`, "inline");
   }
 }
 
 /**
  * Rehydrate the visual builder state from an LQL string.
  *
- * The visual builder only models a subset of LQL, so unsupported clauses are
- * ignored. The function is total: malformed input falls back to the builder
- * defaults instead of throwing, so opening the builder can never break a tab.
+ * The visual builder models a structured subset of LQL and preserves all
+ * unsupported predicates, aliases, secondary group-by keys, and advanced
+ * pipeline stages in `preservedClauses` so Apply never drops them. The
+ * function is total: malformed input falls back to safe defaults instead
+ * of throwing, so opening the builder can never break a tab.
  */
-export function parseVisualLql(query?: string | null): VisualQueryState {
-  const state: VisualQueryState = {
+export function parseVisualLql(query?: string | null): ParsedVisualQueryState {
+  const state: ParsedVisualQueryState = {
     source: "events",
     timePreset: "1h",
     filters: [],
@@ -772,6 +920,7 @@ export function parseVisualLql(query?: string | null): VisualQueryState {
     sortField: "timestamp",
     sortDir: "desc",
     limit: 100,
+    preservedClauses: [],
   };
   if (!query || !query.trim()) return state;
 
@@ -781,6 +930,20 @@ export function parseVisualLql(query?: string | null): VisualQueryState {
 
   let filterSeq = 0;
   let aggregateSeq = 0;
+  let preservedSeq = 0;
+  let seenSummarize = false;
+  let seenLimit = false;
+
+  const addPreserved = (raw: string, placement: PreservedClausePlacement) => {
+    const trimmed = raw.trim();
+    if (!trimmed) return;
+    state.preservedClauses.push({
+      id: `raw-${(preservedSeq += 1)}`,
+      raw: trimmed,
+      placement,
+    });
+  };
+
   for (const clause of splitTopLevel(stripLineComments(query), "|")) {
     const text = clause.trim();
     if (!text) continue;
@@ -789,24 +952,56 @@ export function parseVisualLql(query?: string | null): VisualQueryState {
     if (from) { state.source = from[1]; continue; }
 
     if (/^where\b/i.test(text)) {
-      parseWherePredicates(text.slice(5), state, () => String((filterSeq += 1)));
+      parseWherePredicates(
+        text,
+        text.slice(5),
+        state,
+        () => String((filterSeq += 1)),
+        addPreserved,
+        seenSummarize,
+      );
       continue;
     }
 
-    if (/^summarize\b/i.test(text)) {
-      parseSummarizeClause(text.slice("summarize".length), state, () => String((aggregateSeq += 1)));
+    if (/^summarize\b/i.test(text) && !seenSummarize) {
+      parseSummarizeClause(
+        text.slice("summarize".length),
+        state,
+        () => String((aggregateSeq += 1)),
+        addPreserved,
+      );
+      seenSummarize = true;
       continue;
     }
 
     const sort = text.match(/^sort\s+([A-Za-z_][A-Za-z0-9_.]*)(?:\s+(asc|desc))?$/i);
     if (sort && !RESERVED_ALIAS.has(sort[1].toLowerCase())) {
-      if (!state.isAggregate && isLqlIdentifier(sort[1])) state.sortField = sort[1];
+      if (isLqlIdentifier(sort[1])) state.sortField = sort[1];
       if (sort[2]) state.sortDir = sort[2].toLowerCase() as "asc" | "desc";
       continue;
     }
 
+    if (/^sort\b/i.test(text)) {
+      state.hasPreservedSort = true;
+      addPreserved(text, seenLimit ? "tail" : "post-summarize");
+      continue;
+    }
+
     const take = text.match(/^(?:take|limit)\s+(\d+)$/i);
-    if (take) state.limit = Math.min(10_000, Math.max(1, Math.trunc(Number(take[1]))));
+    if (take) {
+      state.limit = Math.min(10_000, Math.max(1, Math.trunc(Number(take[1]))));
+      seenLimit = true;
+      continue;
+    }
+
+    // Preserve any other pipeline stages (extend, project, distinct, top,
+    // offset, timeseries, secondary summarize, etc.) in order.
+    const placement: PreservedClausePlacement = seenLimit
+      ? "tail"
+      : seenSummarize
+      ? "post-summarize"
+      : "pre-summarize";
+    addPreserved(text, placement);
   }
   return state;
 }

@@ -19,6 +19,7 @@ describe("VisualQueryBuilder initialQuery", () => {
     expect(html).toContain("take 50");
     expect(html).not.toContain("ago(1h)");
     expect(html).not.toContain("take 100");
+    expect(html).not.toContain("Preserved Raw Clauses");
   });
 
   it("keeps the previous defaults when no initial query is provided", () => {
@@ -27,5 +28,27 @@ describe("VisualQueryBuilder initialQuery", () => {
     expect(html).toContain("ago(1h)");
     expect(html).toContain("sort timestamp desc");
     expect(html).toContain("take 100");
+  });
+
+  it("renders Preserved Raw Clauses banner with Edit in Monaco Mode button and includes custom attributes in dropdowns", () => {
+    const html = renderToStaticMarkup(
+      <VisualQueryBuilder
+        initialQuery={
+          'from events | where level = "error" or level = "fatal" | where attrs.checkout_region = "us-east-1" | extend latency_s = duration_ms / 1000 | summarize event_count = count(), p95_duration_ms = p95(duration_ms) by attrs.checkout_region | take 100'
+        }
+        availableCustomAttributes={["attrs.checkout_region", "attrs.tenant_id"]}
+        onApply={() => {}}
+        onCancel={() => {}}
+      />,
+    );
+
+    expect(html).toContain("Preserved Raw Clauses (2)");
+    expect(html).toContain("Unsupported LQL clauses stay intact when you apply.");
+    expect(html).toContain("where level = &quot;error&quot; or level = &quot;fatal&quot;");
+    expect(html).toContain("extend latency_s = duration_ms / 1000");
+    expect(html).toContain("Edit in Monaco Mode");
+    expect(html).toContain("attrs.checkout_region");
+    expect(html).toContain("attrs.tenant_id");
+    expect(html).toContain("trace_id");
   });
 });

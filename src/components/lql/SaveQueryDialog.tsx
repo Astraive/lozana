@@ -3,7 +3,7 @@ import { Bookmark } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
+import { LqlEditor } from "@/components/lql/LqlEditor";
 import {
   Dialog,
   DialogContent,
@@ -12,6 +12,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { useQueryStore } from "@/stores/query.store";
 import {
   parseTagsInput,
   useSavedQueriesStore,
@@ -23,12 +24,14 @@ interface SaveQueryDialogProps {
   onOpenChange: (open: boolean) => void;
   initialQuery?: string;
   editingQuery?: SavedQuery | null;
+  customAttributes?: readonly string[];
   onSaved?: (saved: SavedQuery) => void;
 }
 
 interface SaveQueryFormProps {
   initialQuery?: string;
   editingQuery?: SavedQuery | null;
+  customAttributes?: readonly string[];
   onClose: () => void;
   onSaved?: (saved: SavedQuery) => void;
 }
@@ -36,12 +39,15 @@ interface SaveQueryFormProps {
 function SaveQueryForm({
   initialQuery = "",
   editingQuery,
+  customAttributes,
   onClose,
   onSaved,
 }: SaveQueryFormProps) {
   const addQuery = useSavedQueriesStore((state) => state.addQuery);
   const updateQuery = useSavedQueriesStore((state) => state.updateQuery);
   const getQueryById = useSavedQueriesStore((state) => state.getQueryById);
+  const storeAttributes = useQueryStore((state) => state.discoveredAttributes);
+  const activeCustomAttributes = customAttributes ?? storeAttributes;
 
   const [name, setName] = useState(editingQuery?.name ?? "");
   const [description, setDescription] = useState(editingQuery?.description ?? "");
@@ -139,20 +145,28 @@ function SaveQueryForm({
       </div>
 
       <div className="space-y-1.5">
-        <label
-          htmlFor="saved-query-lql"
-          className="text-xs font-medium text-muted-foreground uppercase tracking-wider"
+        <span
+          id="saved-query-lql-label"
+          className="block text-xs font-medium text-muted-foreground uppercase tracking-wider"
         >
           LQL Query
-        </label>
-        <Textarea
+        </span>
+        <div
           id="saved-query-lql"
-          className="w-full h-24 bg-background font-mono text-sm resize-none"
-          placeholder='from events | where level = "error" | limit 10'
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          required
-        />
+          className="h-28 rounded-md border border-border/80 bg-background overflow-hidden"
+        >
+          <LqlEditor
+            ariaLabel="LQL Query"
+            value={query}
+            onChange={(val) => setQuery(val)}
+            customAttributes={activeCustomAttributes}
+            options={{
+              fontSize: 12,
+              lineNumbers: "off",
+              padding: { top: 6, bottom: 6 },
+            }}
+          />
+        </div>
       </div>
 
       <DialogFooter className="gap-2 pt-1">
@@ -176,6 +190,7 @@ export function SaveQueryDialog({
   onOpenChange,
   initialQuery = "",
   editingQuery = null,
+  customAttributes,
   onSaved,
 }: SaveQueryDialogProps) {
   const isEditing = Boolean(editingQuery);
@@ -199,6 +214,7 @@ export function SaveQueryDialog({
             key={`${editingQuery?.id ?? "new"}:${initialQuery}`}
             initialQuery={initialQuery}
             editingQuery={editingQuery}
+            customAttributes={customAttributes}
             onClose={() => onOpenChange(false)}
             onSaved={onSaved}
           />

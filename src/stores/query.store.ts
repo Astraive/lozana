@@ -3,6 +3,7 @@ import { createJSONStorage, persist, type StateStorage } from "zustand/middlewar
 
 export const MAX_QUERY_TABS = 20;
 export const QUERY_STORE_PERSIST_DEBOUNCE_MS = 300;
+export const DEFAULT_TAB_QUERY = "from events | limit 100";
 
 export interface DebouncedStorageController {
   storage: StateStorage;
@@ -196,6 +197,7 @@ interface QueryStoreState {
   history: QueryHistoryEntry[];
   pinnedFacets: string[];
   savedQueries: SavedQuery[];
+  discoveredAttributes: string[];
 
   // Tab actions
   addTab: (query?: string, title?: string) => string;
@@ -205,8 +207,9 @@ interface QueryStoreState {
   renameTab: (id: string, title: string) => void;
   pinTab: (id: string) => void;
 
-  // Facet actions
+  // Facet & attribute actions
   togglePinFacet: (facetKey: string) => void;
+  setDiscoveredAttributes: (attributes: string[]) => void;
 
   // History actions
   addHistoryEntry: (entry: Omit<QueryHistoryEntry, "id" | "executedAt">) => void;
@@ -232,7 +235,7 @@ export const DEFAULT_PINNED_FACETS = [
 const DEFAULT_TAB: QueryTab = {
   id: "tab-1",
   title: "Query 1",
-  query: "from events | limit 100",
+  query: DEFAULT_TAB_QUERY,
   isPinned: false,
 };
 
@@ -244,6 +247,7 @@ export const useQueryStore = create<QueryStoreState>()(
       history: [],
       pinnedFacets: DEFAULT_PINNED_FACETS,
       savedQueries: [],
+      discoveredAttributes: [],
 
       addTab: (query = "from events | limit 100", title) => {
         const currentTabs = get().tabs;
@@ -326,6 +330,18 @@ export const useQueryStore = create<QueryStoreState>()(
             ? s.pinnedFacets.filter((k) => k !== facetKey)
             : [...s.pinnedFacets, facetKey],
         }));
+      },
+
+      setDiscoveredAttributes: (attributes) => {
+        set((s) => {
+          if (
+            s.discoveredAttributes.length === attributes.length &&
+            s.discoveredAttributes.every((attr, index) => attr === attributes[index])
+          ) {
+            return s;
+          }
+          return { discoveredAttributes: attributes };
+        });
       },
 
       addHistoryEntry: (entry) => {
