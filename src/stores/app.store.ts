@@ -221,6 +221,7 @@ export const useAppStore = create<AppState>()(
       setWsUrl: (url) => {
         const cleanUrl = url.trim();
         validateEndpointUrl(cleanUrl, { purpose: "websocket", requireTls: Boolean(get().apiKey) });
+        if (get().wsUrl === cleanUrl) return;
         writeStoredValue("loza-ws-url", cleanUrl);
         set({ wsUrl: cleanUrl });
       },
@@ -315,6 +316,7 @@ export const useAppStore = create<AppState>()(
           activeCollector: "",
           activeEnvironment: "production",
           activeDatabaseConnection: "",
+          autoRefreshInterval: 0,
           queryScopeRevision: current.queryScopeRevision + Number(scopeChanged),
           connectionStateRevision:
             current.connectionStateRevision + Number(current.activeDatabaseConnection !== ""),
