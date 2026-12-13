@@ -1,14 +1,11 @@
 import { useId, useState } from "react";
-import Editor from "@monaco-editor/react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { ToggleButton } from "@/components/ui/toggle-button";
 import { FormField } from "@/components/ui/form-field";
 import { Select } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
-import { useAppStore } from "@/stores/app.store";
-import { LQL_LANGUAGE_ID } from "@/lib/lql/monaco-lql";
-import { initializeLqlMonaco } from "@/lib/lql/setup";
+import { LqlEditor } from "@/components/lql/LqlEditor";
 import { PanelRenderer } from "@/components/panels/PanelRenderer";
 import type { Panel, PanelType } from "@/types/dashboard";
 import {
@@ -46,7 +43,6 @@ const PANEL_TYPES: { type: PanelType; label: string; icon: typeof LineChart }[] 
 ];
 
 function PanelEditorForm({ panel, open, onOpenChange, onSave }: PanelEditorModalProps) {
-  const { theme } = useAppStore();
   const vizTypeLabelId = useId();
 
   const [title, setTitle] = useState(panel?.title || "New Panel");
@@ -278,20 +274,12 @@ function PanelEditorForm({ panel, open, onOpenChange, onSave }: PanelEditorModal
                 <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider block">
                   LQL Query
                 </span>
-                <div className="h-32 rounded border border-border/80 overflow-hidden">
-                  <Editor
-                    height="100%"
-                    language={LQL_LANGUAGE_ID}
-                    theme={theme === "light" ? "lozana-light" : "lozana-dark"}
+                <div className="h-32 rounded border border-border/80 overflow-hidden bg-editor-surface">
+                  <LqlEditor
                     value={query}
-                    onMount={(_editor, monaco) => initializeLqlMonaco(monaco)}
-                    onChange={(val) => setQuery(val || "")}
+                    onChange={(val) => setQuery(val)}
                     options={{
-                      minimap: { enabled: false },
                       fontSize: 12,
-                      lineNumbers: "on",
-                      scrollBeyondLastLine: false,
-                      wordWrap: "on",
                       padding: { top: 4, bottom: 4 },
                     }}
                   />

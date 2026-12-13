@@ -27,6 +27,8 @@ interface SheetTriggerProps
 function SheetTrigger({
   className,
   onClick,
+  type,
+  "aria-haspopup": ariaHasPopup,
   ref,
   ...props
 }: SheetTriggerProps) {
@@ -34,8 +36,8 @@ function SheetTrigger({
     <Dialog.Trigger
       ref={ref}
       {...props}
-      type={props.type ?? "button"}
-      aria-haspopup={props["aria-haspopup"] ?? "dialog"}
+      type={type ?? "button"}
+      aria-haspopup={ariaHasPopup ?? "dialog"}
       className={cn(TRIGGER_FOCUS_CLASS, className)}
       onClick={(event) => {
         onClick?.(event)
@@ -51,8 +53,8 @@ type SheetSide = "top" | "bottom" | "left" | "right"
 
 interface SheetContentProps
   extends Omit<React.ComponentProps<typeof Dialog.Popup>, "className"> {
-  className?: string
   side?: SheetSide
+  className?: string
 }
 
 const sideStyles: Record<SheetSide, string> = {
@@ -77,12 +79,12 @@ function SheetContent({
         className={cn(
           "fixed z-50 gap-4 border-border bg-card p-6 shadow-lg shadow-primary/5 transition ease-in-out",
           sideStyles[side],
-          className
+          className,
         )}
         {...props}
       >
         {children}
-        <Dialog.Close className="absolute right-4 top-4 rounded-sm opacity-70 transition-opacity hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card disabled:pointer-events-none">
+        <Dialog.Close className="absolute right-2.5 top-2.5 inline-flex h-8 w-8 items-center justify-center rounded-md opacity-70 transition-opacity hover:bg-muted/50 hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card disabled:pointer-events-none">
           <svg
             xmlns="http://www.w3.org/2000/svg"
             width="24"
@@ -94,6 +96,7 @@ function SheetContent({
             strokeLinecap="round"
             strokeLinejoin="round"
             className="h-4 w-4"
+            aria-hidden="true"
           >
             <path d="M18 6 6 18" />
             <path d="m6 6 12 12" />
@@ -109,7 +112,12 @@ function SheetHeader({ className, ...props }: React.HTMLAttributes<HTMLDivElemen
   return <div className={cn("flex flex-col space-y-2 text-center sm:text-left", className)} {...props} />
 }
 
-function SheetTitle({ className, ...props }: React.HTMLAttributes<HTMLHeadingElement>) {
+function SheetTitle({
+  className,
+  ...props
+}: Omit<React.ComponentProps<typeof Dialog.Title>, "className"> & {
+  className?: string
+}) {
   return (
     <Dialog.Title
       className={cn("text-sm font-semibold leading-none text-foreground uppercase tracking-wider", className)}
@@ -118,7 +126,12 @@ function SheetTitle({ className, ...props }: React.HTMLAttributes<HTMLHeadingEle
   )
 }
 
-function SheetDescription({ className, ...props }: React.HTMLAttributes<HTMLParagraphElement>) {
+function SheetDescription({
+  className,
+  ...props
+}: Omit<React.ComponentProps<typeof Dialog.Description>, "className"> & {
+  className?: string
+}) {
   return (
     <Dialog.Description
       className={cn("text-sm text-muted-foreground", className)}
