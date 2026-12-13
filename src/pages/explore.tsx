@@ -7,8 +7,8 @@ import { shouldSyncUrlQuery, resolveQueryError } from "@/lib/page-logic";
 import { useQueryEvents } from "@/lib/hooks";
 import { useQueryStore } from "@/stores/query.store";
 import { useAppStore } from "@/stores/app.store";
-import { registerLqlLanguage, LQL_LANGUAGE_ID } from "@/lib/lql/monaco-lql";
-import { registerLqlCompletionProvider } from "@/lib/lql/completion-provider";
+import { LQL_LANGUAGE_ID } from "@/lib/lql/monaco-lql";
+import { initializeLqlMonaco } from "@/lib/lql/setup";
 import {
   LQL_MARKER_OWNER,
   computeLeadingTrimByteOffset,
@@ -269,8 +269,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const handleEditorDidMount: OnMount = (editor, monaco) => {
     editorRef.current = editor;
     monacoRef.current = monaco;
-    registerLqlLanguage(monaco);
-    registerLqlCompletionProvider(
+    initializeLqlMonaco(
       monaco,
       () => useQueryStore.getState().cachedAttributes
     );
@@ -502,7 +501,9 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
       : 0;
 
   return (
-    <div className="flex flex-col h-[calc(100vh-4rem)] space-y-3">
+    <>
+      <h1 className="sr-only">Explore</h1>
+      <div className="flex flex-col h-[calc(100vh-4rem)] space-y-3">
       {/* Top Header & Tab Bar */}
       <div className="flex items-center justify-between border-b border-border pb-2 px-1">
         <div className="flex items-center gap-1.5 overflow-x-auto flex-1 mr-4">
@@ -852,6 +853,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                     yField="value"
                     height={320}
                     title="Time Series Chart"
+                    titleAs="h2"
                     enableTableToggle
                   />
                 </div>
@@ -867,6 +869,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                     yField="value"
                     height={320}
                     title="Bar Aggregation Chart"
+                    titleAs="h2"
                     enableTableToggle
                   />
                 </div>
@@ -880,6 +883,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                     data={pieData}
                     height={320}
                     title="Distribution Pie Chart"
+                    titleAs="h2"
                     enableTableToggle
                   />
                 </div>
@@ -929,7 +933,6 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
         onOpenChange={setDiffModalOpen}
         onClearDiff={() => setDiffState({ query: submittedQuery, events: [] })}
       />
-
       <SaveQueryDialog
         open={saveDialogOpen}
         onOpenChange={setSaveDialogOpen}
@@ -942,6 +945,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
           }
         }}
       />
-    </div>
+      </div>
+    </>
   );
 }
