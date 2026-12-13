@@ -276,24 +276,25 @@ export function normalizeCollectorSchema(
   };
 }
 
-export async function getCollectorHealth(): Promise<CollectorHealth> {
+export async function getCollectorHealth(signal?: AbortSignal): Promise<CollectorHealth> {
+  const init = signal ? { signal } : undefined;
   const [statusRaw, sinksRes, dlqRes] = await Promise.all([
-    fetchJSON<RawCollectorStatus>("/status"),
-    fetchJSON<{ sinks?: unknown }>("/sinks").catch(() => null),
-    fetchJSON<RawDlqResponse>("/dlq").catch(() => null),
+    fetchJSON<RawCollectorStatus>("/status", init),
+    fetchJSON<{ sinks?: unknown }>("/sinks", init).catch(() => null),
+    fetchJSON<RawDlqResponse>("/dlq", init).catch(() => null),
   ]);
 
   return normalizeCollectorHealth(statusRaw, sinksRes, dlqRes);
 }
 
-export async function getCollectorVersion(): Promise<CollectorVersion> {
-  const raw = await fetchJSON<RawCollectorVersion>("/version");
+export async function getCollectorVersion(signal?: AbortSignal): Promise<CollectorVersion> {
+  const raw = await fetchJSON<RawCollectorVersion>("/version", signal ? { signal } : undefined);
   return normalizeCollectorVersion(raw);
 }
 
-export async function getCollectorReady(): Promise<CollectorReady> {
+export async function getCollectorReady(signal?: AbortSignal): Promise<CollectorReady> {
   try {
-    const raw = await fetchJSON<RawCollectorReady>("/ready");
+    const raw = await fetchJSON<RawCollectorReady>("/ready", signal ? { signal } : undefined);
     return normalizeCollectorReady(raw);
   } catch (error) {
     if (error instanceof ApiError && error.status === 503 && error.body) {
@@ -310,13 +311,13 @@ export async function getCollectorReady(): Promise<CollectorReady> {
   }
 }
 
-export async function getCollectorSchema(): Promise<CollectorSchema> {
-  const raw = await fetchJSON<RawCollectorSchema>("/schema");
+export async function getCollectorSchema(signal?: AbortSignal): Promise<CollectorSchema> {
+  const raw = await fetchJSON<RawCollectorSchema>("/schema", signal ? { signal } : undefined);
   return normalizeCollectorSchema(raw);
 }
 
-export async function getCollectorSinks(): Promise<{ sinks: SinkHealth[] }> {
-  const raw = await fetchJSON<{ sinks?: unknown }>("/sinks");
+export async function getCollectorSinks(signal?: AbortSignal): Promise<{ sinks: SinkHealth[] }> {
+  const raw = await fetchJSON<{ sinks?: unknown }>("/sinks", signal ? { signal } : undefined);
   const sinks = Array.isArray(raw?.sinks)
     ? raw.sinks.map((entry) => normalizeSinkHealth(entry as RawSinkStatus))
     : [];

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useDistinctServices, useServiceGraph } from "@/lib/hooks";
+import { errorMessage } from "@/lib/page-logic";
 import { ServiceTopologyGraph } from "@/components/topology/ServiceTopologyGraph";
 import { buildServiceExploreHref } from "@/lib/lql/explore-links";
 import { Card, CardContent } from "@/components/ui/card";
@@ -236,12 +237,18 @@ export default function ServicesPage() {
         </Card>
       ) : graphQuery.error ? (
         <Card className="min-h-[420px] bg-card border-destructive/40">
-          <CardContent className="h-full min-h-[420px] flex flex-col items-center justify-center gap-3 text-center">
+          <CardContent
+            role="alert"
+            className="h-full min-h-[420px] flex flex-col items-center justify-center gap-3 text-center"
+          >
             <AlertCircle className="h-7 w-7 text-destructive" />
             <div>
               <p className="text-sm font-semibold">Service topology unavailable</p>
               <p className="mt-1 text-xs text-muted-foreground">
-                Cortex did not return a service graph for the active scope.
+                {errorMessage(
+                  graphQuery.error,
+                  "Cortex did not return a service graph for the active scope.",
+                )}
               </p>
             </div>
             <Button variant="outline" size="sm" onClick={() => graphQuery.refetch()} className="gap-1.5">
@@ -275,9 +282,9 @@ export default function ServicesPage() {
               <CardContent className="p-4 space-y-3">
                 <div className="flex items-start justify-between">
                   <div>
-                    <h3 className="text-sm font-bold font-mono group-hover:text-primary transition-colors">
+                    <h2 className="text-sm font-bold font-mono group-hover:text-primary transition-colors">
                       {svc.name}
-                    </h3>
+                    </h2>
                     {svc.version && (
                       <span className="text-[10px] text-muted-foreground font-mono">v{svc.version}</span>
                     )}
