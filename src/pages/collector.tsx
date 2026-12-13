@@ -227,10 +227,10 @@ export default function CollectorPage() {
                             </Badge>
                           </TableCell>
                           <TableCell className="text-right font-mono">
-                            {formatMetricValue(sink.events_written, "—")}
+                            {formatMetricValue(sink.events_written, "\u2014")}
                           </TableCell>
                           <TableCell className="text-right font-mono text-red-400">
-                            {formatMetricValue(sink.errors, "0")}
+                            {formatMetricValue(sink.errors, "\u2014")}
                           </TableCell>
                         </TableRow>
                       );

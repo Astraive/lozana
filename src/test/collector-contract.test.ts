@@ -27,52 +27,66 @@ describe("Go collector HTTP contract adapters", () => {
   });
 
   it("normalizes nested /status payload with uptime_seconds, ingest, queue, and sinks", async () => {
-    globalThis.fetch = mockJsonResponse({
-      status: "ok",
-      version: "0.4.2",
-      uptime_seconds: 3665,
-      reliability_mode: "hybrid",
-      ingest: {
-        accepted: 120,
-        rejected: 5,
-        invalid: 2,
-        duplicates: 3,
-      },
-      queue: {
-        mode: "hybrid",
-        depth: 7,
-        spool_bytes: 512,
-        queue_bytes: 1024,
-      },
-      inflight: { requests: 1, events: 4 },
-      limits: { max_event_bytes: 65536 },
-      sinks: [
-        {
-          name: "primary",
-          status: "healthy",
-          circuit_state: "not_configured",
-          events_written: 120,
-          errors: 0,
-        },
-        {
-          name: "archive",
-          status: "down",
-          circuit_state: "not_configured",
-          // intentionally omit optional numeric counters
-        },
-      ],
+    globalThis.fetch = vi.fn().mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/status")) {
+        return new Response(
+          JSON.stringify({
+            status: "ok",
+            version: "0.4.2",
+            uptime_seconds: 3665,
+            reliability_mode: "hybrid",
+            ingest: {
+              accepted: 120,
+              rejected: 5,
+              invalid: 2,
+              duplicates: 3,
+            },
+            queue: {
+              mode: "hybrid",
+              depth: 7,
+              spool_bytes: 512,
+              queue_bytes: 1024,
+            },
+            inflight: { requests: 1, events: 4 },
+            limits: { max_event_bytes: 65536 },
+            sinks: [
+              {
+                name: "primary",
+                status: "healthy",
+                circuit_state: "not_configured",
+                events_written: 120,
+                errors: 0,
+              },
+              {
+                name: "archive",
+                status: "down",
+                circuit_state: "not_configured",
+                // intentionally omit optional numeric counters
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.endsWith("/dlq")) {
+        return new Response(
+          JSON.stringify({ count: 7, events: [] }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return new Response("Not Found", { status: 404 });
     });
 
     const health = await getCollectorHealth();
     expect(health.status).toBe("ok");
     expect(health.version).toBe("0.4.2");
-    expect(health.uptime_seconds).toBe(3665);
     expect(health.uptime).toBe("1h 1m 5s");
     expect(health.events_accepted).toBe(120);
     expect(health.events_rejected).toBe(5);
     expect(health.events_quarantined).toBe(2);
-    expect(health.events_dropped).toBe(3);
-    expect(health.events_ingested).toBe(130);
+    expect(health.events_dropped).toBe(0);
+    expect(health.events_ingested).toBe(127);
     expect(health.dlq_size).toBe(7);
     expect(health.sinks).toEqual([
       {
@@ -81,20 +95,16 @@ describe("Go collector HTTP contract adapters", () => {
         circuit_state: "not_configured",
         events_written: 120,
         errors: 0,
-        last_error: undefined,
       },
       {
         name: "archive",
         status: "down",
         circuit_state: "not_configured",
-        events_written: 0,
-        errors: 0,
-        last_error: undefined,
       },
     ]);
   });
 
-  it("normalizes /sinks payloads with omitted counters to safe zero defaults", async () => {
+  it("normalizes /sinks payloads with omitted counters without coercing missing values", async () => {
     globalThis.fetch = mockJsonResponse({
       sinks: [
         { name: "primary", status: "healthy", circuit_state: "not_configured" },
@@ -103,11 +113,10 @@ describe("Go collector HTTP contract adapters", () => {
 
     const result = await getCollectorSinks();
     expect(result.sinks).toHaveLength(1);
-    expect(result.sinks[0]).toMatchObject({
+    expect(result.sinks[0]).toEqual({
       name: "primary",
       status: "healthy",
-      events_written: 0,
-      errors: 0,
+      circuit_state: "not_configured",
     });
   });
 

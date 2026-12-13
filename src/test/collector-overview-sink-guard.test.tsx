@@ -50,6 +50,7 @@ vi.mock("@/lib/hooks", () => ({
   }),
   useTopServices: () => ({ data: { rows: [] }, isLoading: false, isError: false }),
   useTopErrors: () => ({ data: { rows: [] }, isLoading: false, isError: false }),
+  useErrorSummary: () => ({ data: { rows: [{ event_count: 0 }] }, isLoading: false, isError: false }),
   useEventsOverTime: () => ({ data: { rows: [] }, isLoading: false, isError: false }),
 }));
 
