@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import {
+  adaptServiceGraph,
   getIncidentGraph,
   getIncidentsList,
   getServiceGraph,
@@ -156,6 +157,20 @@ describe("Cortex backend response contracts", () => {
   });
 
   it("handles empty or null service graph arrays without throwing", async () => {
+    expect(adaptServiceGraph({ nodes: null, edges: null })).toEqual({
+      nodes: [],
+      edges: [],
+    });
+    expect(
+      adaptServiceGraph({
+        nodes: [backendGraph.nodes[0]],
+        edges: null,
+      })
+    ).toMatchObject({
+      nodes: [{ id: "api", name: "api" }],
+      edges: [],
+    });
+
     stubJSONResponse({ nodes: null, edges: null });
 
     const graph = await getServiceGraph("isolated-service", 2);
@@ -408,6 +423,10 @@ describe("Cortex backend response contracts", () => {
       primary_service: "payments-db",
       affected_services: ["payments-db", "checkout-api"],
     });
+
+    stubJSONResponse({ incidents: [] });
+    const emptyArrayResult = await getIncidentsList();
+    expect(emptyArrayResult.incidents).toEqual([]);
 
     stubJSONResponse({ incidents: null });
     const emptyResult = await getIncidentsList(10);

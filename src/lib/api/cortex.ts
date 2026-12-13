@@ -76,13 +76,14 @@ function adaptIncidentEdgeRelation(rawType: string | undefined): IncidentGraphEd
     case "triggered":
     case "metric_spiked_after":
     case "log_error_after":
+    case "remediated_by":
       return "triggered";
     default:
       return "correlated";
   }
 }
 
-function adaptServiceGraph(response: CortexGraphViewDTO): ServiceGraph {
+export function adaptServiceGraph(response: CortexGraphViewDTO): ServiceGraph {
   const nodes = (response.nodes ?? []).map((node) => {
     const attributes = node.attributes;
     const health = attributes?.health;
