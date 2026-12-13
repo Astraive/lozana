@@ -1,5 +1,11 @@
 import { describe, it, expect, afterEach } from "vitest";
-import { useDashboardStore } from "@/stores/dashboard.store";
+import {
+  MAX_VARIABLE_REGEX_CACHE,
+  clearVariableRegexCache,
+  getVariableRegexCacheSize,
+  useDashboardStore,
+} from "@/stores/dashboard.store";
+import { STARTER_PRESETS } from "@/lib/storage/dashboard-storage";
 
 const interpolate = (query: string) => useDashboardStore.getState().interpolateQuery(query);
 
@@ -87,5 +93,96 @@ describe("Dashboard store: interpolateQuery", () => {
     expect(interpolate('from events | where service = "${service}"')).toBe(
       'from events | where service = "' + tricky + '"'
     );
+  });
+});
+
+describe("Dashboard store: variable pruning and regex caching", () => {
+  afterEach(() => {
+    clearVariableRegexCache();
+    useDashboardStore.setState({
+      dashboards: STARTER_PRESETS,
+      activeDashboardId: STARTER_PRESETS[0].id,
+      variableValues: { service: "all", environment: "all" },
+    });
+  });
+
+  it("prunes stale variableValues when dashboards change, delete, or reset", () => {
+    const customId = useDashboardStore.getState().addDashboard({
+      title: "Custom Metrics",
+      variables: [
+        {
+          id: "var-region",
+          name: "region",
+          label: "Region",
+          type: "textbox",
+          defaultValue: "us-east",
+        },
+        {
+          id: "var-cluster",
+          name: "cluster",
+          label: "Cluster",
+          type: "textbox",
+          defaultValue: "prod-1",
+        },
+      ],
+    });
+
+    useDashboardStore.getState().setVariableValue("region", "us-west");
+    useDashboardStore.getState().setVariableValue("cluster", "prod-2");
+    expect(useDashboardStore.getState().variableValues).toMatchObject({
+      region: "us-west",
+      cluster: "prod-2",
+    });
+
+    // Updating the dashboard to drop `cluster` prunes `cluster` from variableValues
+    useDashboardStore.getState().updateDashboard(customId, {
+      variables: [
+        {
+          id: "var-region",
+          name: "region",
+          label: "Region",
+          type: "textbox",
+          defaultValue: "us-east",
+        },
+      ],
+    });
+    expect(useDashboardStore.getState().variableValues).toHaveProperty("region", "us-west");
+    expect(useDashboardStore.getState().variableValues).not.toHaveProperty("cluster");
+
+    // Deleting the custom dashboard prunes `region` as well
+    useDashboardStore.getState().deleteDashboard(customId);
+    expect(useDashboardStore.getState().variableValues).not.toHaveProperty("region");
+
+    // Resetting to presets prunes any leftover stale keys
+    useDashboardStore.setState({
+      variableValues: { service: "api", stale_var: "orphaned" },
+    });
+    useDashboardStore.getState().resetToPresets();
+    expect(useDashboardStore.getState().variableValues).toEqual({ service: "api" });
+  });
+
+  it("caches compiled RegExp sets per variable name with a bounded cache size", () => {
+    clearVariableRegexCache();
+    useDashboardStore.setState({ variableValues: { service: "api" } });
+
+    expect(interpolate('from events | where service = "$service"')).toBe(
+      'from events | where service = "api"'
+    );
+    expect(getVariableRegexCacheSize()).toBe(1);
+
+    // Repeated interpolation for the same variable reuses the cached entry
+    expect(interpolate('from events | where service = "${service}"')).toBe(
+      'from events | where service = "api"'
+    );
+    expect(getVariableRegexCacheSize()).toBe(1);
+
+    // Exceeding MAX_VARIABLE_REGEX_CACHE keeps the cache bounded
+    const manyVars: Record<string, string> = {};
+    for (let i = 0; i < MAX_VARIABLE_REGEX_CACHE + 25; i++) {
+      manyVars[`var_${i}`] = `val_${i}`;
+    }
+    useDashboardStore.setState({ variableValues: manyVars });
+    interpolate("from events | where x = $var_0");
+    expect(getVariableRegexCacheSize()).toBe(MAX_VARIABLE_REGEX_CACHE);
   });
 });
