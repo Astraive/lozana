@@ -1,59 +1,49 @@
+// @vitest-environment jsdom
 import * as React from "react";
-import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 
-function clonedRef(
-  triggerRef: React.Ref<HTMLButtonElement>,
-  childRef: React.Ref<HTMLButtonElement>,
-): (node: HTMLButtonElement | null) => void {
-  let receivedRef: React.Ref<HTMLButtonElement> | undefined;
+afterEach(cleanup);
 
-  function Probe(props: { ref?: React.Ref<HTMLButtonElement> }) {
-    // React 19 passes `ref` through as a normal prop, so SSR lets us observe
-    // the ref the trigger clones onto its child without needing a DOM.
-    receivedRef = props.ref;
-    return null;
-  }
-
-  renderToStaticMarkup(
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild ref={triggerRef}>
-        <Probe ref={childRef} />
-      </DropdownMenuTrigger>
-    </DropdownMenu>,
-  );
-
-  expect(typeof receivedRef, "trigger must clone a ref onto its child").toBe("function");
-  return receivedRef as (node: HTMLButtonElement | null) => void;
-}
-
-describe("DropdownMenuTrigger asChild ref forwarding", () => {
-  it("preserves the child's own ref and the forwarded trigger ref", () => {
+describe("DropdownMenuTrigger render ref forwarding", () => {
+  it("preserves both the render element ref and the forwarded trigger ref", () => {
     const childRef = vi.fn();
     const triggerRef = vi.fn();
-    const ref = clonedRef(triggerRef, childRef);
-    const node = { tagName: "BUTTON" } as HTMLButtonElement;
 
-    ref(node);
+    render(
+      <DropdownMenu>
+        <DropdownMenuTrigger ref={triggerRef} render={<Button ref={childRef} />}>
+          Actions
+        </DropdownMenuTrigger>
+      </DropdownMenu>,
+    );
 
+    const button = screen.getByRole("button", { name: "Actions" });
     expect(childRef).toHaveBeenCalledTimes(1);
-    expect(childRef).toHaveBeenCalledWith(node);
+    expect(childRef).toHaveBeenCalledWith(button);
     expect(triggerRef).toHaveBeenCalledTimes(1);
-    expect(triggerRef).toHaveBeenCalledWith(node);
+    expect(triggerRef).toHaveBeenCalledWith(button);
   });
 
-  it("updates object refs on the child and the trigger, and clears them on detach", () => {
+  it("updates object refs on the render element and trigger, and clears them on unmount", () => {
     const childRefObject: React.RefObject<HTMLButtonElement | null> = { current: null };
     const triggerRefObject: React.RefObject<HTMLButtonElement | null> = { current: null };
-    const ref = clonedRef(triggerRefObject, childRefObject);
-    const node = { tagName: "BUTTON" } as HTMLButtonElement;
 
-    ref(node);
-    expect(childRefObject.current).toBe(node);
-    expect(triggerRefObject.current).toBe(node);
+    const { unmount } = render(
+      <DropdownMenu>
+        <DropdownMenuTrigger ref={triggerRefObject} render={<Button ref={childRefObject} />}>
+          Actions
+        </DropdownMenuTrigger>
+      </DropdownMenu>,
+    );
 
-    ref(null);
+    const button = screen.getByRole("button", { name: "Actions" });
+    expect(childRefObject.current).toBe(button);
+    expect(triggerRefObject.current).toBe(button);
+
+    unmount();
     expect(childRefObject.current).toBeNull();
     expect(triggerRefObject.current).toBeNull();
   });

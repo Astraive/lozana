@@ -1,7 +1,7 @@
 import * as React from "react"
 
 import { cn } from "@/lib/cn"
-import { chainEventHandlers, handleRowActivationKeyDown } from "@/lib/ui-utils"
+import { handleRowActivationKeyDown } from "@/lib/ui-utils"
 
 function Table({ className, ref, ...props }: React.ComponentProps<"table">) {
   return (
@@ -74,15 +74,16 @@ function TableRow({
 }: TableRowProps) {
   const isInteractive = Boolean(onActivate)
   const handleClick = isInteractive
-    ? chainEventHandlers(onClick, () => onActivate!())
+    ? (event: React.MouseEvent<HTMLTableRowElement>) => {
+        onClick?.(event)
+        onActivate!()
+      }
     : onClick
   const handleKeyDown = isInteractive
-    ? chainEventHandlers(
-        onKeyDown,
-        (event: React.KeyboardEvent<HTMLTableRowElement>) => {
-          handleRowActivationKeyDown(event, onActivate!)
-        }
-      )
+    ? (event: React.KeyboardEvent<HTMLTableRowElement>) => {
+        onKeyDown?.(event)
+        handleRowActivationKeyDown(event, onActivate!)
+      }
     : onKeyDown
 
   return (

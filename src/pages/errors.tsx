@@ -203,9 +203,9 @@ export default function ErrorsPage() {
       {/* Grouped Errors List */}
       <div className="space-y-3">
         <div className="flex items-center justify-between">
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
             Error Groups ({filteredGroups.length})
-          </h3>
+          </h2>
         </div>
 
         {errorQuery.isLoading ? (

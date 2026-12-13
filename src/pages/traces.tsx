@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import { useTraceEvents, useQueryEvents } from "@/lib/hooks";
+import { useDocumentTitle } from "@/lib/document-title";
 import {
   buildTraceSearchQuery,
   type TraceSearchTimeRange,
@@ -290,6 +291,11 @@ export default function TracesPage() {
   );
 
   const traceResults = traceSearchQuery.data?.rows ?? [];
+
+  useDocumentTitle(
+    activeTraceId ? `Trace ${activeTraceId.slice(0, 12)} - Traces` : undefined,
+    "Traces",
+  );
 
   return (
     <div className="flex flex-col h-[calc(100vh-4rem)] space-y-3 pb-2">
@@ -654,7 +660,7 @@ export default function TracesPage() {
         ) : !events || events.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center space-y-2 text-center p-6">
             <GitBranch className="h-10 w-10 text-muted-foreground/40" />
-            <h3 className="text-sm font-semibold">No spans found for trace ID</h3>
+            <h2 className="text-sm font-semibold">No spans found for trace ID</h2>
             <code className="text-xs text-muted-foreground font-mono">{activeTraceId}</code>
           </div>
         ) : (

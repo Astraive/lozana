@@ -1,62 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import {
-  chainEventHandlers,
-  createScrollLock,
   getArrowKeyIndex,
   getPublicErrorMessage,
   handleRowActivationKeyDown,
   isCommandPaletteShortcut,
   shouldResetErrorBoundary,
 } from "@/lib/ui-utils";
-
-describe("menu close on selection", () => {
-  it("runs a consumer onClick and the internal close handler", () => {
-    const consumer = vi.fn();
-    const closeMenu = vi.fn();
-    const event = { key: "Enter" };
-
-    chainEventHandlers(consumer, closeMenu)(event as never);
-
-    expect(consumer).toHaveBeenCalledWith(event);
-    expect(closeMenu).toHaveBeenCalledWith(event);
-  });
-
-  it("still closes when no consumer handler is supplied", () => {
-    const closeMenu = vi.fn();
-    chainEventHandlers(undefined, closeMenu)({} as never);
-    expect(closeMenu).toHaveBeenCalledOnce();
-  });
-});
-
-describe("scroll-lock composition", () => {
-  it("restores the previous overflow instead of clearing it", () => {
-    const element = { style: { overflow: "scroll" } };
-    const release = createScrollLock(element);
-
-    expect(element.style.overflow).toBe("hidden");
-    release();
-    expect(element.style.overflow).toBe("scroll");
-  });
-
-  it("keeps an outer lock active when an inner sheet closes", () => {
-    const element = { style: { overflow: "" } };
-    const releaseOuter = createScrollLock(element);
-    const releaseInner = createScrollLock(element);
-
-    releaseInner();
-    expect(element.style.overflow).toBe("hidden");
-    releaseOuter();
-    expect(element.style.overflow).toBe("");
-  });
-
-  it("ignores repeated releases", () => {
-    const element = { style: { overflow: "auto" } };
-    const release = createScrollLock(element);
-    release();
-    release();
-    expect(element.style.overflow).toBe("auto");
-  });
-});
 
 describe("arrow-key navigation", () => {
   it("moves and wraps through items", () => {

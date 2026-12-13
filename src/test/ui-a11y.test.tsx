@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { CardTitle } from "@/components/ui/card";
 import {
   SortableTableHead,
   Table,
@@ -25,7 +26,7 @@ afterEach(cleanup);
 
 describe("tabs accessibility", () => {
   it("exposes tablist/tab/tabpanel roles with wired ids and roving tabindex", () => {
-    const html = renderToStaticMarkup(
+    const { container } = render(
       <Tabs defaultValue="a">
         <TabsList>
           <TabsTrigger value="a">A</TabsTrigger>
@@ -36,6 +37,7 @@ describe("tabs accessibility", () => {
       </Tabs>
     );
 
+    const html = container.innerHTML;
     expect(html).toContain('role="tablist"');
     expect(html.match(/role="tab"/g)).toHaveLength(2);
     expect(html).toContain('role="tabpanel"');
@@ -285,5 +287,22 @@ describe("accordion and trace waterfall semantic controls", () => {
     expect(selectBtn).not.toBeNull();
     fireEvent.click(selectBtn!);
     expect(onSelectSpan).toHaveBeenCalledWith(rootSpan);
+  });
+});
+
+describe("card title heading polymorphism", () => {
+  it("defaults to h3 and renders the requested heading level while preserving base classes", () => {
+    const defaultHtml = renderToStaticMarkup(<CardTitle>Default Card</CardTitle>);
+    expect(defaultHtml).toMatch(/^<h3 class="[^"]*text-sm font-semibold[^"]*">Default Card<\/h3>$/);
+
+    const h2Html = renderToStaticMarkup(
+      <CardTitle as="h2" className="text-base">
+        Section Card
+      </CardTitle>
+    );
+    expect(h2Html).toMatch(/^<h2 class="[^"]*text-base[^"]*">Section Card<\/h2>$/);
+
+    const h4Html = renderToStaticMarkup(<CardTitle as="h4">Nested Card</CardTitle>);
+    expect(h4Html).toMatch(/^<h4 class="[^"]*">Nested Card<\/h4>$/);
   });
 });
