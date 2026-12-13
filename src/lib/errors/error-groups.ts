@@ -1,3 +1,5 @@
+import { getServiceName } from "@/lib/events/normalize";
+
 export type ErrorGroupTriageStatus = "unresolved" | "resolved" | "ignored";
 
 export interface ErrorGroupTriageRecord {
@@ -153,7 +155,7 @@ export function normalizeErrorGroupRows(rows: Record<string, unknown>[]): ErrorG
   const map = new Map<string, ErrorGroup>();
 
   for (const row of rows) {
-    const service = nonEmptyString(row.service) ?? "unknown";
+    const service = nonEmptyString(getServiceName(row.service)) ?? "unknown";
     const rawType = extractRawErrorType(row);
     const rawCode = extractRawErrorCode(row);
     const errorType = rawType ?? DEFAULT_ERROR_TYPE;
@@ -212,7 +214,7 @@ export function buildSparklineMap(
     const bin = nonEmptyString(row.bin) ?? nonEmptyString(row.bucket) ?? nonEmptyString(row.time);
     if (!bin) continue;
 
-    const service = nonEmptyString(row.service) ?? "unknown";
+    const service = nonEmptyString(getServiceName(row.service)) ?? "unknown";
     const errorType = extractRawErrorType(row) ?? DEFAULT_ERROR_TYPE;
     const errorCode = extractRawErrorCode(row) ?? DEFAULT_ERROR_CODE;
     const fp = buildErrorFingerprint(service, errorType, errorCode);
@@ -292,7 +294,7 @@ export function resolveEffectiveTriage(
 }
 
 export function normalizeErrorOccurrence(row: Record<string, unknown>): NormalizedErrorOccurrence {
-  const service = nonEmptyString(row.service) ?? "unknown";
+  const service = nonEmptyString(getServiceName(row.service)) ?? "unknown";
   const errorType = extractRawErrorType(row) ?? DEFAULT_ERROR_TYPE;
   const errorCode = extractRawErrorCode(row) ?? DEFAULT_ERROR_CODE;
   return {

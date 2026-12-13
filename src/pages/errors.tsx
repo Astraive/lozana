@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   useErrorGroups,
@@ -9,6 +9,7 @@ import {
 } from "@/lib/hooks";
 import { useAppStore } from "@/stores/app.store";
 import { errorMessage } from "@/lib/page-logic";
+import { writeTextWithFeedback } from "@/lib/clipboard";
 import {
   buildSparklineMap,
   normalizeErrorGroupRows,
@@ -109,6 +110,18 @@ export default function ErrorsPage() {
   const [editingAssignee, setEditingAssignee] = useState(false);
   const [assigneeDraft, setAssigneeDraft] = useState("");
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const isMounted = useRef(true);
+  const copyRequest = useRef(0);
+  const resetTimeout = useRef<number | undefined>(undefined);
+
+  useEffect(() => {
+    isMounted.current = true;
+    return () => {
+      isMounted.current = false;
+      copyRequest.current += 1;
+      window.clearTimeout(resetTimeout.current);
+    };
+  }, []);
 
   const groupsQuery = useErrorGroups(timeRange, 200);
   const trendsQuery = useErrorTrends(timeRange);
@@ -254,11 +267,25 @@ export default function ErrorsPage() {
     );
   };
 
-  const handleCopy = (text: string, key: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedKey(key);
-    toast.success("Copied to clipboard");
-    setTimeout(() => setCopiedKey(null), 1500);
+  const handleCopy = async (text: string, key: string, e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    const request = ++copyRequest.current;
+    await writeTextWithFeedback(text, key, navigator.clipboard, {
+      onSuccess: (resolvedKey) => {
+        if (!isMounted.current || request !== copyRequest.current) return;
+        setCopiedKey(resolvedKey);
+        toast.success("Copied to clipboard");
+        window.clearTimeout(resetTimeout.current);
+        resetTimeout.current = window.setTimeout(() => {
+          setCopiedKey(null);
+          resetTimeout.current = undefined;
+        }, 1500);
+      },
+      onError: () => {
+        if (!isMounted.current || request !== copyRequest.current) return;
+        toast.error("Failed to copy stack trace");
+      },
+    });
   };
 
   return (
@@ -421,9 +448,11 @@ export default function ErrorsPage() {
             </div>
           ) : filteredGroups.length === 0 ? (
             <div className="mt-4 p-12 text-center text-xs text-muted-foreground border border-dashed border-border rounded-xl bg-card/40">
-              {errorGroups.length === 0
-                ? "No error events recorded in the selected time range."
-                : "No error groups matching the current filters."}
+              {search.trim().length > 0
+                ? "No error groups matching search query."
+                : errorGroups.length === 0
+                  ? "No error events recorded in the selected time range."
+                  : "No error groups matching the current filters."}
             </div>
           ) : (
             <table className="w-full text-left border-collapse">
@@ -804,9 +833,9 @@ export default function ErrorsPage() {
                   <Button
                     variant="outline"
                     size="sm"
-                    onClick={() =>
-                      handleCopy(activeOccurrence.error_stack!, selectedGroup.fingerprint)
-                    }
+                    onClick={(e) => {
+                      void handleCopy(activeOccurrence.error_stack!, selectedGroup.fingerprint, e);
+                    }}
                     className="h-6 px-2 text-[11px] gap-1"
                   >
                     {copiedKey === selectedGroup.fingerprint ? (
@@ -890,24 +919,37 @@ export default function ErrorsPage() {
                   </Button>
                 )}
 
-                <Button
-                  size="sm"
-                  onClick={() =>
-                    navigate(
-                      `/incidents?incident_id=${encodeURIComponent(
-                        activeOccurrence?.incident_id ||
-                          activeOccurrence?.trace_id ||
-                          selectedGroup.fingerprint,
-                      )}`,
-                    )
-                  }
-                  className={`${
-                    activeOccurrence?.trace_id ? "" : "flex-1"
-                  } h-8 text-xs gap-1.5 bg-purple-600 hover:bg-purple-700 text-white`}
-                >
-                  <BrainCircuit className="h-3.5 w-3.5" />
-                  <span>Cortex RCA</span>
-                </Button>
+                {activeOccurrence?.incident_id ? (
+                  <Button
+                    size="sm"
+                    onClick={() =>
+                      navigate(
+                        `/incidents?incident_id=${encodeURIComponent(
+                          activeOccurrence.incident_id!,
+                        )}`,
+                      )
+                    }
+                    className={`${
+                      activeOccurrence?.trace_id ? "" : "flex-1"
+                    } h-8 text-xs gap-1.5 bg-purple-600 hover:bg-purple-700 text-white`}
+                  >
+                    <BrainCircuit className="h-3.5 w-3.5" />
+                    <span>Cortex RCA</span>
+                  </Button>
+                ) : (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled
+                    title="Cortex RCA requires an incident_id on the error event"
+                    className={`${
+                      activeOccurrence?.trace_id ? "" : "flex-1"
+                    } h-8 text-xs gap-1.5`}
+                  >
+                    <BrainCircuit className="h-3.5 w-3.5" />
+                    <span>Cortex RCA</span>
+                  </Button>
+                )}
               </div>
 
               <Button
