@@ -18,6 +18,8 @@
     "test:e2e:proxy": "LOZANA_E2E_MODE=proxy node scripts/e2e-live-stack.mjs",
     "test:e2e:prod": "LOZANA_E2E_MODE=prod node scripts/e2e-live-stack.mjs",
     "check:env": "node scripts/check-env-vars.mjs",
+    "sync:lql-manifest": "node scripts/sync-lql-manifest.mjs",
+    "check:lql-manifest": "node scripts/sync-lql-manifest.mjs --check",
     "test:ci": "vitest --run --reporter=default --reporter=json --outputFile.json=.vitest-results.json && node scripts/check-test-count.cjs .vitest-results.json"
   },
   "dependencies": {

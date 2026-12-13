@@ -2,6 +2,10 @@ import type { ProxyOptions } from "vite";
 
 type HeaderSink = { setHeader(name: string, value: string): void };
 
+export interface CollectorProxyOptions {
+  ws?: boolean;
+}
+
 /**
  * Builds a collector proxy whose Authorization header is attached in the Node
  * process. The key is never read from Vite's client-exposed env, so it cannot
@@ -10,12 +14,12 @@ type HeaderSink = { setHeader(name: string, value: string): void };
 export function createCollectorProxyConfig(
   target: string,
   apiKey?: string,
-  options?: { ws?: boolean }
+  options: CollectorProxyOptions = {}
 ): ProxyOptions {
   return {
     target,
     changeOrigin: true,
-    ...(options?.ws ? { ws: true } : {}),
+    ...(options.ws ? { ws: true } : {}),
     configure(proxy) {
       if (!apiKey) return;
       const events = proxy as unknown as {
@@ -25,7 +29,9 @@ export function createCollectorProxyConfig(
         proxyReq.setHeader("Authorization", `Bearer ${apiKey}`);
       };
       events.on("proxyReq", attachAuth);
-      events.on("proxyReqWs", attachAuth);
+      if (options.ws) {
+        events.on("proxyReqWs", attachAuth);
+      }
     },
   };
 }
