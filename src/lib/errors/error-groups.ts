@@ -1,4 +1,5 @@
 import { lqlStringLiteral } from "@/lib/lql/query-contract";
+import { getServiceName } from "@/lib/events/normalize";
 
 export type ErrorTimeWindow = "1h" | "6h" | "24h" | "7d" | "30d" | "all";
 export type ErrorSortBy = "count" | "last_seen" | "first_seen";
@@ -152,7 +153,7 @@ export function normalizeErrorGroups(
     const rawCode = extractCanonicalErrorField(row, "code");
     const errorType = rawType || "UnhandledException";
     const errorCode = rawCode || "ERR_500";
-    const service = asNonEmptyString(row.service) || "unknown";
+    const service = getServiceName(row.service, "unknown");
     const message =
       extractCanonicalErrorField(row, "message") ||
       asNonEmptyString(row.sample_message) ||
@@ -224,6 +225,10 @@ export function sortErrorGroups(
 export function normalizeErrorOccurrence(row: Record<string, unknown>): NormalizedErrorOccurrence {
   const httpObj =
     row.http && typeof row.http === "object" ? (row.http as Record<string, unknown>) : undefined;
+  const deploymentObj =
+    row.deployment && typeof row.deployment === "object"
+      ? (row.deployment as Record<string, unknown>)
+      : undefined;
 
   const errorType = extractCanonicalErrorField(row, "type") || "UnhandledException";
   const errorCode = extractCanonicalErrorField(row, "code") || "ERR_500";
@@ -239,8 +244,8 @@ export function normalizeErrorOccurrence(row: Record<string, unknown>): Normaliz
   return {
     event_id: asNonEmptyString(row.event_id),
     timestamp: asNonEmptyString(row.timestamp),
-    service: asNonEmptyString(row.service) || "unknown",
-    environment: asNonEmptyString(row.environment),
+    service: getServiceName(row.service, "unknown"),
+    environment: asNonEmptyString(row.environment) || asNonEmptyString(deploymentObj?.environment),
     release: asNonEmptyString(row.release) || asNonEmptyString(row.version),
     route: asNonEmptyString(row.route) || asNonEmptyString(httpObj?.route),
     path: asNonEmptyString(row.path) || asNonEmptyString(httpObj?.path),
