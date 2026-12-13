@@ -51,6 +51,12 @@ vi.mock("@/lib/hooks", () => ({
     isError: false,
     error: null,
   }),
+  useErrorSummary: () => ({
+    data: { rows: [{ event_count: 5 }] },
+    isLoading: false,
+    isError: false,
+    error: null,
+  }),
   useEventsOverTime: () => ({
     data: { rows: [{ bin: "10:00", event_count: 10 }] },
     isLoading: false,
@@ -140,7 +146,26 @@ describe("scoped dashboard store subscriptions", () => {
       description: "",
       tags: [],
       timeRange: "1h",
-      variables: [],
+      variables: [
+        {
+          id: "var-service",
+          name: "service",
+          label: "Service",
+          type: "custom",
+          options: ["checkout", "billing"],
+          defaultValue: "all",
+          includeAll: true,
+        },
+        {
+          id: "var-environment",
+          name: "environment",
+          label: "Environment",
+          type: "custom",
+          options: ["prod", "staging"],
+          defaultValue: "prod",
+          includeAll: false,
+        },
+      ],
       panels: [variablePanel, staticPanel],
       createdAt: "2026-01-01T00:00:00Z",
       updatedAt: "2026-01-01T00:00:00Z",
@@ -155,8 +180,8 @@ describe("scoped dashboard store subscriptions", () => {
     render(<DashboardGrid dashboard={dashboard} />);
 
     expect(mockState.queriedStrings).toEqual([
-      "from events | where 1=1 | count()",
-      "from events | count()",
+      "from events | where timestamp >= ago(1h) | where 1=1 | count()",
+      "from events | where timestamp >= ago(1h) | count()",
     ]);
 
     mockState.queriedStrings = [];
@@ -167,7 +192,7 @@ describe("scoped dashboard store subscriptions", () => {
     });
 
     expect(mockState.queriedStrings).toEqual([
-      'from events | where service = "checkout" | count()',
+      'from events | where timestamp >= ago(1h) | where service = "checkout" | count()',
     ]);
 
     mockState.queriedStrings = [];

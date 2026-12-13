@@ -37,6 +37,8 @@ export interface TimeSeriesChartProps {
   summary?: string
   /** When true, renders a compact Chart / Table view toggle for standalone usage. */
   enableTableToggle?: boolean
+  /** Heading level used for the standalone title when enableTableToggle is true. Defaults to "h4". */
+  titleAs?: "h2" | "h3" | "h4" | "h5" | "h6"
 }
 
 const CHART_TABLE_OPTIONS = [
@@ -91,6 +93,7 @@ function buildTimeSeriesTable(
 
 function TimeSeriesChartWithToggle(props: TimeSeriesChartProps) {
   const [viewMode, setViewMode] = useState<"chart" | "table">("chart")
+  const TitleTag = props.titleAs ?? "h4"
   const chartTitle = props.title || "Time series chart"
   const resolvedSummary =
     props.summary ?? buildTimeSeriesSummary(props.data, props.xField, props.yField)
@@ -101,7 +104,7 @@ function TimeSeriesChartWithToggle(props: TimeSeriesChartProps) {
       <div className="flex items-center justify-between gap-2">
         <div className="min-w-0">
           {props.title && (
-            <h4 className="text-xs font-semibold text-foreground truncate">{props.title}</h4>
+            <TitleTag className="text-xs font-semibold text-foreground truncate">{props.title}</TitleTag>
           )}
           <p className="text-[11px] font-mono text-muted-foreground truncate">{resolvedSummary}</p>
         </div>
@@ -159,6 +162,7 @@ export const TimeSeriesChart = memo(function TimeSeriesChart({
   title,
   summary,
   enableTableToggle = false,
+  titleAs = "h4",
 }: TimeSeriesChartProps) {
   if (enableTableToggle) {
     return (
@@ -175,6 +179,7 @@ export const TimeSeriesChart = memo(function TimeSeriesChart({
         title={title}
         summary={summary}
         enableTableToggle
+        titleAs={titleAs}
       />
     )
   }
