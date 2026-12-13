@@ -220,7 +220,8 @@ describe("EventDetailDrawer and ErrorsPage with canonical and legacy fixtures", 
 
     expect(screen.getByText("billing-api")).toBeTruthy();
     expect(screen.getByText("HTTP 502")).toBeTruthy();
-    expect(screen.getByText("us-east-1 / billing-prod-01.internal")).toBeTruthy();
+    expect(screen.getByText("us-east-1")).toBeTruthy();
+    expect(screen.getByText("billing-prod-01.internal")).toBeTruthy();
     expect(screen.getByText("Lifecycle (2)")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("tab", { name: /Error/ }));
@@ -240,7 +241,8 @@ describe("EventDetailDrawer and ErrorsPage with canonical and legacy fixtures", 
 
     expect(screen.getByText("legacy-checkout")).toBeTruthy();
     expect(screen.getByText("HTTP 503")).toBeTruthy();
-    expect(screen.getByText("eu-west-1 / checkout-eu-02.internal")).toBeTruthy();
+    expect(screen.getByText("eu-west-1")).toBeTruthy();
+    expect(screen.getByText("checkout-eu-02.internal")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("tab", { name: /Error/ }));
     expect(screen.getByText(/LegacyUpstreamError \(ERR_503\)/)).toBeTruthy();

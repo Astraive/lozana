@@ -10,6 +10,7 @@ import {
   BrainCircuit,
   AlertTriangle,
   Search,
+  Link2,
 } from "lucide-react";
 import { toast } from "sonner";
 import type { TraceSpan } from "@/lib/traces/trace-builder";
@@ -19,6 +20,27 @@ interface SpanDetailPanelProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onReconstructCortex?: (traceId: string) => void;
+  shareUrl?: string;
+}
+
+export function buildSpanDeepLink(
+  span: Pick<TraceSpan, "trace_id" | "span_id" | "id">,
+  currentHref?: string
+): string {
+  const href =
+    currentHref ??
+    (typeof window !== "undefined" ? window.location.href : "http://localhost/traces");
+  try {
+    const url = new URL(href);
+    url.searchParams.set("trace_id", span.trace_id);
+    url.searchParams.set("span_id", span.span_id || span.id);
+    return url.toString();
+  } catch {
+    const params = new URLSearchParams();
+    params.set("trace_id", span.trace_id);
+    params.set("span_id", span.span_id || span.id);
+    return `/traces?${params.toString()}`;
+  }
 }
 
 type ClipboardWriter = {
@@ -63,6 +85,7 @@ export function SpanDetailPanel({
   open,
   onOpenChange,
   onReconstructCortex,
+  shareUrl,
 }: SpanDetailPanelProps) {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [attrSearch, setAttrSearch] = useState("");
@@ -102,11 +125,11 @@ export function SpanDetailPanel({
 
   if (!span) return null;
 
-  const handleCopy = async (text: string, key: string) => {
+  const handleCopy = async (text: string, key: string, successMessage = "Copied to clipboard") => {
     await copySpanText(text, {
       onSuccess: () => {
         setCopiedKey(key);
-        toast.success("Copied to clipboard");
+        toast.success(successMessage);
 
         if (copyResetTimerRef.current !== null) {
           clearTimeout(copyResetTimerRef.current);
@@ -167,7 +190,26 @@ export function SpanDetailPanel({
               </p>
             </div>
 
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-1.5 flex-shrink-0">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  handleCopy(
+                    shareUrl || buildSpanDeepLink(span),
+                    "link",
+                    "Span link copied to clipboard"
+                  )
+                }
+                className="h-7 text-xs gap-1 bg-primary/15 text-primary border-primary/30 hover:bg-primary/25"
+              >
+                {copiedKey === "link" ? (
+                  <Check className="h-3 w-3 text-emerald-500" />
+                ) : (
+                  <Link2 className="h-3 w-3" />
+                )}
+                {copiedKey === "link" ? "Copied" : "Copy Link"}
+              </Button>
               <Button
                 variant="outline"
                 size="sm"

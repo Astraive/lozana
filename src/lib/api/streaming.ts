@@ -66,6 +66,35 @@ export type StreamStatsCallback = (stats: StreamStats) => void;
 
 const TAIL_WEBSOCKET_PROTOCOL = "loza.tail.v1";
 
+const utf8Encoder = new TextEncoder();
+const eventSearchJsonCache = new WeakMap<LozaEvent, string>();
+const eventSearchLowerCache = new WeakMap<LozaEvent, string>();
+
+/**
+ * Returns the cached JSON serialization of a LozaEvent for search/regex matching.
+ * Backed by a WeakMap so evicted ring-buffer events are garbage-collected automatically.
+ */
+export function getEventSearchJson(event: LozaEvent): string {
+  let serialized = eventSearchJsonCache.get(event);
+  if (serialized === undefined) {
+    serialized = JSON.stringify(event);
+    eventSearchJsonCache.set(event, serialized);
+  }
+  return serialized;
+}
+
+/**
+ * Returns the cached lowercase JSON serialization of a LozaEvent for case-insensitive highlighting.
+ */
+export function getEventSearchTextLower(event: LozaEvent): string {
+  let lower = eventSearchLowerCache.get(event);
+  if (lower === undefined) {
+    lower = getEventSearchJson(event).toLowerCase();
+    eventSearchLowerCache.set(event, lower);
+  }
+  return lower;
+}
+
 /**
  * WebSocket subprotocols are visible in the handshake and are often logged by
  * proxies, so they must never carry credential material (base64 is reversible).
@@ -275,6 +304,7 @@ export class LiveStreamClient {
     this.speedIntervalTimer = window.setInterval(() => {
       this.stats.eventsPerSecond = this.secondWindowEvents;
       this.secondWindowEvents = 0;
+      if (typeof document !== "undefined" && document.hidden) return;
       this.emitStats();
     }, 1000);
   }
@@ -453,7 +483,7 @@ export class LiveStreamClient {
       socket.onmessage = (event) => {
         if (this.ws !== socket) return;
         if (typeof event.data === "string") {
-          this.stats.bytesReceived += new TextEncoder().encode(event.data).byteLength;
+          this.stats.bytesReceived += utf8Encoder.encode(event.data).byteLength;
           this.processRawLine(event.data);
         }
       };
@@ -495,7 +525,7 @@ export class LiveStreamClient {
       if (!matchesStreamLevel(this.filters.level, event.level ?? "")) return;
       if (this.filters.trace_id && event.trace_id !== this.filters.trace_id) return;
       if (this.filters.incident_id && event.incident_id !== this.filters.incident_id) return;
-      if (this.searchRegex && !testRegexSafely(this.searchRegex, JSON.stringify(event))) return;
+      if (this.searchRegex && !testRegexSafely(this.searchRegex, getEventSearchJson(event))) return;
 
       this.stats.eventsReceived++;
       this.secondWindowEvents++;
