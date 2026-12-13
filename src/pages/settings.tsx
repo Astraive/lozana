@@ -19,6 +19,7 @@ import {
   listDatabaseConnections,
   testDatabaseConnection,
 } from "@/lib/api/events";
+import { isAbortError } from "@/lib/api/errors";
 import { errorMessage } from "@/lib/page-logic";
 import type { DatabaseConnectionSummary } from "@/types/api";
 import {
@@ -111,27 +112,26 @@ export default function SettingsPage() {
   const [databaseRetry, setDatabaseRetry] = useState(0);
   const [databaseTest, setDatabaseTest] = useState<Record<string, ConnectionTestState>>({});
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
     setDatabaseLoading(true);
     setDatabaseError(null);
-    listDatabaseConnections()
+    listDatabaseConnections(controller.signal)
       .then((connections) => {
-        if (!cancelled) {
+        if (!controller.signal.aborted) {
           setDatabaseConnections(connections);
           setDatabaseError(null);
         }
       })
       .catch((error: unknown) => {
-        if (!cancelled) {
-          setDatabaseConnections([]);
-          setDatabaseError(error);
-        }
+        if (controller.signal.aborted || isAbortError(error)) return;
+        setDatabaseConnections([]);
+        setDatabaseError(error);
       })
       .finally(() => {
-        if (!cancelled) setDatabaseLoading(false);
+        if (!controller.signal.aborted) setDatabaseLoading(false);
       });
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [store.collectorUrl, store.activeCollector, store.activeEnvironment, store.apiKey, databaseRetry]);
 

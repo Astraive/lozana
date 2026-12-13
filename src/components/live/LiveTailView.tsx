@@ -11,7 +11,6 @@ import {
   type StreamConnectionStatus,
 } from "@/lib/api/streaming";
 import { compileSafeRegex, testRegexSafely } from "@/lib/api/safe-regex";
-import { useAppStore } from "@/stores/app.store";
 import { EventDetailDrawer } from "@/components/explorer/EventDetailDrawer";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -33,13 +32,13 @@ import {
   X,
 } from "lucide-react";
 import type { LozaEvent } from "@/types/event";
+import { getServiceName } from "@/lib/events/normalize";
 
 const ROW_HEIGHT = 28;
 const OVERSCAN = 10;
 const DEFAULT_VIEWPORT_HEIGHT = 600;
 
 export function LiveTailView() {
-  const wsUrl = useAppStore((s) => s.wsUrl);
   const [client] = useState(() => new LiveStreamClient(1000));
   const [status, setStatus] = useState<StreamConnectionStatus>("disconnected");
   const [connectionError, setConnectionError] = useState<string | null>(null);
@@ -84,6 +83,8 @@ export function LiveTailView() {
       } else if (error) {
         setConnectionError(error);
         setErrorBannerDismissed(false);
+      } else if (newStatus === "disconnected") {
+        setConnectionError(null);
       }
     });
 
@@ -99,7 +100,7 @@ export function LiveTailView() {
       });
     });
 
-    client.connect(true);
+    client.connect(false);
 
     return () => {
       cancelPendingFlush();
@@ -172,12 +173,14 @@ export function LiveTailView() {
   // Filter events locally for display
   const displayEvents = useMemo(() => {
     return events.filter((evt) => {
-      if (serviceFilter && evt.service !== serviceFilter) return false;
-      if (!matchesStreamLevel(levelFilter, evt.level)) return false;
+      if (serviceFilter && getServiceName(evt.service) !== serviceFilter) return false;
+      if (!matchesStreamLevel(levelFilter, evt.level ?? "")) return false;
       if (displayRegex && !testRegexSafely(displayRegex, getEventSearchJson(evt))) return false;
       return true;
     });
   }, [events, serviceFilter, levelFilter, displayRegex]);
+
+  const transport = client.getTransport();
 
   const normalizedHighlightKeyword = useMemo(
     () => highlightKeyword.toLowerCase(),
@@ -206,11 +209,12 @@ export function LiveTailView() {
       setScrollTop(listRef.current.scrollTop);
     }
   }, []);
-
   const isErrorState =
     status === "error" || (status === "reconnecting" && Boolean(connectionError));
   const showInlineErrorBanner =
-    isErrorState && displayEvents.length > 0 && !errorBannerDismissed;
+    (isErrorState || (status === "disconnected" && Boolean(connectionError))) &&
+    displayEvents.length > 0 &&
+    !errorBannerDismissed;
 
   return (
     <div className="flex flex-col h-[calc(100vh-12rem)] min-h-[500px] bg-card border border-border rounded-xl overflow-hidden shadow-sm">
@@ -376,7 +380,7 @@ export function LiveTailView() {
           title={connectionError || "Unable to connect to Collector stream."}
           description={
             <span className="hidden sm:inline-block text-[11px] font-mono text-muted-foreground truncate">
-              ({wsUrl})
+              ({transport.label})
             </span>
           }
           actions={
@@ -449,7 +453,7 @@ export function LiveTailView() {
                 }
               >
                 <div className="font-mono text-[11px] text-surface-code-foreground bg-surface-code border border-surface-code-border rounded-md px-3 py-1.5 mb-5 inline-block max-w-full break-all">
-                  Endpoint: {wsUrl} (WebSocket)
+                  Endpoint: {transport.label}
                 </div>
               </StatusBanner>
             </div>
@@ -468,8 +472,8 @@ export function LiveTailView() {
                 <p className="text-xs text-muted-foreground leading-relaxed mb-4">
                   {connectionError || "The live tail stream is currently disconnected."}
                 </p>
-                <div className="font-mono text-[11px] text-muted-foreground bg-surface-code border border-surface-code-border rounded-md px-3 py-1.5 mb-5 inline-block max-w-full break-all">
-                  Endpoint: {wsUrl} (WebSocket)
+                <div className="font-mono text-[11px] text-surface-code-foreground bg-surface-code border border-surface-code-border rounded-md px-3 py-1.5 mb-5 inline-block max-w-full break-all">
+                  Endpoint: {transport.label}
                 </div>
                 <div className="flex items-center justify-center gap-2.5">
                   <Button
@@ -495,7 +499,7 @@ export function LiveTailView() {
               <Activity className="h-8 w-8 animate-pulse text-status-warning" />
               <p className="text-xs">Connecting to Collector stream...</p>
               <span className="text-[10px] text-muted-foreground font-mono">
-                Endpoint: {wsUrl} (WebSocket)
+                Endpoint: {transport.label}
               </span>
             </div>
           ) : events.length > 0 ? (
@@ -503,7 +507,7 @@ export function LiveTailView() {
               <Search className="h-7 w-7 text-muted-foreground/50" />
               <p className="text-xs">No buffered events match the active filters.</p>
               <span className="text-[10px] text-muted-foreground font-mono">
-                Endpoint: {wsUrl} (WebSocket)
+                Endpoint: {transport.label}
               </span>
             </div>
           ) : (
@@ -511,7 +515,7 @@ export function LiveTailView() {
               <Activity className="h-8 w-8 animate-pulse text-muted-foreground/50" />
               <p className="text-xs">Waiting for live wide events to stream...</p>
               <span className="text-[10px] text-muted-foreground font-mono">
-                Endpoint: {wsUrl} (WebSocket)
+                Endpoint: {transport.label}
               </span>
             </div>
           )
@@ -522,7 +526,7 @@ export function LiveTailView() {
                 const rowIndex = startIndex + offset;
                 const time = evt.timestamp ? evt.timestamp.substring(11, 19) : "--:--:--";
                 const level = String(evt.level || "info").toLowerCase();
-                const service = String(evt.service || "sys");
+                const service = getServiceName(evt.service, "sys");
                 const eventName = String(evt.event || evt.message || JSON.stringify(evt.attrs || {}));
                 const dur = typeof evt.duration_ms === "number" ? evt.duration_ms : undefined;
 

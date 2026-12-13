@@ -337,7 +337,7 @@ export function ServiceTopologyGraph({
                       y1={src.y}
                       x2={tgt.x}
                       y2={tgt.y}
-                      stroke={isHighlighted ? "#3b82f6" : "var(--graph-edge)"}
+                      stroke={isHighlighted ? "var(--topology-edge-active)" : "var(--graph-edge)"}
                       strokeWidth={isHighlighted ? 2.5 : Math.max(1.5, Math.min(3, edge.call_rate / 20))}
                       strokeDasharray={edge.error_rate > 5 ? "4 3" : undefined}
                       markerEnd={`url(#${arrowId})`}
@@ -394,21 +394,21 @@ export function ServiceTopologyGraph({
                     {/* Node Circle */}
                     <circle
                       r="22"
-                      fill="#111827"
-                      stroke={isSelected ? "#3b82f6" : healthColor}
+                      fill="var(--topology-node-fill)"
+                      stroke={isSelected ? "var(--topology-edge-active)" : healthColor}
                       strokeWidth={isSelected ? 3 : 2}
                       className="transition-all group-hover:scale-110 duration-200"
                     />
 
                     {/* Non-color Health Status Badge + Icon */}
-                    <circle cx="14" cy="-14" r="6.5" fill={healthColor} stroke="#081417" strokeWidth="1.5" />
+                    <circle cx="14" cy="-14" r="6.5" fill={healthColor} stroke="var(--card)" strokeWidth="1.5" />
                     <SvgHealthGlyph health={node.health} />
 
                     {/* Service Icon Text */}
                     <text
                       textAnchor="middle"
                       dy="4"
-                      fill="#f3f4f6"
+                      fill="var(--topology-node-text)"
                       fontSize="10"
                       fontFamily="monospace"
                       fontWeight="bold"
@@ -421,7 +421,7 @@ export function ServiceTopologyGraph({
                     <text
                       textAnchor="middle"
                       dy="36"
-                      fill="var(--muted-foreground)"
+                      fill="var(--topology-label)"
                       fontSize="11"
                       fontFamily="sans-serif"
                       fontWeight="500"
