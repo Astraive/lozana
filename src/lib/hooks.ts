@@ -1,5 +1,5 @@
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { queryLqlEvents, getTraceEvents, getRecentEvents, getEventsOverTime, getTopServices, getTopErrors, getErrorEvents, getEventById, getDistinctServices } from "@/lib/api/events";
+import { queryLqlEvents, getTraceEvents, getRecentEvents, getEventsOverTime, getTopServices, getTopErrors, getErrorSummary, getErrorEvents, getEventById, getDistinctServices } from "@/lib/api/events";
 import { getCollectorHealth, getCollectorSchema, getCollectorVersion } from "@/lib/api/collector";
 import { getIncidentsList, getServiceGraph } from "@/lib/api/cortex";
 import type { CollectorSchema, CortexReconstruction, ServiceGraph } from "@/types/cortex";
@@ -82,6 +82,17 @@ export function useTopErrors(limit = 10) {
   return useQuery<QueryResult>({
     queryKey,
     queryFn: () => getTopErrors(limit),
+    refetchInterval,
+    staleTime: 15_000,
+  });
+}
+
+export function useErrorSummary() {
+  const queryKey = useScopedQueryKey("events", "error-summary");
+  const refetchInterval = useAutoRefreshInterval();
+  return useQuery<QueryResult>({
+    queryKey,
+    queryFn: getErrorSummary,
     refetchInterval,
     staleTime: 15_000,
   });

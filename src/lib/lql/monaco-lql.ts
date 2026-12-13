@@ -315,7 +315,10 @@ export function registerLqlLanguage(monaco: typeof MonacoType): void {
     isRegistered = true;
   }
 
-  if (!isFormatterRegistered && typeof monaco.languages.registerDocumentFormattingEditProvider === "function") {
+  if (
+    !isFormatterRegistered &&
+    typeof monaco.languages.registerDocumentFormattingEditProvider === "function"
+  ) {
     monaco.languages.registerDocumentFormattingEditProvider(LQL_LANGUAGE_ID, {
       provideDocumentFormattingEdits: (model) => {
         const source = model.getValue();
