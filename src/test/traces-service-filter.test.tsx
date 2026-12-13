@@ -35,6 +35,7 @@ beforeEach(() => {
   useTraceEventsMock.mockImplementation((traceId: string) => ({
     isLoading: false,
     isError: false,
+    error: null,
     data: {
       rows: traceId
         ? [{ span_id: "s1", event_id: "e1", trace_id: traceId, timestamp: "2026-01-01T00:00:00Z", service: "checkout-api", duration_ms: 42 }]
@@ -43,6 +44,9 @@ beforeEach(() => {
   }));
   useQueryEventsMock.mockReturnValue({
     isLoading: false,
+    isError: false,
+    error: null,
+    refetch: vi.fn(),
     data: {
       rows: [{ trace_id: "tr_1234567890abcdef", service: "checkout-api", max_duration_ms: 88 }],
     },
@@ -107,5 +111,59 @@ describe("Service-filtered Traces navigation and query escaping", () => {
     fireEvent.click(screen.getByLabelText("Clear trace search"));
     expect(screen.getByTestId("location").textContent).toBe("/traces?service=checkout-api");
     expect(screen.getByText("service: checkout-api")).toBeTruthy();
+  });
+
+  it("renders loading, error with Retry, and empty states for recent trace suggestions", () => {
+    const refetchMock = vi.fn();
+    useQueryEventsMock.mockReturnValue({
+      data: undefined,
+      isLoading: true,
+      isError: false,
+      error: null,
+      refetch: refetchMock,
+    });
+
+    const { rerender } = render(
+      <MemoryRouter initialEntries={["/traces?service=checkout"]}>
+        <TracesPage />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText("Loading recent traces for checkout…")).toBeTruthy();
+
+    useQueryEventsMock.mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      isError: true,
+      error: new Error("LQL endpoint unreachable"),
+      refetch: refetchMock,
+    });
+    rerender(
+      <MemoryRouter initialEntries={["/traces?service=checkout"]}>
+        <TracesPage />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole("alert").textContent).toContain("LQL endpoint unreachable");
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(refetchMock).toHaveBeenCalledTimes(1);
+
+    useQueryEventsMock.mockReturnValue({
+      data: { rows: [] },
+      isLoading: false,
+      isError: false,
+      error: null,
+      refetch: refetchMock,
+    });
+    rerender(
+      <MemoryRouter initialEntries={["/traces?service=checkout"]}>
+        <TracesPage />
+      </MemoryRouter>,
+    );
+    expect(
+      screen.getByText(
+        (_, element) =>
+          element?.tagName === "P" &&
+          element.textContent === "No recent traces found for service checkout.",
+      ),
+    ).toBeTruthy();
   });
 });

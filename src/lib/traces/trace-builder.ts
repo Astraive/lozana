@@ -1,4 +1,5 @@
-import type { LozaEvent, Checkpoint, ProcessStep } from "@/types/event";
+import type { LozaEvent, LozaError, Checkpoint, ProcessStep } from "@/types/event";
+import { getServiceName, normalizeLozaEvent } from "@/lib/events/normalize";
 
 export interface TraceSpan {
   id: string;
@@ -16,11 +17,14 @@ export interface TraceSpan {
   depth: number;
   children: TraceSpan[];
   checkpoints: Checkpoint[];
+  processes?: ProcessStep[];
+  /** @deprecated Alias for `processes` retained for backward compatibility. */
   process: ProcessStep[];
   attrs?: Record<string, unknown>;
   status_code?: number;
   route?: string;
   method?: string;
+  error?: LozaError;
   error_type?: string;
   error_message?: string;
   error_stack?: string;
@@ -74,18 +78,19 @@ export function getServiceColor(serviceName: string, serviceList: string[]): str
 }
 
 function syntheticSpanKey(event: LozaEvent | Record<string, unknown>, traceId: string): string {
+  const normalized = normalizeLozaEvent(event);
   return [
     traceId,
-    event.timestamp,
-    event.service,
-    event.event,
-    event.kind,
-    event.parent_span_id,
-    event.route,
-    event.method,
-    event.level,
-    event.outcome,
-    event.duration_ms,
+    normalized.timestamp,
+    getServiceName(normalized.service),
+    normalized.event,
+    normalized.kind,
+    normalized.parent_span_id,
+    normalized.route,
+    normalized.method,
+    normalized.level,
+    normalized.outcome,
+    normalized.duration_ms,
   ]
     .map((value) => String(value ?? ""))
     .join("\u001f");
@@ -145,7 +150,7 @@ export function buildTraceTree(events: (LozaEvent | Record<string, unknown>)[]):
 
   // Collect distinct services and precompute O(1) color lookups
   const distinctServices = Array.from(
-    new Set(parsedEvents.map(({ event: e }) => String(e.service || "unknown")).filter(Boolean))
+    new Set(parsedEvents.map(({ event: e }) => getServiceName(e.service, "unknown")).filter(Boolean))
   );
   const serviceColorMap = new Map<string, string>(
     distinctServices.map((svc, index) => [
@@ -192,17 +197,18 @@ export function buildTraceTree(events: (LozaEvent | Record<string, unknown>)[]):
       spanIdOccurrences.set(baseSpanId, occurrence + 1);
     }
     usedSpanIds.add(spanId);
-    const parentSpanId = evt.parent_span_id ? String(evt.parent_span_id) : undefined;
-    const service = String(evt.service || "unknown");
-    const level = String(evt.level || "info").toLowerCase();
-    const timestampStr = String(evt.timestamp || "");
+    const normalized = normalizeLozaEvent(evt);
+    const parentSpanId = normalized.parent_span_id ? String(normalized.parent_span_id) : undefined;
+    const service = getServiceName(normalized.service, "unknown");
+    const level = String(normalized.level || "info").toLowerCase();
+    const timestampStr = String(normalized.timestamp || "");
     const startOffsetMs = Math.max(
       0,
       (eventTimestampMs ?? baseTimestampMs) - baseTimestampMs
     );
     const durationMs = Math.max(
       1,
-      typeof evt.duration_ms === "number" ? evt.duration_ms : 10
+      typeof normalized.duration_ms === "number" ? normalized.duration_ms : 10
     );
 
 
@@ -210,30 +216,38 @@ export function buildTraceTree(events: (LozaEvent | Record<string, unknown>)[]):
       errorCount++;
     }
 
+    const processes = Array.isArray(normalized.processes) ? normalized.processes : [];
+    const spanError = normalized.error;
+    const statusCode = normalized.status_code ?? normalized.http?.status_code;
+    const route = normalized.route ?? normalized.http?.route;
+    const method = normalized.method ?? normalized.http?.method;
+
     const span: TraceSpan = {
       id: spanId,
       span_id: spanId,
       parent_span_id: parentSpanId,
       trace_id: traceId,
-      name: String(evt.event || evt.route || evt.method || "span"),
+      name: String(normalized.event || route || method || "span"),
       service,
       level,
-      kind: String(evt.kind || "span"),
-      outcome: String(evt.outcome || "success"),
+      kind: String(normalized.kind || "event"),
+      outcome: String(normalized.outcome || "success"),
       timestamp: timestampStr,
       duration_ms: durationMs,
       start_offset_ms: startOffsetMs,
       depth: 0,
       children: [],
-      checkpoints: Array.isArray(evt.checkpoints) ? evt.checkpoints : [],
-      process: Array.isArray(evt.process) ? evt.process : [],
-      attrs: evt.attrs && typeof evt.attrs === "object" ? (evt.attrs as Record<string, unknown>) : undefined,
-      status_code: typeof evt.status_code === "number" ? evt.status_code : undefined,
-      route: evt.route ? String(evt.route) : undefined,
-      method: evt.method ? String(evt.method) : undefined,
-      error_type: evt.error_type ? String(evt.error_type) : undefined,
-      error_message: evt.error_message ? String(evt.error_message) : undefined,
-      error_stack: evt.error_stack ? String(evt.error_stack) : undefined,
+      checkpoints: Array.isArray(normalized.checkpoints) ? normalized.checkpoints : [],
+      processes,
+      process: processes,
+      attrs: normalized.attrs && typeof normalized.attrs === "object" ? normalized.attrs : undefined,
+      status_code: typeof statusCode === "number" ? statusCode : undefined,
+      route: route ? String(route) : undefined,
+      method: method ? String(method) : undefined,
+      error: spanError,
+      error_type: spanError?.type,
+      error_message: spanError?.message,
+      error_stack: spanError?.stack,
       service_color: serviceColorMap.get(service) ?? getServiceColor(service, distinctServices),
       rawEvent: evt,
     };

@@ -39,14 +39,14 @@ describe("Incidents page URL navigation", () => {
     )
 
     await waitFor(() => {
-      expect(reconstructIncidentMock).toHaveBeenCalledWith("INC-1", "fast")
+      expect(reconstructIncidentMock).toHaveBeenCalledWith("INC-1", "fast", expect.any(AbortSignal))
     })
 
     fireEvent.change(screen.getByLabelText("Reconstruction mode"), {
       target: { value: "deep" },
     })
     await waitFor(() => {
-      expect(reconstructIncidentMock).toHaveBeenCalledWith("INC-1", "deep")
+      expect(reconstructIncidentMock).toHaveBeenCalledWith("INC-1", "deep", expect.any(AbortSignal))
     })
     await waitFor(() => {
       expect(
@@ -60,7 +60,7 @@ describe("Incidents page URL navigation", () => {
     fireEvent.click(screen.getByRole("button", { name: "Reconstruct" }))
 
     await waitFor(() => {
-      expect(reconstructIncidentMock).toHaveBeenCalledWith("INC-2", "deep")
+      expect(reconstructIncidentMock).toHaveBeenCalledWith("INC-2", "deep", expect.any(AbortSignal))
     })
     expect((screen.getByLabelText("Incident ID or trace ID") as HTMLInputElement).value).toBe(
       "INC-2"

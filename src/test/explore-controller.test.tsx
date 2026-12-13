@@ -196,6 +196,7 @@ describe("Explore unified query controller & UI regressions", () => {
         {},
         1000,
         undefined,
+        expect.any(AbortSignal),
       );
       expect(useQueryStore.getState().getActiveQuery()).toBe(
         'from events | where service = "checkout-api" | limit 100',
@@ -212,6 +213,7 @@ describe("Explore unified query controller & UI regressions", () => {
         {},
         1000,
         undefined,
+        expect.any(AbortSignal),
       );
       expect(useQueryStore.getState().getActiveQuery()).toBe(
         'from events | where service = "checkout-api" | summarize count() by service | limit 100',
