@@ -1,7 +1,8 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { useErrorEvents } from "@/lib/hooks";
-import { errorMessage } from "@/lib/page-logic";
+import { errorMessage, formatHealthMetric } from "@/lib/page-logic";
+import { writeTextWithFeedback } from "@/lib/clipboard";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -15,6 +16,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  GitBranch,
 } from "lucide-react";
 import { toast } from "sonner";
 import type { LozaEvent } from "@/types/event";
@@ -40,9 +42,22 @@ export default function ErrorsPage() {
   const [search, setSearch] = useState("");
   const [expandedFingerprint, setExpandedFingerprint] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const isMounted = useRef(true);
+  const copyRequest = useRef(0);
+  const resetTimeout = useRef<number | undefined>(undefined);
+
+  useEffect(() => {
+    isMounted.current = true;
+    return () => {
+      isMounted.current = false;
+      copyRequest.current += 1;
+      window.clearTimeout(resetTimeout.current);
+    };
+  }, []);
 
   const errorQuery = useErrorEvents(100);
   const rows = errorQuery.data?.rows ?? EMPTY_ROWS;
+  const metricsUnavailable = errorQuery.isLoading || errorQuery.isError;
 
   // Group errors by fingerprint: error_type + error_code + service
   const errorGroups: ErrorGroup[] = useMemo(() => {
@@ -96,12 +111,25 @@ export default function ErrorsPage() {
     );
   });
 
-  const handleCopy = (text: string, key: string, e: React.MouseEvent) => {
+  const handleCopy = async (text: string, key: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    navigator.clipboard.writeText(text);
-    setCopiedKey(key);
-    toast.success("Copied to clipboard");
-    setTimeout(() => setCopiedKey(null), 1500);
+    const request = ++copyRequest.current;
+    await writeTextWithFeedback(text, key, navigator.clipboard, {
+      onSuccess: (resolvedKey) => {
+        if (!isMounted.current || request !== copyRequest.current) return;
+        setCopiedKey(resolvedKey);
+        toast.success("Copied to clipboard");
+        window.clearTimeout(resetTimeout.current);
+        resetTimeout.current = window.setTimeout(() => {
+          setCopiedKey(null);
+          resetTimeout.current = undefined;
+        }, 1500);
+      },
+      onError: () => {
+        if (!isMounted.current || request !== copyRequest.current) return;
+        toast.error("Failed to copy stack trace");
+      },
+    });
   };
 
   const toggleExpand = (fp: string) => {
@@ -203,7 +231,7 @@ export default function ErrorsPage() {
       <div className="space-y-3">
         <div className="flex items-center justify-between">
           <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-            Error Groups ({filteredGroups.length})
+            Error Groups ({formatHealthMetric(metricsUnavailable ? null : filteredGroups.length)})
           </h2>
         </div>
 
@@ -218,13 +246,19 @@ export default function ErrorsPage() {
           </div>
         ) : filteredGroups.length === 0 ? (
           <div className="p-12 text-center text-xs text-muted-foreground border border-dashed border-border rounded-xl bg-card/40">
-            No error groups matching search query.
+            {search.trim().length > 0
+              ? "No error groups matching search query."
+              : "No error events recorded in the active scope."}
           </div>
         ) : (
           <div className="space-y-3">
             {filteredGroups.map((group) => {
               const isExpanded = expandedFingerprint === group.fingerprint;
               const sample = group.sample_event;
+              const incidentId =
+                typeof sample.incident_id === "string" ? sample.incident_id.trim() : "";
+              const traceId =
+                typeof sample.trace_id === "string" ? sample.trace_id.trim() : "";
 
               return (
                 <Card
@@ -274,19 +308,69 @@ export default function ErrorsPage() {
                         </div>
                       </div>
 
-                      <Button
-                        size="sm"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          navigate(
-                            `/incidents?incident_id=${encodeURIComponent(String(sample.incident_id || sample.trace_id || group.fingerprint))}`
-                          );
-                        }}
-                        className="h-8 text-xs gap-1.5 bg-purple-600 hover:bg-purple-700 text-white"
-                      >
-                        <BrainCircuit className="h-3.5 w-3.5" />
-                        Cortex RCA
-                      </Button>
+                      {incidentId ? (
+                        <Button
+                          size="sm"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            navigate(
+                              `/incidents?incident_id=${encodeURIComponent(incidentId)}`
+                            );
+                          }}
+                          className="h-8 text-xs gap-1.5 bg-purple-600 hover:bg-purple-700 text-white"
+                        >
+                          <BrainCircuit className="h-3.5 w-3.5" />
+                          Cortex RCA
+                        </Button>
+                      ) : (
+                        <div className="flex items-center gap-2">
+                          <div className="flex flex-col items-end">
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled
+                              title="Cortex RCA requires an incident_id on the error event"
+                              onClick={(e) => e.stopPropagation()}
+                              className="h-8 text-xs gap-1.5"
+                            >
+                              <BrainCircuit className="h-3.5 w-3.5" />
+                              Cortex RCA
+                            </Button>
+                            <span className="text-[10px] text-muted-foreground mt-0.5">
+                              No incident ID
+                            </span>
+                          </div>
+                          {traceId ? (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                navigate(`/traces?trace_id=${encodeURIComponent(traceId)}`);
+                              }}
+                              className="h-8 text-xs gap-1.5"
+                            >
+                              <GitBranch className="h-3.5 w-3.5" />
+                              View Trace
+                            </Button>
+                          ) : (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                navigate(
+                                  `/explore?q=${encodeURIComponent(buildErrorExploreQuery(group.service))}`
+                                );
+                              }}
+                              className="h-8 text-xs gap-1.5"
+                            >
+                              Open in Explore
+                              <ArrowRight className="h-3 w-3" />
+                            </Button>
+                          )}
+                        </div>
+                      )}
                     </div>
                   </div>
 
