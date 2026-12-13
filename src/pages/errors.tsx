@@ -249,9 +249,9 @@ export default function ErrorsPage() {
       <div className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
               Error Groups ({filteredGroups.length})
-            </h3>
+            </h2>
             <span className="text-xs font-mono text-muted-foreground tabular-nums">
               · Showing {rows.length.toLocaleString()} loaded error events
             </span>

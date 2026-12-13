@@ -102,11 +102,11 @@ function TablePanelContent({
 
           {hasHiddenColumns && (
             <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="outline" size="sm" className="h-6 text-[11px] gap-1 px-2">
-                  <Columns className="h-3 w-3" />
-                  Columns ({visibleCols.length} of {allColumns.length})
-                </Button>
+              <DropdownMenuTrigger
+                render={<Button variant="outline" size="sm" className="h-6 text-[11px] gap-1 px-2" />}
+              >
+                <Columns className="h-3 w-3" />
+                Columns ({visibleCols.length} of {allColumns.length})
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-52 max-h-72 overflow-y-auto">
                 <DropdownMenuLabel className="text-xs flex items-center justify-between">
