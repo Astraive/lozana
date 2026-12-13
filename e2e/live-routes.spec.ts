@@ -209,7 +209,7 @@ test.describe(`Lozana live E2E suite (${MODE} mode)`, () => {
     expect(dbRes.headers()["content-type"] || "").toContain("application/json");
     expect(dbRes.headers()["content-type"] || "").not.toContain("text/html");
 
-    // 5. /ws/tail WebSocket contract: unauthenticated rejected (401); authenticated connects & streams live events.
+    // 5. /ws/tail WebSocket contract: unauthenticated rejected (401); single-use ticket connects & streams live events.
     const unauthWsStatus = await new Promise<number>((resolveStatus) => {
       const ws = new WebSocket(COLLECTOR_WS_URL, ["loza.tail.v1"]);
       ws.addEventListener("open", () => {
@@ -220,7 +220,16 @@ test.describe(`Lozana live E2E suite (${MODE} mode)`, () => {
     });
     expect(unauthWsStatus, "Unauthenticated /ws/tail must be rejected").toBe(401);
 
-    const encodedKey = Buffer.from(ADMIN_KEY, "utf8").toString("base64url");
+    // Mint a short-lived single-use WebSocket ticket (raw API keys in Sec-WebSocket-Protocol are rejected).
+    const ticketRes = await request.post(`${COLLECTOR_URL}/ws/ticket`, {
+      headers: { Authorization: `Bearer ${ADMIN_KEY}` },
+    });
+    expect(ticketRes.status(), "POST /ws/ticket must return 200").toBe(200);
+    const ticketBody = await ticketRes.json();
+    expect(typeof ticketBody.ticket, "POST /ws/ticket must return a ticket string").toBe("string");
+    expect(ticketBody.ticket.startsWith("lz_wst_"), "WebSocket ticket must have lz_wst_ prefix").toBe(true);
+
+    const encodedTicket = Buffer.from(ticketBody.ticket, "utf8").toString("base64url");
     const liveEventId = `evt_e2e_ws_live_${Date.now()}`;
     const receivedIds = new Set<string>();
 
@@ -230,7 +239,7 @@ test.describe(`Lozana live E2E suite (${MODE} mode)`, () => {
         rejectWs(new Error(`Timed out waiting for live event ${liveEventId} over /ws/tail (received ${receivedIds.size} events)`));
       }, 15_000);
 
-      const ws = new WebSocket(COLLECTOR_WS_URL, ["loza.tail.v1", `loza.auth.v1.${encodedKey}`]);
+      const ws = new WebSocket(COLLECTOR_WS_URL, ["loza.tail.v1", `loza.auth.v1.${encodedTicket}`]);
       ws.addEventListener("open", async () => {
         try {
           const liveEvent = {
