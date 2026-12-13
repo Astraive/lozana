@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Sheet, SheetContent } from "@/components/ui/sheet";
+import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -153,7 +153,7 @@ export function SpanDetailPanel({
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent className="w-full sm:max-w-xl overflow-y-auto p-0 flex flex-col">
         {/* Header */}
-        <div className="p-5 border-b border-border bg-card/80 sticky top-0 z-20 backdrop-blur">
+        <div className="p-5 pr-12 border-b border-border bg-card/80 sticky top-0 z-20 backdrop-blur">
           <div className="flex items-start justify-between gap-3">
             <div className="space-y-1">
               <div className="flex items-center gap-2 flex-wrap">
@@ -179,9 +179,9 @@ export function SpanDetailPanel({
                 )}
               </div>
 
-              <h2 className="text-sm font-bold font-mono text-foreground truncate max-w-md pt-1">
+              <SheetTitle className="text-sm font-bold font-mono text-foreground truncate max-w-md pt-1 normal-case tracking-normal">
                 {span.name}
-              </h2>
+              </SheetTitle>
               <p className="text-[11px] text-muted-foreground font-mono">
                 Offset: +{span.start_offset_ms}ms • Timestamp: {span.timestamp}
               </p>

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useCollectorHealth } from "@/lib/hooks";
 import { listDatabaseConnections } from "@/lib/api/events";
+import { isAbortError } from "@/lib/api/errors";
 import { errorMessage, isSinkHealthy } from "@/lib/page-logic";
 import { useAppStore } from "@/stores/app.store";
 import { LiveTailView } from "@/components/live/LiveTailView";
@@ -49,19 +50,20 @@ export default function CollectorPage() {
     setConnectionsError(null);
   }
   useEffect(() => {
-    let cancelled = false;
-    listDatabaseConnections()
+    const controller = new AbortController();
+    listDatabaseConnections(controller.signal)
       .then((result) => {
-        if (!cancelled) setConnections(result);
+        if (!controller.signal.aborted) setConnections(result);
       })
       .catch((error: unknown) => {
-        if (!cancelled) setConnectionsError(error);
+        if (controller.signal.aborted || isAbortError(error)) return;
+        setConnectionsError(error);
       })
       .finally(() => {
-        if (!cancelled) setConnectionsLoading(false);
+        if (!controller.signal.aborted) setConnectionsLoading(false);
       });
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [requestKey]);
   return (

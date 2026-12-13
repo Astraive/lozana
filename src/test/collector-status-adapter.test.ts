@@ -57,7 +57,7 @@ describe("Collector status adapter", () => {
 
     const health = await getCollectorHealth();
 
-    expect(fetchJSONMock).toHaveBeenCalledWith("/status");
+    expect(fetchJSONMock).toHaveBeenCalledWith("/status", undefined);
     expect(health).toEqual({
       status: "ok",
       version: "1.4.2",
@@ -151,7 +151,7 @@ describe("Collector /version adapter", () => {
 
     const version = await getCollectorVersion();
 
-    expect(fetchJSONMock).toHaveBeenCalledWith("/version");
+    expect(fetchJSONMock).toHaveBeenCalledWith("/version", undefined);
     expect(version).toEqual({
       version: "1.4.2",
       ingest_api_version: "v1",
