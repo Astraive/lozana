@@ -42,5 +42,16 @@ export default tseslint.config(
         },
       ],
     },
+  },
+  {
+    files: [
+      "src/test/dropdown-trigger-ref.test.tsx",
+      "src/test/trigger-render-props.test.tsx",
+    ],
+    rules: {
+      // Base UI render={<Button />} / render={<button />} elements receive their
+      // accessible text children from the enclosing Trigger component at runtime.
+      "jsx-a11y/control-has-associated-label": "off",
+    },
   }
 );

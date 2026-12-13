@@ -22,6 +22,7 @@ import {
   listDatabaseConnections,
   testDatabaseConnection,
 } from "@/lib/api/events";
+import { errorMessage } from "@/lib/page-logic";
 import type { DatabaseConnectionSummary } from "@/types/api";
 import {
   Key,
@@ -38,6 +39,7 @@ import {
   RefreshCw,
   X,
   Zap,
+  AlertTriangle,
 } from "lucide-react";
 import { toast } from "sonner";
 import { APP_VERSION } from "@/lib/version";
@@ -112,16 +114,25 @@ export default function SettingsPage() {
 
   const [databaseConnections, setDatabaseConnections] = useState<DatabaseConnectionSummary[]>([]);
   const [databaseLoading, setDatabaseLoading] = useState(false);
+  const [databaseError, setDatabaseError] = useState<unknown>(null);
+  const [databaseRetry, setDatabaseRetry] = useState(0);
   const [databaseTest, setDatabaseTest] = useState<Record<string, ConnectionTestState>>({});
   useEffect(() => {
     let cancelled = false;
     setDatabaseLoading(true);
+    setDatabaseError(null);
     listDatabaseConnections()
       .then((connections) => {
-        if (!cancelled) setDatabaseConnections(connections);
+        if (!cancelled) {
+          setDatabaseConnections(connections);
+          setDatabaseError(null);
+        }
       })
-      .catch(() => {
-        if (!cancelled) setDatabaseConnections([]);
+      .catch((error: unknown) => {
+        if (!cancelled) {
+          setDatabaseConnections([]);
+          setDatabaseError(error);
+        }
       })
       .finally(() => {
         if (!cancelled) setDatabaseLoading(false);
@@ -129,7 +140,7 @@ export default function SettingsPage() {
     return () => {
       cancelled = true;
     };
-  }, [store.collectorUrl, store.activeCollector, store.activeEnvironment]);
+  }, [store.collectorUrl, store.activeCollector, store.activeEnvironment, store.apiKey, databaseRetry]);
 
   const [cortexTest, setCortexTest] = useState<ConnectionTestState>({
     testing: false,
@@ -161,6 +172,8 @@ export default function SettingsPage() {
     });
     if (result.ok) {
       toast.success(`Collector online (${result.latencyMs}ms)`);
+    } else if (result.status === 401 || result.status === 403) {
+      toast.error(`Collector unauthorized (HTTP ${result.status}): check your API key`);
     } else {
       toast.error(`Collector connection failed: ${result.error || "Offline"}`);
     }
@@ -227,21 +240,30 @@ export default function SettingsPage() {
     const requireCollectorTls = Boolean(trimmedApiKey);
     const requireCortexTls = Boolean(trimmedApiKey) || Boolean(trimmedCortexKey);
     try {
-      validateEndpointUrl(collectorUrl, { purpose: "http", requireTls: requireCollectorTls });
-      validateEndpointUrl(cortexUrl, { purpose: "http", requireTls: requireCortexTls });
-      validateEndpointUrl(wsUrl, { purpose: "websocket", requireTls: requireCollectorTls });
+      validateEndpointUrl(collectorUrl.trim().replace(/\/+$/, ""), {
+        purpose: "http",
+        requireTls: requireCollectorTls,
+      });
+      validateEndpointUrl(cortexUrl.trim().replace(/\/+$/, ""), {
+        purpose: "http",
+        requireTls: requireCortexTls,
+      });
+      validateEndpointUrl(wsUrl.trim(), {
+        purpose: "websocket",
+        requireTls: requireCollectorTls,
+      });
+      store.setApiKey(apiKey);
       store.setCollectorUrl(collectorUrl);
       store.setCortexUrl(cortexUrl);
       store.setWsUrl(wsUrl);
+      store.setCortexApiKey(cortexApiKey);
+      store.setActiveCollector(activeCollector);
+      store.setActiveEnvironment(activeEnvironment);
+      store.setAutoRefreshInterval(autoRefreshInterval);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Invalid endpoint URL");
       return;
     }
-    store.setApiKey(apiKey);
-    store.setCortexApiKey(cortexApiKey);
-    store.setActiveCollector(activeCollector);
-    store.setActiveEnvironment(activeEnvironment);
-    store.setAutoRefreshInterval(autoRefreshInterval);
 
     if (redirectTarget) {
       if (trimmedApiKey) {
@@ -260,9 +282,10 @@ export default function SettingsPage() {
 
   const handleResetDefaults = () => {
     store.resetConnectionDefaults();
-    setCollectorUrl("http://localhost:9308");
-    setCortexUrl("http://localhost:9312");
-    setWsUrl("ws://localhost:9308/ws/tail");
+    const resetState = useAppStore.getState();
+    setCollectorUrl(resetState.collectorUrl);
+    setCortexUrl(resetState.cortexUrl);
+    setWsUrl(resetState.wsUrl);
     setApiKey("");
     setCortexApiKey("");
     setActiveCollector("");
@@ -338,7 +361,7 @@ export default function SettingsPage() {
         {/* Row 1 Left: Collector Authentication Card (promoted above the fold) */}
         <Card className="bg-card border-border flex flex-col">
           <CardHeader className="pb-3">
-            <CardTitle className="text-base font-semibold flex items-center gap-2">
+            <CardTitle as="h2" className="text-base font-semibold flex items-center gap-2">
               <div className="h-7 w-7 rounded-md bg-blue-500/10 flex items-center justify-center text-blue-400">
                 <Key className="h-4 w-4" />
               </div>
@@ -412,7 +435,7 @@ export default function SettingsPage() {
         <Card className="bg-card border-border flex flex-col">
           <CardHeader className="pb-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <CardTitle className="text-base font-semibold flex items-center gap-2 whitespace-nowrap">
+              <CardTitle as="h2" className="text-base font-semibold flex items-center gap-2 whitespace-nowrap">
                 <div className="h-7 w-7 rounded-md bg-primary/10 flex items-center justify-center text-primary shrink-0">
                   <Server className="h-4 w-4" />
                 </div>
@@ -431,7 +454,9 @@ export default function SettingsPage() {
                   </Badge>
                 ) : (
                   <Badge variant="destructive" className="text-xs whitespace-nowrap shrink-0">
-                    Offline
+                    {collectorTest.status === 401 || collectorTest.status === 403
+                      ? "Unauthorized"
+                      : "Offline"}
                   </Badge>
                 )
               )}
@@ -495,7 +520,7 @@ export default function SettingsPage() {
         <Card className="bg-card border-border flex flex-col">
           <CardHeader className="pb-3">
             <div className="flex items-center justify-between">
-              <CardTitle className="text-base font-semibold flex items-center gap-2">
+              <CardTitle as="h2" className="text-base font-semibold flex items-center gap-2">
                 <div className="h-7 w-7 rounded-md bg-purple-500/10 flex items-center justify-center text-purple-400">
                   <BrainCircuit className="h-4 w-4" />
                 </div>
@@ -560,7 +585,7 @@ export default function SettingsPage() {
         {/* Row 2 Right: Environment & Tenancy Card */}
         <Card className="bg-card border-border flex flex-col">
           <CardHeader className="pb-3">
-            <CardTitle className="text-base font-semibold flex items-center gap-2">
+            <CardTitle as="h2" className="text-base font-semibold flex items-center gap-2">
               <div className="h-7 w-7 rounded-md bg-blue-500/10 flex items-center justify-center text-blue-400">
                 <Layers className="h-4 w-4" />
               </div>
@@ -602,7 +627,7 @@ export default function SettingsPage() {
         {/* Row 3 Full-Width: Database Connections Card */}
         <Card className="bg-card border-border md:col-span-2">
           <CardHeader className="pb-3">
-            <CardTitle className="text-base font-semibold flex items-center gap-2">
+            <CardTitle as="h2" className="text-base font-semibold flex items-center gap-2">
               <div className="h-7 w-7 rounded-md bg-emerald-500/10 flex items-center justify-center text-emerald-400">
                 <Layers className="h-4 w-4" />
               </div>
@@ -613,11 +638,39 @@ export default function SettingsPage() {
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-3">
-            {databaseLoading && <p className="text-sm text-muted-foreground">Loading connections...</p>}
-            {!databaseLoading && databaseConnections.length === 0 && (
+            {databaseLoading ? (
+              <p className="text-sm text-muted-foreground">
+                Loading connections...
+              </p>
+            ) : databaseError ? (
+              <div
+                role="alert"
+                className="flex items-center justify-between gap-4 rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3"
+              >
+                <div className="flex items-start gap-3">
+                  <AlertTriangle className="h-4 w-4 text-destructive shrink-0 mt-0.5" />
+                  <div>
+                    <p className="text-sm font-semibold text-destructive leading-snug">
+                      Failed to load database connections
+                    </p>
+                    <p className="text-xs text-muted-foreground mt-0.5">
+                      {errorMessage(databaseError)}
+                    </p>
+                  </div>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setDatabaseRetry((retry) => retry + 1)}
+                  className="shrink-0"
+                >
+                  Retry
+                </Button>
+              </div>
+            ) : databaseConnections.length === 0 ? (
               <p className="text-sm text-muted-foreground">No configured database connections.</p>
-            )}
-            {databaseConnections.length > 0 && (
+            ) : (
               <fieldset className="space-y-3">
                 <legend className="sr-only">Active database connection</legend>
                 {databaseConnections.map((connection) => {
@@ -665,7 +718,7 @@ export default function SettingsPage() {
       {/* UI Preferences Card */}
       <Card className="bg-card border-border">
         <CardHeader className="pb-3">
-          <CardTitle className="text-base font-semibold flex items-center gap-2">
+          <CardTitle as="h2" className="text-base font-semibold flex items-center gap-2">
             <div className="h-7 w-7 rounded-md bg-amber-500/10 flex items-center justify-center text-amber-400">
               <Palette className="h-4 w-4" />
             </div>

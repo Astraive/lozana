@@ -29,7 +29,7 @@ import QueriesPage from "@/pages/queries";
 import SettingsPage from "@/pages/settings";
 import ErrorsPage from "@/pages/errors";
 import { ThemeProvider } from "@/components/layout/theme-provider";
-import { useQueryStore } from "@/stores/query.store";
+import { useSavedQueriesStore } from "@/stores/saved-queries.store";
 import type { Panel } from "@/types/dashboard";
 import type { TraceTree } from "@/lib/traces/trace-builder";
 
@@ -176,13 +176,11 @@ describe("Shared accessible UI primitives", () => {
     expect(screen.getByTestId("icon-svg").getAttribute("aria-hidden")).toBe("true");
   });
 
-  it("forwards refs and merges DropdownMenuTrigger asChild props cleanly on IconButton", () => {
+  it("forwards refs and merges DropdownMenuTrigger render props cleanly on IconButton", () => {
     render(
       <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <IconButton label="Panel actions">
-            <Copy />
-          </IconButton>
+        <DropdownMenuTrigger render={<IconButton label="Panel actions" />}>
+          <Copy />
         </DropdownMenuTrigger>
         <DropdownMenuContent>
           <DropdownMenuItem>Edit Panel</DropdownMenuItem>
@@ -321,12 +319,14 @@ describe("Migrated Lozana views accessibility", () => {
   });
 
   it("associates labels and names edit/delete buttons in QueriesPage", () => {
-    useQueryStore.setState({
-      savedQueries: [
+    useSavedQueriesStore.setState({
+      queries: [
         {
           id: "sq-1",
-          title: "Recent Errors",
+          name: "Recent Errors",
+          description: "",
           query: 'from events | where level = "error" | limit 10',
+          tags: [],
           createdAt: "2026-01-01T12:00:00Z",
           updatedAt: "2026-01-01T12:00:00Z",
         },
