@@ -202,7 +202,7 @@ export default function CollectorPage() {
           {/* Sinks Table */}
           <Card className="bg-card border-border">
             <CardHeader className="p-4 pb-2">
-              <CardTitle className="text-sm font-semibold flex items-center gap-2">
+              <CardTitle as="h2" className="text-sm font-semibold flex items-center gap-2">
                 <Database className="h-4 w-4 text-primary" />
                 Active Storage Sinks
               </CardTitle>
@@ -259,7 +259,7 @@ export default function CollectorPage() {
           </Card>
           <Card className="bg-card border-border">
             <CardHeader className="p-4 pb-2">
-              <CardTitle className="text-sm font-semibold">Database Connections</CardTitle>
+              <CardTitle as="h2" className="text-sm font-semibold">Database Connections</CardTitle>
               <CardDescription className="text-xs">Sanitized Collector connection health</CardDescription>
             </CardHeader>
             <CardContent className="p-4 pt-1">
