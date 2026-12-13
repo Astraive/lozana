@@ -143,6 +143,301 @@ describe("EventDataGrid copy-success timer", () => {
   });
 });
 
+describe("EventDataGrid schema-change column and sort syncing", () => {
+  it("reconciles visibleColumns and sortColumn when providedColumns switches to an aggregation schema", () => {
+    const rawEvents = [
+      {
+        event_id: "evt-1",
+        timestamp: "2026-01-01T00:00:00Z",
+        service: "checkout-api",
+        level: "error",
+        status_code: 500,
+      },
+    ];
+    const aggEvents = [
+      {
+        service: "checkout-api",
+        status_code: 500,
+        event_count: 412,
+        p95_ms: 1420,
+      },
+    ];
+
+    const { rerender, container } = render(
+      createElement(EventDataGrid, {
+        events: rawEvents,
+        columns: ["timestamp", "service", "level", "status_code"],
+        onSelectEvent: () => {},
+      }),
+    );
+
+    const getHeaderLabels = () =>
+      Array.from(container.querySelectorAll("thead th button")).map((b) =>
+        b.textContent?.trim(),
+      );
+
+    expect(getHeaderLabels()).toEqual(["timestamp", "service", "level", "status_code"]);
+    expect(screen.getByText("Columns (4 of 4)")).toBeTruthy();
+
+    rerender(
+      createElement(EventDataGrid, {
+        events: aggEvents,
+        columns: ["service", "status_code", "event_count", "p95_ms"],
+        onSelectEvent: () => {},
+      }),
+    );
+
+    expect(getHeaderLabels()).toEqual(["service", "status_code", "event_count", "p95_ms"]);
+    expect(screen.getByText("Columns (4 of 4)")).toBeTruthy();
+    expect(screen.getByText("412")).toBeTruthy();
+    expect(screen.getByText("1420")).toBeTruthy();
+
+    // Active sortColumn was "timestamp", which disappeared, so it falls back to the first column ("service")
+    const serviceHeader = container.querySelector("thead th[aria-sort='descending']");
+    expect(serviceHeader?.textContent?.trim()).toBe("service");
+  });
+
+  it("resets to the first 8 columns when switching to a completely disjoint schema", () => {
+    const { rerender, container } = render(
+      createElement(EventDataGrid, {
+        events: [{ timestamp: "2026-01-01T00:00:00Z", service: "api" }],
+        columns: ["timestamp", "service"],
+        onSelectEvent: () => {},
+      }),
+    );
+
+    const disjointCols = [
+      "col_1",
+      "col_2",
+      "col_3",
+      "col_4",
+      "col_5",
+      "col_6",
+      "col_7",
+      "col_8",
+      "col_9",
+      "col_10",
+    ];
+    rerender(
+      createElement(EventDataGrid, {
+        events: [
+          {
+            col_1: "a",
+            col_2: "b",
+            col_3: "c",
+            col_4: "d",
+            col_5: "e",
+            col_6: "f",
+            col_7: "g",
+            col_8: "h",
+            col_9: "i",
+            col_10: "j",
+          },
+        ],
+        columns: disjointCols,
+        onSelectEvent: () => {},
+      }),
+    );
+
+    const headers = Array.from(container.querySelectorAll("thead th button")).map((b) =>
+      b.textContent?.trim(),
+    );
+    expect(headers).toEqual(disjointCols.slice(0, 8));
+    expect(screen.getByText("Columns (8 of 10)")).toBeTruthy();
+  });
+});
+
+describe("EventDataGrid active sort indicators and aria-sort", () => {
+  it("renders aria-sort and directional icons on sortable column buttons", () => {
+    const events = [
+      { service: "auth", event_count: 10 },
+      { service: "checkout", event_count: 50 },
+    ];
+    const { container } = render(
+      createElement(EventDataGrid, {
+        events,
+        columns: ["service", "event_count"],
+        onSelectEvent: () => {},
+      }),
+    );
+
+    const sortableHeaders = Array.from(
+      container.querySelectorAll("thead th[aria-sort]"),
+    );
+    expect(sortableHeaders).toHaveLength(2);
+
+    // Initially sorted descending by first column ("service") since "timestamp" is absent
+    expect(sortableHeaders[0].getAttribute("aria-sort")).toBe("descending");
+    expect(sortableHeaders[0].querySelector(".lucide-arrow-down")).not.toBeNull();
+    expect(sortableHeaders[1].getAttribute("aria-sort")).toBe("none");
+    expect(sortableHeaders[1].querySelector(".lucide-arrow-up-down")).not.toBeNull();
+
+    // Click event_count button -> sorts descending by event_count
+    const countButton = sortableHeaders[1].querySelector("button")!;
+    fireEvent.click(countButton);
+
+    expect(sortableHeaders[0].getAttribute("aria-sort")).toBe("none");
+    expect(sortableHeaders[0].querySelector(".lucide-arrow-up-down")).not.toBeNull();
+    expect(sortableHeaders[1].getAttribute("aria-sort")).toBe("descending");
+    expect(sortableHeaders[1].querySelector(".lucide-arrow-down")).not.toBeNull();
+
+    // Click event_count button again -> toggles to ascending
+    fireEvent.click(countButton);
+    expect(sortableHeaders[1].getAttribute("aria-sort")).toBe("ascending");
+    expect(sortableHeaders[1].querySelector(".lucide-arrow-up")).not.toBeNull();
+  });
+});
+
+describe("EventDataGrid virtualization", () => {
+  it("virtualizes 1,000 rows in a single scroll container and updates window on scroll", () => {
+    const events = Array.from({ length: 1000 }, (_, i) => ({
+      event_id: `evt-${i}`,
+      service: `svc-${i}`,
+      event_count: 1000 - i,
+    }));
+
+    const { container } = render(
+      createElement(EventDataGrid, {
+        events,
+        columns: ["service", "event_count"],
+        onSelectEvent: () => {},
+      }),
+    );
+
+    // Single overflow-auto container directly wrapping native <table>
+    const overflowDivs = container.querySelectorAll("div.overflow-auto");
+    expect(overflowDivs).toHaveLength(1);
+    const scrollContainer = overflowDivs[0] as HTMLDivElement;
+    expect(scrollContainer.firstElementChild?.tagName).toBe("TABLE");
+
+    // Even with jsdom clientHeight === 0, an initial slice renders (far fewer than 1,000 rows)
+    const initialRows = container.querySelectorAll("tbody tr[data-row-index]");
+    expect(initialRows.length).toBeGreaterThan(0);
+    expect(initialRows.length).toBeLessThan(60);
+    expect(container.querySelector("tr[data-spacer='top']")).toBeNull();
+    expect(container.querySelector("tr[data-spacer='bottom']")).not.toBeNull();
+
+    // Scroll to the middle of the list (~row 500 at 36px per row = 18000px)
+    Object.defineProperty(scrollContainer, "scrollTop", {
+      configurable: true,
+      writable: true,
+      value: 18000,
+    });
+    fireEvent.scroll(scrollContainer);
+
+    const scrolledRows = Array.from(
+      container.querySelectorAll("tbody tr[data-row-index]"),
+    );
+    expect(scrolledRows.length).toBeGreaterThan(0);
+    expect(scrolledRows.length).toBeLessThan(60);
+    const firstRenderedIndex = Number(
+      scrolledRows[0].getAttribute("data-row-index"),
+    );
+    expect(firstRenderedIndex).toBeGreaterThan(450);
+    expect(container.querySelector("tr[data-spacer='top']")).not.toBeNull();
+    expect(container.querySelector("tr[data-spacer='bottom']")).not.toBeNull();
+  });
+});
+
+describe("EventDataGrid keyboard row navigation", () => {
+  it("supports j/k, Arrow keys, Home/End, Enter/Space, ignores child controls, and shows shortcut hint", () => {
+    const onSelectEvent = vi.fn();
+    const onToggleDiffSelect = vi.fn();
+    const events = [
+      { event_id: "evt-0", service: "svc-0", event_count: 300 },
+      { event_id: "evt-1", service: "svc-1", event_count: 200 },
+      { event_id: "evt-2", service: "svc-2", event_count: 100 },
+    ];
+
+    const { container, rerender } = render(
+      createElement(EventDataGrid, {
+        events,
+        columns: ["service", "event_count"],
+        onSelectEvent,
+        onToggleDiffSelect,
+      }),
+    );
+
+    // Compact action bar hint is present
+    expect(screen.getByText("j/k")).toBeTruthy();
+    expect(screen.getByText("Enter")).toBeTruthy();
+
+    const getRows = () =>
+      Array.from(
+        container.querySelectorAll<HTMLTableRowElement>("tbody tr[data-row-index]"),
+      );
+
+    // Row 0 starts with roving tabIndex 0
+    expect(getRows()[0].tabIndex).toBe(0);
+    expect(getRows()[1].tabIndex).toBe(-1);
+
+    // Navigate down with 'j'
+    fireEvent.keyDown(getRows()[0], { key: "j" });
+    expect(getRows()[1].tabIndex).toBe(0);
+    expect(getRows()[1].getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(getRows()[1]);
+
+    // Navigate down with ArrowDown
+    fireEvent.keyDown(getRows()[1], { key: "ArrowDown" });
+    expect(getRows()[2].tabIndex).toBe(0);
+    expect(document.activeElement).toBe(getRows()[2]);
+
+    // Navigate up with 'k'
+    fireEvent.keyDown(getRows()[2], { key: "k" });
+    expect(getRows()[1].tabIndex).toBe(0);
+    expect(document.activeElement).toBe(getRows()[1]);
+
+    // Navigate to first with Home, last with End
+    fireEvent.keyDown(getRows()[1], { key: "Home" });
+    expect(getRows()[0].tabIndex).toBe(0);
+    fireEvent.keyDown(getRows()[0], { key: "End" });
+    expect(getRows()[2].tabIndex).toBe(0);
+
+    // Press Enter on focused row invokes onSelectEvent with that row's event
+    // (sorted descending by "service", so row 2 is svc-0 / evt-0)
+    fireEvent.keyDown(getRows()[2], { key: "Enter" });
+    expect(onSelectEvent).toHaveBeenCalledTimes(1);
+    expect(onSelectEvent).toHaveBeenLastCalledWith(
+      expect.objectContaining({ event_id: "evt-0" }),
+    );
+
+    // Press Space on focused row also invokes onSelectEvent
+    fireEvent.keyDown(getRows()[2], { key: " " });
+    expect(onSelectEvent).toHaveBeenCalledTimes(2);
+
+    // Key events from child buttons or checkboxes are ignored by row handler
+    const firstRowCopyBtn = getRows()[0].querySelector("button[title='Copy JSON']")!;
+    fireEvent.keyDown(firstRowCopyBtn, { key: "Enter" });
+    const firstRowCheckbox = getRows()[0].querySelector("input[type='checkbox']")!;
+    fireEvent.keyDown(firstRowCheckbox, { key: " " });
+    expect(onSelectEvent).toHaveBeenCalledTimes(2);
+
+    // Shrinking events below focusedIndex clamps focusedIndex to the new last row
+    rerender(
+      createElement(EventDataGrid, {
+        events: [events[0]],
+        columns: ["service", "event_count"],
+        onSelectEvent,
+        onToggleDiffSelect,
+      }),
+    );
+    expect(getRows()).toHaveLength(1);
+    expect(getRows()[0].tabIndex).toBe(0);
+
+    // Empty events renders centered empty state spanning all columns
+    rerender(
+      createElement(EventDataGrid, {
+        events: [],
+        columns: ["service", "event_count"],
+        onSelectEvent,
+        onToggleDiffSelect,
+      }),
+    );
+    const emptyCell = screen.getByText("No events found matching current query.");
+    expect(emptyCell.getAttribute("colspan")).toBe("4"); // 2 columns + diff checkbox + Actions
+  });
+});
+
 describe("EventDataGrid click-to-filter cell popover", () => {
   it("opens a cell popover with Include, Exclude, Group by, and Copy without triggering row selection", async () => {
     const onSelectEvent = vi.fn();

@@ -389,11 +389,7 @@ export async function fetchJSON<T>(path: string, init?: RequestInit): Promise<T>
   }
 }
 
-export async function postJSON<T>(
-  path: string,
-  body: unknown,
-  init?: Omit<RequestInit, "method" | "body">
-): Promise<T> {
+export async function postJSON<T>(path: string, body: unknown, init?: RequestInit): Promise<T> {
   return fetchJSON<T>(path, {
     ...init,
     method: "POST",
@@ -438,8 +434,9 @@ export async function fetchCortexJSON<T>(path: string, init?: RequestInit): Prom
   }
 }
 
-export async function postCortexJSON<T>(path: string, body: unknown): Promise<T> {
+export async function postCortexJSON<T>(path: string, body: unknown, init?: RequestInit): Promise<T> {
   return fetchCortexJSON<T>(path, {
+    ...init,
     method: "POST",
     body: JSON.stringify(body),
   });

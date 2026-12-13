@@ -68,10 +68,9 @@ export function PanelWrapper({
 }: PanelWrapperProps) {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [viewMode, setViewMode] = useState<"chart" | "table">("chart");
-  const interpolateQuery = useDashboardStore((s) => s.interpolateQuery);
+  const finalQuery = useDashboardStore((s) => s.interpolateQuery(panel.query));
   const timeRange = useAppStore((s) => s.timeRange);
 
-  const finalQuery = interpolateQuery(panel.query);
   const scopedQuery = useMemo(
     () => applyTimeRangeToLql(finalQuery, timeRange),
     [finalQuery, timeRange],

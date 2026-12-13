@@ -44,4 +44,22 @@ describe("heatmap data contract", () => {
     expect(heatmap?.values.get("fast\u000010:00")).toBe(0);
     expect(heatmap?.maxValue).toBe(0);
   });
+
+  it("deduplicates high-cardinality axes in linear time while preserving order", () => {
+    const rows = Array.from({ length: 10_000 }, (_, i) => ({
+      x: `x-${i % 200}`,
+      y: `y-${Math.floor(i / 200)}`,
+      value: i,
+    }));
+
+    const heatmap = buildHeatmapData(rows);
+    expect(heatmap).not.toBeNull();
+    expect(heatmap?.xLabels).toHaveLength(200);
+    expect(heatmap?.yLabels).toHaveLength(50);
+    expect(heatmap?.xLabels[0]).toBe("x-0");
+    expect(heatmap?.xLabels[199]).toBe("x-199");
+    expect(heatmap?.yLabels[0]).toBe("y-0");
+    expect(heatmap?.yLabels[49]).toBe("y-49");
+    expect(heatmap?.maxValue).toBe(9_999);
+  });
 });
