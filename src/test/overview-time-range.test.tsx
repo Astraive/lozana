@@ -33,6 +33,12 @@ vi.mock("@/lib/hooks", () => ({
     hookCalls.topErrors.push(args);
     return { data: { rows: [] }, error: null, isLoading: false, isError: false };
   },
+  useErrorSummary: () => ({
+    data: { rows: [{ event_count: 12 }] },
+    error: null,
+    isLoading: false,
+    isError: false,
+  }),
   useEventsOverTime: (...args: unknown[]) => {
     hookCalls.eventsOverTime.push(args);
     return {
@@ -70,18 +76,19 @@ afterEach(() => {
 
 describe("OverviewPage dynamic time range display", () => {
   it("renders dynamic Event Volume title and bin interval from store timeRange", () => {
-    useAppStore.setState({ timeRange: "15m" });
+    const range = { type: "relative" as const, preset: "15m" as const };
+    useAppStore.setState({ timeRange: range });
     render(<OverviewPage />);
 
     expect(screen.getByText("Event Volume (Last 15m)")).toBeTruthy();
     expect(screen.getByText("1m intervals")).toBeTruthy();
-    expect(hookCalls.eventsOverTime[0]).toEqual(["15m"]);
-    expect(hookCalls.topServices[0]).toEqual([8, "15m"]);
-    expect(hookCalls.topErrors[0]).toEqual([8, "15m"]);
+    expect(hookCalls.eventsOverTime[0]).toEqual([range]);
+    expect(hookCalls.topServices[0]).toEqual([8, range]);
+    expect(hookCalls.topErrors[0]).toEqual([8, range]);
   });
 
   it("updates heading and bin interval for 24h window", () => {
-    useAppStore.setState({ timeRange: "24h" });
+    useAppStore.setState({ timeRange: { type: "relative", preset: "24h" } });
     render(<OverviewPage />);
 
     expect(screen.getByText("Event Volume (Last 24h)")).toBeTruthy();

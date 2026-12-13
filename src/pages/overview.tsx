@@ -1,4 +1,5 @@
-import { useCollectorHealth, useTopServices, useTopErrors, useEventsOverTime } from "@/lib/hooks";
+import { useCollectorHealth, useTopServices, useTopErrors, useErrorSummary, useEventsOverTime } from "@/lib/hooks";
+import { formatMetricValue } from "@/lib/format";
 import { errorMessage, isSinkHealthy, sinkStatus } from "@/lib/page-logic";
 import { getTimeRangeBin, getTimeRangeLabel } from "@/lib/time-range";
 import { useAppStore } from "@/stores/app.store";
@@ -151,18 +152,36 @@ export default function OverviewPage() {
   const health = useCollectorHealth();
   const services = useTopServices(8, timeRange);
   const errors = useTopErrors(8, timeRange);
+  const errorSummary = useErrorSummary();
   const eventsOverTime = useEventsOverTime(timeRange);
 
   const totalEvents = health.data?.events_ingested ?? 0;
   const accepted = health.data?.events_accepted ?? 0;
-  const rejected = health.data?.events_rejected ?? 0;
   const dlqSize = health.data?.dlq_size ?? 0;
   const isConnected = !!health.data;
   const status = health.data?.status ?? "unknown";
 
-  const errorRate = isConnected
-    ? ((rejected / Math.max(1, totalEvents)) * 100).toFixed(1)
-    : null;
+  const errorSummaryRow = errorSummary.data?.rows?.[0];
+  const parsedErrorCount = errorSummaryRow
+    ? Number(errorSummaryRow.event_count ?? errorSummaryRow.error_count ?? errorSummaryRow.count)
+    : errorSummary.data
+      ? 0
+      : null;
+  const errorCount =
+    !errorSummary.isError && parsedErrorCount != null && Number.isFinite(parsedErrorCount)
+      ? parsedErrorCount
+      : null;
+
+  const errorRate =
+    isConnected && totalEvents > 0 && errorCount != null
+      ? ((errorCount / totalEvents) * 100).toFixed(1)
+      : null;
+
+  const errorRateSub = errorSummary.isError
+    ? "Error summary unavailable"
+    : errorCount != null
+      ? `${errorCount.toLocaleString()} error event${errorCount === 1 ? "" : "s"}`
+      : undefined;
 
   const errorChartData = (errors.data?.rows ?? []).map((r) => {
     // `error.type` is canonical; `error_type` supports older grouped LQL responses.
@@ -238,7 +257,7 @@ export default function OverviewPage() {
             value={errorRate != null ? `${errorRate}%` : "\u2014"}
             icon={AlertTriangle}
             color="destructive"
-            sub={`${rejected.toLocaleString()} rejected`}
+            sub={errorRateSub}
           />
           <StatCard
             label="DLQ Size"
@@ -474,14 +493,16 @@ export default function OverviewPage() {
                       )} />
                     </div>
                     <div className="text-lg font-bold font-mono">
-                      {sink.events_written.toLocaleString()}
+                      {formatMetricValue(sink.events_written, "\u2014")}
                     </div>
                     <div className="text-[11px] text-muted-foreground">
                       <span className={isHealthy ? "text-primary" : "text-destructive font-medium"}>
                         {statusLabel}
                       </span>
-                      {sink.errors > 0 && (
-                        <span className="ml-2 text-destructive font-medium">{sink.errors} errors</span>
+                      {(sink.errors ?? 0) > 0 && (
+                        <span className="ml-2 text-destructive font-medium">
+                          {formatMetricValue(sink.errors)} errors
+                        </span>
                       )}
                     </div>
                   </div>

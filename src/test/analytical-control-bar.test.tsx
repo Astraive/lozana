@@ -43,7 +43,7 @@ function renderShell(initialEntry: string, queryClient?: QueryClient) {
 
 beforeEach(() => {
   useAppStore.setState({
-    timeRange: "1h",
+    timeRange: { type: "relative", preset: "1h" },
     autoRefreshInterval: 0,
     queryScopeRevision: 0,
   });
@@ -79,7 +79,7 @@ describe("Global analytical control bar in AppShell", () => {
     fireEvent.click(screen.getByRole("combobox", { name: "Time range" }));
     fireEvent.click(screen.getByRole("option", { name: "Last 15m" }));
 
-    expect(useAppStore.getState().timeRange).toBe("15m");
+    expect(useAppStore.getState().timeRange).toEqual({ type: "relative", preset: "15m" });
     expect(screen.getByTestId("location-echo").textContent).toBe("/?q=test&range=15m");
   });
 
@@ -87,7 +87,7 @@ describe("Global analytical control bar in AppShell", () => {
     renderShell("/errors?range=6h");
 
     await waitFor(() => {
-      expect(useAppStore.getState().timeRange).toBe("6h");
+      expect(useAppStore.getState().timeRange).toEqual({ type: "relative", preset: "6h" });
     });
     expect(screen.getByRole("combobox", { name: "Time range" }).textContent).toContain("Last 6h");
   });

@@ -49,40 +49,51 @@ describe("LQL duration validation and timestamp scoping", () => {
 
   it("injects where timestamp >= ago(<range>) when query has no explicit timestamp filter", () => {
     expect(
-      applyTimeRangeToLql('from events | where level = "error" | take 100', "15m"),
+      applyTimeRangeToLql('from events | where level = "error" | take 100', {
+        type: "relative",
+        preset: "15m",
+      }).query,
     ).toBe('from events | where timestamp >= ago(15m) | where level = "error" | take 100');
 
     expect(
-      applyTimeRangeToLql("from events | sort timestamp desc | take 50", "6h"),
+      applyTimeRangeToLql("from events | sort timestamp desc | take 50", {
+        type: "relative",
+        preset: "6h",
+      }).query,
     ).toBe("from events | where timestamp >= ago(6h) | sort timestamp desc | take 50");
   });
 
   it("leaves queries with explicit timestamp predicates untouched", () => {
     const withAgo = "from events | where timestamp >= ago(7d) | take 100";
     expect(hasExplicitTimestampPredicate(withAgo)).toBe(true);
-    expect(applyTimeRangeToLql(withAgo, "15m")).toBe(withAgo);
+    expect(applyTimeRangeToLql(withAgo, { type: "relative", preset: "15m" }).query).toBe(withAgo);
 
     const compound = 'from events | where service = "api" and timestamp >= ago(2h) | take 50';
     expect(hasExplicitTimestampPredicate(compound)).toBe(true);
-    expect(applyTimeRangeToLql(compound, "15m")).toBe(compound);
+    expect(applyTimeRangeToLql(compound, { type: "relative", preset: "15m" }).query).toBe(compound);
   });
 
   it("ignores timestamp mentioned only inside string literals or sort clauses", () => {
     const quoted = 'from events | where message contains "timestamp >= ago(7d)" | take 20';
     expect(hasExplicitTimestampPredicate(quoted)).toBe(false);
-    expect(applyTimeRangeToLql(quoted, "1h")).toBe(
+    expect(applyTimeRangeToLql(quoted, { type: "relative", preset: "1h" }).query).toBe(
       'from events | where timestamp >= ago(1h) | where message contains "timestamp >= ago(7d)" | take 20',
     );
   });
 
   it("rejects invalid timeRange values before interpolating into LQL", () => {
-    expect(() => applyTimeRangeToLql("from events | take 10", "1h) | take 1")).toThrow(
-      /invalid LQL duration/i,
-    );
+    expect(() =>
+      applyTimeRangeToLql("from events | take 10", {
+        type: "relative",
+        preset: "1h) | take 1" as never,
+      }),
+    ).toThrow(/invalid LQL duration/i);
   });
 
   it("leaves non-LQL queries untouched", () => {
-    expect(applyTimeRangeToLql("SELECT * FROM logs", "1h")).toBe("SELECT * FROM logs");
+    expect(applyTimeRangeToLql("SELECT * FROM logs", { type: "relative", preset: "1h" }).query).toBe(
+      "SELECT * FROM logs",
+    );
   });
 });
 

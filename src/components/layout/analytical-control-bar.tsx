@@ -4,8 +4,13 @@ import { useQueryClient, useIsFetching } from "@tanstack/react-query";
 import { ChevronDown, RefreshCw, RotateCw } from "lucide-react";
 import { TimeRangePicker } from "@/components/common/TimeRangePicker";
 import { useAppStore } from "@/stores/app.store";
-import { AUTO_REFRESH_OPTIONS, isTimeRangePreset } from "@/lib/time-range";
-import { isLqlDuration } from "@/lib/lql/query-contract";
+import {
+  AUTO_REFRESH_OPTIONS,
+  parseTimeRangeFromSearchParams,
+  timeRangeEquals,
+  writeTimeRangeToSearchParams,
+  type TimeRange,
+} from "@/lib/time-range";
 import { cn } from "@/lib/cn";
 import { getArrowKeyIndex } from "@/lib/ui-utils";
 
@@ -153,20 +158,25 @@ export function AnalyticalControlBar() {
     queryKey: ["scope", scopeRevision, "events"],
   });
 
-  // Sync `?range=<preset>` from URL into store when present (bookmarkable links).
-  const urlRange = searchParams.get("range");
-  const lastSyncedUrlRangeRef = React.useRef<string | null>(null);
+  // Sync `?range=<preset>` or `?from=...&to=...` from URL into store when present (bookmarkable links).
+  const lastSyncedUrlKeyRef = React.useRef<string | null>(null);
   React.useEffect(() => {
+    const urlRange = parseTimeRangeFromSearchParams(searchParams);
     if (!urlRange) {
-      lastSyncedUrlRangeRef.current = null;
+      lastSyncedUrlKeyRef.current = null;
       return;
     }
-    if (urlRange === lastSyncedUrlRangeRef.current) return;
-    if (isTimeRangePreset(urlRange) || isLqlDuration(urlRange)) {
-      lastSyncedUrlRangeRef.current = urlRange;
+    const urlKey =
+      urlRange.type === "relative"
+        ? `rel:${urlRange.preset}`
+        : `abs:${urlRange.from}:${urlRange.to}`;
+    if (urlKey === lastSyncedUrlKeyRef.current) return;
+    lastSyncedUrlKeyRef.current = urlKey;
+    const current = useAppStore.getState().timeRange;
+    if (!timeRangeEquals(current, urlRange)) {
       setTimeRange(urlRange);
     }
-  }, [urlRange, setTimeRange]);
+  }, [searchParams, setTimeRange]);
 
   React.useEffect(() => {
     return () => {
@@ -177,15 +187,14 @@ export function AnalyticalControlBar() {
   }, []);
 
   const handleTimeRangeChange = React.useCallback(
-    (nextRange: string) => {
-      lastSyncedUrlRangeRef.current = nextRange;
+    (nextRange: TimeRange) => {
+      lastSyncedUrlKeyRef.current =
+        nextRange.type === "relative"
+          ? `rel:${nextRange.preset}`
+          : `abs:${nextRange.from}:${nextRange.to}`;
       setTimeRange(nextRange);
       setSearchParams(
-        (prev) => {
-          const next = new URLSearchParams(prev);
-          next.set("range", nextRange);
-          return next;
-        },
+        (prev) => writeTimeRangeToSearchParams(prev, nextRange),
         { replace: true },
       );
     },

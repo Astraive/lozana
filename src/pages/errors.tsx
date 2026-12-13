@@ -1,6 +1,7 @@
 import { useState, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { useErrorEvents } from "@/lib/hooks";
+import { useAppStore } from "@/stores/app.store";
 import { errorMessage } from "@/lib/page-logic";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -41,7 +42,8 @@ export default function ErrorsPage() {
   const [expandedFingerprint, setExpandedFingerprint] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
-  const errorQuery = useErrorEvents(100);
+  const timeRange = useAppStore((s) => s.timeRange);
+  const errorQuery = useErrorEvents(100, timeRange);
   const rows = errorQuery.data?.rows ?? EMPTY_ROWS;
 
   // Group errors by fingerprint: error_type + error_code + service
