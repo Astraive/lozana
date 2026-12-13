@@ -3,48 +3,15 @@ name: Lozana CI
 on:
   push:
     branches: [main]
-    paths:
-      - "src/**"
-      - "public/**"
-      - "index.html"
-      - "package.json"
-      - "bun.lock"
-      - "tsconfig*.json"
-      - "vite.config.ts"
-      - "eslint.config.js"
-      - "Dockerfile"
-      - ".dockerignore"
-      - "nginx/**"
-      - ".env.example"
-      - "README.md"
-      - "docs/**"
-      - "scripts/**"
-      - "Dockerfile"
-      - "vite-env.d.ts"
-      - ".github/workflows/lozana-ci.yml"
   pull_request:
-    paths:
-      - "src/**"
-      - "public/**"
-      - "index.html"
-      - "package.json"
-      - "bun.lock"
-      - "tsconfig*.json"
-      - "vite.config.ts"
-      - "eslint.config.js"
-      - "Dockerfile"
-      - ".dockerignore"
-      - "nginx/**"
-      - ".env.example"
-      - "README.md"
-      - "docs/**"
-      - "scripts/**"
-      - "Dockerfile"
-      - "vite-env.d.ts"
-      - ".github/workflows/lozana-ci.yml"
   workflow_dispatch:
+
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
@@ -63,6 +30,14 @@ jobs:
       - name: Check relative documentation links
         run: bun scripts/check-doc-links.mjs && node --test scripts/test-check-doc-links.mjs
 
+      - name: Cache Bun dependencies
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-
+
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
@@ -77,3 +52,85 @@ jobs:
 
       - name: Test (with minimum count gate)
         run: bun run test:ci
+
+  docker-validate:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build Docker image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: Dockerfile
+          push: false
+          load: true
+          tags: lozana:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Validate nginx config and non-root container startup
+        shell: bash
+        run: |
+          set -euo pipefail
+          container_name="lozana-ci-validate"
+          cleanup() {
+            rc=$?
+            if [ "$rc" -ne 0 ]; then
+              docker logs "$container_name" || true
+            fi
+            docker rm -f "$container_name" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          docker run -d --name "$container_name" -p 127.0.0.1:8080:8080 lozana:ci
+
+          ready=false
+          for _ in $(seq 1 30); do
+            if [ "$(docker inspect -f '{{.State.Running}}' "$container_name")" != "true" ]; then
+              echo "Container exited unexpectedly"
+              exit 1
+            fi
+            if curl -fsS -o /dev/null http://127.0.0.1:8080/; then
+              ready=true
+              break
+            fi
+            sleep 0.5
+          done
+          if [ "$ready" != "true" ]; then
+            echo "Timed out waiting for container to serve http://127.0.0.1:8080/"
+            exit 1
+          fi
+
+          actual_user="$(docker exec "$container_name" id -un)"
+          if [ "$actual_user" != "lozana" ]; then
+            echo "Expected container user 'lozana', got '$actual_user'"
+            exit 1
+          fi
+
+          docker exec "$container_name" nginx -t
+
+          headers="$(curl -sS -D - -o /dev/null http://127.0.0.1:8080/ | tr -d '\r')"
+          status="$(printf '%s\n' "$headers" | head -n 1)"
+          if ! printf '%s\n' "$status" | grep -qE '^HTTP/[0-9.]+ 200 '; then
+            echo "Expected HTTP 200, got: $status"
+            exit 1
+          fi
+
+          for expected in \
+            "content-security-policy:" \
+            "x-content-type-options: nosniff" \
+            "x-frame-options: DENY" \
+            "referrer-policy: strict-origin-when-cross-origin" \
+            "strict-transport-security: max-age=31536000; includeSubDomains" \
+            "permissions-policy: camera=(), microphone=(), geolocation=()"; do
+            if ! printf '%s\n' "$headers" | grep -qiF "$expected"; then
+              echo "Missing expected security header: $expected"
+              printf '%s\n' "$headers"
+              exit 1
+            fi
+          done
