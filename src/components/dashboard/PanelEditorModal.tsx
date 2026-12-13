@@ -1,11 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import Editor, { type OnMount } from "@monaco-editor/react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { useAppStore } from "@/stores/app.store";
-import { LQL_LANGUAGE_ID } from "@/lib/lql/monaco-lql";
-import { initializeLqlMonaco } from "@/lib/lql/setup";
+import { LqlEditor } from "@/components/lql/LqlEditor";
 import { PanelRenderer } from "@/components/panels/PanelRenderer";
 import type { Panel, PanelType } from "@/types/dashboard";
 import {
@@ -53,8 +50,6 @@ const PANEL_TYPES: { type: PanelType; label: string; icon: typeof LineChart }[] 
 ];
 
 function PanelEditorForm({ panel, open, onOpenChange, onSave }: PanelEditorModalProps) {
-  const { theme } = useAppStore();
-
   const initialQuery = panel?.query || "from events | limit 100";
   const [title, setTitle] = useState(panel?.title || "New Panel");
   const [description, setDescription] = useState(panel?.description || "");
@@ -100,19 +95,6 @@ function PanelEditorForm({ panel, open, onOpenChange, onSave }: PanelEditorModal
       debounceTimerRef.current = null;
     }
     setDebouncedQuery(queryRef.current);
-  };
-
-  const handleEditorDidMount: OnMount = (editor, monaco) => {
-    initializeLqlMonaco(monaco);
-    if (
-      typeof editor?.addCommand === "function" &&
-      monaco?.KeyMod &&
-      monaco?.KeyCode
-    ) {
-      editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
-        handleRunPreview();
-      });
-    }
   };
 
   const handleSave = () => {
@@ -392,7 +374,7 @@ function PanelEditorForm({ panel, open, onOpenChange, onSave }: PanelEditorModal
                   </div>
                 </div>
                 <div
-                  className="h-32 rounded border border-border/80 overflow-hidden"
+                  className="h-32 rounded border border-border/80 overflow-hidden bg-editor-surface"
                   onKeyDown={(e) => {
                     if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
                       e.preventDefault();
@@ -400,19 +382,12 @@ function PanelEditorForm({ panel, open, onOpenChange, onSave }: PanelEditorModal
                     }
                   }}
                 >
-                  <Editor
-                    height="100%"
-                    language={LQL_LANGUAGE_ID}
-                    theme={theme === "light" ? "lozana-light" : "lozana-dark"}
+                  <LqlEditor
                     value={query}
-                    onChange={(val) => handleQueryChange(val || "")}
-                    onMount={handleEditorDidMount}
+                    onChange={handleQueryChange}
+                    onExecute={handleRunPreview}
                     options={{
-                      minimap: { enabled: false },
                       fontSize: 12,
-                      lineNumbers: "on",
-                      scrollBeyondLastLine: false,
-                      wordWrap: "on",
                       padding: { top: 4, bottom: 4 },
                     }}
                   />
