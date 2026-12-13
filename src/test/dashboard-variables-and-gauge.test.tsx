@@ -102,12 +102,12 @@ describe("Template variables, starter presets, and GaugePanel units", () => {
     );
 
     expect(mockUseQueryEvents).toHaveBeenLastCalledWith(
-      "from events | where 1=1 and 1=1 | summarize count()",
+      "from events | where timestamp >= ago(1h) | where 1=1 and 1=1 | summarize count()",
       {},
       500,
       true,
       undefined,
-      false
+      undefined
     );
 
     act(() => {
@@ -115,12 +115,12 @@ describe("Template variables, starter presets, and GaugePanel units", () => {
     });
 
     expect(mockUseQueryEvents).toHaveBeenLastCalledWith(
-      'from events | where 1=1 and environment = "production" | summarize count()',
+      'from events | where timestamp >= ago(1h) | where 1=1 and environment = "production" | summarize count()',
       {},
       500,
       true,
       undefined,
-      false
+      undefined
     );
 
     act(() => {
@@ -128,12 +128,12 @@ describe("Template variables, starter presets, and GaugePanel units", () => {
     });
 
     expect(mockUseQueryEvents).toHaveBeenLastCalledWith(
-      'from events | where service = "checkout-api" and environment = "production" | summarize count()',
+      'from events | where timestamp >= ago(1h) | where service = "checkout-api" and environment = "production" | summarize count()',
       {},
       500,
       true,
       undefined,
-      false
+      undefined
     );
   });
 

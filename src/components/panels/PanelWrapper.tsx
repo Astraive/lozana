@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useQueryEvents } from "@/lib/hooks";
 import { useAppStore } from "@/stores/app.store";
 import { interpolateDashboardQuery, useDashboardStore } from "@/stores/dashboard.store";
+import { applyTimeRangeToLql } from "@/lib/lql/query-contract";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import {
@@ -79,25 +80,24 @@ export function PanelWrapper({
   );
   const movePanelInActiveDashboard = useDashboardStore((s) => s.movePanelInActiveDashboard);
   const resizePanelInActiveDashboard = useDashboardStore((s) => s.resizePanelInActiveDashboard);
-  const autoRefreshInterval = useAppStore((s) => s.autoRefreshInterval);
-  const effectiveRefetchInterval =
-    refetchInterval ??
-    (Number.isFinite(autoRefreshInterval) && autoRefreshInterval > 0
-      ? autoRefreshInterval * 1000
-      : false);
+  const timeRange = useAppStore((s) => s.timeRange);
 
   const finalQuery = variableValues
     ? interpolateDashboardQuery(panel.query, variableValues)
     : interpolateQuery
       ? interpolateQuery(panel.query)
       : panel.query;
+  const scopedQuery = useMemo(
+    () => applyTimeRangeToLql(finalQuery, timeRange),
+    [finalQuery, timeRange],
+  );
   const queryResult = useQueryEvents(
-    finalQuery,
-    {},
+    scopedQuery.query,
+    scopedQuery.parameters,
     500,
     isPanelQueryEnabled(panel, enabled),
     undefined,
-    effectiveRefetchInterval,
+    refetchInterval,
   );
 
   const panelIndex = activePanels ? activePanels.findIndex((p) => p.id === panel.id) : -1;
