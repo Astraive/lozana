@@ -79,6 +79,8 @@ vi.mock("@/components/ui/dialog", () => ({
   DialogContent: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   DialogHeader: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   DialogTitle: ({ children }: { children: React.ReactNode }) => <h2>{children}</h2>,
+  DialogDescription: ({ children }: { children: React.ReactNode }) => <p>{children}</p>,
+  DialogFooter: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
 }));
 
 vi.mock("sonner", () => ({
@@ -106,6 +108,7 @@ import QueriesPage from "@/pages/queries";
 import ExplorePage from "@/pages/explore";
 import { LqlEditor } from "@/components/lql/LqlEditor";
 import { useQueryStore } from "@/stores/query.store";
+import { useSavedQueriesStore } from "@/stores/saved-queries.store";
 import { useDashboardStore } from "@/stores/dashboard.store";
 import { useAppStore } from "@/stores/app.store";
 
@@ -124,6 +127,7 @@ describe("Saved Queries decoupling and shared Monaco dialog", () => {
     registerLqlCompletionProviderMock.mockClear();
     lastMonacoProps.current = null;
     useQueryStore.setState(initialQueryState);
+    useSavedQueriesStore.setState({ queries: [] });
     useDashboardStore.setState(initialDashboardState, true);
     useAppStore.setState({ theme: "dark" });
   });
@@ -131,6 +135,7 @@ describe("Saved Queries decoupling and shared Monaco dialog", () => {
   afterEach(() => {
     cleanup();
     useQueryStore.setState(initialQueryState);
+    useSavedQueriesStore.setState({ queries: [] });
     useDashboardStore.setState(initialDashboardState, true);
   });
 
@@ -158,7 +163,7 @@ describe("Saved Queries decoupling and shared Monaco dialog", () => {
     );
 
     // Create
-    fireEvent.click(screen.getByRole("button", { name: /save query/i }));
+    fireEvent.click(screen.getAllByRole("button", { name: /save query/i })[0]);
     expect(screen.getByRole("dialog")).toBeTruthy();
     expect(screen.getByTestId("monaco-lql-editor")).toBeTruthy();
 
@@ -175,7 +180,7 @@ describe("Saved Queries decoupling and shared Monaco dialog", () => {
     const submitButtons = screen.getAllByRole("button", { name: /save query/i });
     fireEvent.click(submitButtons[submitButtons.length - 1]);
 
-    expect(useQueryStore.getState().savedQueries).toHaveLength(1);
+    expect(useSavedQueriesStore.getState().queries).toHaveLength(1);
     expect(screen.getByText("Critical Errors")).toBeTruthy();
     expect(screen.getByText("Fatal and error events")).toBeTruthy();
 
@@ -192,19 +197,19 @@ describe("Saved Queries decoupling and shared Monaco dialog", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: /save changes/i }));
 
-    expect(useQueryStore.getState().savedQueries[0].name).toBe("Critical Errors Updated");
+    expect(useSavedQueriesStore.getState().queries[0].name).toBe("Critical Errors Updated");
     expect(screen.getByText("Critical Errors Updated")).toBeTruthy();
 
     // Delete
     fireEvent.click(screen.getByRole("button", { name: /delete critical errors updated/i }));
-    expect(useQueryStore.getState().savedQueries).toHaveLength(0);
+    expect(useSavedQueriesStore.getState().queries).toHaveLength(0);
 
     // Dashboards and panels remain completely untouched
     expect(JSON.stringify(useDashboardStore.getState().dashboards)).toBe(dashboardsBefore);
   });
 
   it("keeps the Saved Queries list unchanged when switching activeDashboardId", () => {
-    useQueryStore.getState().addSavedQuery({
+    useSavedQueriesStore.getState().addQuery({
       name: "P95 Latency",
       query: "from events | summarize p95(duration_ms)",
     });
@@ -224,7 +229,7 @@ describe("Saved Queries decoupling and shared Monaco dialog", () => {
     useDashboardStore.getState().setActiveDashboardId(otherDashboardId);
 
     expect(screen.getByText("P95 Latency")).toBeTruthy();
-    expect(useQueryStore.getState().savedQueries).toHaveLength(1);
+    expect(useSavedQueriesStore.getState().queries).toHaveLength(1);
   });
 
   it("saves the active Explore tab query via SaveQueryDialog without touching dashboards", () => {
@@ -240,7 +245,7 @@ describe("Saved Queries decoupling and shared Monaco dialog", () => {
     expect(screen.getByRole("dialog")).toBeTruthy();
 
     const nameInput = screen.getByLabelText(/query name/i) as HTMLInputElement;
-    expect(nameInput.value).toBe("Error Triage");
+    fireEvent.change(nameInput, { target: { value: "Error Triage" } });
 
     const editors = screen.getAllByTestId("monaco-lql-editor") as HTMLTextAreaElement[];
     const dialogEditor = editors[editors.length - 1];
@@ -249,7 +254,7 @@ describe("Saved Queries decoupling and shared Monaco dialog", () => {
     const submitButtons = screen.getAllByRole("button", { name: /save query/i });
     fireEvent.click(submitButtons[submitButtons.length - 1]);
 
-    const saved = useQueryStore.getState().savedQueries;
+    const saved = useSavedQueriesStore.getState().queries;
     expect(saved).toHaveLength(1);
     expect(saved[0].name).toBe("Error Triage");
     expect(saved[0].query).toBe('from events | where level = "error"');

@@ -1,97 +1,145 @@
 import { useState, type FormEvent } from "react";
 import { Bookmark } from "lucide-react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { LqlEditor } from "@/components/lql/LqlEditor";
+import {
+  parseTagsInput,
+  useSavedQueriesStore,
+  type SavedQuery,
+} from "@/stores/saved-queries.store";
 
-export interface SaveQueryValues {
-  name: string;
-  query: string;
-  description?: string;
-}
-
-export interface SaveQueryDialogProps {
+interface SaveQueryDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  mode?: "create" | "edit";
-  initialName?: string;
   initialQuery?: string;
-  initialDescription?: string;
-  onSave: (values: SaveQueryValues) => void;
+  editingQuery?: SavedQuery | null;
+  onSaved?: (saved: SavedQuery) => void;
 }
 
-function SaveQueryDialogForm({
-  mode = "create",
-  initialName = "",
-  initialQuery = "",
-  initialDescription = "",
-  onOpenChange,
-  onSave,
-}: Omit<SaveQueryDialogProps, "open">) {
-  const [name, setName] = useState(initialName);
-  const [description, setDescription] = useState(initialDescription);
-  const [query, setQuery] = useState(initialQuery);
+interface SaveQueryFormProps {
+  initialQuery?: string;
+  editingQuery?: SavedQuery | null;
+  onClose: () => void;
+  onSaved?: (saved: SavedQuery) => void;
+}
 
-  const isEdit = mode === "edit";
-  const canSubmit = Boolean(name.trim() && query.trim());
+function SaveQueryForm({
+  initialQuery = "",
+  editingQuery,
+  onClose,
+  onSaved,
+}: SaveQueryFormProps) {
+  const addQuery = useSavedQueriesStore((state) => state.addQuery);
+  const updateQuery = useSavedQueriesStore((state) => state.updateQuery);
+  const getQueryById = useSavedQueriesStore((state) => state.getQueryById);
+
+  const [name, setName] = useState(editingQuery?.name ?? "");
+  const [description, setDescription] = useState(editingQuery?.description ?? "");
+  const [tagsInput, setTagsInput] = useState(
+    editingQuery?.tags.join(", ") ?? ""
+  );
+  const [query, setQuery] = useState(editingQuery?.query ?? initialQuery);
+
+  const isEditing = Boolean(editingQuery);
+  const isValid = Boolean(name.trim() && query.trim());
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!canSubmit) return;
+    const trimmedName = name.trim();
+    const trimmedQuery = query.trim();
+    if (!trimmedName || !trimmedQuery) return;
 
-    const trimmedDescription = description.trim();
-    onSave({
-      name: name.trim(),
-      query: query.trim(),
-      description: trimmedDescription || undefined,
-    });
-    onOpenChange(false);
+    const tags = parseTagsInput(tagsInput);
+
+    if (editingQuery) {
+      updateQuery(editingQuery.id, {
+        name: trimmedName,
+        description: description.trim(),
+        query: trimmedQuery,
+        tags,
+      });
+      const updated = getQueryById(editingQuery.id);
+      toast.success(`Updated saved query "${trimmedName}"`);
+      if (updated) onSaved?.(updated);
+    } else {
+      const created = addQuery({
+        name: trimmedName,
+        description: description.trim(),
+        query: trimmedQuery,
+        tags,
+      });
+      toast.success(`Saved query "${trimmedName}"`);
+      onSaved?.(created);
+    }
+
+    onClose();
   };
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-4 pt-3">
+    <form onSubmit={handleSubmit} className="space-y-4 pt-2">
       <div className="space-y-1.5">
         <label
-          htmlFor="save-query-name"
-          className="block text-xs font-medium text-foreground/90"
+          htmlFor="saved-query-name"
+          className="text-xs font-medium text-muted-foreground uppercase tracking-wider"
         >
           Query Name
         </label>
         <Input
-          id="save-query-name"
-          placeholder="High-Severity Service Errors"
+          id="saved-query-name"
+          placeholder="Production Error Spike"
           value={name}
           onChange={(e) => setName(e.target.value)}
-          className="bg-background text-sm"
           autoFocus
+          required
         />
       </div>
 
       <div className="space-y-1.5">
         <label
-          htmlFor="save-query-description"
-          className="block text-xs font-medium text-foreground/90"
+          htmlFor="saved-query-description"
+          className="text-xs font-medium text-muted-foreground uppercase tracking-wider"
         >
           Description{" "}
-          <span className="font-normal text-muted-foreground">(optional)</span>
+          <span className="normal-case text-muted-foreground/60">(optional)</span>
         </label>
         <Input
-          id="save-query-description"
+          id="saved-query-description"
           placeholder="Error and fatal events grouped by service"
           value={description}
           onChange={(e) => setDescription(e.target.value)}
-          className="bg-background text-sm"
         />
       </div>
 
       <div className="space-y-1.5">
-        <label className="block text-xs font-medium text-foreground/90">
+        <label
+          htmlFor="saved-query-tags"
+          className="text-xs font-medium text-muted-foreground uppercase tracking-wider"
+        >
+          Tags{" "}
+          <span className="normal-case text-muted-foreground/60">
+            (comma-separated, optional)
+          </span>
+        </label>
+        <Input
+          id="saved-query-tags"
+          placeholder="errors, prod, http"
+          value={tagsInput}
+          onChange={(e) => setTagsInput(e.target.value)}
+        />
+      </div>
+
+      <div className="space-y-1.5">
+        <label className="block text-xs font-medium text-muted-foreground uppercase tracking-wider">
           LQL Query
         </label>
         <div className="h-40 rounded-lg border border-border bg-background overflow-hidden focus-within:border-primary/60 focus-within:ring-1 focus-within:ring-primary/30">
@@ -109,23 +157,18 @@ function SaveQueryDialogForm({
         </div>
       </div>
 
-      <div className="flex items-center gap-3 pt-2">
-        <Button
-          type="submit"
-          disabled={!canSubmit}
-          className="flex-1 bg-primary text-primary-foreground hover:bg-primary/90 font-medium"
-        >
-          {isEdit ? "Save Changes" : "Save Query"}
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          onClick={() => onOpenChange(false)}
-          className="text-muted-foreground hover:text-foreground"
-        >
+      <DialogFooter className="gap-2 pt-1">
+        <Button type="button" variant="outline" onClick={onClose}>
           Cancel
         </Button>
-      </div>
+        <Button
+          type="submit"
+          disabled={!isValid}
+          className="bg-primary text-primary-foreground hover:bg-primary/90 font-medium"
+        >
+          {isEditing ? "Save Changes" : "Save Query"}
+        </Button>
+      </DialogFooter>
     </form>
   );
 }
@@ -133,40 +176,37 @@ function SaveQueryDialogForm({
 export function SaveQueryDialog({
   open,
   onOpenChange,
-  mode = "create",
-  initialName = "",
   initialQuery = "",
-  initialDescription = "",
-  onSave,
+  editingQuery = null,
+  onSaved,
 }: SaveQueryDialogProps) {
-  const isEdit = mode === "edit";
-  const formKey = `${mode}:${initialName}:${initialDescription}:${initialQuery}:${open ? "open" : "closed"}`;
+  const isEditing = Boolean(editingQuery);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="bg-card border-border sm:max-w-[560px] p-0 gap-0">
-        <DialogHeader className="px-5 py-4 border-b border-border/80">
-          <DialogTitle className="flex items-center gap-2.5 text-base font-semibold normal-case tracking-normal">
+      <DialogContent className="bg-card border-border sm:max-w-[560px]">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2.5">
             <span className="inline-flex h-7 w-7 items-center justify-center rounded-md bg-primary/15 border border-primary/30 text-primary">
               <Bookmark className="h-4 w-4" />
             </span>
-            {isEdit ? "Edit Saved Query" : "Save Query"}
+            {isEditing ? "Edit Saved Query" : "Save Query"}
           </DialogTitle>
+          <DialogDescription>
+            {isEditing
+              ? "Update this saved query in your local library without modifying dashboards."
+              : "Save this LQL query to your standalone library. Your dashboards will not be modified."}
+          </DialogDescription>
         </DialogHeader>
-
-        <div className="px-5 pb-5">
-          {open && (
-            <SaveQueryDialogForm
-              key={formKey}
-              mode={mode}
-              initialName={initialName}
-              initialQuery={initialQuery}
-              initialDescription={initialDescription}
-              onOpenChange={onOpenChange}
-              onSave={onSave}
-            />
-          )}
-        </div>
+        {open && (
+          <SaveQueryForm
+            key={`${editingQuery?.id ?? "new"}:${initialQuery}`}
+            initialQuery={initialQuery}
+            editingQuery={editingQuery}
+            onClose={() => onOpenChange(false)}
+            onSaved={onSaved}
+          />
+        )}
       </DialogContent>
     </Dialog>
   );
