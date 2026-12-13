@@ -57,6 +57,144 @@ const DEFAULT_HIERARCHY_WIDTH = 44;
 const MIN_HIERARCHY_WIDTH = 25;
 const MAX_HIERARCHY_WIDTH = 65;
 
+export interface SpanFilterCriteria {
+  query: string;
+  errorsOnly: boolean;
+  selectedServices: ReadonlySet<string>;
+}
+
+export function isSpanError(span: TraceSpan): boolean {
+  return (
+    span.level === "error" ||
+    span.level === "fatal" ||
+    Boolean(span.error_type) ||
+    Boolean(span.error_message) ||
+    (span.status_code !== undefined && span.status_code >= 400)
+  );
+}
+
+export function spanMatchesFilter(
+  span: TraceSpan,
+  criteria: SpanFilterCriteria
+): boolean {
+  if (criteria.errorsOnly && !isSpanError(span)) {
+    return false;
+  }
+
+  if (
+    criteria.selectedServices.size > 0 &&
+    !criteria.selectedServices.has(span.service)
+  ) {
+    return false;
+  }
+
+  const needle = criteria.query.trim().toLowerCase();
+  if (!needle) {
+    return true;
+  }
+
+  if (
+    span.name.toLowerCase().includes(needle) ||
+    span.service.toLowerCase().includes(needle) ||
+    (span.route && span.route.toLowerCase().includes(needle)) ||
+    (span.method && span.method.toLowerCase().includes(needle)) ||
+    (span.error_type && span.error_type.toLowerCase().includes(needle)) ||
+    (span.error_message && span.error_message.toLowerCase().includes(needle))
+  ) {
+    return true;
+  }
+
+  if (span.attrs) {
+    for (const [key, value] of Object.entries(span.attrs)) {
+      if (key.toLowerCase().includes(needle)) return true;
+      if (value !== undefined && value !== null) {
+        const serialized =
+          typeof value === "object" ? JSON.stringify(value) : String(value);
+        if (serialized.toLowerCase().includes(needle)) return true;
+      }
+    }
+  }
+
+  return false;
+}
+
+export function computeVisibleSpanIds(
+  rootSpans: TraceSpan[],
+  matchedIds: ReadonlySet<string>
+): Set<string> {
+  const visible = new Set<string>();
+  const visited = new Set<string>();
+
+  function visit(span: TraceSpan): boolean {
+    if (visited.has(span.id)) return visible.has(span.id);
+    visited.add(span.id);
+
+    let descendantMatched = false;
+    for (const child of span.children) {
+      if (visit(child)) {
+        descendantMatched = true;
+      }
+    }
+    const selfMatched = matchedIds.has(span.id);
+    if (selfMatched || descendantMatched) {
+      visible.add(span.id);
+      return true;
+    }
+    return false;
+  }
+
+  for (const root of rootSpans) {
+    visit(root);
+  }
+  return visible;
+}
+
+export interface SpanBarGeometry {
+  visible: boolean;
+  leftPercent: number;
+  widthPercent: number;
+  clippedStartMs: number;
+  clippedEndMs: number;
+}
+
+export function computeSpanBarGeometry(
+  startOffsetMs: number,
+  durationMs: number,
+  windowStartMs: number,
+  windowEndMs: number
+): SpanBarGeometry {
+  const windowDuration = Math.max(0.001, windowEndMs - windowStartMs);
+  const spanStart = startOffsetMs;
+  const spanEnd = startOffsetMs + Math.max(0, durationMs);
+
+  if (spanEnd < windowStartMs || spanStart > windowEndMs) {
+    return {
+      visible: false,
+      leftPercent: 0,
+      widthPercent: 0,
+      clippedStartMs: spanStart,
+      clippedEndMs: spanEnd,
+    };
+  }
+
+  const clippedStartMs = Math.max(spanStart, windowStartMs);
+  const clippedEndMs = Math.min(spanEnd, windowEndMs);
+  const leftPercent = Math.min(
+    100,
+    Math.max(0, ((clippedStartMs - windowStartMs) / windowDuration) * 100)
+  );
+  const rawWidth = ((clippedEndMs - clippedStartMs) / windowDuration) * 100;
+  const widthPercent = Math.min(100 - leftPercent, Math.max(1, rawWidth));
+
+  return {
+    visible: true,
+    leftPercent,
+    widthPercent,
+    clippedStartMs,
+    clippedEndMs,
+  };
+}
+
 export const TraceWaterfall = memo(function TraceWaterfall({
   traceTree,
   selectedSpanId,
@@ -79,6 +217,7 @@ export const TraceWaterfall = memo(function TraceWaterfall({
   const [viewportHeight, setViewportHeight] = useState(DEFAULT_VIEWPORT_HEIGHT);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
 
+  // Reset collapse, scroll, zoom, and filters when switching to a different trace
   if (prevTraceId !== traceTree.trace_id) {
     setPrevTraceId(traceTree.trace_id);
     setCollapsedSpans({});
@@ -132,8 +271,13 @@ export const TraceWaterfall = memo(function TraceWaterfall({
   const { visibleIds, matchedIds, ancestorsById, parentById, hasActiveFilters } = filterResult;
 
   const visibleSpans = useMemo(
-    () => flattenVisibleSpans(traceTree.root_spans, collapsedSpans, visibleIds),
-    [traceTree.root_spans, collapsedSpans, visibleIds]
+    () =>
+      flattenVisibleSpans(
+        traceTree.root_spans,
+        hasActiveFilters ? {} : collapsedSpans,
+        visibleIds
+      ),
+    [traceTree.root_spans, collapsedSpans, visibleIds, hasActiveFilters]
   );
 
   const spanById = useMemo(() => {
@@ -407,28 +551,26 @@ export const TraceWaterfall = memo(function TraceWaterfall({
   const renderSpanRow = (span: TraceSpan) => {
     if (!visibleIds.has(span.id)) return null;
 
-    const isCollapsed = Boolean(collapsedSpans[span.id]);
+    const isDirectMatch = !hasActiveFilters || matchedIds.has(span.id);
+    const isAncestorContext = hasActiveFilters && !isDirectMatch;
+    const isCollapsed = hasActiveFilters ? false : Boolean(collapsedSpans[span.id]);
     const isSelected = selectedSpanId === span.id;
     const isCritical = highlightCriticalPath && span.is_critical_path;
     const isError = isErrorSpan(span);
-    const isMatched = matchedIds.has(span.id);
     const visibleChildren = span.children.filter((c) => visibleIds.has(c.id));
     const hasChildren = visibleChildren.length > 0;
 
-    const spanStart = span.start_offset_ms;
-    const spanEnd = span.start_offset_ms + span.duration_ms;
-    const isInViewport = spanEnd >= viewStart && spanStart <= viewEnd;
-
-    const clippedStart = Math.max(viewStart, spanStart);
-    const clippedEnd = Math.min(viewEnd, spanEnd);
-    const leftPercent = Math.min(
-      100,
-      Math.max(0, ((clippedStart - viewStart) / viewDuration) * 100)
+    const geometry = computeSpanBarGeometry(
+      span.start_offset_ms,
+      span.duration_ms,
+      viewStart,
+      viewEnd
     );
-    const rawWidthPercent = ((clippedEnd - clippedStart) / viewDuration) * 100;
-    const widthPercent = Math.min(100 - leftPercent, Math.max(0.8, rawWidthPercent));
     const durationLabel = formatSpanDuration(span.duration_ms);
-    const labelPlacement = getDurationLabelPlacement(leftPercent, widthPercent);
+    const labelPlacement = getDurationLabelPlacement(
+      geometry.leftPercent,
+      geometry.widthPercent
+    );
 
     return (
       <div
@@ -443,6 +585,10 @@ export const TraceWaterfall = memo(function TraceWaterfall({
         role="row"
         data-span-id={span.id}
         data-selected={isSelected ? "true" : "false"}
+        data-testid={`span-row-${span.id}`}
+        data-filter-state={
+          hasActiveFilters ? (isDirectMatch ? "match" : "ancestor") : "default"
+        }
         onClick={() => onSelectSpan(span)}
         className={`flex items-center h-10 border-b border-border/40 hover:bg-primary/10 cursor-pointer transition-colors text-xs select-none ${
           isSelected
@@ -450,7 +596,7 @@ export const TraceWaterfall = memo(function TraceWaterfall({
             : isCritical
             ? "bg-amber-500/5"
             : ""
-        } ${hasActiveFilters && !isMatched ? "opacity-60" : ""}`}
+        } ${isAncestorContext ? "opacity-60" : ""}`}
       >
           {/* Left Column: Span Hierarchy & Info */}
           <div
@@ -523,7 +669,7 @@ export const TraceWaterfall = memo(function TraceWaterfall({
 
           {/* Right Column: Gantt Timeline Bar */}
           <div className="flex-1 h-full flex items-center pr-3 pl-2 relative overflow-hidden">
-            {isInViewport && (
+            {geometry.visible && (
               <div className="relative w-full h-full flex items-center">
                 {labelPlacement === "outside-left" && (
                   <span
@@ -532,7 +678,7 @@ export const TraceWaterfall = memo(function TraceWaterfall({
                       isError ? "text-red-300 font-medium" : "text-muted-foreground"
                     }`}
                     style={{
-                      right: `calc(${Math.max(0, 100 - leftPercent)}% + 6px)`,
+                      right: `calc(${Math.max(0, 100 - geometry.leftPercent)}% + 6px)`,
                     }}
                   >
                     {durationLabel}
@@ -541,14 +687,15 @@ export const TraceWaterfall = memo(function TraceWaterfall({
 
                 {/* Timeline Bar */}
                 <div
+                  data-testid={`span-bar-${span.id}`}
                   className={`h-4 rounded-sm relative flex items-center transition-[box-shadow] shadow-sm ${
                     isCritical
                       ? "ring-1 ring-amber-400/90 ring-offset-1 ring-offset-background"
                       : ""
                   }`}
                   style={{
-                    marginLeft: `${leftPercent}%`,
-                    width: `${widthPercent}%`,
+                    marginLeft: `${geometry.leftPercent}%`,
+                    width: `${geometry.widthPercent}%`,
                     backgroundColor: isError
                       ? "#ef4444"
                       : span.service_color || "#3b82f6",
@@ -570,11 +717,22 @@ export const TraceWaterfall = memo(function TraceWaterfall({
                     <div className="absolute inset-0 flex items-center pointer-events-auto">
                       {span.checkpoints.map((cp, idx) => {
                         const cpAbsMs = span.start_offset_ms + Number(cp.at_ms || 0);
-                        if (cpAbsMs < clippedStart || cpAbsMs > clippedEnd) return null;
-                        const clippedDur = Math.max(0.001, clippedEnd - clippedStart);
+                        if (
+                          cpAbsMs < geometry.clippedStartMs ||
+                          cpAbsMs > geometry.clippedEndMs
+                        ) {
+                          return null;
+                        }
+                        const clippedDur = Math.max(
+                          0.001,
+                          geometry.clippedEndMs - geometry.clippedStartMs
+                        );
                         const cpPercent = Math.min(
                           100,
-                          Math.max(0, ((cpAbsMs - clippedStart) / clippedDur) * 100)
+                          Math.max(
+                            0,
+                            ((cpAbsMs - geometry.clippedStartMs) / clippedDur) * 100
+                          )
                         );
 
                         return (
@@ -680,10 +838,10 @@ export const TraceWaterfall = memo(function TraceWaterfall({
               <input
                 ref={searchInputRef}
                 type="text"
-                aria-label="Search spans"
+                aria-label="Filter spans"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search spans"
+                placeholder="Filter spans..."
                 className="w-36 sm:w-44 h-7 bg-background border border-input rounded-md pl-7 pr-6 text-[11px] font-mono text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
               />
               {searchQuery ? (
@@ -702,14 +860,21 @@ export const TraceWaterfall = memo(function TraceWaterfall({
               )}
             </div>
 
-            {hasActiveFilters && (
-              <span
-                data-testid="waterfall-match-count"
-                className="text-[11px] font-mono text-primary bg-primary/10 border border-primary/30 rounded px-1.5 py-0.5"
-              >
-                {matchedIds.size} {matchedIds.size === 1 ? "match" : "matches"}
-              </span>
-            )}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              aria-pressed={errorOnly}
+              onClick={() => setErrorOnly((prev) => !prev)}
+              className={`h-7 px-2 text-[11px] gap-1 ${
+                errorOnly
+                  ? "bg-rose-500/15 text-rose-300 border-rose-500/40 hover:bg-rose-500/25"
+                  : ""
+              }`}
+            >
+              <AlertTriangle className="h-3 w-3" />
+              Errors Only
+            </Button>
 
             <Button
               type="button"
@@ -752,7 +917,7 @@ export const TraceWaterfall = memo(function TraceWaterfall({
                 variant="ghost"
                 size="sm"
                 onClick={handleZoomIn}
-                aria-label="Zoom in"
+                aria-label="Zoom In"
                 title="Zoom in timeline"
                 className="h-6 w-6 p-0"
               >
@@ -764,7 +929,7 @@ export const TraceWaterfall = memo(function TraceWaterfall({
                 size="sm"
                 onClick={handleZoomOut}
                 disabled={!isZoomed}
-                aria-label="Zoom out"
+                aria-label="Zoom Out"
                 title="Zoom out timeline"
                 className="h-6 w-6 p-0"
               >
@@ -786,44 +951,62 @@ export const TraceWaterfall = memo(function TraceWaterfall({
           </div>
         </div>
 
-        {/* Service Multi-Select Filter Pills */}
-        <div className="flex items-center flex-wrap gap-1.5 pb-0.5">
-          <span className="text-[10px] uppercase tracking-wider text-muted-foreground font-semibold mr-1 shrink-0">
-            Services:
-          </span>
-          {traceTree.services.map((svc) => {
-            const isActive = selectedServices.has(svc.service);
-            return (
-              <button
-                key={svc.service}
-                type="button"
-                aria-pressed={isActive}
-                onClick={() => toggleServiceFilter(svc.service)}
-                className={`flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-mono shrink-0 border transition-colors cursor-pointer ${
-                  isActive
-                    ? "bg-primary/20 text-foreground border-primary/60 shadow-sm"
-                    : "bg-background/60 text-muted-foreground border-border hover:text-foreground hover:border-border/80"
-                }`}
-              >
-                <span
-                  className="h-2 w-2 rounded-full shrink-0"
-                  style={{ backgroundColor: svc.color }}
-                />
-                <span>{svc.service}</span>
-                <span className="text-[10px] opacity-80">({svc.span_count})</span>
-              </button>
-            );
-          })}
+        {/* Service Multi-Select Filter Pills & Match Counter */}
+        <div className="flex items-center justify-between gap-2 flex-wrap pb-0.5">
+          <div className="flex items-center flex-wrap gap-1.5">
+            <span className="text-[10px] uppercase tracking-wider text-muted-foreground font-semibold mr-1 shrink-0">
+              Services:
+            </span>
+            {traceTree.services.map((svc) => {
+              const isActive = selectedServices.has(svc.service);
+              const isDimmed = selectedServices.size > 0 && !isActive;
+              return (
+                <button
+                  key={svc.service}
+                  type="button"
+                  aria-pressed={isActive}
+                  onClick={() => toggleServiceFilter(svc.service)}
+                  className={`flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-mono shrink-0 border transition-colors cursor-pointer ${
+                    isActive
+                      ? "bg-primary/20 text-foreground border-primary/60 shadow-sm"
+                      : isDimmed
+                      ? "bg-background/40 text-muted-foreground border-border/50 opacity-55 hover:opacity-90"
+                      : "bg-background/60 text-muted-foreground border-border hover:text-foreground hover:border-border/80"
+                  }`}
+                >
+                  <span
+                    className="h-2 w-2 rounded-full shrink-0"
+                    style={{ backgroundColor: svc.color }}
+                  />
+                  <span>{svc.service}</span>
+                  <span className="text-[10px] opacity-80">({svc.span_count})</span>
+                </button>
+              );
+            })}
+          </div>
 
-          {hasActiveFilters && (
-            <button
-              type="button"
-              onClick={clearAllFilters}
-              className="ml-auto text-[11px] font-mono text-muted-foreground hover:text-foreground underline shrink-0 pl-2 cursor-pointer"
-            >
-              Clear filters
-            </button>
-          )}
+          <div className="flex items-center gap-2 text-[11px] font-mono shrink-0">
+            {hasActiveFilters && (
+              <div className="flex items-center gap-1.5">
+                <span
+                  data-testid="span-match-count"
+                  className="text-[11px] font-mono text-primary bg-primary/10 border border-primary/30 rounded px-1.5 py-0.5"
+                >
+                  {matchedIds.size} / {traceTree.span_count} matches
+                </span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={clearAllFilters}
+                  className="h-5 px-1.5 text-[10px] gap-0.5"
+                >
+                  <X className="h-3 w-3" />
+                  Clear
+                </Button>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
@@ -854,7 +1037,7 @@ export const TraceWaterfall = memo(function TraceWaterfall({
         {/* Interactive Millisecond Ruler (Click-and-drag to zoom) */}
         <div
           ref={axisTrackRef}
-          data-testid="timeline-axis"
+          data-testid="waterfall-timeline-axis"
           onMouseDown={handleAxisMouseDown}
           title="Drag across timeline to zoom"
           className="flex-1 h-full relative px-3 flex items-center justify-between cursor-crosshair overflow-hidden"
@@ -877,7 +1060,7 @@ export const TraceWaterfall = memo(function TraceWaterfall({
           {axisTicks.map((tick, idx) => (
             <span
               key={idx}
-              data-testid={`axis-tick-${idx}`}
+              data-testid={`timeline-tick-${idx}`}
               className={`relative z-10 pointer-events-none ${
                 isZoomed && idx === 2 ? "text-primary font-semibold" : ""
               }`}
@@ -899,7 +1082,8 @@ export const TraceWaterfall = memo(function TraceWaterfall({
       >
         {visibleSpans.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center p-8 text-center space-y-2">
-            <p className="text-xs font-medium text-foreground">
+            <Search className="h-8 w-8 text-muted-foreground/40" />
+            <p className="text-sm font-medium text-foreground">
               No spans match the active filters
             </p>
             <Button
@@ -909,7 +1093,7 @@ export const TraceWaterfall = memo(function TraceWaterfall({
               onClick={clearAllFilters}
               className="h-7 text-xs"
             >
-              Clear filters
+              Clear Filters
             </Button>
           </div>
         ) : (

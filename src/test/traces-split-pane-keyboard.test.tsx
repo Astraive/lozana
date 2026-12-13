@@ -155,7 +155,7 @@ describe("TracesPage docked split-pane inspector and keyboard navigation", () =>
 
     // Press / -> focuses waterfall search input
     fireEvent.keyDown(window, { key: "/" });
-    const searchInput = screen.getByLabelText("Search spans");
+    const searchInput = screen.getByLabelText("Filter spans");
     expect(document.activeElement).toBe(searchInput);
 
     // Typing j/e while focused in an input does NOT hijack selection

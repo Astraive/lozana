@@ -41,9 +41,26 @@ export function spanMatchesSearch(span: TraceSpan, normalizedQuery: string): boo
     span.error_type,
     span.error_message,
   ];
-  return fields.some(
-    (field) => typeof field === "string" && field.toLowerCase().includes(normalizedQuery)
-  );
+  if (
+    fields.some(
+      (field) => typeof field === "string" && field.toLowerCase().includes(normalizedQuery)
+    )
+  ) {
+    return true;
+  }
+
+  if (span.attrs) {
+    for (const [key, value] of Object.entries(span.attrs)) {
+      if (key.toLowerCase().includes(normalizedQuery)) return true;
+      if (value !== undefined && value !== null) {
+        const serialized =
+          typeof value === "object" ? JSON.stringify(value) : String(value);
+        if (serialized.toLowerCase().includes(normalizedQuery)) return true;
+      }
+    }
+  }
+
+  return false;
 }
 
 /**

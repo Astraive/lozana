@@ -68,10 +68,10 @@ describe("TraceWaterfall triage toolbar, filtering, zoom, and layout", () => {
     const tree = buildTraceTree(MULTI_SERVICE_EVENTS);
     render(<TraceWaterfall traceTree={tree} onSelectSpan={vi.fn()} />);
 
-    const searchInput = screen.getByLabelText("Search spans");
+    const searchInput = screen.getByLabelText("Filter spans");
     fireEvent.change(searchInput, { target: { value: "stripe" } });
 
-    expect(screen.getByTestId("waterfall-match-count").textContent).toContain("1 match");
+    expect(screen.getByTestId("span-match-count").textContent).toContain("1 / 5 matches");
     expect(screen.getByText("stripe.charge.create")).toBeTruthy();
     // Ancestors preserved
     expect(screen.getByText("authorize_payment")).toBeTruthy();
@@ -80,7 +80,7 @@ describe("TraceWaterfall triage toolbar, filtering, zoom, and layout", () => {
     expect(screen.queryByText("validate_cart")).toBeNull();
 
     fireEvent.click(screen.getByLabelText("Clear span search"));
-    expect(screen.queryByTestId("waterfall-match-count")).toBeNull();
+    expect(screen.queryByTestId("span-match-count")).toBeNull();
     expect(screen.getByText("validate_cart")).toBeTruthy();
   });
 
@@ -142,7 +142,7 @@ describe("TraceWaterfall triage toolbar, filtering, zoom, and layout", () => {
     const tree = buildTraceTree(MULTI_SERVICE_EVENTS);
     render(<TraceWaterfall traceTree={tree} onSelectSpan={vi.fn()} />);
 
-    const axis = screen.getByTestId("timeline-axis");
+    const axis = screen.getByTestId("waterfall-timeline-axis");
     vi.spyOn(axis, "getBoundingClientRect").mockReturnValue({
       left: 100,
       right: 500,
@@ -161,13 +161,13 @@ describe("TraceWaterfall triage toolbar, filtering, zoom, and layout", () => {
     expect(screen.getByTestId("timeline-brush-selection")).toBeTruthy();
     fireEvent.mouseUp(window, { clientX: 400 });
 
-    expect(screen.getByTestId("axis-tick-0").textContent).toBe("100ms");
-    expect(screen.getByTestId("axis-tick-4").textContent).toBe("300ms");
+    expect(screen.getByTestId("timeline-tick-0").textContent).toBe("100ms");
+    expect(screen.getByTestId("timeline-tick-4").textContent).toBe("300ms");
 
     const resetBtn = screen.getByRole("button", { name: /Reset Zoom/i });
     fireEvent.click(resetBtn);
-    expect(screen.getByTestId("axis-tick-0").textContent).toBe("0ms");
-    expect(screen.getByTestId("axis-tick-4").textContent).toBe("400ms");
+    expect(screen.getByTestId("timeline-tick-0").textContent).toBe("0ms");
+    expect(screen.getByTestId("timeline-tick-4").textContent).toBe("400ms");
   });
 
   it("resizes columns via divider drag and renders narrow sub-10ms durations outside bars", () => {
