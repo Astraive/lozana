@@ -17,7 +17,8 @@
     "check:env": "node scripts/check-env-vars.mjs",
     "sync:lql-manifest": "node scripts/sync-lql-manifest.mjs",
     "check:lql-manifest": "node scripts/sync-lql-manifest.mjs --check",
-    "test:ci": "vitest --run --reporter=default --reporter=json --outputFile.json=.vitest-results.json && node scripts/check-test-count.cjs .vitest-results.json"
+    "test:ci": "vitest --run --reporter=default --reporter=json --outputFile.json=.vitest-results.json && node scripts/check-test-count.cjs .vitest-results.json",
+    "test:live": "bun run scripts/live-smoke.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.7.0",
