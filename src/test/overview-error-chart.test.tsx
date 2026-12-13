@@ -44,6 +44,7 @@ vi.mock("@/lib/hooks", () => ({
     isLoading: false,
     isError: false,
   }),
+  useErrorSummary: () => ({ data: { rows: [{ event_count: 0 }] }, error: null, isLoading: false, isError: false }),
   useEventsOverTime: () => ({ data: { rows: [] }, error: null, isLoading: false, isError: false }),
 }));
 

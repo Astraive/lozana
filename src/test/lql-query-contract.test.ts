@@ -8,7 +8,9 @@ import {
   buildLqlWhere,
   clearLqlFilterAndGroupStages,
   extractLqlQueryChips,
+  insertLqlGroupBy,
   insertLqlSummarizeStage,
+  insertLqlWhere,
   insertLqlWhereStage,
   isLqlIdentifier,
   lqlStringLiteral,
@@ -366,6 +368,88 @@ describe("stage-aware LQL insertion helpers", () => {
     expect(() => insertLqlSummarizeStage("from events | limit 100", "service | take 1")).toThrow(
       "invalid LQL identifier",
     );
+  });
+});
+
+describe("stage-aware pipeline inserters", () => {
+  it("inserts where clauses before limit, take, sort, summarize, project, and distinct stages", () => {
+    expect(insertLqlWhere("from events | limit 100", "service", "=", "checkout-api")).toBe(
+      'from events | where service = "checkout-api" | limit 100',
+    );
+    expect(insertLqlWhere("from events | take 50", "status_code", "!=", "502")).toBe(
+      "from events | where status_code != 502 | take 50",
+    );
+    expect(insertLqlWhere("from events | sort timestamp desc | limit 100", "level", "=", "error")).toBe(
+      'from events | where level = "error" | sort timestamp desc | limit 100',
+    );
+    expect(
+      insertLqlWhere(
+        'from events | where level = "error" | summarize count() by service | sort count desc',
+        "route",
+        "=",
+        "/api/payment",
+      ),
+    ).toBe(
+      'from events | where level = "error" | where route = "/api/payment" | summarize count() by service | sort count desc',
+    );
+    expect(insertLqlWhere("from events | project timestamp, service | limit 20", "service", "=", "api")).toBe(
+      'from events | where service = "api" | project timestamp, service | limit 20',
+    );
+    expect(insertLqlWhere("from events | distinct service", "level", "=", "warn")).toBe(
+      'from events | where level = "warn" | distinct service',
+    );
+  });
+
+  it("preserves pipes inside quoted string literals when inserting stages", () => {
+    const query = 'from events | where message = "a | limit 10 | b" | limit 100';
+    expect(insertLqlWhere(query, "service", "=", "checkout-api")).toBe(
+      'from events | where message = "a | limit 10 | b" | where service = "checkout-api" | limit 100',
+    );
+    expect(insertLqlGroupBy(query, "status_code")).toBe(
+      'from events | where message = "a | limit 10 | b" | summarize count() by status_code | limit 100',
+    );
+  });
+
+  it("inserts summarize before sort, take, or limit and replaces a trailing summarize stage", () => {
+    expect(insertLqlGroupBy('from events | where service = "api" | limit 100', "status_code")).toBe(
+      'from events | where service = "api" | summarize count() by status_code | limit 100',
+    );
+    expect(insertLqlGroupBy("from events | sort timestamp desc | take 20", "route")).toBe(
+      "from events | summarize count() by route | sort timestamp desc | take 20",
+    );
+    expect(
+      insertLqlGroupBy(
+        'from events | where level = "error" | summarize count() by service | sort count desc | limit 100',
+        "route",
+      ),
+    ).toBe(
+      'from events | where level = "error" | summarize count() by route | sort count desc | limit 100',
+    );
+    expect(insertLqlGroupBy("from events | summarize count() by service", "level")).toBe(
+      "from events | summarize count() by level",
+    );
+  });
+
+  it("rejects invalid identifiers and operators in stage-aware inserters", () => {
+    expect(() => insertLqlWhere("from events | limit 100", "service | limit 1", "=", "api")).toThrow(
+      "invalid LQL identifier",
+    );
+    expect(() =>
+      insertLqlWhere(
+        "from events | limit 100",
+        "service",
+        '= "x" | limit 1' as never,
+        "api",
+      ),
+    ).toThrow("invalid LQL filter operator");
+    expect(() => insertLqlGroupBy("from events | limit 100", "route; drop")).toThrow(
+      "invalid LQL identifier",
+    );
+  });
+
+  it("falls back to from events when given an empty query", () => {
+    expect(insertLqlWhere("   ", "service", "=", "api")).toBe('from events | where service = "api"');
+    expect(insertLqlGroupBy("", "service")).toBe("from events | summarize count() by service");
   });
 });
 

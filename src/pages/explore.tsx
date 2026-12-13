@@ -71,10 +71,12 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const {
     tabs,
     activeTabId,
+    pinnedFacets,
     addTab,
     closeTab,
     setActiveTabId,
     updateActiveTabQuery,
+    togglePinFacet,
     saveQuery,
   } = useQueryStore();
 
@@ -164,7 +166,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const applyAndExecuteQuery = useCallback(
     (nextQuery: string) => {
       updateActiveTabQuery(nextQuery);
-      if (editorRef.current) {
+      if (editorRef.current && editorRef.current.getValue() !== nextQuery) {
         editorRef.current.setValue(nextQuery);
       }
       executeQuery(nextQuery);
@@ -174,44 +176,50 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
 
   const activeQueryChips = useMemo(() => extractLqlQueryChips(activeQuery), [activeQuery]);
 
-  // Filter injection from Facet Sidebar (stage-aware, executes immediately)
-  const handleAddFilterFromFacet = (field: string, operator: "=" | "!=", value: string) => {
-    let filterClause: string;
-    try {
-      filterClause = buildLqlWhere(field, operator, value);
-    } catch (error) {
-      toast.error(`Cannot add filter: ${error instanceof Error ? error.message : "invalid field"}`);
-      return;
-    }
-    const newQuery = insertLqlWhereStage(activeQuery, filterClause);
-    applyAndExecuteQuery(newQuery);
-    toast.success(`Filter applied: ${filterClause}`);
-  };
+  // Stage-aware filter & group-by injection (FacetSidebar, EventDataGrid, EventDetailDrawer)
+  const handleAddFilterFromFacet = useCallback(
+    (field: string, operator: "=" | "!=", value: string) => {
+      let filterClause: string;
+      try {
+        filterClause = buildLqlWhere(field, operator, value);
+      } catch (error) {
+        toast.error(`Cannot add filter: ${error instanceof Error ? error.message : "invalid field"}`);
+        return;
+      }
+      const newQuery = insertLqlWhereStage(activeQuery, filterClause);
+      applyAndExecuteQuery(newQuery);
+      toast.success(`Filter applied: ${filterClause}`);
+    },
+    [activeQuery, applyAndExecuteQuery],
+  );
 
-  const handleGroupByFromFacet = (field: string) => {
-    const previousQuery = activeQuery;
-    let rewritten: { query: string; replacedSummarize: boolean };
-    try {
-      rewritten = applyLqlGroupByStage(activeQuery, field);
-    } catch (error) {
-      toast.error(`Cannot group by: ${error instanceof Error ? error.message : "invalid field"}`);
-      return;
-    }
-    applyAndExecuteQuery(rewritten.query);
-    if (rewritten.replacedSummarize) {
-      toast.success(`Grouped by ${field}`, {
-        description: "Replaced existing aggregation stage.",
-        action: {
-          label: "Undo",
-          onClick: () => {
-            applyAndExecuteQuery(previousQuery);
+  const handleGroupByFromFacet = useCallback(
+    (field: string) => {
+      const previousQuery = activeQuery;
+      let rewritten: { query: string; replacedSummarize: boolean };
+      try {
+        rewritten = applyLqlGroupByStage(previousQuery, field);
+      } catch (error) {
+        toast.error(`Cannot group by: ${error instanceof Error ? error.message : "invalid field"}`);
+        return;
+      }
+      applyAndExecuteQuery(rewritten.query);
+      if (rewritten.replacedSummarize) {
+        toast.success(`Grouped by ${field}`, {
+          description: "Replaced existing aggregation stage.",
+          action: {
+            label: "Undo",
+            onClick: () => {
+              applyAndExecuteQuery(previousQuery);
+            },
           },
-        },
-      });
-    } else {
-      toast.success(`Grouped by ${field}`);
-    }
-  };
+        });
+      } else {
+        toast.success(`Grouped by ${field}`);
+      }
+    },
+    [activeQuery, applyAndExecuteQuery],
+  );
 
   const handleRemoveQueryChip = (stageIndex: number) => {
     const nextQuery = removeLqlStageAt(activeQuery, stageIndex);
@@ -534,6 +542,8 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
           isError={isError}
           errorMessage={errorMessage}
           onRetry={retryQuery}
+          pinnedFacets={pinnedFacets}
+          onTogglePinFacet={togglePinFacet}
         />
 
         {/* Center Results Container */}
@@ -644,6 +654,8 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                   setDrawerOpen(true);
                 }}
                 onViewTrace={(traceId) => navigate(`/traces?trace_id=${encodeURIComponent(traceId)}`)}
+                onFilterByValue={handleAddFilterFromFacet}
+                onGroupBy={handleGroupByFromFacet}
                 selectedEventId={selectedEvent ? String(selectedEvent.event_id || "") : undefined}
                 selectedEventKey={selectedEventKey}
                 selectedForDiff={diffEvents}
@@ -733,6 +745,8 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
         onReconstructCortex={(id) => navigate(`/incidents?incident_id=${encodeURIComponent(id)}`)}
         onAddToDiff={toggleDiffEvent}
         isSelectedForDiff={isSelectedForDiff(selectedEvent)}
+        onAddFilter={handleAddFilterFromFacet}
+        onGroupBy={handleGroupByFromFacet}
       />
 
       <EventDiffModal

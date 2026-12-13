@@ -120,7 +120,7 @@ function lqlValue(value: string): string {
  * and append further pipeline stages.
  */
 export function buildLqlWhere(field: string, operator: QueryOperator, value: string): string {
-  return `where ${requireIdentifier(field)} ${operator} ${lqlValue(value)}`;
+  return `where ${requireIdentifier(field)} ${requireOperator(operator)} ${lqlValue(value)}`;
 }
 
 /**
@@ -163,6 +163,46 @@ function insertStageBeforeTrailingPostStages(query: string, stage: string): stri
 export function insertLqlSummarizeStage(query: string, field: string): string {
   const summarizeStage = buildLqlCountBy(field);
   return insertStageBeforeTrailingPostStages(query, summarizeStage);
+}
+
+const POST_SUMMARIZE_STAGE = /^(?:sort|take|limit)\b/i;
+
+/**
+ * Insert a validated `where` stage into an LQL pipeline before the first
+ * aggregation, projection, ordering, or limiting stage.
+ */
+export function insertLqlWhere(
+  query: string,
+  field: string,
+  operator: QueryOperator,
+  value: string,
+): string {
+  return insertLqlWhereStage(query, buildLqlWhere(field, operator, value));
+}
+
+/**
+ * Insert a validated `summarize count() by <field>` stage before the first
+ * `sort`, `take`, or `limit` stage. If the stage immediately preceding that
+ * position is already a `summarize` stage, replace it in place.
+ */
+export function insertLqlGroupBy(query: string, field: string): string {
+  const groupByStage = buildLqlCountBy(field);
+  const rawStages = splitPipelineStages(query);
+  const stages = rawStages.length > 0 ? rawStages : ["from events"];
+  const firstPostIndex = stages.findIndex((stage) =>
+    POST_SUMMARIZE_STAGE.test(getStageKeyword(stage)),
+  );
+  const insertIndex = firstPostIndex === -1 ? stages.length : firstPostIndex;
+
+  if (
+    insertIndex > 0 &&
+    getStageKeyword(stages[insertIndex - 1]) === "summarize"
+  ) {
+    stages[insertIndex - 1] = groupByStage;
+  } else {
+    stages.splice(insertIndex, 0, groupByStage);
+  }
+  return stages.join(" | ");
 }
 
 /**
