@@ -53,6 +53,7 @@ describe("TracesPage service query filtering", () => {
     mockUseTraceEvents.mockImplementation((traceId: string) => ({
       isLoading: false,
       isError: false,
+      error: null,
       data: {
         rows: traceId
           ? [
@@ -70,6 +71,9 @@ describe("TracesPage service query filtering", () => {
     }));
     mockUseQueryEvents.mockReturnValue({
       isLoading: false,
+      isError: false,
+      error: null,
+      refetch: vi.fn(),
       data: {
         rows: [
           { trace_id: "tr_payments_001", service: "payments", max_duration_ms: 184 },
@@ -145,6 +149,9 @@ describe("TracesPage service query filtering", () => {
   it("shows a scoped empty state with zero unfiltered fallback rows when a service has no traces", () => {
     mockUseQueryEvents.mockReturnValue({
       isLoading: false,
+      isError: false,
+      error: null,
+      refetch: vi.fn(),
       data: { rows: [] },
     });
 
@@ -153,5 +160,59 @@ describe("TracesPage service query filtering", () => {
     expect(screen.getByText(/No recent traces found for service/i)).toBeTruthy();
     expect(screen.getAllByText("quiet-service").length).toBeGreaterThan(0);
     expect(screen.queryByText("Recent Active Traces")).toBeNull();
+  });
+
+  it("renders loading, error with Retry, and empty states for recent trace suggestions", () => {
+    const refetchMock = vi.fn();
+    mockUseQueryEvents.mockReturnValue({
+      data: undefined,
+      isLoading: true,
+      isError: false,
+      error: null,
+      refetch: refetchMock,
+    });
+
+    const { rerender } = render(
+      <MemoryRouter initialEntries={["/traces?service=checkout"]}>
+        <TracesPage />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText("Loading recent traces for checkout…")).toBeTruthy();
+
+    mockUseQueryEvents.mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      isError: true,
+      error: new Error("LQL endpoint unreachable"),
+      refetch: refetchMock,
+    });
+    rerender(
+      <MemoryRouter initialEntries={["/traces?service=checkout"]}>
+        <TracesPage />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole("alert").textContent).toContain("LQL endpoint unreachable");
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(refetchMock).toHaveBeenCalledTimes(1);
+
+    mockUseQueryEvents.mockReturnValue({
+      data: { rows: [] },
+      isLoading: false,
+      isError: false,
+      error: null,
+      refetch: refetchMock,
+    });
+    rerender(
+      <MemoryRouter initialEntries={["/traces?service=checkout"]}>
+        <TracesPage />
+      </MemoryRouter>,
+    );
+    expect(
+      screen.getByText(
+        (_, element) =>
+          element?.tagName === "P" &&
+          element.textContent === "No recent traces found for service checkout.",
+      ),
+    ).toBeTruthy();
   });
 });

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import { useTraceEvents, useQueryEvents } from "@/lib/hooks";
+import { errorMessage } from "@/lib/page-logic";
 import { useDocumentTitle } from "@/lib/document-title";
 import {
   buildTraceSearchQuery,
@@ -24,6 +25,8 @@ import {
   Server,
   X,
 } from "lucide-react";
+
+const EMPTY_PARAMS: Record<string, { type?: string; value: unknown }> = {};
 
 const TIME_RANGE_OPTIONS: { value: TraceSearchTimeRange; label: string }[] = [
   { value: "15m", label: "Last 15m" },
@@ -141,12 +144,12 @@ export default function TracesPage() {
   );
 
   // Structured LQL trace search query (runs when browsing/searching traces)
-  const traceSearchQuery = useQueryEvents(traceSearchLql, {}, 25, !activeTraceId);
+  const traceSearchQuery = useQueryEvents(traceSearchLql, EMPTY_PARAMS, 25, !activeTraceId);
 
   // Distinct services for the filter dropdown
   const distinctServicesQuery = useQueryEvents(
     "from events | distinct service | take 100",
-    {},
+    EMPTY_PARAMS,
     100,
     true
   );
@@ -511,15 +514,20 @@ export default function TracesPage() {
               <div className="h-full flex flex-col items-center justify-center space-y-3">
                 <RefreshCw className="h-7 w-7 animate-spin text-primary" />
                 <span className="text-xs text-muted-foreground font-mono">
-                  Searching traces...
+                  {serviceFilter
+                    ? `Loading recent traces for ${serviceFilter}…`
+                    : "Searching traces..."}
                 </span>
               </div>
             ) : traceSearchQuery.isError ? (
-              <div className="h-full flex flex-col items-center justify-center space-y-3 text-destructive p-6">
+              <div
+                role="alert"
+                className="h-full flex flex-col items-center justify-center space-y-3 text-destructive p-6"
+              >
                 <AlertTriangle className="h-10 w-10" />
                 <p className="text-sm font-semibold">Failed to search traces</p>
                 <p className="text-xs font-mono text-muted-foreground">
-                  {traceSearchQuery.error?.message || "Unexpected error while querying traces"}
+                  {errorMessage(traceSearchQuery.error, "Unexpected error while querying traces")}
                 </p>
                 <Button
                   type="button"
