@@ -3,8 +3,11 @@ import { useSearchParams, useNavigate } from "react-router-dom";
 import type * as MonacoType from "monaco-editor";
 import { listDatabaseConnections } from "@/lib/api/events";
 import { extractLqlDiagnostics } from "@/lib/lql/diagnostics";
-import { shouldSyncUrlQuery, resolveQueryError } from "@/lib/page-logic";
-import { shouldOpenNewTabForQuery } from "@/lib/url-query-sync";
+import {
+  shouldSyncUrlQuery,
+  shouldOpenNewTabForQuery,
+  resolveQueryError,
+} from "@/lib/page-logic";
 import { useQueryEvents } from "@/lib/hooks";
 import { useQueryStore } from "@/stores/query.store";
 import { useAppStore } from "@/stores/app.store";

@@ -20,7 +20,7 @@ import {
   useSavedQueriesStore,
   type SavedQuery,
 } from "@/stores/saved-queries.store";
-import { shouldOpenNewTabForQuery } from "@/lib/url-query-sync";
+import { shouldOpenNewTabForQuery } from "@/lib/page-logic";
 import { writeTextWithFeedback } from "@/lib/clipboard";
 import { cn } from "@/lib/utils";
 import {

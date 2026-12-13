@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import {
   shouldSyncUrlQuery,
+  shouldOpenNewTabForQuery,
   resolveQueryError,
   errorMessage,
   isSinkHealthy,
@@ -30,6 +31,40 @@ describe("Explore URL -> tab sync (LOZ-BUG-003)", () => {
   it("does not sync an empty or whitespace-only URL query", () => {
     expect(shouldSyncUrlQuery("", null)).toBe(false);
     expect(shouldSyncUrlQuery("   ", "from events")).toBe(false);
+  });
+});
+
+describe("shouldOpenNewTabForQuery", () => {
+  const DEFAULT_QUERY = "from events | limit 100";
+
+  it("opens a new tab when the active tab is pinned or modified", () => {
+    expect(
+      shouldOpenNewTabForQuery(
+        { query: DEFAULT_QUERY, isPinned: true },
+        'from events | where level = "error"',
+      ),
+    ).toBe(true);
+    expect(
+      shouldOpenNewTabForQuery(
+        { query: 'from events | where service = "checkout"', isPinned: false },
+        'from events | where level = "error"',
+      ),
+    ).toBe(true);
+  });
+
+  it("reuses the active tab when it is unpinned at the default query or already matches", () => {
+    expect(
+      shouldOpenNewTabForQuery(
+        { query: DEFAULT_QUERY, isPinned: false },
+        'from events | where level = "error"',
+      ),
+    ).toBe(false);
+    expect(
+      shouldOpenNewTabForQuery(
+        { query: 'from events | where level = "error"', isPinned: true },
+        'from events | where level = "error"',
+      ),
+    ).toBe(false);
   });
 });
 
