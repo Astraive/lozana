@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useQueryEvents } from "@/lib/hooks";
-import { useAppStore } from "@/stores/app.store";
 import { useDashboardStore } from "@/stores/dashboard.store";
+import { useAppStore } from "@/stores/app.store";
+import { applyTimeRangeToLql } from "@/lib/lql/query-contract";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import {
@@ -67,21 +68,20 @@ export function PanelWrapper({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [viewMode, setViewMode] = useState<"chart" | "table">("chart");
   const interpolateQuery = useDashboardStore((s) => s.interpolateQuery);
-  const autoRefreshInterval = useAppStore((s) => s.autoRefreshInterval);
-  const effectiveRefetchInterval =
-    refetchInterval ??
-    (Number.isFinite(autoRefreshInterval) && autoRefreshInterval > 0
-      ? autoRefreshInterval * 1000
-      : false);
+  const timeRange = useAppStore((s) => s.timeRange);
 
   const finalQuery = interpolateQuery(panel.query);
+  const scopedQuery = useMemo(
+    () => applyTimeRangeToLql(finalQuery, timeRange),
+    [finalQuery, timeRange],
+  );
   const queryResult = useQueryEvents(
-    finalQuery,
-    {},
+    scopedQuery.query,
+    scopedQuery.parameters,
     500,
     isPanelQueryEnabled(panel, enabled),
     undefined,
-    effectiveRefetchInterval,
+    refetchInterval,
   );
 
   const toggleFullscreen = () => {
@@ -167,15 +167,17 @@ export function PanelWrapper({
 
           {(onEdit || onDelete || onDuplicate) && (
             <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  aria-label={`${panel.title} actions`}
-                  className="h-6 w-6 p-0 text-muted-foreground"
-                >
-                  <MoreVertical className="h-3.5 w-3.5" aria-hidden="true" />
-                </Button>
+              <DropdownMenuTrigger
+                render={
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-label={`${panel.title} actions`}
+                    className="h-6 w-6 p-0 text-muted-foreground"
+                  />
+                }
+              >
+                <MoreVertical className="h-3.5 w-3.5" aria-hidden="true" />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-36 text-xs">
                 {onEdit && (

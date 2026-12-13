@@ -3,8 +3,8 @@ import type { ReactNode } from "react";
 import Editor, { type BeforeMount, type OnMount } from "@monaco-editor/react";
 import type * as MonacoType from "monaco-editor";
 import { useAppStore } from "@/stores/app.store";
-import { LQL_LANGUAGE_ID, registerLqlLanguage } from "@/lib/lql/monaco-lql";
-import { registerLqlCompletionProvider } from "@/lib/lql/completion-provider";
+import { LQL_LANGUAGE_ID } from "@/lib/lql/monaco-lql";
+import { initializeLqlMonaco } from "@/lib/lql/setup";
 import { cn } from "@/lib/cn";
 
 export interface LqlCodeEditorFooterControls {
@@ -125,8 +125,7 @@ export function LqlCodeEditor({
   }, [toggleTabFocusMode]);
 
   const handleBeforeMount: BeforeMount = useCallback((monaco) => {
-    registerLqlLanguage(monaco);
-    registerLqlCompletionProvider(monaco);
+    initializeLqlMonaco(monaco);
   }, []);
 
   const handleMount: OnMount = useCallback(
@@ -134,10 +133,10 @@ export function LqlCodeEditor({
       editorRef.current = editor;
       monacoRef.current = monaco;
 
-      registerLqlLanguage(monaco);
-      registerLqlCompletionProvider(monaco);
+      initializeLqlMonaco(monaco);
 
-      attachAriaDescribedBy(editor.getDomNode(), descriptionId);
+      const domNode = typeof editor.getDomNode === "function" ? editor.getDomNode() : null;
+      attachAriaDescribedBy(domNode, descriptionId);
 
       // Keep button state in sync if Monaco's tabFocusMode changes via command palette or action
       const tabFocusOptionId = monaco.editor?.EditorOption?.tabFocusMode;
