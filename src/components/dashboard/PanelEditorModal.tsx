@@ -1,12 +1,8 @@
-import { useEffect, useRef, useState } from "react";
-import Editor, { type OnMount } from "@monaco-editor/react";
+import { useState } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { useAppStore } from "@/stores/app.store";
-import { LQL_LANGUAGE_ID } from "@/lib/lql/monaco-lql";
-import { initializeLqlMonaco } from "@/lib/lql/setup";
-import { attachLqlDiagnostics } from "@/lib/lql/diagnostics";
+import { LqlEditor } from "@/components/lql/LqlEditor";
 import { PanelRenderer } from "@/components/panels/PanelRenderer";
 import type { Panel, PanelType } from "@/types/dashboard";
 import {
@@ -44,8 +40,6 @@ const PANEL_TYPES: { type: PanelType; label: string; icon: typeof LineChart }[] 
 ];
 
 function PanelEditorForm({ panel, open, onOpenChange, onSave }: PanelEditorModalProps) {
-  const { theme } = useAppStore();
-
   const [title, setTitle] = useState(panel?.title || "New Panel");
   const [description, setDescription] = useState(panel?.description || "");
   const [type, setType] = useState<PanelType>(panel?.type || "timeseries");
@@ -57,20 +51,6 @@ function PanelEditorForm({ panel, open, onOpenChange, onSave }: PanelEditorModal
     panel?.visualization?.chartType === "line" ? "line" : "area"
   );
   const [sparkline, setSparkline] = useState<boolean>(Boolean(panel?.visualization?.sparkline));
-  const diagnosticsDisposableRef = useRef<{ dispose: () => void } | null>(null);
-
-  useEffect(() => {
-    return () => {
-      diagnosticsDisposableRef.current?.dispose();
-      diagnosticsDisposableRef.current = null;
-    };
-  }, []);
-
-  const handleEditorDidMount: OnMount = (editor, monaco) => {
-    initializeLqlMonaco(monaco);
-    diagnosticsDisposableRef.current?.dispose();
-    diagnosticsDisposableRef.current = attachLqlDiagnostics(editor, monaco);
-  };
 
   const handleSave = () => {
     if (!panel) return;
@@ -278,20 +258,12 @@ function PanelEditorForm({ panel, open, onOpenChange, onSave }: PanelEditorModal
                 <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
                   LQL Query
                 </label>
-                <div className="h-32 rounded border border-border/80 overflow-hidden">
-                  <Editor
-                    height="100%"
-                    language={LQL_LANGUAGE_ID}
-                    theme={theme === "light" ? "lozana-light" : "lozana-dark"}
+                <div className="h-32 rounded border border-border/80 overflow-hidden bg-editor-surface">
+                  <LqlEditor
                     value={query}
-                    onChange={(val) => setQuery(val || "")}
-                    onMount={handleEditorDidMount}
+                    onChange={(val) => setQuery(val)}
                     options={{
-                      minimap: { enabled: false },
                       fontSize: 12,
-                      lineNumbers: "on",
-                      scrollBeyondLastLine: false,
-                      wordWrap: "on",
                       padding: { top: 4, bottom: 4 },
                     }}
                   />

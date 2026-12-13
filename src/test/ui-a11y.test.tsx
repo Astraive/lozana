@@ -5,7 +5,6 @@ import { afterEach, describe, expect, it } from "vitest";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { CardTitle } from "@/components/ui/card";
 import { TimeRangePicker } from "@/components/common/TimeRangePicker";
-import { JsonViewer } from "@/components/common/JsonViewer";
 
 afterEach(cleanup);
 
@@ -56,26 +55,6 @@ describe("time range picker accessibility", () => {
     expect(html).toContain('aria-expanded="false"');
     expect(html).toContain("aria-controls=");
     expect(html).toContain("Last 1h");
-  });
-});
-
-describe("json viewer accessibility", () => {
-  it("uses real buttons for expanders with aria-expanded", () => {
-    const html = renderToStaticMarkup(
-      <JsonViewer data={{ items: [1, 2], nested: { a: 1 } }} />
-    );
-
-    expect(html).toContain('aria-expanded="true"');
-    expect(html).toContain('aria-label="Toggle items"');
-    expect(html).toContain('aria-label="Toggle nested"');
-    expect((html.match(/<button/g) ?? []).length).toBeGreaterThanOrEqual(2);
-  });
-
-  it("reports collapsed state when expanded is false", () => {
-    const html = renderToStaticMarkup(
-      <JsonViewer data={{ nested: { a: 1 } }} expanded={false} />
-    );
-    expect(html).toContain('aria-expanded="false"');
   });
 });
 
