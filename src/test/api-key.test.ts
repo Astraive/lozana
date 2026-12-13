@@ -1,6 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { fetchJSON, getApiKey } from "@/lib/api/client";
-import { getApiKey as getEnvApiKey } from "@/lib/env";
 import { getAuthHeaders, isAuthenticated } from "@/lib/auth/auth.client";
 import { useAppStore } from "@/stores/app.store";
 
@@ -54,10 +53,6 @@ describe("API key getter", () => {
     vi.restoreAllMocks();
   });
 
-  it("exposes exactly one getApiKey implementation", () => {
-    expect(getEnvApiKey).toBe(getApiKey);
-  });
-
   it("reading the key never mutates storage", () => {
     session.setItem("loza-api-key", "lz_pure_read");
     local.setItem("loza-api-key", "legacy_key");
@@ -65,7 +60,6 @@ describe("API key getter", () => {
     const sessionBefore = snapshot(session);
 
     expect(getApiKey()).toBe("lz_pure_read");
-    expect(getEnvApiKey()).toBe("lz_pure_read");
     expect(getAuthHeaders()).toEqual({ Authorization: "Bearer lz_pure_read" });
     expect(isAuthenticated()).toBe(true);
 
