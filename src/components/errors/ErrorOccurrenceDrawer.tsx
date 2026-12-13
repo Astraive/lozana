@@ -45,10 +45,15 @@ export function ErrorOccurrenceDrawer({
 }: ErrorOccurrenceDrawerProps) {
   const [occurrenceIndex, setOccurrenceIndex] = useState(0);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const isMountedRef = useRef(true);
+  const copyRequestRef = useRef(0);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
+      isMountedRef.current = false;
+      copyRequestRef.current += 1;
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
     };
   }, []);
@@ -72,14 +77,17 @@ export function ErrorOccurrenceDrawer({
     activeOccurrence.status_code !== activeOccurrence.http_status;
 
   const handleCopy = (text: string, key: string) => {
+    const request = ++copyRequestRef.current;
     void writeTextWithFeedback(text, key, navigator.clipboard, {
       onSuccess: (copiedItemKey) => {
+        if (!isMountedRef.current || request !== copyRequestRef.current) return;
         setCopiedKey(copiedItemKey);
         toast.success("Copied to clipboard");
         if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
         copyTimerRef.current = setTimeout(() => setCopiedKey(null), 1500);
       },
       onError: () => {
+        if (!isMountedRef.current || request !== copyRequestRef.current) return;
         toast.error("Failed to copy to clipboard");
       },
     });

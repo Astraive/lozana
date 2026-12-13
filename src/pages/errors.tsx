@@ -6,7 +6,7 @@ import {
   useErrorGroups,
   useErrorOccurrences,
 } from "@/lib/hooks";
-import { errorMessage } from "@/lib/page-logic";
+import { errorMessage, formatHealthMetric } from "@/lib/page-logic";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -63,6 +63,7 @@ export default function ErrorsPage() {
   });
 
   const rows = errorGroupsQuery.data?.rows ?? EMPTY_ROWS;
+  const metricsUnavailable = errorGroupsQuery.isLoading || errorGroupsQuery.isError;
 
   const errorGroups = useMemo(
     () => normalizeErrorGroups(rows, sortBy),
@@ -354,9 +355,9 @@ export default function ErrorsPage() {
         <section aria-label="Error groups" className="space-y-2.5 min-w-0">
           <div className="flex items-center justify-between">
             <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-              Error Groups ({filteredGroups.length})
+              Error Groups ({formatHealthMetric(metricsUnavailable ? null : filteredGroups.length)})
             </h2>
-            {filteredGroups.length !== errorGroups.length && (
+            {!metricsUnavailable && filteredGroups.length !== errorGroups.length && (
               <span className="text-[11px] text-muted-foreground">
                 Showing {filteredGroups.length} of {errorGroups.length}
               </span>
@@ -379,7 +380,11 @@ export default function ErrorsPage() {
             </div>
           ) : filteredGroups.length === 0 ? (
             <div className="p-12 text-center text-xs text-muted-foreground border border-dashed border-border rounded-xl bg-card/40">
-              No error groups matching the current filters.
+              {search.trim().length > 0
+                ? "No error groups matching search query."
+                : serviceFilter || environmentFilter
+                  ? "No error groups matching the current filters."
+                  : "No error events recorded in the active scope."}
             </div>
           ) : (
             <div className="space-y-2.5">

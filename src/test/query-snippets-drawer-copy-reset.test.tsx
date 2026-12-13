@@ -1,8 +1,17 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { QuerySnippetsDrawer } from "@/components/lql/QuerySnippetsDrawer";
 import { toast } from "sonner";
+
+vi.mock("@/components/ui/sheet", () => ({
+  Sheet: ({ open, children }: { open?: boolean; children: ReactNode }) => (open ? <>{children}</> : null),
+  SheetContent: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+  SheetHeader: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+  SheetTitle: ({ children }: { children: ReactNode }) => <h2>{children}</h2>,
+  SheetDescription: ({ children }: { children: ReactNode }) => <p>{children}</p>,
+}));
 
 afterEach(() => {
   cleanup();
