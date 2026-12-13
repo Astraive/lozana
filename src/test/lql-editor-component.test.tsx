@@ -99,7 +99,7 @@ describe("LqlEditor component", () => {
     beforeMount?.(fakeMonaco);
 
     expect(registerLqlLanguageSpy).toHaveBeenCalledWith(fakeMonaco);
-    expect(registerLqlCompletionProviderSpy).toHaveBeenCalledWith(fakeMonaco);
+    expect(registerLqlCompletionProviderSpy).toHaveBeenCalledWith(fakeMonaco, undefined);
   });
 
   it("resolves lozana-dark in system dark mode and lozana-light in system light mode", () => {

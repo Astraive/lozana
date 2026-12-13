@@ -2,8 +2,8 @@ import { useEffect, useRef } from "react";
 import Editor, { type BeforeMount, type OnMount } from "@monaco-editor/react";
 import type * as MonacoType from "monaco-editor";
 import { useTheme } from "@/components/layout/theme-provider";
-import { LQL_LANGUAGE_ID, registerLqlLanguage } from "@/lib/lql/monaco-lql";
-import { registerLqlCompletionProvider } from "@/lib/lql/completion-provider";
+import { LQL_LANGUAGE_ID } from "@/lib/lql/monaco-lql";
+import { initializeLqlMonaco } from "@/lib/lql/setup";
 
 export interface LqlEditorProps {
   value: string;
@@ -47,14 +47,16 @@ export function LqlEditor({
   }, [onExecute]);
 
   const handleBeforeMount: BeforeMount = (monaco) => {
-    registerLqlLanguage(monaco);
-    registerLqlCompletionProvider(monaco);
+    initializeLqlMonaco(monaco);
   };
 
   const handleMount: OnMount = (editor, monaco) => {
-    editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
-      onExecuteRef.current?.();
-    });
+    initializeLqlMonaco(monaco);
+    if (typeof editor?.addCommand === "function" && monaco?.KeyMod && monaco?.KeyCode) {
+      editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
+        onExecuteRef.current?.();
+      });
+    }
     onMount?.(editor, monaco);
   };
 
