@@ -4,8 +4,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useAppStore } from "@/stores/app.store";
-import { registerLqlLanguage, LQL_LANGUAGE_ID } from "@/lib/lql/monaco-lql";
-import { registerLqlCompletionProvider } from "@/lib/lql/completion-provider";
+import { LQL_LANGUAGE_ID } from "@/lib/lql/monaco-lql";
+import { initializeLqlMonaco } from "@/lib/lql/setup";
 import { attachLqlDiagnostics } from "@/lib/lql/diagnostics";
 import { PanelRenderer } from "@/components/panels/PanelRenderer";
 import type { Panel, PanelType } from "@/types/dashboard";
@@ -67,8 +67,7 @@ function PanelEditorForm({ panel, open, onOpenChange, onSave }: PanelEditorModal
   }, []);
 
   const handleEditorDidMount: OnMount = (editor, monaco) => {
-    registerLqlLanguage(monaco);
-    registerLqlCompletionProvider(monaco);
+    initializeLqlMonaco(monaco);
     diagnosticsDisposableRef.current?.dispose();
     diagnosticsDisposableRef.current = attachLqlDiagnostics(editor, monaco);
   };

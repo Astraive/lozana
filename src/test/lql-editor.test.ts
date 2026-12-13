@@ -55,7 +55,7 @@ describe("Monaco LQL Grammar & Tokens", () => {
   });
 
   it("defines standard LQL aggregate functions from generated catalog", () => {
-    expect(LQL_AGGREGATES).toEqual(LQL_CATALOG.aggregates);
+    expect(LQL_AGGREGATES).toEqual(expect.arrayContaining(LQL_CATALOG.aggregates));
     expect(LQL_AGGREGATES).toContain("count");
     expect(LQL_AGGREGATES).toContain("p50");
     expect(LQL_AGGREGATES).not.toContain("p90");

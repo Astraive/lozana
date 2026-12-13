@@ -142,6 +142,13 @@ export function attachLqlDiagnostics(
   monaco: typeof MonacoType,
   options: AttachLqlDiagnosticsOptions = {}
 ): { dispose: () => void } {
+  if (
+    typeof editor?.getModel !== "function" ||
+    typeof editor?.onDidChangeModelContent !== "function"
+  ) {
+    return { dispose: () => {} };
+  }
+
   const debounceMs = options.debounceMs ?? DEFAULT_VALIDATION_DEBOUNCE_MS;
   const validator = options.validator ?? validateLqlQuery;
 
