@@ -14,7 +14,13 @@ import {
 } from "@/lib/api/client";
 import { isAuthenticated } from "@/lib/auth/auth.client";
 import { getTopErrors, getTopServices, listDatabaseConnections, queryDatabase } from "@/lib/api/events";
-import { queryClient, scopedQueryKey } from "@/lib/query-client";
+import { QueryObserver } from "@tanstack/react-query";
+import {
+  MAX_QUERY_CACHE_ENTRIES,
+  QUERY_CACHE_GC_TIME_MS,
+  queryClient,
+  scopedQueryKey,
+} from "@/lib/query-client";
 import {
   migratePersistedAppState,
   selectPersistedAppState,
@@ -434,5 +440,51 @@ describe("Cross-service header isolation", () => {
 
     useAppStore.setState({ apiKey: "lz_collector_secret" });
     expect(isAuthenticated()).toBe(true);
+  });
+});
+
+describe("QueryClient cache retention and entry bounds", () => {
+  beforeEach(() => {
+    queryClient.clear();
+  });
+
+  it("configures a 60s default gcTime", () => {
+    expect(queryClient.getDefaultOptions().queries?.gcTime).toBe(QUERY_CACHE_GC_TIME_MS);
+    expect(QUERY_CACHE_GC_TIME_MS).toBe(60_000);
+  });
+
+  it("evicts the oldest inactive queries when total cache entries exceed 100", () => {
+    const total = MAX_QUERY_CACHE_ENTRIES + 15;
+    for (let i = 0; i < total; i++) {
+      queryClient.setQueryData(["inactive-query", i], { row: i }, { updatedAt: 1_000 + i });
+    }
+
+    const cached = queryClient.getQueryCache().getAll();
+    expect(cached).toHaveLength(MAX_QUERY_CACHE_ENTRIES);
+    // Oldest 15 entries (0..14) should be evicted; newest entries remain
+    expect(queryClient.getQueryData(["inactive-query", 0])).toBeUndefined();
+    expect(queryClient.getQueryData(["inactive-query", 14])).toBeUndefined();
+    expect(queryClient.getQueryData(["inactive-query", 15])).toEqual({ row: 15 });
+    expect(queryClient.getQueryData(["inactive-query", total - 1])).toEqual({ row: total - 1 });
+  });
+
+  it("never evicts active queries with live observers", () => {
+    const observer = new QueryObserver(queryClient, {
+      queryKey: ["active-query"],
+      queryFn: async () => ({ active: true }),
+      enabled: false,
+    });
+    const unsubscribe = observer.subscribe(() => {});
+    queryClient.setQueryData(["active-query"], { active: true }, { updatedAt: 1 });
+
+    // Insert enough inactive queries with newer timestamps to trigger eviction
+    for (let i = 0; i < MAX_QUERY_CACHE_ENTRIES + 10; i++) {
+      queryClient.setQueryData(["filler-query", i], { i }, { updatedAt: 2_000 + i });
+    }
+
+    expect(queryClient.getQueryData(["active-query"])).toEqual({ active: true });
+    expect(queryClient.getQueryCache().getAll()).toHaveLength(MAX_QUERY_CACHE_ENTRIES);
+
+    unsubscribe();
   });
 });
