@@ -71,4 +71,23 @@ describe("Collector health metric cards", () => {
 
     expect(values).toEqual(["—", "—", "0", "0"]);
   });
+
+  it("renders dash placeholders when sink counters are omitted by /sinks", async () => {
+    state.health = {
+      status: "ok",
+      events_ingested: 25,
+      events_accepted: 25,
+      events_quarantined: 0,
+      dlq_size: 0,
+      sinks: [{ name: "duckdb", status: "healthy", circuit_state: "not_configured" }],
+    };
+
+    render(<CollectorPage />);
+    fireEvent.click(screen.getByText("Pipeline & Sinks"));
+    await screen.findByText("No configured connections.");
+
+    const row = screen.getByText("duckdb").closest("tr");
+    const cells = Array.from(row?.querySelectorAll("td") ?? []).map((cell) => cell.textContent);
+    expect(cells).toEqual(["duckdb", "healthy", "—", "—"]);
+  });
 });
