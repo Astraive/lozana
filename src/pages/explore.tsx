@@ -12,8 +12,8 @@ import {
   type QueryTab,
 } from "@/stores/query.store";
 import { useAppStore } from "@/stores/app.store";
-import { registerLqlLanguage, LQL_LANGUAGE_ID } from "@/lib/lql/monaco-lql";
-import { registerLqlCompletionProvider } from "@/lib/lql/completion-provider";
+import { LQL_LANGUAGE_ID } from "@/lib/lql/monaco-lql";
+import { initializeLqlMonaco } from "@/lib/lql/setup";
 import { resolveMetricValue } from "@/lib/timeseries-data";
 import {
   buildLqlWhere,
@@ -23,6 +23,14 @@ import {
   removeLqlStageAt,
   clearLqlFilterAndGroupStages,
 } from "@/lib/lql/query-contract";
+import {
+  parseTimeRangeFromSearchParams,
+  timeRangeEquals,
+  writeTimeRangeToSearchParams,
+  type TimeRange,
+} from "@/lib/time-range";
+import { TimeRangePicker } from "@/components/common/TimeRangePicker";
+import { AutoRefreshControl } from "@/components/common/AutoRefreshControl";
 import { VisualQueryBuilder } from "@/components/lql/VisualQueryBuilder";
 import { QuerySnippetsDrawer } from "@/components/lql/QuerySnippetsDrawer";
 import { QueryHistoryDrawer } from "@/components/lql/QueryHistoryDrawer";
@@ -83,9 +91,14 @@ export default function ExplorePage() {
 }
 
 function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
-  const [, setSearchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
-  const { theme, activeDatabaseConnection } = useAppStore();
+  const {
+    theme,
+    activeDatabaseConnection,
+    timeRange,
+    setTimeRange,
+  } = useAppStore();
 
   const {
     tabs,
@@ -105,7 +118,6 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     toggleTabDiffEvent,
     clearTabDiffEvents,
     togglePinFacet,
-    saveQuery,
     getActiveQuery,
   } = useQueryStore();
 
@@ -139,15 +151,66 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
 
   const lastSyncedUrlQueryRef = useRef<string | null>(null);
 
+  // Synchronize global time range with URL search params without remounting Monaco.
+  // Reads live store state via getState() so React StrictMode double-effects remain idempotent.
+  useEffect(() => {
+    const urlRange = parseTimeRangeFromSearchParams(searchParams);
+    const current = useAppStore.getState().timeRange;
+    if (urlRange) {
+      if (!timeRangeEquals(current, urlRange)) {
+        setTimeRange(urlRange);
+      }
+      return;
+    }
+    setSearchParams(
+      (prev) => writeTimeRangeToSearchParams(prev, current),
+      { replace: true },
+    );
+  }, [searchParams, setSearchParams, setTimeRange]);
+
   const runTabQueryImperative = useCallback(
-    (tabId: string, queryText: string, connectionName: string) => {
+    (
+      tabId: string,
+      queryText: string,
+      connectionName: string,
+      timeRangeOverride?: TimeRange
+    ) => {
       const trimmed = queryText.trim();
       if (!trimmed) return;
+      const effectiveTimeRange = timeRangeOverride ?? useAppStore.getState().timeRange;
       lastSyncedUrlQueryRef.current = trimmed;
-      setSearchParams({ q: trimmed });
-      void executeTabQuery(tabId, trimmed, connectionName);
+      setSearchParams((prev) => {
+        const next = writeTimeRangeToSearchParams(prev, effectiveTimeRange);
+        next.set("q", trimmed);
+        return next;
+      });
+      void executeTabQuery(tabId, trimmed, connectionName, effectiveTimeRange);
     },
     [executeTabQuery, setSearchParams]
+  );
+
+  const handleTimeRangeChange = useCallback(
+    (nextRange: TimeRange) => {
+      setTimeRange(nextRange);
+      setSearchParams(
+        (prev) => writeTimeRangeToSearchParams(prev, nextRange),
+        { replace: true },
+      );
+      const state = useQueryStore.getState();
+      const currentTab = state.tabs.find((t) => t.id === state.activeTabId) ?? state.tabs[0];
+      const currentRuntime = getTabRuntime(state.tabRuntimes, currentTab.id);
+      if (currentRuntime.submittedQuery !== null) {
+        const effectiveConnection =
+          currentTab.connection ?? useAppStore.getState().activeDatabaseConnection ?? "";
+        void executeTabQuery(
+          currentTab.id,
+          currentRuntime.submittedQuery,
+          effectiveConnection,
+          nextRange
+        );
+      }
+    },
+    [setTimeRange, setSearchParams, executeTabQuery],
   );
 
   // Keep the active tab aligned with a query supplied by navigation, but only
@@ -162,6 +225,8 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     const trimmedUrlQuery = urlQuery.trim();
     const effectiveConnection =
       currentTab.connection ?? useAppStore.getState().activeDatabaseConnection ?? "";
+    const effectiveTimeRange =
+      parseTimeRangeFromSearchParams(searchParams) ?? useAppStore.getState().timeRange;
 
     if (currentTab.query !== urlQuery) {
       updateActiveTabQuery(urlQuery);
@@ -172,8 +237,13 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     ) {
       return;
     }
-    void executeTabQuery(currentTab.id, trimmedUrlQuery, effectiveConnection);
-  }, [urlQuery, updateActiveTabQuery, executeTabQuery]);
+    void executeTabQuery(
+      currentTab.id,
+      trimmedUrlQuery,
+      effectiveConnection,
+      effectiveTimeRange
+    );
+  }, [urlQuery, searchParams, updateActiveTabQuery, executeTabQuery]);
 
   // Execute query handler (reads live store state so Monaco's Ctrl+Enter closure is never stale,
   // and accepts an optional query override to avoid racing Zustand state reads)
@@ -226,8 +296,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   // Monaco Editor Mount
   const handleEditorDidMount: OnMount = (editor, monaco) => {
     editorRef.current = editor;
-    registerLqlLanguage(monaco);
-    registerLqlCompletionProvider(monaco);
+    initializeLqlMonaco(monaco);
 
     // Keyboard shortcut: Ctrl+Enter or Cmd+Enter to execute
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
@@ -370,7 +439,9 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const queryErrorDisplay = resolveQueryError(activeRuntime.error);
 
   return (
-    <div className="flex flex-col h-[calc(100vh-4rem)] space-y-3">
+    <>
+      <h1 className="sr-only">Explore</h1>
+      <div className="flex flex-col h-[calc(100vh-4rem)] space-y-3">
       {/* Top Header & Tab Bar */}
       <div className="flex items-center justify-between border-b border-border pb-2 px-1">
         <div className="flex items-center gap-1.5 overflow-x-auto flex-1 mr-4">
@@ -553,9 +624,9 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
             variant="outline"
             size="sm"
             onClick={() => setSaveDialogOpen(true)}
-            className="h-7 text-xs gap-1.5 border-primary/40 text-primary hover:bg-primary/10"
+            className="h-7 text-xs gap-1.5"
           >
-            <Bookmark className="h-3.5 w-3.5" />
+            <Bookmark className="h-3.5 w-3.5 text-primary" />
             Save Query
           </Button>
 
@@ -570,6 +641,17 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
               Compare ({diffEvents.length})
             </Button>
           )}
+
+          <div className="h-5 w-px bg-border mx-0.5" aria-hidden="true" />
+
+          <TimeRangePicker value={timeRange} onChange={handleTimeRangeChange} />
+
+          <AutoRefreshControl
+            onRefresh={() => {
+              handleExecute();
+            }}
+            isRefreshing={activeRuntime.isLoading}
+          />
         </div>
       </div>
 
@@ -843,6 +925,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                     yField="value"
                     height={320}
                     title="Time Series Chart"
+                    titleAs="h2"
                     enableTableToggle
                   />
                 </div>
@@ -858,6 +941,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                     yField="value"
                     height={320}
                     title="Bar Aggregation Chart"
+                    titleAs="h2"
                     enableTableToggle
                   />
                 </div>
@@ -871,6 +955,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                     data={pieData}
                     height={320}
                     title="Distribution Pie Chart"
+                    titleAs="h2"
                     enableTableToggle
                   />
                 </div>
@@ -926,19 +1011,12 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
         onOpenChange={setDiffModalOpen}
         onClearDiff={() => clearTabDiffEvents(activeTab.id)}
       />
-
       <SaveQueryDialog
         open={saveDialogOpen}
         onOpenChange={setSaveDialogOpen}
-        mode="create"
         initialQuery={activeQuery}
-        onSave={(title, query) => {
-          const saved = saveQuery({ title, query });
-          if (saved) {
-            toast.success(`Saved query "${saved.title}"`);
-          }
-        }}
       />
-    </div>
+      </div>
+    </>
   );
 }

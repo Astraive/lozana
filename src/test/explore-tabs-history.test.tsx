@@ -254,7 +254,7 @@ describe("Explore multi-tab runtime state, tab controls, and Query History", () 
     fireEvent.click(within(drawer).getByText("from events | where status_cod >= 500"));
     await waitFor(() => {
       expect(queryMock).toHaveBeenCalledWith(
-        "from events | where status_cod >= 500",
+        "from events | where timestamp >= ago(1h) | where status_cod >= 500",
         {},
         1000,
         "analytics-pg"
