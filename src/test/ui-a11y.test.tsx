@@ -1,12 +1,16 @@
+// @vitest-environment jsdom
+import { cleanup, render } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { TimeRangePicker } from "@/components/common/TimeRangePicker";
 import { JsonViewer } from "@/components/common/JsonViewer";
 
+afterEach(cleanup);
+
 describe("tabs accessibility", () => {
   it("exposes tablist/tab/tabpanel roles with wired ids and roving tabindex", () => {
-    const html = renderToStaticMarkup(
+    const { container } = render(
       <Tabs defaultValue="a">
         <TabsList>
           <TabsTrigger value="a">A</TabsTrigger>
@@ -17,6 +21,7 @@ describe("tabs accessibility", () => {
       </Tabs>
     );
 
+    const html = container.innerHTML;
     expect(html).toContain('role="tablist"');
     expect(html.match(/role="tab"/g)).toHaveLength(2);
     expect(html).toContain('role="tabpanel"');

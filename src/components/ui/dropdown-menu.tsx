@@ -1,5 +1,5 @@
 import * as React from "react"
-import { Menu, mergeProps } from "@base-ui/react"
+import { Menu } from "@base-ui/react"
 import { cn } from "@/lib/cn"
 
 const TRIGGER_FOCUS_CLASS =
@@ -11,103 +11,18 @@ function DropdownMenu({ children, ...props }: DropdownMenuProps) {
   return <Menu.Root {...props}>{children}</Menu.Root>
 }
 
-interface DropdownMenuTriggerProps extends React.ComponentProps<"button"> {
-  asChild?: boolean
-}
-
-/**
- * Compose a consumer-provided `onClick` with the internal open/close toggle.
- *
- * The consumer handler runs first; if it calls `preventDefault()` the toggle is
- * skipped. Keeping this in a dedicated helper both prevents a supplied
- * `onClick` from silently replacing the toggle through prop spreading and
- * makes the composition independently testable without a DOM.
- */
-export function composeTriggerClick(
-  onClick: React.MouseEventHandler<HTMLButtonElement> | undefined,
-  toggle: () => void
-): React.MouseEventHandler<HTMLButtonElement> {
-  return (event) => {
-    onClick?.(event)
-    if (!event.defaultPrevented) toggle()
-  }
-}
-
-function applyRef<T>(ref: React.Ref<T> | undefined, node: T | null) {
-  if (typeof ref === "function") ref(node)
-  else if (ref) (ref as React.MutableRefObject<T | null>).current = node
+interface DropdownMenuTriggerProps
+  extends Omit<React.ComponentProps<typeof Menu.Trigger>, "className"> {
+  className?: string
 }
 
 function DropdownMenuTrigger({
   className,
   children,
-  asChild,
   onClick,
   ref,
   ...props
 }: DropdownMenuTriggerProps) {
-  if (asChild && React.isValidElement(children)) {
-    const child = children as React.ReactElement<{
-      onClick?: React.MouseEventHandler<HTMLButtonElement>
-      ref?: React.Ref<HTMLButtonElement>
-      className?: string
-      "aria-haspopup"?: React.AriaAttributes["aria-haspopup"]
-      type?: React.ButtonHTMLAttributes<HTMLButtonElement>["type"]
-      [key: string]: unknown
-    }>
-    const {
-      onClick: childOnClick,
-      ref: childRef,
-      className: childClassName,
-      ...restChildProps
-    } = child.props
-
-    return (
-      <Menu.Trigger
-        {...props}
-        render={(triggerProps) => {
-          const {
-            className: triggerClassName,
-            ref: baseUiRef,
-            onClick: baseUiOnClick,
-            ...restTriggerProps
-          } = triggerProps as React.ButtonHTMLAttributes<HTMLButtonElement> & {
-            ref?: React.Ref<HTMLButtonElement>
-          }
-
-          const merged = mergeProps(restTriggerProps, restChildProps)
-
-          return React.cloneElement(child, {
-            ...merged,
-            type: props.type ?? child.props.type ?? "button",
-            className: cn(
-              TRIGGER_FOCUS_CLASS,
-              triggerClassName,
-              childClassName,
-              className,
-            ),
-            "aria-haspopup": props["aria-haspopup"] ?? child.props["aria-haspopup"] ?? "menu",
-            "aria-expanded": props["aria-expanded"] ?? restTriggerProps["aria-expanded"],
-            ref: (node: HTMLButtonElement | null) => {
-              applyRef(baseUiRef, node)
-              applyRef(ref, node)
-              applyRef(childRef, node)
-            },
-            onClick: (event: React.MouseEvent<HTMLButtonElement>) => {
-              composeTriggerClick(
-                (e) => {
-                  childOnClick?.(e)
-                  onClick?.(e)
-                },
-                () => baseUiOnClick?.(event),
-              )(event)
-            },
-          })
-        }}
-      />
-    )
-  }
-
   return (
     <Menu.Trigger
       ref={ref}

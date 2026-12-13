@@ -1,10 +1,27 @@
-import { useId, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { AlertOctagon, AlertTriangle, BrainCircuit, RefreshCw } from "lucide-react";
+import {
+  AlertOctagon,
+  AlertTriangle,
+  BrainCircuit,
+  Focus,
+  RefreshCw,
+  ZoomIn,
+  ZoomOut,
+} from "lucide-react";
+import {
+  isEdgeInViewport,
+  isPointInViewport,
+  useSvgViewport,
+} from "@/lib/svg-viewport";
 import { useSvgGraphKeyboard } from "@/lib/use-svg-graph-keyboard";
 import { ViewModeToggle } from "@/components/charts/ChartDataTable";
 import type { IncidentGraph, IncidentGraphNode } from "@/types/cortex";
+
+const INCIDENT_BASE_WIDTH = 680;
+const INCIDENT_BASE_HEIGHT = 280;
+const INCIDENT_CULL_MARGIN = 80;
 
 interface IncidentGraphViewerProps {
   graph?: IncidentGraph | null;
@@ -35,40 +52,75 @@ export function IncidentGraphViewer({
   const titleId = `${svgId}-title`;
   const descId = `${svgId}-desc`;
   const arrowId = `${svgId.replace(/[^a-zA-Z0-9_-]/g, "")}-causal-arrow`;
-
-  const nodes = graph?.nodes ?? [];
-  const edges = graph?.edges ?? [];
-
-  // Compute bounded, responsive DAG positions scaled to the number of nodes so
-  // small 2-3 node graphs remain large and legible inside the right-column card.
-  const total = nodes.length;
-  const viewWidth = total <= 3 ? 460 : Math.min(760, 180 + total * 140);
-  const viewHeight = 260;
-
-  const layoutNodes = nodes.map((node, idx) => {
-    if (total === 1) {
-      return { ...node, x: viewWidth / 2, y: viewHeight / 2 };
-    }
-    const minX = NODE_WIDTH / 2 + 16;
-    const maxX = viewWidth - NODE_WIDTH / 2 - 16;
-    const x = minX + (idx * (maxX - minX)) / (total - 1);
-    const y =
-      total <= 3
-        ? 56 + (idx * (viewHeight - 104)) / (total - 1)
-        : viewHeight / 2 + (idx % 2 === 0 ? -52 : 52);
-    return {
-      ...node,
-      x,
-      y,
-    };
+  const viewport = useSvgViewport({
+    baseWidth: INCIDENT_BASE_WIDTH,
+    baseHeight: INCIDENT_BASE_HEIGHT,
   });
 
-  const { focusedIndex, setNodeRef, getNodeA11yProps } = useSvgGraphKeyboard(layoutNodes.length);
+  const nodes = useMemo(() => graph?.nodes ?? [], [graph?.nodes]);
+  const edges = useMemo(() => graph?.edges ?? [], [graph?.edges]);
 
-  const nodeMap = new Map<string, (typeof layoutNodes)[number]>();
-  for (const n of layoutNodes) {
-    nodeMap.set(n.id, n);
-  }
+  // Compute bounded layered DAG positions within the base viewport
+  const layoutNodes = useMemo(
+    () =>
+      nodes.map((node, idx) => {
+        const total = nodes.length;
+        if (total === 1) {
+          return { ...node, x: INCIDENT_BASE_WIDTH / 2, y: INCIDENT_BASE_HEIGHT / 2 };
+        }
+        const minX = NODE_WIDTH / 2 + 16;
+        const maxX = INCIDENT_BASE_WIDTH - NODE_WIDTH / 2 - 16;
+        const x = minX + (idx * (maxX - minX)) / (total - 1);
+        const y = INCIDENT_BASE_HEIGHT / 2 + (idx % 2 === 0 ? -40 : 40);
+        return {
+          ...node,
+          x,
+          y,
+        };
+      }),
+    [nodes]
+  );
+
+  const nodeMap = useMemo(() => {
+    const map = new Map<string, (typeof layoutNodes)[number]>();
+    for (const n of layoutNodes) {
+      map.set(n.id, n);
+    }
+    return map;
+  }, [layoutNodes]);
+
+  const visibleNodes = useMemo(
+    () =>
+      layoutNodes.filter((node) =>
+        isPointInViewport(node.x, node.y, viewport.bounds, INCIDENT_CULL_MARGIN)
+      ),
+    [layoutNodes, viewport.bounds]
+  );
+
+  const visibleEdges = useMemo(
+    () =>
+      edges.flatMap((edge, idx) => {
+        const src = nodeMap.get(edge.source);
+        const tgt = nodeMap.get(edge.target);
+        if (!src || !tgt) return [];
+        if (
+          !isEdgeInViewport(
+            src.x,
+            src.y,
+            tgt.x,
+            tgt.y,
+            viewport.bounds,
+            INCIDENT_CULL_MARGIN
+          )
+        ) {
+          return [];
+        }
+        return [{ edge, src, tgt, idx }];
+      }),
+    [edges, nodeMap, viewport.bounds]
+  );
+
+  const { focusedIndex, setNodeRef, getNodeA11yProps } = useSvgGraphKeyboard(visibleNodes.length);
 
   const handleNodeClick = (node: IncidentGraphNode) => {
     setSelectedNode(node);
@@ -224,215 +276,279 @@ export function IncidentGraphViewer({
               )}
             </div>
           ) : (
-            <svg
-              role="group"
-              aria-labelledby={titleId}
-              aria-describedby={descId}
-              className="w-full h-full select-none"
-              viewBox={`0 0 ${viewWidth} ${viewHeight}`}
-              preserveAspectRatio="xMidYMid meet"
-            >
-              <title id={titleId}>Incident Causal Chain Graph</title>
-              <desc id={descId}>
-                Directed acyclic graph with {nodes.length} causal steps, {culpritCount} identified culprit nodes, and {edges.length} causal relations. Use Tab to enter the graph, arrow keys to navigate nodes, and Enter or Space to select a node.
-              </desc>
-              <defs>
-                <marker
-                  id={arrowId}
-                  markerWidth="8"
-                  markerHeight="6"
-                  refX="7"
-                  refY="3"
-                  orient="auto"
-                >
-                  <polygon points="0 0, 8 3, 0 6" fill="var(--graph-edge)" />
-                </marker>
-              </defs>
-
-              {/* Causal Edges */}
-              {edges.map((edge, idx) => {
-                const src = nodeMap.get(edge.source);
-                const tgt = nodeMap.get(edge.target);
-                if (!src || !tgt) return null;
-
-                const dx = tgt.x - src.x;
-                const startX = dx >= 0 ? src.x + NODE_WIDTH / 2 : src.x - NODE_WIDTH / 2;
-                const endX = dx >= 0 ? tgt.x - NODE_WIDTH / 2 - 4 : tgt.x + NODE_WIDTH / 2 + 4;
-                const midX = (startX + endX) / 2;
-                const midY = (src.y + tgt.y) / 2;
-                const confidencePct = Math.round(
-                  edge.confidence <= 1 ? edge.confidence * 100 : edge.confidence
-                );
-                const labelText = `${edge.relation} (${confidencePct}%)`;
-                const pillWidth = Math.max(76, labelText.length * 6.2 + 12);
-
-                return (
-                  <g key={`${edge.source}-${edge.target}-${idx}`}>
-                    <path
-                      d={`M ${startX} ${src.y} C ${midX} ${src.y}, ${midX} ${tgt.y}, ${endX} ${tgt.y}`}
-                      fill="none"
-                      stroke="var(--graph-edge)"
-                      strokeWidth="1.75"
-                      strokeDasharray="5 4"
-                      markerEnd={`url(#${arrowId})`}
-                      className="opacity-90"
-                    />
-                    {/* Relation Label Pill */}
-                    <rect
-                      x={midX - pillWidth / 2}
-                      y={midY - 10}
-                      width={pillWidth}
-                      height="18"
-                      rx="4"
-                      fill="#111622"
-                      stroke="#2e2648"
-                      strokeWidth="1"
-                    />
-                    <text
-                      x={midX}
-                      y={midY + 2}
-                      textAnchor="middle"
-                      fill="#c4b5fd"
-                      fontSize="9.5"
-                      fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
-                    >
-                      {labelText}
-                    </text>
-                  </g>
-                );
-              })}
-
-              {/* Nodes */}
-              {layoutNodes.map((node, idx) => {
-                const isSelected = selectedNode?.id === node.id;
-                const isFocused = focusedIndex === idx;
-                const isCulprit = Boolean(node.is_culprit);
-                const nodeLabel = `${node.service}: ${node.label}${isCulprit ? " (CULPRIT)" : ""}`;
-                const displayService =
-                  node.service.length > 16 ? `${node.service.substring(0, 15)}…` : node.service;
-                const displayLabel =
-                  node.label.length > 18 ? `${node.label.substring(0, 17)}…` : node.label;
-
-                return (
-                  <g
-                    key={node.id}
-                    ref={setNodeRef(idx)}
-                    transform={`translate(${node.x}, ${node.y})`}
-                    onClick={() => handleNodeClick(node)}
-                    className="cursor-pointer group focus:outline-none"
-                    {...getNodeA11yProps(idx, {
-                      label: nodeLabel,
-                      pressed: isSelected,
-                      onSelect: () => handleNodeClick(node),
-                    })}
+            <>
+              <svg
+                data-testid="incident-graph-svg"
+                role="group"
+                aria-labelledby={titleId}
+                aria-describedby={descId}
+                className={`w-full h-full select-none touch-none ${
+                  viewport.isDragging ? "cursor-grabbing" : "cursor-grab"
+                }`}
+                viewBox={viewport.viewBox}
+                preserveAspectRatio="xMidYMid meet"
+                {...viewport.svgHandlers}
+              >
+                <title id={titleId}>Incident Causal Chain Graph</title>
+                <desc id={descId}>
+                  Directed acyclic graph with {nodes.length} causal steps, {culpritCount} identified culprit nodes, and {edges.length} causal relations. Use Tab to enter the graph, arrow keys to navigate nodes, and Enter or Space to select a node.
+                </desc>
+                <defs>
+                  <marker
+                    id={arrowId}
+                    markerWidth="8"
+                    markerHeight="6"
+                    refX="7"
+                    refY="3"
+                    orient="auto"
                   >
-                    <title>{nodeLabel}</title>
+                    <polygon points="0 0, 8 3, 0 6" fill="var(--graph-edge)" />
+                  </marker>
+                </defs>
 
-                    {/* High-contrast keyboard focus ring (WCAG 2.4.7) */}
-                    {isFocused && (
+                {/* Causal Edges */}
+                {visibleEdges.map(({ edge, src, tgt, idx }) => {
+                  const dx = tgt.x - src.x;
+                  const startX = dx >= 0 ? src.x + NODE_WIDTH / 2 : src.x - NODE_WIDTH / 2;
+                  const endX = dx >= 0 ? tgt.x - NODE_WIDTH / 2 - 4 : tgt.x + NODE_WIDTH / 2 + 4;
+                  const midX = (startX + endX) / 2;
+                  const midY = (src.y + tgt.y) / 2;
+                  const confidencePct = Math.round(
+                    edge.confidence <= 1 ? edge.confidence * 100 : edge.confidence
+                  );
+                  const labelText = `${edge.relation} (${confidencePct}%)`;
+                  const pillWidth = Math.max(76, labelText.length * 6.2 + 12);
+
+                  return (
+                    <g key={`${edge.source}-${edge.target}-${idx}`}>
+                      <path
+                        d={`M ${startX} ${src.y} C ${midX} ${src.y}, ${midX} ${tgt.y}, ${endX} ${tgt.y}`}
+                        fill="none"
+                        stroke="var(--graph-edge)"
+                        strokeWidth="1.75"
+                        strokeDasharray="5 4"
+                        markerEnd={`url(#${arrowId})`}
+                        className="opacity-90"
+                      />
+                      {/* Relation Label Pill */}
                       <rect
-                        x={-NODE_WIDTH / 2 - 5}
-                        y={-NODE_HEIGHT / 2 - 5}
-                        width={NODE_WIDTH + 10}
-                        height={NODE_HEIGHT + 10}
-                        rx="10"
-                        fill="none"
-                        stroke="var(--graph-focus-ring)"
-                        strokeWidth="3"
-                        data-focus-ring="true"
+                        x={midX - pillWidth / 2}
+                        y={midY - 10}
+                        width={pillWidth}
+                        height="18"
+                        rx="4"
+                        fill="#111622"
+                        stroke="#2e2648"
+                        strokeWidth="1"
                       />
-                    )}
+                      <text
+                        x={midX}
+                        y={midY + 2}
+                        textAnchor="middle"
+                        fill="#c4b5fd"
+                        fontSize="9.5"
+                        fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                      >
+                        {labelText}
+                      </text>
+                    </g>
+                  );
+                })}
 
-                    {/* Culprit Ping */}
-                    {isCulprit && (
-                      <circle
-                        r="26"
-                        fill="none"
-                        stroke="#f43f5e"
-                        strokeWidth="2"
-                        strokeOpacity="0.4"
-                        className="animate-ping"
-                      />
-                    )}
+                {/* Nodes */}
+                {visibleNodes.map((node, idx) => {
+                  const isSelected = selectedNode?.id === node.id;
+                  const isFocused = focusedIndex === idx;
+                  const isCulprit = Boolean(node.is_culprit);
+                  const nodeLabel = `${node.service}: ${node.label}${isCulprit ? " (CULPRIT)" : ""}`;
+                  const displayService =
+                    node.service.length > 16 ? `${node.service.substring(0, 15)}…` : node.service;
+                  const displayLabel =
+                    node.label.length > 18 ? `${node.label.substring(0, 17)}…` : node.label;
 
-                    {/* Node Body */}
-                    <rect
-                      x={-NODE_WIDTH / 2}
-                      y={-NODE_HEIGHT / 2}
-                      width={NODE_WIDTH}
-                      height={NODE_HEIGHT}
-                      rx="7"
-                      fill={isCulprit ? "#16121e" : "#111622"}
-                      stroke={isCulprit ? "#f43f5e" : isSelected ? "#a78bfa" : "var(--graph-node-border)"}
-                      strokeWidth={isCulprit || isSelected ? 1.8 : 1.4}
-                      className="transition-colors group-hover:stroke-purple-400"
-                    />
+                  return (
+                    <g
+                      key={node.id}
+                      ref={setNodeRef(idx)}
+                      transform={`translate(${node.x}, ${node.y})`}
+                      onClick={() => handleNodeClick(node)}
+                      className="cursor-pointer group focus:outline-none"
+                      {...getNodeA11yProps(idx, {
+                        label: nodeLabel,
+                        pressed: isSelected,
+                        onSelect: () => handleNodeClick(node),
+                      })}
+                    >
+                      <title>{nodeLabel}</title>
 
-                    {/* Visible CULPRIT Badge (WCAG 1.4.1 non-color cue) */}
-                    {isCulprit && (
-                      <g transform="translate(0, -30)" pointerEvents="none">
+                      {/* High-contrast keyboard focus ring (WCAG 2.4.7) */}
+                      {isFocused && (
                         <rect
-                          x="-28"
-                          y="-8"
-                          width="56"
-                          height="16"
-                          rx="8"
-                          fill="#991b1b"
-                          stroke="#fca5a5"
-                          strokeWidth="1"
+                          x={-NODE_WIDTH / 2 - 5}
+                          y={-NODE_HEIGHT / 2 - 5}
+                          width={NODE_WIDTH + 10}
+                          height={NODE_HEIGHT + 10}
+                          rx="10"
+                          fill="none"
+                          stroke="var(--graph-focus-ring)"
+                          strokeWidth="3"
+                          data-focus-ring="true"
                         />
-                        <text
-                          x="0"
-                          y="3"
-                          textAnchor="middle"
-                          fill="#ffffff"
-                          fontSize="8"
-                          fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
-                          fontWeight="bold"
-                        >
-                          CULPRIT
-                        </text>
-                      </g>
-                    )}
+                      )}
 
-                    {/* Status Dot */}
-                    <circle
-                      cx={-NODE_WIDTH / 2 + 12}
-                      cy={-6}
-                      r="3.5"
-                      fill={isCulprit ? "#f43f5e" : "#a78bfa"}
-                    />
+                      {/* Static Culprit Ring */}
+                      {isCulprit && !isFocused && (
+                        <rect
+                          x={-NODE_WIDTH / 2 - 5}
+                          y={-NODE_HEIGHT / 2 - 5}
+                          width={NODE_WIDTH + 10}
+                          height={NODE_HEIGHT + 10}
+                          rx="10"
+                          fill="none"
+                          stroke="#f43f5e"
+                          strokeWidth="1.5"
+                          strokeOpacity="0.6"
+                        />
+                      )}
 
-                    {/* Service Name */}
-                    <text
-                      x={-NODE_WIDTH / 2 + 22}
-                      y={-3}
-                      textAnchor="start"
-                      fill="#f8fafc"
-                      fontSize="10.5"
-                      fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
-                      fontWeight="600"
-                      pointerEvents="none"
-                    >
-                      {displayService}
-                    </text>
+                      {/* Static Selection Ring */}
+                      {isSelected && !isCulprit && !isFocused && (
+                        <rect
+                          x={-NODE_WIDTH / 2 - 5}
+                          y={-NODE_HEIGHT / 2 - 5}
+                          width={NODE_WIDTH + 10}
+                          height={NODE_HEIGHT + 10}
+                          rx="10"
+                          fill="none"
+                          stroke="#a78bfa"
+                          strokeWidth="1.5"
+                          strokeOpacity="0.6"
+                        />
+                      )}
 
-                    {/* Node Label */}
-                    <text
-                      x={-NODE_WIDTH / 2 + 12}
-                      y={12}
-                      textAnchor="start"
-                      fill="#94a3b8"
-                      fontSize="9"
-                      fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
-                      pointerEvents="none"
-                    >
-                      {displayLabel}
-                    </text>
-                  </g>
-                );
-              })}
-            </svg>
+                      {/* Node Body */}
+                      <rect
+                        x={-NODE_WIDTH / 2}
+                        y={-NODE_HEIGHT / 2}
+                        width={NODE_WIDTH}
+                        height={NODE_HEIGHT}
+                        rx="7"
+                        fill={isCulprit ? "#16121e" : "#111622"}
+                        stroke={isCulprit ? "#f43f5e" : isSelected ? "#a78bfa" : "var(--graph-node-border)"}
+                        strokeWidth={isCulprit || isSelected ? 1.8 : 1.4}
+                        className="transition-colors group-hover:stroke-purple-400"
+                      />
+
+                      {/* Visible CULPRIT Badge (WCAG 1.4.1 non-color cue) */}
+                      {isCulprit && (
+                        <g transform="translate(0, -30)" pointerEvents="none">
+                          <rect
+                            x="-28"
+                            y="-8"
+                            width="56"
+                            height="16"
+                            rx="8"
+                            fill="#991b1b"
+                            stroke="#fca5a5"
+                            strokeWidth="1"
+                          />
+                          <text
+                            x="0"
+                            y="3"
+                            textAnchor="middle"
+                            fill="#ffffff"
+                            fontSize="8"
+                            fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                            fontWeight="bold"
+                          >
+                            CULPRIT
+                          </text>
+                        </g>
+                      )}
+
+                      {/* Static Status Dot */}
+                      <circle
+                        cx={-NODE_WIDTH / 2 + 12}
+                        cy={-6}
+                        r="3.5"
+                        fill={isCulprit ? "#f43f5e" : "#a78bfa"}
+                      />
+
+                      {/* Service Name */}
+                      <text
+                        x={-NODE_WIDTH / 2 + 22}
+                        y={-3}
+                        textAnchor="start"
+                        fill="#f8fafc"
+                        fontSize="10.5"
+                        fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                        fontWeight="600"
+                        pointerEvents="none"
+                      >
+                        {displayService}
+                      </text>
+
+                      {/* Node Label */}
+                      <text
+                        x={-NODE_WIDTH / 2 + 12}
+                        y={12}
+                        textAnchor="start"
+                        fill="#94a3b8"
+                        fontSize="9"
+                        fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                        pointerEvents="none"
+                      >
+                        {displayLabel}
+                      </text>
+                    </g>
+                  );
+                })}
+              </svg>
+
+              {/* Bottom-Right Floating Viewport Control Bar */}
+              <div
+                className="absolute bottom-2.5 right-2.5 z-10 inline-flex items-center bg-card/95 border border-border rounded-lg p-1 gap-1 shadow-sm"
+                role="toolbar"
+                aria-label="Incident graph viewport controls"
+              >
+                <button
+                  type="button"
+                  onClick={viewport.zoomIn}
+                  disabled={!viewport.canZoomIn}
+                  aria-label="Zoom in"
+                  title="Zoom in"
+                  className="h-6 w-6 rounded flex items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40 disabled:pointer-events-none transition-colors"
+                >
+                  <ZoomIn className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={viewport.zoomOut}
+                  disabled={!viewport.canZoomOut}
+                  aria-label="Zoom out"
+                  title="Zoom out"
+                  className="h-6 w-6 rounded flex items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40 disabled:pointer-events-none transition-colors"
+                >
+                  <ZoomOut className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={viewport.resetView}
+                  aria-label="Reset view"
+                  title="Reset view"
+                  className="h-6 w-6 rounded flex items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+                >
+                  <Focus className="h-3.5 w-3.5" />
+                </button>
+                <div className="h-3.5 w-px bg-border mx-0.5" />
+                <span
+                  className="px-1.5 text-[10px] font-mono text-muted-foreground tabular-nums"
+                  data-testid="incident-zoom-indicator"
+                >
+                  {viewport.zoomPercent}%
+                </span>
+              </div>
+            </>
           )}
         </div>
       )}
