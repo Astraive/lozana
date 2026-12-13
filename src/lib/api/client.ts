@@ -251,6 +251,7 @@ export function resolveCollectorPath(path: string): string {
     path.startsWith("/schema") ||
     path.startsWith("/status") ||
     path.startsWith("/events") ||
+    path.startsWith("/error-groups") ||
     path.startsWith("/sinks") ||
     path.startsWith("/tail")
   ) {
@@ -391,6 +392,13 @@ export async function fetchJSON<T>(path: string, init?: RequestInit): Promise<T>
 export async function postJSON<T>(path: string, body: unknown): Promise<T> {
   return fetchJSON<T>(path, {
     method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+export async function putJSON<T>(path: string, body: unknown): Promise<T> {
+  return fetchJSON<T>(path, {
+    method: "PUT",
     body: JSON.stringify(body),
   });
 }

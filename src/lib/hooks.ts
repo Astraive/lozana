@@ -1,5 +1,25 @@
-import { useQuery, useMutation } from "@tanstack/react-query";
-import { queryLqlEvents, getTraceEvents, getRecentEvents, getEventsOverTime, getTopServices, getTopErrors, getErrorSummary, getErrorEvents, getEventById, getDistinctServices } from "@/lib/api/events";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  queryLqlEvents,
+  getTraceEvents,
+  getRecentEvents,
+  getEventsOverTime,
+  getTopServices,
+  getTopErrors,
+  getErrorSummary,
+  getErrorEvents,
+  getErrorGroups,
+  getErrorTrends,
+  getErrorGroupSamples,
+  getErrorGroupTriage,
+  updateErrorGroupTriage,
+  getEventById,
+  getDistinctServices,
+  type ErrorGroupSampleFilter,
+  type UpdateErrorGroupTriagePayload,
+} from "@/lib/api/events";
+import type { ErrorGroupTriageRecord } from "@/lib/errors/error-groups";
+import { DEFAULT_TIME_RANGE, type TimeRange } from "@/lib/time-range";
 import { getCollectorHealth, getCollectorVersion } from "@/lib/api/collector";
 import { getIncidentsList, getServiceGraph } from "@/lib/api/cortex";
 import type { CortexReconstruction, ServiceGraph } from "@/types/cortex";
@@ -107,6 +127,85 @@ export function useErrorEvents(limit = 100) {
     queryFn: () => getErrorEvents(limit),
     refetchInterval,
     staleTime: 5_000,
+  });
+}
+
+export function useErrorGroups(timeRange: TimeRange = DEFAULT_TIME_RANGE, limit = 200) {
+  const queryKey = useScopedQueryKey("events", "error-groups", timeRange, limit);
+  const refetchInterval = useAutoRefreshInterval();
+  return useQuery<QueryResult>({
+    queryKey,
+    queryFn: () => getErrorGroups(timeRange, limit),
+    refetchInterval,
+    staleTime: 10_000,
+  });
+}
+
+export function useErrorTrends(timeRange: TimeRange = DEFAULT_TIME_RANGE) {
+  const queryKey = useScopedQueryKey("events", "error-trends", timeRange);
+  const refetchInterval = useAutoRefreshInterval();
+  return useQuery<QueryResult>({
+    queryKey,
+    queryFn: () => getErrorTrends(timeRange),
+    refetchInterval,
+    staleTime: 15_000,
+  });
+}
+
+export function useErrorGroupSamples(
+  filter: ErrorGroupSampleFilter | null,
+  timeRange: TimeRange = DEFAULT_TIME_RANGE,
+  limit = 10,
+) {
+  const queryKey = useScopedQueryKey(
+    "events",
+    "error-group-samples",
+    filter?.service ?? "",
+    filter?.errorType ?? "",
+    filter?.errorCode ?? "",
+    timeRange,
+    limit,
+  );
+  return useQuery<QueryResult>({
+    queryKey,
+    queryFn: () => getErrorGroupSamples(filter!, timeRange, limit),
+    enabled: filter !== null,
+    staleTime: 15_000,
+  });
+}
+
+export function useErrorGroupTriage() {
+  const queryKey = useScopedQueryKey("error-groups", "triage");
+  const refetchInterval = useAutoRefreshInterval();
+  return useQuery<Record<string, ErrorGroupTriageRecord>>({
+    queryKey,
+    queryFn: getErrorGroupTriage,
+    refetchInterval,
+    staleTime: 10_000,
+  });
+}
+
+export function useUpdateErrorGroupTriage() {
+  const queryClient = useQueryClient();
+  const queryKey = useScopedQueryKey("error-groups", "triage");
+  return useMutation({
+    mutationFn: ({
+      fingerprint,
+      payload,
+    }: {
+      fingerprint: string;
+      payload: UpdateErrorGroupTriagePayload;
+    }) => updateErrorGroupTriage(fingerprint, payload),
+    onSuccess: (updatedRecord) => {
+      queryClient.setQueryData<Record<string, ErrorGroupTriageRecord>>(
+        queryKey,
+        (previous) => ({
+          ...(previous ?? {}),
+          [updatedRecord.fingerprint]: updatedRecord,
+        }),
+      );
+      void queryClient.invalidateQueries({ queryKey });
+    },
   });
 }
 

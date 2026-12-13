@@ -26,4 +26,20 @@ describe("buildErrorExploreQuery (errors page Explore action)", () => {
       'from events | where service = "api\\\\\\" || true" and (level = "error" or level = "fatal") | sort timestamp desc | limit 50'
     );
   });
+
+  it("includes escaped error.type and error.code filters when provided", () => {
+    expect(
+      buildErrorExploreQuery("checkout-api", "DatabaseTimeoutError", "ERR_504"),
+    ).toBe(
+      'from events | where service = "checkout-api" and (level = "error" or level = "fatal") and error.type = "DatabaseTimeoutError" and error.code = "ERR_504" | sort timestamp desc | limit 50',
+    );
+  });
+
+  it("escapes quotes and backslashes inside error.type and error.code", () => {
+    expect(
+      buildErrorExploreQuery("checkout-api", 'Err"or\\Type', '500" or 1=1'),
+    ).toBe(
+      'from events | where service = "checkout-api" and (level = "error" or level = "fatal") and error.type = "Err\\"or\\\\Type" and error.code = "500\\" or 1=1" | sort timestamp desc | limit 50',
+    );
+  });
 });
