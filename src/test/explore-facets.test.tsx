@@ -101,7 +101,7 @@ describe("ExplorePage instant facet execution", () => {
     const expectedQuery = 'from events | where service = "checkout" | limit 100';
     expect(useQueryStore.getState().getActiveQuery()).toBe(expectedQuery);
     expect(mockUseQueryEvents).toHaveBeenLastCalledWith(
-      expectedQuery,
+      'from events | where timestamp >= ago(1h) | where service = "checkout" | limit 100',
       {},
       1000,
       true,
@@ -118,7 +118,7 @@ describe("ExplorePage instant facet execution", () => {
 
     expect(useQueryStore.getState().getActiveQuery()).toBe("from events | limit 100");
     expect(mockUseQueryEvents).toHaveBeenLastCalledWith(
-      "from events | limit 100",
+      "from events | where timestamp >= ago(1h) | limit 100",
       {},
       1000,
       true,
@@ -150,7 +150,7 @@ describe("ExplorePage instant facet execution", () => {
     const replacedQuery = "from events | summarize count() by service | limit 50";
     expect(useQueryStore.getState().getActiveQuery()).toBe(replacedQuery);
     expect(mockUseQueryEvents).toHaveBeenLastCalledWith(
-      replacedQuery,
+      "from events | where timestamp >= ago(1h) | summarize count() by service | limit 50",
       {},
       1000,
       true,
@@ -168,7 +168,7 @@ describe("ExplorePage instant facet execution", () => {
     });
     expect(useQueryStore.getState().getActiveQuery()).toBe(initialAggQuery);
     expect(mockUseQueryEvents).toHaveBeenLastCalledWith(
-      initialAggQuery,
+      "from events | where timestamp >= ago(1h) | summarize count() by level | sort level asc | limit 50",
       {},
       1000,
       true,

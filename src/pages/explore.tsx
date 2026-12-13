@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useRef, useMemo } from "react";
+import { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import Editor, { type OnMount } from "@monaco-editor/react";
@@ -9,8 +9,8 @@ import { shouldSyncUrlQuery, resolveQueryError } from "@/lib/page-logic";
 import { queryEventsKey, useQueryEvents } from "@/lib/hooks";
 import { useQueryStore } from "@/stores/query.store";
 import { useAppStore } from "@/stores/app.store";
-import { registerLqlLanguage, LQL_LANGUAGE_ID } from "@/lib/lql/monaco-lql";
-import { registerLqlCompletionProvider } from "@/lib/lql/completion-provider";
+import { LQL_LANGUAGE_ID } from "@/lib/lql/monaco-lql";
+import { initializeLqlMonaco } from "@/lib/lql/setup";
 import { resolveMetricValue } from "@/lib/timeseries-data";
 import {
   buildLqlWhere,
@@ -19,7 +19,16 @@ import {
   extractLqlQueryChips,
   removeLqlStageAt,
   clearLqlFilterAndGroupStages,
+  applyTimeRangeToLql,
 } from "@/lib/lql/query-contract";
+import {
+  parseTimeRangeFromSearchParams,
+  timeRangeEquals,
+  writeTimeRangeToSearchParams,
+  type TimeRange,
+} from "@/lib/time-range";
+import { TimeRangePicker } from "@/components/common/TimeRangePicker";
+import { AutoRefreshControl } from "@/components/common/AutoRefreshControl";
 import { VisualQueryBuilder } from "@/components/lql/VisualQueryBuilder";
 import { QuerySnippetsDrawer } from "@/components/lql/QuerySnippetsDrawer";
 import { QueryHistoryDrawer } from "@/components/lql/QueryHistoryDrawer";
@@ -59,8 +68,6 @@ import {
 import { toast } from "sonner";
 import type { LozaEvent } from "@/types/event";
 
-const EMPTY_QUERY_PARAMS: Record<string, { type?: string; value: unknown }> = {};
-
 export default function ExplorePage() {
   const [searchParams] = useSearchParams();
   const urlQuery = searchParams.get("q") ?? "";
@@ -71,10 +78,17 @@ export default function ExplorePage() {
 }
 
 function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
-  const [, setSearchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { theme, activeDatabaseConnection, setActiveDatabaseConnection, queryScopeRevision } = useAppStore();
+  const {
+    theme,
+    activeDatabaseConnection,
+    setActiveDatabaseConnection,
+    queryScopeRevision,
+    timeRange,
+    setTimeRange,
+  } = useAppStore();
 
   const {
     tabs,
@@ -86,7 +100,6 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     updateActiveTabQuery,
     togglePinFacet,
     addHistoryEntry,
-    saveQuery,
     getActiveQuery,
   } = useQueryStore();
 
@@ -127,9 +140,45 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     listDatabaseConnections().then(setDatabaseConnections).catch(() => setDatabaseConnections([]));
   }, []);
   const activeConnection = activeDatabaseConnection || undefined;
+
+  // Synchronize global time range with URL search params without remounting Monaco.
+  // Reads live store state via getState() so React StrictMode double-effects remain idempotent.
+  useEffect(() => {
+    const urlRange = parseTimeRangeFromSearchParams(searchParams);
+    const current = useAppStore.getState().timeRange;
+    if (urlRange) {
+      if (!timeRangeEquals(current, urlRange)) {
+        setTimeRange(urlRange);
+      }
+      return;
+    }
+    setSearchParams(
+      (prev) => writeTimeRangeToSearchParams(prev, current),
+      { replace: true },
+    );
+  }, [searchParams, setSearchParams, setTimeRange]);
+
+  const handleTimeRangeChange = useCallback(
+    (nextRange: TimeRange) => {
+      setTimeRange(nextRange);
+      setSearchParams(
+        (prev) => writeTimeRangeToSearchParams(prev, nextRange),
+        { replace: true },
+      );
+    },
+    [setTimeRange, setSearchParams],
+  );
+
+  // Scope LQL with the active global time range at execution time without
+  // mutating the raw query text inside the Monaco editor.
+  const scopedExecution = useMemo(
+    () => applyTimeRangeToLql(submittedQuery, timeRange),
+    [submittedQuery, timeRange],
+  );
+
   const queryResult = useQueryEvents(
-    submittedQuery,
-    EMPTY_QUERY_PARAMS,
+    scopedExecution.query,
+    scopedExecution.parameters,
     1000,
     queryEnabled,
     activeConnection
@@ -149,18 +198,18 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   }, [urlQuery, updateActiveTabQuery]);
 
   const handleCancel = useCallback(() => {
-    if (!submittedQuery.trim()) return;
+    if (!scopedExecution.query.trim()) return;
     void queryClient.cancelQueries({
       queryKey: queryEventsKey(
         queryScopeRevision,
-        submittedQuery,
-        EMPTY_QUERY_PARAMS,
+        scopedExecution.query,
+        scopedExecution.parameters,
         1000,
         activeConnection
       ),
       exact: true,
     });
-  }, [queryClient, queryScopeRevision, submittedQuery, activeConnection]);
+  }, [queryClient, queryScopeRevision, scopedExecution, activeConnection]);
 
   // Execute query handler — accepts an optional query override to avoid
   // racing Zustand state reads immediately after updateActiveTabQuery().
@@ -175,12 +224,12 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
       if (current === submittedQuery.trim() && queryEnabled) {
         void refetch({ cancelRefetch: true });
       } else {
-        if (submittedQuery.trim()) {
+        if (scopedExecution.query.trim()) {
           void queryClient.cancelQueries({
             queryKey: queryEventsKey(
               queryScopeRevision,
-              submittedQuery,
-              EMPTY_QUERY_PARAMS,
+              scopedExecution.query,
+              scopedExecution.parameters,
               1000,
               activeConnection
             ),
@@ -191,7 +240,11 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
         setQueryEnabled(true);
       }
 
-      setSearchParams({ q: current });
+      setSearchParams((prev) => {
+        const next = writeTimeRangeToSearchParams(prev, timeRange);
+        next.set("q", current);
+        return next;
+      });
     },
     [
       getActiveQuery,
@@ -200,8 +253,10 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
       refetch,
       queryClient,
       queryScopeRevision,
+      scopedExecution,
       activeConnection,
       setSearchParams,
+      timeRange,
     ]
   );
 
@@ -236,8 +291,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   // Monaco Editor Mount
   const handleEditorDidMount: OnMount = (editor, monaco) => {
     editorRef.current = editor;
-    registerLqlLanguage(monaco);
-    registerLqlCompletionProvider(monaco);
+    initializeLqlMonaco(monaco);
 
     // Keyboard shortcut: Ctrl+Enter or Cmd+Enter to execute
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
@@ -394,7 +448,9 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const queryErrorDisplay = resolveQueryError(queryResult.error);
 
   return (
-    <div className="flex flex-col h-[calc(100vh-4rem)] space-y-3">
+    <>
+      <h1 className="sr-only">Explore</h1>
+      <div className="flex flex-col h-[calc(100vh-4rem)] space-y-3">
       {/* Top Header & Tab Bar */}
       <div className="flex items-center justify-between border-b border-border pb-2 px-1">
         <div className="flex items-center gap-1.5 overflow-x-auto flex-1 mr-4">
@@ -471,9 +527,9 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
             variant="outline"
             size="sm"
             onClick={() => setSaveDialogOpen(true)}
-            className="h-7 text-xs gap-1.5 border-primary/40 text-primary hover:bg-primary/10"
+            className="h-7 text-xs gap-1.5"
           >
-            <Bookmark className="h-3.5 w-3.5" />
+            <Bookmark className="h-3.5 w-3.5 text-primary" />
             Save Query
           </Button>
 
@@ -488,6 +544,17 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
               Compare ({diffEvents.length})
             </Button>
           )}
+
+          <div className="h-5 w-px bg-border mx-0.5" aria-hidden="true" />
+
+          <TimeRangePicker value={timeRange} onChange={handleTimeRangeChange} />
+
+          <AutoRefreshControl
+            onRefresh={() => {
+              void queryResult.refetch();
+            }}
+            isRefreshing={queryResult.isFetching}
+          />
         </div>
       </div>
 
@@ -772,6 +839,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                           yField="value"
                           height={320}
                           title="Time Series Chart"
+                          titleAs="h2"
                           enableTableToggle
                         />
                       </div>
@@ -787,6 +855,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                           yField="value"
                           height={320}
                           title="Bar Aggregation Chart"
+                          titleAs="h2"
                           enableTableToggle
                         />
                       </div>
@@ -800,6 +869,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                           data={pieData}
                           height={320}
                           title="Distribution Pie Chart"
+                          titleAs="h2"
                           enableTableToggle
                         />
                       </div>
@@ -868,19 +938,12 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
         onOpenChange={setDiffModalOpen}
         onClearDiff={() => setDiffState({ query: submittedQuery, events: [] })}
       />
-
       <SaveQueryDialog
         open={saveDialogOpen}
         onOpenChange={setSaveDialogOpen}
-        mode="create"
         initialQuery={activeQuery}
-        onSave={(title, query) => {
-          const saved = saveQuery({ title, query });
-          if (saved) {
-            toast.success(`Saved query "${saved.title}"`);
-          }
-        }}
       />
-    </div>
+      </div>
+    </>
   );
 }

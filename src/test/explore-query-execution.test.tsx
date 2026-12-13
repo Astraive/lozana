@@ -239,8 +239,8 @@ describe("Explore LQL query cancellation, rerun, retry, and loading states", () 
       capturedEnterCommand?.();
     });
     await waitFor(() => expect(lqlBodies.length).toBe(3));
-    expect(lqlBodies[1]?.query).toBe("from events | limit 100");
-    expect(lqlBodies[2]?.query).toBe("from events | limit 100");
+    expect(lqlBodies[1]?.query).toBe("from events | where timestamp >= ago(1h) | limit 100");
+    expect(lqlBodies[2]?.query).toBe("from events | where timestamp >= ago(1h) | limit 100");
 
     // Switch tab, update query text, and change database connection, then press Ctrl+Enter
     fireEvent.click(screen.getByRole("button", { name: /new tab/i }));
@@ -260,7 +260,7 @@ describe("Explore LQL query cancellation, rerun, retry, and loading states", () 
       expect(
         lqlBodies.some(
           (b) =>
-            b.query === 'from events | where level = "error" | limit 10' &&
+            b.query === 'from events | where timestamp >= ago(1h) | where level = "error" | limit 10' &&
             b.connection === "analytics",
         ),
       ).toBe(true),
