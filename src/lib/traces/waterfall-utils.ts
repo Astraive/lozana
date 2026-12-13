@@ -26,7 +26,15 @@ export function isErrorSpan(span: TraceSpan): boolean {
   return (
     level === "error" ||
     level === "fatal" ||
-    Boolean(span.error_type || span.error_message || span.error_stack)
+    Boolean(
+      span.error?.type ||
+        span.error?.code ||
+        span.error?.message ||
+        span.error?.stack ||
+        span.error_type ||
+        span.error_message ||
+        span.error_stack
+    )
   );
 }
 
@@ -38,6 +46,9 @@ export function spanMatchesSearch(span: TraceSpan, normalizedQuery: string): boo
     span.span_id,
     span.route,
     span.method,
+    span.error?.type,
+    span.error?.code,
+    span.error?.message,
     span.error_type,
     span.error_message,
   ];

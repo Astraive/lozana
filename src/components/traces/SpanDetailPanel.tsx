@@ -172,7 +172,10 @@ export function SpanDetailPanel({
   };
 
   const checkpoints = span.checkpoints || [];
-  const processSteps = span.process || [];
+  const processSteps = span.processes ?? span.process ?? [];
+  const errorType = span.error?.type ?? span.error_type;
+  const errorMessage = span.error?.message ?? span.error_message;
+  const errorStack = span.error?.stack ?? span.error_stack;
 
   const panelBody = (
     <div
@@ -471,7 +474,7 @@ export function SpanDetailPanel({
                         Step {step.step || idx + 1}: {step.name}
                       </span>
                       <Badge variant="secondary" className="text-[10px] font-mono shrink-0">
-                        {step.status}
+                        {String(step.outcome ?? step.status ?? step.status_code ?? "ok")}
                       </Badge>
                     </div>
                     {step.duration_ms !== undefined && (
@@ -529,16 +532,16 @@ export function SpanDetailPanel({
               <AlertTriangle className="h-4 w-4 text-red-400 shrink-0 mt-0.5" />
               <div className="space-y-1 min-w-0">
                 <span className="font-mono font-bold text-xs text-red-300 block">
-                  {span.error_type || "Span Error"}
+                  {errorType || "Span Error"}
                 </span>
                 <p className="text-xs text-foreground/90 font-mono break-words">
-                  {span.error_message ||
+                  {errorMessage ||
                     "Execution error encountered during span execution"}
                 </p>
               </div>
             </div>
 
-            {span.error_stack && (
+            {errorStack && (
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between text-[11px] text-muted-foreground">
                   <span className="uppercase tracking-wider font-semibold">
@@ -546,7 +549,7 @@ export function SpanDetailPanel({
                   </span>
                   <button
                     type="button"
-                    onClick={() => handleCopy(span.error_stack || "", "stack")}
+                    onClick={() => handleCopy(errorStack || "", "stack")}
                     className="font-mono text-muted-foreground hover:text-foreground flex items-center gap-1"
                   >
                     {copiedKey === "stack" ? (
@@ -563,7 +566,7 @@ export function SpanDetailPanel({
                   </button>
                 </div>
                 <pre className="p-3 rounded-lg bg-background text-[11px] font-mono overflow-x-auto text-red-300/95 border border-border/70 leading-relaxed">
-                  {span.error_stack}
+                  {errorStack}
                 </pre>
               </div>
             )}

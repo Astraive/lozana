@@ -2,6 +2,7 @@ import { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import type * as MonacoType from "monaco-editor";
 import { listDatabaseConnections } from "@/lib/api/events";
+import { isAbortError } from "@/lib/api/errors";
 import { shouldSyncUrlQuery, resolveQueryError } from "@/lib/page-logic";
 import { useQueryEvents } from "@/lib/hooks";
 import { useQueryStore } from "@/stores/query.store";
@@ -64,6 +65,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import type { LozaEvent } from "@/types/event";
+import { getEventError, getServiceName } from "@/lib/events/normalize";
 
 export default function ExplorePage() {
   const [searchParams] = useSearchParams();
@@ -132,7 +134,18 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
 
   const [databaseConnections, setDatabaseConnections] = useState<{ name: string; backend: string }[]>([]);
   useEffect(() => {
-    listDatabaseConnections().then(setDatabaseConnections).catch(() => setDatabaseConnections([]));
+    const controller = new AbortController();
+    listDatabaseConnections(controller.signal)
+      .then((connections) => {
+        if (!controller.signal.aborted) setDatabaseConnections(connections);
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted || isAbortError(error)) return;
+        setDatabaseConnections([]);
+      });
+    return () => {
+      controller.abort();
+    };
   }, []);
 
   // Synchronize global time range with URL search params without remounting Monaco.
@@ -370,16 +383,22 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const timeSeriesData = rows.map((r) => ({
     timestamp: String(r.bin || r.bin_timestamp || r.timestamp || ""),
     value: resolveMetricValue(r),
-    service: String(r.service || "events"),
+    service: getServiceName(r.service, "events"),
   }));
 
   const barData = rows.slice(0, 20).map((r) => ({
-    name: String(r.service || r.route || r.status_code || r.error_type || "Item"),
+    name: String(
+      getServiceName(r.service) ||
+        r.route ||
+        r.status_code ||
+        getEventError(r)?.type ||
+        "Item"
+    ),
     value: Number(r.event_count || r.count_ || r.count || r.duration_ms || 0),
   }));
 
   const pieData = rows.slice(0, 10).map((r) => ({
-    name: String(r.service || r.level || r.status_code || r.outcome || "Category"),
+    name: String(getServiceName(r.service) || r.level || r.status_code || r.outcome || "Category"),
     value: Number(r.event_count || r.count_ || r.count || 1),
   }));
 
