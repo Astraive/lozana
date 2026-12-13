@@ -237,45 +237,64 @@ export function adaptReconstruction(response: CortexIncidentContextDTO): CortexR
 
 export async function reconstructIncident(
   incidentId: string,
-  mode: "fast" | "deep" = "fast"
+  mode: "fast" | "deep" = "fast",
+  signal?: AbortSignal
 ): Promise<CortexReconstruction> {
-  const response = await postCortexJSON<CortexIncidentContextDTO>("/reconstruct", {
-    incident_id: incidentId,
-    mode,
-  });
+  const response = await postCortexJSON<CortexIncidentContextDTO>(
+    "/reconstruct",
+    {
+      incident_id: incidentId,
+      mode,
+    },
+    signal ? { signal } : undefined
+  );
   return adaptReconstruction(response);
 }
 
 export async function getServiceGraph(
   service: string,
-  depth = 2
+  depth = 2,
+  signal?: AbortSignal
 ): Promise<ServiceGraph> {
   const response = await fetchCortexJSON<CortexGraphViewDTO>(
-    `/graph/service/${encodeURIComponent(service)}?depth=${depth}`
+    `/graph/service/${encodeURIComponent(service)}?depth=${depth}`,
+    signal ? { signal } : undefined
   );
   return adaptServiceGraph(response);
 }
 
 export async function getIncidentGraph(
   incidentId: string,
-  depth = 2
+  depth = 2,
+  signal?: AbortSignal
 ): Promise<IncidentGraph> {
   const response = await fetchCortexJSON<CortexGraphViewDTO>(
-    `/graph/incident/${encodeURIComponent(incidentId)}?depth=${depth}`
+    `/graph/incident/${encodeURIComponent(incidentId)}?depth=${depth}`,
+    signal ? { signal } : undefined
   );
   return adaptIncidentGraph(incidentId, response);
 }
 
 export async function submitRemediationFeedback(
-  feedback: RemediationFeedback
+  feedback: RemediationFeedback,
+  signal?: AbortSignal
 ): Promise<{ success: boolean }> {
-  return postCortexJSON<{ success: boolean }>("/feedback/remediation", feedback);
+  return postCortexJSON<{ success: boolean }>(
+    "/feedback/remediation",
+    feedback,
+    signal ? { signal } : undefined
+  );
 }
 
 export async function submitIncidentFeedback(
-  feedback: IncidentFeedback
+  feedback: IncidentFeedback,
+  signal?: AbortSignal
 ): Promise<{ success: boolean }> {
-  return postCortexJSON<{ success: boolean }>("/feedback/incident", feedback);
+  return postCortexJSON<{ success: boolean }>(
+    "/feedback/incident",
+    feedback,
+    signal ? { signal } : undefined
+  );
 }
 
 export interface ListIncidentsOptions {
@@ -286,7 +305,8 @@ export interface ListIncidentsOptions {
 }
 
 export async function getIncidentsList(
-  limitOrOptions: number | ListIncidentsOptions = 20
+  limitOrOptions: number | ListIncidentsOptions = 20,
+  signal?: AbortSignal
 ): Promise<CortexIncidentsListResponse> {
   const opts: ListIncidentsOptions =
     typeof limitOrOptions === "number" ? { limit: limitOrOptions } : limitOrOptions;
@@ -296,7 +316,10 @@ export async function getIncidentsList(
   if (opts.status) params.set("status", opts.status);
   if (opts.severity) params.set("severity", opts.severity);
 
-  const response = await fetchCortexJSON<CortexIncidentsListDTO>(`/incidents?${params.toString()}`);
+  const response = await fetchCortexJSON<CortexIncidentsListDTO>(
+    `/incidents?${params.toString()}`,
+    signal ? { signal } : undefined
+  );
   const incidents = (response.incidents ?? []).map(adaptIncidentSummary);
   return {
     incidents,

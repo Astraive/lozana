@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { reconstructIncident, getIncidentGraph, getIncidentsList } from "@/lib/api/cortex";
-import { ApiError } from "@/lib/api/errors";
+import { ApiError, isAbortError } from "@/lib/api/errors";
 import { useDocumentTitle } from "@/lib/document-title";
 import { isLatestRequest } from "@/lib/page-logic";
 import { IncidentWorkbench } from "@/components/cortex/IncidentWorkbench";
@@ -45,26 +45,39 @@ export default function IncidentsPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [railCollapsed, setRailCollapsed] = useState(false);
   const queueRequestIdRef = useRef(0);
+  const queueAbortControllerRef = useRef<AbortController | null>(null);
 
   const fetchQueue = useCallback(
     (status: QueueStatusFilter, severity: QueueSeverityFilter) => {
+      queueAbortControllerRef.current?.abort();
+      const controller = new AbortController();
+      queueAbortControllerRef.current = controller;
       const reqId = ++queueRequestIdRef.current;
 
-      void getIncidentsList({
-        limit: 50,
-        offset: 0,
-        status: status === "all" ? undefined : status,
-        severity: severity === "all" ? undefined : severity,
-      })
+      void getIncidentsList(
+        {
+          limit: 50,
+          offset: 0,
+          status: status === "all" ? undefined : status,
+          severity: severity === "all" ? undefined : severity,
+        },
+        controller.signal
+      )
         .then((res) => {
-          if (!isLatestRequest(reqId, queueRequestIdRef.current)) return;
+          if (controller.signal.aborted || !isLatestRequest(reqId, queueRequestIdRef.current)) return;
           setIncidents(res.incidents);
           setTotalIncidents(res.total);
           setQueueUnsupported(false);
           setQueueError(null);
         })
         .catch((err: unknown) => {
-          if (!isLatestRequest(reqId, queueRequestIdRef.current)) return;
+          if (
+            controller.signal.aborted ||
+            isAbortError(err) ||
+            !isLatestRequest(reqId, queueRequestIdRef.current)
+          ) {
+            return;
+          }
           if (err instanceof ApiError && err.status === 404) {
             setQueueUnsupported(true);
             setIncidents([]);
@@ -76,7 +89,7 @@ export default function IncidentsPage() {
           }
         })
         .finally(() => {
-          if (!isLatestRequest(reqId, queueRequestIdRef.current)) return;
+          if (controller.signal.aborted || !isLatestRequest(reqId, queueRequestIdRef.current)) return;
           setQueueLoading(false);
         });
     },
@@ -85,6 +98,10 @@ export default function IncidentsPage() {
 
   useEffect(() => {
     fetchQueue(statusFilter, severityFilter);
+    return () => {
+      queueAbortControllerRef.current?.abort();
+      queueAbortControllerRef.current = null;
+    };
   }, [fetchQueue, statusFilter, severityFilter]);
 
   const handleStatusFilterChange = useCallback((nextStatus: QueueStatusFilter) => {
@@ -198,6 +215,8 @@ function IncidentWorkbenchPage({
   );
   const modeRef = useRef(mode);
   const requestGuardRef = useRef(new RequestGuard());
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const graphAbortControllerRef = useRef<AbortController | null>(null);
   // Incremented for every request (and on navigation) so late responses from a
   // superseded request cannot overwrite the current view.
   const requestIdRef = useRef(0);
@@ -205,19 +224,23 @@ function IncidentWorkbenchPage({
 
   const loadIncident = useCallback(
     (targetId: string, targetMode: "fast" | "deep") => {
+      abortControllerRef.current?.abort();
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
       const guard = requestGuardRef.current;
       const token = guard.begin();
       const requestId = ++requestIdRef.current;
 
       void Promise.allSettled([
-        reconstructIncident(targetId, targetMode),
-        getIncidentGraph(targetId),
+        reconstructIncident(targetId, targetMode, controller.signal),
+        getIncidentGraph(targetId, 2, controller.signal),
       ])
         .then(([recResult, graphResult]) => {
-          if (!guard.isCurrent(token)) return;
+          if (controller.signal.aborted || !guard.isCurrent(token)) return;
           if (!isLatestRequest(requestId, requestIdRef.current)) return;
 
           if (recResult.status === "rejected") {
+            if (isAbortError(recResult.reason)) return;
             setError(true);
             setReconstruction(null);
             setGraph(null);
@@ -232,7 +255,7 @@ function IncidentWorkbenchPage({
           if (graphResult.status === "fulfilled") {
             setGraph(graphResult.value);
             setGraphError(null);
-          } else {
+          } else if (!isAbortError(graphResult.reason)) {
             setGraph(null);
             setGraphError(describeGraphError(graphResult.reason));
           }
@@ -240,7 +263,7 @@ function IncidentWorkbenchPage({
           toast.success("Incident reconstructed by Cortex");
         })
         .finally(() => {
-          if (!guard.isCurrent(token)) return;
+          if (controller.signal.aborted || !guard.isCurrent(token)) return;
           if (!isLatestRequest(requestId, requestIdRef.current)) return;
           setLoading(false);
         });
@@ -250,23 +273,32 @@ function IncidentWorkbenchPage({
 
   const retryGraph = useCallback(() => {
     if (!urlIncidentId) return;
+    graphAbortControllerRef.current?.abort();
+    const controller = new AbortController();
+    graphAbortControllerRef.current = controller;
     const reqId = ++graphRequestIdRef.current;
     setGraphLoading(true);
     setGraphError(null);
 
-    void getIncidentGraph(urlIncidentId)
+    void getIncidentGraph(urlIncidentId, 2, controller.signal)
       .then((graphData) => {
-        if (!isLatestRequest(reqId, graphRequestIdRef.current)) return;
+        if (controller.signal.aborted || !isLatestRequest(reqId, graphRequestIdRef.current)) return;
         setGraph(graphData);
         setGraphError(null);
       })
       .catch((reason: unknown) => {
-        if (!isLatestRequest(reqId, graphRequestIdRef.current)) return;
+        if (
+          controller.signal.aborted ||
+          isAbortError(reason) ||
+          !isLatestRequest(reqId, graphRequestIdRef.current)
+        ) {
+          return;
+        }
         setGraph(null);
         setGraphError(describeGraphError(reason));
       })
       .finally(() => {
-        if (!isLatestRequest(reqId, graphRequestIdRef.current)) return;
+        if (controller.signal.aborted || !isLatestRequest(reqId, graphRequestIdRef.current)) return;
         setGraphLoading(false);
       });
   }, [urlIncidentId]);
@@ -290,9 +322,13 @@ function IncidentWorkbenchPage({
       void loadIncident(urlIncidentId, modeRef.current);
     }
     return () => {
-      // A request still in flight when this keyed page unmounts must not write
-      // stale state.
+      // A request still in flight when this keyed page unmounts must be
+      // aborted and must not write stale state.
       guard.invalidate();
+      abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
+      graphAbortControllerRef.current?.abort();
+      graphAbortControllerRef.current = null;
     };
   }, [loadIncident, urlIncidentId]);
 

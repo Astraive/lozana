@@ -80,7 +80,7 @@ describe("IncidentsPage incident queue discovery", () => {
       expect(screen.getByTestId("location").textContent).toBe("/incidents?incident_id=inc-42");
     });
     await waitFor(() => {
-      expect(reconstructIncidentMock).toHaveBeenCalledWith("inc-42", "fast");
+      expect(reconstructIncidentMock).toHaveBeenCalledWith("inc-42", "fast", expect.any(AbortSignal));
     });
     expect(await screen.findByTestId("incident-workbench")).toBeTruthy();
   });
@@ -106,7 +106,7 @@ describe("IncidentsPage incident queue discovery", () => {
     fireEvent.click(screen.getByRole("button", { name: "Reconstruct" }));
 
     await waitFor(() => {
-      expect(reconstructIncidentMock).toHaveBeenCalledWith("inc-manual", "fast");
+      expect(reconstructIncidentMock).toHaveBeenCalledWith("inc-manual", "fast", expect.any(AbortSignal));
     });
   });
 });
