@@ -147,7 +147,7 @@ export function VisualQueryBuilder({
       <div className="flex items-center justify-between border-b border-border/50 pb-3">
         <div className="flex items-center gap-2">
           <Sparkles className="h-4 w-4 text-primary" />
-          <h3 className="text-sm font-semibold">Visual Query Builder</h3>
+          <h2 className="text-sm font-semibold">Visual Query Builder</h2>
           <Badge variant="outline" className="text-[10px]">GUI Mode</Badge>
         </div>
         <div className="flex items-center gap-2">

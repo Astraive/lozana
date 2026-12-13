@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useCollectorHealth } from "@/lib/hooks";
 import { listDatabaseConnections } from "@/lib/api/events";
+import { isAbortError } from "@/lib/api/errors";
 import { errorMessage, isSinkHealthy } from "@/lib/page-logic";
 import { useAppStore } from "@/stores/app.store";
 import { LiveTailView } from "@/components/live/LiveTailView";
@@ -48,19 +49,20 @@ export default function CollectorPage() {
     setConnectionsError(null);
   }
   useEffect(() => {
-    let cancelled = false;
-    listDatabaseConnections()
+    const controller = new AbortController();
+    listDatabaseConnections(controller.signal)
       .then((result) => {
-        if (!cancelled) setConnections(result);
+        if (!controller.signal.aborted) setConnections(result);
       })
       .catch((error: unknown) => {
-        if (!cancelled) setConnectionsError(error);
+        if (controller.signal.aborted || isAbortError(error)) return;
+        setConnectionsError(error);
       })
       .finally(() => {
-        if (!cancelled) setConnectionsLoading(false);
+        if (!controller.signal.aborted) setConnectionsLoading(false);
       });
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [requestKey]);
   return (
@@ -185,7 +187,7 @@ export default function CollectorPage() {
           {/* Sinks Table */}
           <Card className="bg-card border-border">
             <CardHeader className="p-4 pb-2">
-              <CardTitle className="text-sm font-semibold flex items-center gap-2">
+              <CardTitle as="h2" className="text-sm font-semibold flex items-center gap-2">
                 <Database className="h-4 w-4 text-primary" />
                 Active Storage Sinks
               </CardTitle>
@@ -242,7 +244,7 @@ export default function CollectorPage() {
           </Card>
           <Card className="bg-card border-border">
             <CardHeader className="p-4 pb-2">
-              <CardTitle className="text-sm font-semibold">Database Connections</CardTitle>
+              <CardTitle as="h2" className="text-sm font-semibold">Database Connections</CardTitle>
               <CardDescription className="text-xs">Sanitized Collector connection health</CardDescription>
             </CardHeader>
             <CardContent className="p-4 pt-1">
