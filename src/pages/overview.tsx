@@ -33,10 +33,10 @@ import {
 /* -- Brand Colors (recharts fill props) ------------------------------------ */
 
 const BRAND = {
-  primary: "#6F00FF",
-  accent: "#E9B3FB",
-  destructive: "#FF5C7A",
-  muted: "#FFF1F1",
+  primary: "var(--primary)",
+  accent: "var(--accent)",
+  destructive: "var(--destructive)",
+  muted: "var(--warning)",
 } as const;
 
 const AXIS_TICK = { fontSize: 10, fill: "var(--muted-foreground)" } as const;
@@ -48,7 +48,7 @@ const TIMELINE_TOOLTIP_CURSOR = {
 const TIMELINE_ACTIVE_DOT = {
   r: 4,
   fill: BRAND.primary,
-  stroke: "#050D10",
+  stroke: "var(--background)",
   strokeWidth: 2,
 } as const;
 const BAR_TOOLTIP_CURSOR = { fill: "hsl(var(--muted))", opacity: 0.3 } as const;
@@ -112,7 +112,7 @@ function StatCard({
     primary: "text-primary",
     accent: "text-accent",
     destructive: "text-destructive",
-    muted: "text-[#FFF1F1]",
+    muted: "text-warning",
   };
 
   return (

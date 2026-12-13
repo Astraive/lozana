@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Sheet, SheetContent } from "@/components/ui/sheet";
+import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -146,14 +146,17 @@ export function SpanDetailPanel({
   };
 
   const checkpoints = span.checkpoints || [];
-  const processSteps = span.process || [];
-  const hasError = Boolean(span.error_type || span.error_message || span.error_stack);
+  const processSteps = span.processes ?? span.process ?? [];
+  const errorType = span.error?.type ?? span.error_type;
+  const errorMessage = span.error?.message ?? span.error_message;
+  const errorStack = span.error?.stack ?? span.error_stack;
+  const hasError = Boolean(errorType || span.error?.code || errorMessage || errorStack);
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent className="w-full sm:max-w-xl overflow-y-auto p-0 flex flex-col">
         {/* Header */}
-        <div className="p-5 border-b border-border bg-card/80 sticky top-0 z-20 backdrop-blur">
+        <div className="p-5 pr-12 border-b border-border bg-card/80 sticky top-0 z-20 backdrop-blur">
           <div className="flex items-start justify-between gap-3">
             <div className="space-y-1">
               <div className="flex items-center gap-2 flex-wrap">
@@ -179,9 +182,9 @@ export function SpanDetailPanel({
                 )}
               </div>
 
-              <h2 className="text-sm font-bold font-mono text-foreground truncate max-w-md pt-1">
+              <SheetTitle className="text-sm font-bold font-mono text-foreground truncate max-w-md pt-1 normal-case tracking-normal">
                 {span.name}
-              </h2>
+              </SheetTitle>
               <p className="text-[11px] text-muted-foreground font-mono">
                 Offset: +{span.start_offset_ms}ms • Timestamp: {span.timestamp}
               </p>
@@ -340,7 +343,7 @@ export function SpanDetailPanel({
                           Step {step.step || idx + 1}: {step.name}
                         </span>
                         <Badge variant="secondary" className="text-[10px] font-mono">
-                          {step.status}
+                          {String(step.outcome ?? step.status ?? step.status_code ?? "ok")}
                         </Badge>
                       </div>
                       {step.duration_ms !== undefined && (
@@ -398,17 +401,17 @@ export function SpanDetailPanel({
                 <div className="flex items-center gap-2 text-red-400">
                   <AlertTriangle className="h-4 w-4" />
                   <span className="font-mono font-bold text-xs">
-                    {span.error_type || "Span Error"}
+                    {errorType || "Span Error"}
                   </span>
                 </div>
                 <p className="text-xs text-foreground font-mono">
-                  {span.error_message || "Execution error encountered during span execution"}
+                  {errorMessage || "Execution error encountered during span execution"}
                 </p>
               </div>
 
-              {span.error_stack && (
+              {errorStack && (
                 <pre className="p-3 rounded bg-muted/70 text-[11px] font-mono overflow-x-auto text-red-300 border border-border/70 leading-relaxed">
-                  {span.error_stack}
+                  {errorStack}
                 </pre>
               )}
             </TabsContent>

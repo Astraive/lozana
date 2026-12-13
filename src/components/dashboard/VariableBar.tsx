@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useDashboardStore } from "@/stores/dashboard.store";
 import { queryLqlEvents } from "@/lib/api/events";
@@ -10,6 +10,78 @@ import {
   getVariableFallbackOptions,
   loadVariableOptions,
 } from "@/lib/dashboard-variable-options";
+
+const TEXTBOX_DEBOUNCE_MS = 250;
+
+interface TextboxVariableInputProps {
+  value: string;
+  onCommit: (value: string) => void;
+}
+
+function TextboxVariableInput({ value, onCommit }: TextboxVariableInputProps) {
+  const [prevValue, setPrevValue] = useState(value);
+  const [draft, setDraft] = useState(value);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastCommittedRef = useRef(value);
+  const onCommitRef = useRef(onCommit);
+
+  useEffect(() => {
+    onCommitRef.current = onCommit;
+  }, [onCommit]);
+
+  const clearTimer = useCallback(() => {
+    if (timerRef.current !== null) {
+      globalThis.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+  }, []);
+
+  if (prevValue !== value) {
+    setPrevValue(value);
+    setDraft(value);
+  }
+
+  useEffect(() => {
+    clearTimer();
+    lastCommittedRef.current = value;
+  }, [value, clearTimer]);
+
+  useEffect(() => clearTimer, [clearTimer]);
+
+  const commit = useCallback(
+    (nextValue: string) => {
+      clearTimer();
+      if (nextValue === lastCommittedRef.current) return;
+      lastCommittedRef.current = nextValue;
+      onCommitRef.current(nextValue);
+    },
+    [clearTimer]
+  );
+
+  const handleChange = (nextValue: string) => {
+    setDraft(nextValue);
+    clearTimer();
+    timerRef.current = globalThis.setTimeout(() => {
+      timerRef.current = null;
+      commit(nextValue);
+    }, TEXTBOX_DEBOUNCE_MS);
+  };
+
+  return (
+    <Input
+      value={draft}
+      onChange={(e) => handleChange(e.target.value)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          commit(draft);
+        }
+      }}
+      onBlur={() => commit(draft)}
+      placeholder="value..."
+      className="h-7 w-28 text-xs font-mono bg-background"
+    />
+  );
+}
 
 interface VariableBarProps {
   variables: DashboardVariable[];
@@ -29,7 +101,7 @@ export function VariableBar({ variables }: VariableBarProps) {
     () =>
       loadVariableOptions(
         variables,
-        (query) => queryLqlEvents(query, {}, 50),
+        (query, signal) => queryLqlEvents(query, {}, 50, undefined, signal),
         (name, options, error) => {
           setDynamicOptions((prev) => ({ ...prev, [name]: options }));
           setQueryErrors((prev) => {
@@ -79,11 +151,9 @@ export function VariableBar({ variables }: VariableBarProps) {
             )}
 
             {v.type === "textbox" ? (
-              <Input
+              <TextboxVariableInput
                 value={currentValue}
-                onChange={(e) => setVariableValue(v.name, e.target.value)}
-                placeholder="value..."
-                className="h-7 w-28 text-xs font-mono bg-background"
+                onCommit={(nextValue) => setVariableValue(v.name, nextValue)}
               />
             ) : (
               <select

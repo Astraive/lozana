@@ -1,60 +1,98 @@
 // @vitest-environment jsdom
 import React, { Profiler } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { LiveTailView } from "@/components/live/LiveTailView";
 import { LiveStreamClient } from "@/lib/api/streaming";
 import { useAppStore } from "@/stores/app.store";
 
-class MockWebSocket {
-  static instances: MockWebSocket[] = [];
-  onopen: (() => void) | null = null;
-  onmessage: ((event: { data: string }) => void) | null = null;
-  onerror: (() => void) | null = null;
-  onclose: (() => void) | null = null;
+function createEventLine(overrides: Record<string, unknown> = {}): string {
+  const id = String(overrides.event_id ?? `evt-${Math.random()}`);
+  return JSON.stringify({
+    event_id: id,
+    timestamp: "2026-08-24T12:00:00Z",
+    service: "checkout",
+    kind: "log",
+    level: "info",
+    event: `event.${id}`,
+    outcome: "ok",
+    event_state: "completed",
+    ...overrides,
+  });
+}
 
-  constructor(
-    readonly url: string,
-    readonly protocols: string[]
-  ) {
-    MockWebSocket.instances.push(this);
-  }
+function createControlledNdjsonResponse() {
+  const encoder = new TextEncoder();
+  const queue: Array<Uint8Array | null> = [];
+  let waitingResolve: ((result: { done: boolean; value?: Uint8Array }) => void) | null = null;
+  let closed = false;
 
-  close(): void {}
+  const pushChunk = (text: string) => {
+    const chunk = encoder.encode(text);
+    if (waitingResolve) {
+      const resolve = waitingResolve;
+      waitingResolve = null;
+      resolve({ done: false, value: chunk });
+    } else {
+      queue.push(chunk);
+    }
+  };
 
-  open(): void {
-    this.onopen?.();
-  }
+  const pushLine = (line: string) => {
+    pushChunk(`${line}\n`);
+  };
 
-  emitEvent(overrides: Record<string, unknown> = {}): void {
-    const id = String(overrides.event_id ?? `evt-${Math.random()}`);
-    this.onmessage?.({
-      data: JSON.stringify({
-        event_id: id,
-        timestamp: "2026-08-24T12:00:00Z",
-        service: "checkout",
-        kind: "log",
-        level: "info",
-        event: `event.${id}`,
-        outcome: "ok",
-        event_state: "completed",
-        ...overrides,
-      }),
-    });
-  }
+  const pushEvent = (overrides: Record<string, unknown> = {}) => {
+    pushLine(createEventLine(overrides));
+  };
 
-  emitError(): void {
-    this.onerror?.();
-  }
+  const pushEvents = (items: Array<Record<string, unknown>>) => {
+    pushChunk(`${items.map((item) => createEventLine(item)).join("\n")}\n`);
+  };
 
-  emitClose(): void {
-    this.onclose?.();
-  }
+  const close = () => {
+    closed = true;
+    if (waitingResolve) {
+      const resolve = waitingResolve;
+      waitingResolve = null;
+      resolve({ done: true, value: undefined });
+    } else {
+      queue.push(null);
+    }
+  };
 
-  emitMessage(data: string): void {
-    this.onmessage?.({ data });
-  }
+  const response = {
+    ok: true,
+    status: 200,
+    statusText: "OK",
+    body: {
+      getReader() {
+        return {
+          read(): Promise<{ done: boolean; value?: Uint8Array }> {
+            if (queue.length > 0) {
+              const next = queue.shift();
+              if (next === null || next === undefined) {
+                return Promise.resolve({ done: true, value: undefined });
+              }
+              return Promise.resolve({ done: false, value: next });
+            }
+            if (closed) {
+              return Promise.resolve({ done: true, value: undefined });
+            }
+            return new Promise((resolve) => {
+              waitingResolve = resolve;
+            });
+          },
+          cancel() {
+            close();
+          },
+        };
+      },
+    },
+  } as unknown as Response;
+
+  return { response, pushLine, pushEvent, pushEvents, close };
 }
 
 const DEFAULTS = {
@@ -66,61 +104,56 @@ const DEFAULTS = {
   activeEnvironment: "all" as const,
 };
 
-let rafCallbacks: Map<number, FrameRequestCallback>;
-let nextRafId: number;
-let cancelledRafIds: number[];
-
-function flushAnimationFrames() {
-  const entries = Array.from(rafCallbacks.entries());
-  rafCallbacks.clear();
-  for (const [, cb] of entries) {
-    cb(performance.now());
-  }
-}
-
 function renderLiveTail(ui: React.ReactNode = <LiveTailView />) {
   return render(<MemoryRouter>{ui}</MemoryRouter>);
 }
 
-beforeEach(() => {
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  MockWebSocket.instances = [];
-  rafCallbacks = new Map();
-  nextRafId = 0;
-  cancelledRafIds = [];
-
-  vi.stubGlobal("WebSocket", MockWebSocket);
-  vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
-    const id = ++nextRafId;
-    rafCallbacks.set(id, cb);
-    return id;
-  });
-  vi.stubGlobal("cancelAnimationFrame", (id: number) => {
-    cancelledRafIds.push(id);
-    rafCallbacks.delete(id);
-  });
-
-  useAppStore.setState({ ...DEFAULTS });
-});
-
-afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
-  vi.unstubAllGlobals();
-  useAppStore.setState({ ...DEFAULTS });
-});
-
 describe("LiveTailView batching, caching, and virtualization", () => {
+  let rafCallbacks: Map<number, FrameRequestCallback>;
+  let nextRafId: number;
+  let cancelledRafIds: number[];
+
+  function flushAnimationFrames() {
+    const entries = Array.from(rafCallbacks.entries());
+    rafCallbacks.clear();
+    for (const [, cb] of entries) {
+      cb(performance.now());
+    }
+  }
+
   beforeEach(() => {
+    (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    rafCallbacks = new Map();
+    nextRafId = 0;
+    cancelledRafIds = [];
+
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      const id = ++nextRafId;
+      rafCallbacks.set(id, cb);
+      return id;
+    });
+    vi.stubGlobal("cancelAnimationFrame", (id: number) => {
+      cancelledRafIds.push(id);
+      rafCallbacks.delete(id);
+    });
+
     useAppStore.setState({
-      wsUrl: "ws://localhost:9308/ws/tail",
-      apiKey: "",
+      ...DEFAULTS,
       activeCollector: "local",
-      activeEnvironment: "all",
     });
   });
 
-  it("coalesces bursts of incoming events into a single requestAnimationFrame flush", () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    useAppStore.setState({ ...DEFAULTS });
+  });
+
+  it("coalesces bursts of incoming events into a single requestAnimationFrame flush", async () => {
+    const stream = createControlledNdjsonResponse();
+    vi.stubGlobal("fetch", vi.fn(async () => stream.response));
+
     let renderCount = 0;
     const onRender: React.ProfilerOnRenderCallback = () => {
       renderCount++;
@@ -134,25 +167,25 @@ describe("LiveTailView batching, caching, and virtualization", () => {
       </Profiler>
     );
 
-    const socket = MockWebSocket.instances[0]!;
-    act(() => {
-      socket.open();
+    await waitFor(() => {
+      expect(screen.getByText("connected")).toBeTruthy();
     });
 
     renderCount = 0;
     getEventsSpy.mockClear();
 
-    // Emit 25 separate messages before the animation frame fires
-    for (let i = 0; i < 25; i++) {
-      act(() => {
-        socket.emitEvent({ event_id: `burst-${i}`, event: `msg-${i}` });
-      });
-    }
+    // Emit 25 events in a burst before the animation frame fires
+    stream.pushEvents(
+      Array.from({ length: 25 }, (_, i) => ({ event_id: `burst-${i}`, event: `msg-${i}` }))
+    );
+
+    await waitFor(() => {
+      expect(rafCallbacks.size).toBe(1);
+    });
 
     // No render or getEvents copy should have occurred before rAF flushes
     expect(renderCount).toBe(0);
     expect(getEventsSpy).toHaveBeenCalledTimes(0);
-    expect(rafCallbacks.size).toBe(1);
 
     act(() => {
       flushAnimationFrames();
@@ -160,20 +193,23 @@ describe("LiveTailView batching, caching, and virtualization", () => {
 
     expect(renderCount).toBe(1);
     expect(getEventsSpy).toHaveBeenCalledTimes(1);
+    stream.close();
   });
 
-  it("cancels pending animation frames on clear and on unmount", () => {
+  it("cancels pending animation frames on clear and on unmount", async () => {
+    const stream = createControlledNdjsonResponse();
+    vi.stubGlobal("fetch", vi.fn(async () => stream.response));
+
     const view = renderLiveTail();
-    const socket = MockWebSocket.instances[0]!;
-    act(() => {
-      socket.open();
+    await waitFor(() => {
+      expect(screen.getByText("connected")).toBeTruthy();
     });
 
     // Queue a pending frame and click Clear before it fires
-    act(() => {
-      socket.emitEvent({ event_id: "evt-clear-1" });
+    stream.pushEvent({ event_id: "evt-clear-1" });
+    await waitFor(() => {
+      expect(rafCallbacks.size).toBe(1);
     });
-    expect(rafCallbacks.size).toBe(1);
     const firstFrameId = nextRafId;
 
     act(() => {
@@ -183,22 +219,25 @@ describe("LiveTailView batching, caching, and virtualization", () => {
     expect(rafCallbacks.size).toBe(0);
 
     // Queue another frame and unmount before it fires
-    act(() => {
-      socket.emitEvent({ event_id: "evt-unmount-1" });
+    stream.pushEvent({ event_id: "evt-unmount-1" });
+    await waitFor(() => {
+      expect(rafCallbacks.size).toBe(1);
     });
-    expect(rafCallbacks.size).toBe(1);
     const secondFrameId = nextRafId;
 
     view.unmount();
     expect(cancelledRafIds).toContain(secondFrameId);
     expect(rafCallbacks.size).toBe(0);
+    stream.close();
   });
 
-  it("virtualizes large event lists and updates the visible slice on scroll", () => {
+  it("virtualizes large event lists and updates the visible slice on scroll", async () => {
+    const stream = createControlledNdjsonResponse();
+    vi.stubGlobal("fetch", vi.fn(async () => stream.response));
+
     const view = renderLiveTail();
-    const socket = MockWebSocket.instances[0]!;
-    act(() => {
-      socket.open();
+    await waitFor(() => {
+      expect(screen.getByText("connected")).toBeTruthy();
     });
 
     // Disable auto-scroll so we stay at top (scrollTop = 0)
@@ -207,10 +246,14 @@ describe("LiveTailView batching, caching, and virtualization", () => {
     });
 
     // Emit 400 events (exceeds 600px default viewport / 28px row + 20 overscan = ~42 rows)
+    stream.pushEvents(
+      Array.from({ length: 400 }, (_, i) => ({ event_id: `virt-${i}`, event: `row-item-${i}` }))
+    );
+
+    await waitFor(() => {
+      expect(rafCallbacks.size).toBe(1);
+    });
     act(() => {
-      for (let i = 0; i < 400; i++) {
-        socket.emitEvent({ event_id: `virt-${i}`, event: `row-item-${i}` });
-      }
       flushAnimationFrames();
     });
 
@@ -231,24 +274,31 @@ describe("LiveTailView batching, caching, and virtualization", () => {
     expect(view.queryByText("row-item-300")).not.toBeNull();
     const scrolledRows = scrollContainer.querySelectorAll(".cursor-pointer");
     expect(scrolledRows.length).toBeLessThan(60);
+    stream.close();
   });
 
-  it("supports pause/resume, regex filtering, keyword highlighting, and ring buffer resizing", () => {
+  it("supports pause/resume, regex filtering, keyword highlighting, and ring buffer resizing", async () => {
+    const stream = createControlledNdjsonResponse();
+    vi.stubGlobal("fetch", vi.fn(async () => stream.response));
+
     const view = renderLiveTail();
-    const socket = MockWebSocket.instances[0]!;
-    act(() => {
-      socket.open();
+    await waitFor(() => {
+      expect(screen.getByText("connected")).toBeTruthy();
     });
 
     // Emit 600 events into the default 1,000-capacity buffer
+    stream.pushEvents(
+      Array.from({ length: 600 }, (_, i) => ({
+        event_id: `evt-${i}`,
+        event: i === 599 ? "panic-at-checkout" : `normal-op-${i}`,
+        level: i === 599 ? "error" : "info",
+      }))
+    );
+
+    await waitFor(() => {
+      expect(rafCallbacks.size).toBe(1);
+    });
     act(() => {
-      for (let i = 0; i < 600; i++) {
-        socket.emitEvent({
-          event_id: `evt-${i}`,
-          event: i === 599 ? "panic-at-checkout" : `normal-op-${i}`,
-          level: i === 599 ? "error" : "info",
-        });
-      }
       flushAnimationFrames();
     });
 
@@ -258,8 +308,9 @@ describe("LiveTailView batching, caching, and virtualization", () => {
     });
     expect(view.getByRole("button", { name: /resume stream/i })).toBeTruthy();
 
-    act(() => {
-      socket.emitEvent({ event_id: "evt-while-paused", event: "dropped-while-paused" });
+    stream.pushEvent({ event_id: "evt-while-paused", event: "dropped-while-paused" });
+    await act(async () => {
+      await Promise.resolve();
       flushAnimationFrames();
     });
     expect(view.queryByText("dropped-while-paused")).toBeNull();
@@ -285,146 +336,277 @@ describe("LiveTailView batching, caching, and virtualization", () => {
     expect(view.queryByText("panic-at-checkout")).not.toBeNull();
     expect(view.queryByText("normal-op-598")).toBeNull();
 
-    // Keyword highlight applies amber highlight styling
+    // Keyword highlight applies semantic highlight styling
     const highlightInput = view.getByPlaceholderText("Highlight keyword (e.g. panic, 500)...");
     act(() => {
       fireEvent.change(highlightInput, { target: { value: "PANIC" } });
     });
     const highlightedRow = view.getByText("panic-at-checkout").closest(".cursor-pointer");
-    expect(highlightedRow?.className).toContain("border-amber-400");
+    expect(highlightedRow?.className).toContain("bg-log-highlight-bg");
+    expect(highlightedRow?.className).toContain("border-warning");
+    stream.close();
   });
 });
 
-describe("LiveTailView error and status states", () => {
-  it("attempts a WebSocket connection on default localhost with an API key", () => {
+describe("LiveTailView", () => {
+  beforeEach(() => {
+    (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     useAppStore.setState({
-      wsUrl: "ws://localhost:9308/ws/tail",
-      apiKey: "lz_local_key",
+      ...DEFAULTS,
+      apiKey: "lz_sec_live_kadmin_testsecret",
+      activeEnvironment: "production",
     });
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    useAppStore.setState({ ...DEFAULTS });
+  });
+
+  it("defaults to NDJSON /tail, shows /tail (NDJSON) endpoint, and streams events", async () => {
+    const stream = createControlledNdjsonResponse();
+    const fetchMock = vi.fn(async () => stream.response);
+    vi.stubGlobal("fetch", fetchMock);
 
     renderLiveTail();
 
-    expect(MockWebSocket.instances).toHaveLength(1);
-    expect(MockWebSocket.instances[0].url).toBe("ws://localhost:9308/ws/tail");
-    expect(MockWebSocket.instances[0].protocols).toEqual(["loza.tail.v1"]);
-    expect(screen.queryByRole("alert")).toBeNull();
+    await waitFor(() => {
+      expect(screen.getByText("connected")).toBeTruthy();
+    });
+
+    expect(screen.getByText("Waiting for live wide events to stream...")).toBeTruthy();
+    expect(screen.getByText("Endpoint: /tail (NDJSON)")).toBeTruthy();
+    expect(screen.queryByText(/:9308/)).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("http://localhost:9308/tail");
+    expect((init.headers as Record<string, string>)["Authorization"]).toBe(
+      "Bearer lz_sec_live_kadmin_testsecret"
+    );
+    expect((init.headers as Record<string, string>)["X-Loza-Env"]).toBe("production");
+
+    stream.pushLine(
+      JSON.stringify({
+        event_id: "evt-live-1",
+        timestamp: "2026-12-11T10:15:00Z",
+        service: "checkout",
+        level: "info",
+        event: "order.created",
+      })
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("order.created")).toBeTruthy();
+      expect(screen.getByText("checkout")).toBeTruthy();
+    });
+
+    stream.close();
   });
 
-  it("displays the exact TLS validation error for non-loopback ws:// endpoints with an API key", () => {
+  it("supports pause/resume and client-side filtering", async () => {
+    const stream = createControlledNdjsonResponse();
+    vi.stubGlobal("fetch", vi.fn(async () => stream.response));
+
+    renderLiveTail();
+
+    await waitFor(() => {
+      expect(screen.getByText("connected")).toBeTruthy();
+    });
+
+    stream.pushLine(
+      JSON.stringify({
+        event_id: "evt-1",
+        timestamp: "2026-12-11T10:15:00Z",
+        service: "checkout",
+        level: "error",
+        event: "payment.failed",
+      })
+    );
+    stream.pushLine(
+      JSON.stringify({
+        event_id: "evt-2",
+        timestamp: "2026-12-11T10:15:01Z",
+        service: "billing",
+        level: "info",
+        event: "invoice.sent",
+      })
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("payment.failed")).toBeTruthy();
+      expect(screen.getByText("invoice.sent")).toBeTruthy();
+    });
+
+    // Pause stream
+    fireEvent.click(screen.getByRole("button", { name: /pause stream/i }));
+    await waitFor(() => {
+      expect(screen.getByText("paused")).toBeTruthy();
+    });
+
+    // Resume stream
+    fireEvent.click(screen.getByRole("button", { name: /resume stream/i }));
+    await waitFor(() => {
+      expect(screen.getByText("connected")).toBeTruthy();
+    });
+
+    // Regex filter
+    const regexInput = screen.getByPlaceholderText("Regex search filter...");
+    fireEvent.change(regexInput, { target: { value: "payment" } });
+
+    await waitFor(() => {
+      expect(screen.getByText("payment.failed")).toBeTruthy();
+      expect(screen.queryByText("invoice.sent")).toBeNull();
+    });
+
+    stream.close();
+  });
+
+  it("displays an error panel on 401 with Reconnect and Settings link, and clears it after Reconnect succeeds", async () => {
+    const stream = createControlledNdjsonResponse();
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 401,
+        statusText: "Unauthorized",
+      } as unknown as Response)
+      .mockResolvedValueOnce(stream.response);
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderLiveTail();
+
+    await waitFor(() => {
+      expect(screen.getByText("error")).toBeTruthy();
+      const alert = screen.getByRole("alert");
+      expect(within(alert).getByText("Live tail connection failed")).toBeTruthy();
+      expect(within(alert).getByText("HTTP 401: Unauthorized")).toBeTruthy();
+      expect(within(alert).getByText("Endpoint: /tail (NDJSON)")).toBeTruthy();
+      expect(within(alert).getByRole("link", { name: /check settings/i }).getAttribute("href")).toBe(
+        "/settings"
+      );
+    });
+
+    const alert = screen.getByRole("alert");
+    fireEvent.click(within(alert).getByRole("button", { name: /reconnect/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText("connected")).toBeTruthy();
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+
+    stream.close();
+  });
+
+  it("displays an error panel on 403 and network failures", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 403,
+        statusText: "Forbidden",
+      } as unknown as Response)
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderLiveTail();
+
+    await waitFor(() => {
+      expect(screen.getByText("error")).toBeTruthy();
+      expect(screen.getByRole("alert").textContent).toContain("HTTP 403: Forbidden");
+    });
+
+    fireEvent.click(within(screen.getByRole("alert")).getByRole("button", { name: /reconnect/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText("error")).toBeTruthy();
+      expect(screen.getByRole("alert").textContent).toContain("Failed to fetch");
+    });
+  });
+
+  it("displays the exact TLS validation error for non-loopback http:// endpoints with an API key", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
     useAppStore.setState({
-      wsUrl: "ws://collector.example.com/ws/tail",
+      collectorUrl: "http://collector.example.com",
       apiKey: "lz_remote_key",
     });
 
     renderLiveTail();
 
-    expect(MockWebSocket.instances).toHaveLength(0);
-    const alert = screen.getByRole("alert");
-    expect(within(alert).getByText("Live tail connection failed")).toBeTruthy();
-    expect(
-      within(alert).getByText(
-        "Plaintext endpoints are only allowed on localhost; use https:// or wss:// for collector.example.com"
-      )
-    ).toBeTruthy();
-    expect(
-      within(alert).getByText("Endpoint: ws://collector.example.com/ws/tail (WebSocket)")
-    ).toBeTruthy();
-    expect(within(alert).getByRole("button", { name: /reconnect/i })).toBeTruthy();
-    const settingsLink = within(alert).getByRole("link", { name: /check settings/i });
-    expect(settingsLink.getAttribute("href")).toBe("/settings");
+    await waitFor(() => {
+      const alert = screen.getByRole("alert");
+      expect(within(alert).getByText("Live tail connection failed")).toBeTruthy();
+      expect(
+        within(alert).getByText(
+          "Plaintext endpoints are only allowed on localhost; use https:// or wss:// for collector.example.com"
+        )
+      ).toBeTruthy();
+      expect(within(alert).getByText("Endpoint: /tail (NDJSON)")).toBeTruthy();
+      expect(within(alert).getByRole("button", { name: /reconnect/i })).toBeTruthy();
+      expect(within(alert).getByRole("link", { name: /check settings/i }).getAttribute("href")).toBe(
+        "/settings"
+      );
+    });
+
+    expect(fetchMock).not.toHaveBeenCalled();
     expect(screen.queryByText(/Waiting for live wide events/i)).toBeNull();
   });
 
-  it("shows the error panel with configured endpoint when Collector is unreachable and buffer is empty", () => {
-    useAppStore.setState({
-      wsUrl: "ws://localhost:9315/ws/tail",
-      apiKey: "",
-    });
+  it("keeps buffered events visible and shows a dismissible inline error banner when stream errors mid-session", async () => {
+    const stream = createControlledNdjsonResponse();
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(stream.response)
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 401,
+        statusText: "Unauthorized",
+      } as unknown as Response);
+    vi.stubGlobal("fetch", fetchMock);
 
     renderLiveTail();
 
-    const socket = MockWebSocket.instances[0];
-    act(() => {
-      socket.emitError();
-      socket.emitClose();
+    await waitFor(() => {
+      expect(screen.getByText("connected")).toBeTruthy();
     });
 
-    const alert = screen.getByRole("alert");
-    expect(within(alert).getByText("Live tail connection failed")).toBeTruthy();
-    expect(within(alert).getByText("WebSocket connection error")).toBeTruthy();
-    expect(
-      within(alert).getByText("Endpoint: ws://localhost:9315/ws/tail (WebSocket)")
-    ).toBeTruthy();
-    expect(within(alert).getByRole("link", { name: /check settings/i }).getAttribute("href")).toBe(
-      "/settings"
+    stream.pushLine(
+      JSON.stringify({
+        event_id: "evt-buffered-1",
+        timestamp: "2026-12-11T21:45:00Z",
+        level: "info",
+        service: "checkout",
+        message: "order.created",
+      })
     );
-    expect(screen.queryByText(/:9308/)).toBeNull();
 
-    // Clicking Reconnect initiates a fresh socket attempt.
-    fireEvent.click(within(alert).getByRole("button", { name: /reconnect/i }));
-    expect(MockWebSocket.instances).toHaveLength(2);
-  });
-
-  it("keeps buffered events visible and shows a dismissible inline error banner when stream errors mid-session", () => {
-    useAppStore.setState({
-      wsUrl: "ws://localhost:9315/ws/tail",
-      apiKey: "",
+    await waitFor(() => {
+      expect(screen.getByText("order.created")).toBeTruthy();
     });
-
-    renderLiveTail();
-
-    const socket = MockWebSocket.instances[0];
-    act(() => {
-      socket.open();
-      socket.emitMessage(
-        JSON.stringify({
-          event_id: "evt-1",
-          timestamp: "2026-12-11T21:45:00Z",
-          level: "info",
-          service: "checkout",
-          message: "order.created",
-        })
-      );
-      flushAnimationFrames();
-    });
-
-    expect(screen.getByText("order.created")).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
 
-    act(() => {
-      socket.emitError();
-      socket.emitClose();
+    // Trigger a reconnect that fails with 401 while buffered events are present.
+    fireEvent.change(screen.getByPlaceholderText("Filter by service..."), {
+      target: { value: "checkout" },
     });
 
-    // Buffered event stays visible alongside the inline alert banner.
-    expect(screen.getByText("order.created")).toBeTruthy();
-    const banner = screen.getByRole("alert");
-    expect(within(banner).getByText("WebSocket connection error")).toBeTruthy();
-    expect(within(banner).getByRole("button", { name: /reconnect/i })).toBeTruthy();
-    expect(within(banner).getByRole("link", { name: /check settings/i }).getAttribute("href")).toBe(
-      "/settings"
-    );
+    await waitFor(() => {
+      expect(screen.getByText("order.created")).toBeTruthy();
+      const banner = screen.getByRole("alert");
+      expect(within(banner).getByText("HTTP 401: Unauthorized")).toBeTruthy();
+      expect(within(banner).getByRole("button", { name: /reconnect/i })).toBeTruthy();
+      expect(within(banner).getByRole("link", { name: /check settings/i }).getAttribute("href")).toBe(
+        "/settings"
+      );
+    });
 
     // Dismissing the banner hides it while keeping buffered events visible.
-    fireEvent.click(within(banner).getByRole("button", { name: /dismiss error/i }));
+    fireEvent.click(within(screen.getByRole("alert")).getByRole("button", { name: /dismiss error/i }));
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.getByText("order.created")).toBeTruthy();
-  });
 
-  it("displays the configured WebSocket URL instead of hardcoded :9308 when connected and waiting", () => {
-    useAppStore.setState({
-      wsUrl: "ws://127.0.0.1:9444/ws/tail",
-      apiKey: "",
-    });
-
-    renderLiveTail();
-
-    act(() => {
-      MockWebSocket.instances[0].open();
-    });
-
-    expect(screen.getByText("Waiting for live wide events to stream...")).toBeTruthy();
-    expect(screen.getByText("Endpoint: ws://127.0.0.1:9444/ws/tail (WebSocket)")).toBeTruthy();
-    expect(screen.queryByText(/:9308/)).toBeNull();
+    stream.close();
   });
 });

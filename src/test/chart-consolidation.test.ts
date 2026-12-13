@@ -10,7 +10,6 @@ import {
 } from "recharts";
 import { TimeSeriesPanel } from "@/components/panels/TimeSeriesPanel";
 import { TimeSeriesChart, type TimeSeriesChartProps } from "@/components/charts/TimeSeriesChart";
-import { LozaLineChart } from "@/components/charts/loza-line-chart";
 import type { Panel } from "@/types/dashboard";
 import type { QueryResult } from "@/types/event";
 
@@ -46,19 +45,6 @@ const baseProps = {
 };
 
 describe("line chart consolidation", () => {
-  it("LozaLineChart delegates to the shared TimeSeriesChart implementation", () => {
-    const rendered = LozaLineChart(baseProps) as Element;
-
-    // Before the fix LozaLineChart returned its own <div>/<RechartsLineChart>
-    // tree. After consolidation it renders the shared component directly.
-    expect(rendered.type).toBe(TimeSeriesChart);
-    expect(rendered.props).toMatchObject({
-      ...baseProps,
-      gridVertical: false,
-      tooltipCursor: { stroke: "var(--border)" },
-    });
-  });
-
   it("TimeSeriesChart is the single implementation with configurable grid/cursor", () => {
     const rendered = renderTimeSeriesChart(baseProps);
 
