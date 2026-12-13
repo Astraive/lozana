@@ -332,7 +332,7 @@ export default function SettingsPage() {
         {/* Row 1 Left: Collector Authentication Card (promoted above the fold) */}
         <Card className="bg-card border-border flex flex-col">
           <CardHeader className="pb-3">
-            <CardTitle className="text-base font-semibold flex items-center gap-2">
+            <CardTitle as="h2" className="text-base font-semibold flex items-center gap-2">
               <div className="h-7 w-7 rounded-md bg-blue-500/10 flex items-center justify-center text-blue-400">
                 <Key className="h-4 w-4" />
               </div>
@@ -404,7 +404,7 @@ export default function SettingsPage() {
         <Card className="bg-card border-border flex flex-col">
           <CardHeader className="pb-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <CardTitle className="text-base font-semibold flex items-center gap-2 whitespace-nowrap">
+              <CardTitle as="h2" className="text-base font-semibold flex items-center gap-2 whitespace-nowrap">
                 <div className="h-7 w-7 rounded-md bg-primary/10 flex items-center justify-center text-primary shrink-0">
                   <Server className="h-4 w-4" />
                 </div>
@@ -491,7 +491,7 @@ export default function SettingsPage() {
         <Card className="bg-card border-border flex flex-col">
           <CardHeader className="pb-3">
             <div className="flex items-center justify-between">
-              <CardTitle className="text-base font-semibold flex items-center gap-2">
+              <CardTitle as="h2" className="text-base font-semibold flex items-center gap-2">
                 <div className="h-7 w-7 rounded-md bg-purple-500/10 flex items-center justify-center text-purple-400">
                   <BrainCircuit className="h-4 w-4" />
                 </div>
@@ -562,7 +562,7 @@ export default function SettingsPage() {
         {/* Row 2 Right: Environment & Tenancy Card */}
         <Card className="bg-card border-border flex flex-col">
           <CardHeader className="pb-3">
-            <CardTitle className="text-base font-semibold flex items-center gap-2">
+            <CardTitle as="h2" className="text-base font-semibold flex items-center gap-2">
               <div className="h-7 w-7 rounded-md bg-blue-500/10 flex items-center justify-center text-blue-400">
                 <Layers className="h-4 w-4" />
               </div>
@@ -601,7 +601,7 @@ export default function SettingsPage() {
         {/* Row 3 Full-Width: Database Connections Card */}
         <Card className="bg-card border-border md:col-span-2">
           <CardHeader className="pb-3">
-            <CardTitle className="text-base font-semibold flex items-center gap-2">
+            <CardTitle as="h2" className="text-base font-semibold flex items-center gap-2">
               <div className="h-7 w-7 rounded-md bg-emerald-500/10 flex items-center justify-center text-emerald-400">
                 <Layers className="h-4 w-4" />
               </div>
@@ -652,11 +652,10 @@ export default function SettingsPage() {
           </CardContent>
         </Card>
       </div>
-
       {/* UI Preferences Card */}
       <Card className="bg-card border-border">
         <CardHeader className="pb-3">
-          <CardTitle className="text-base font-semibold flex items-center gap-2">
+          <CardTitle as="h2" className="text-base font-semibold flex items-center gap-2">
             <div className="h-7 w-7 rounded-md bg-amber-500/10 flex items-center justify-center text-amber-400">
               <Palette className="h-4 w-4" />
             </div>
