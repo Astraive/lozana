@@ -122,7 +122,7 @@ describe("Alerts evaluator", () => {
     const dropsResult = await evaluateMonitor(dropsMonitor);
     expect(dropsResult.status).toBe("ok");
     expect(queryLqlEventsMock).toHaveBeenLastCalledWith(
-      'from events | where outcome = "dropped" | summarize count()',
+      'from events | where event_state = "dropped" | summarize count()',
       {},
       1000,
       undefined,

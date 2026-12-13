@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { Sheet, SheetContent } from "@/components/ui/sheet";
+import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import type { LozaEvent } from "@/types/event";
+import { getServiceName, normalizeLozaEvent } from "@/lib/events/normalize";
 import { writeTextWithFeedback } from "@/lib/clipboard";
 import { isLqlIdentifier } from "@/lib/lql/query-contract";
 
@@ -91,10 +92,32 @@ const CANONICAL_EVENT_KEYS = new Set([
   "event_version",
   "attrs",
   "process",
+  "processes",
   "checkpoints",
   "user",
   "tenant",
+  "workspace",
+  "organization",
+  "pii",
   "http",
+  "deployment",
+  "source",
+  "sdk",
+  "error",
+  "errors",
+  "groups",
+  "timers",
+  "links",
+  "collector",
+  "sampling",
+  "redaction",
+  "trace_flags",
+  "partial",
+  "partial_reason",
+  "delivery_attempts",
+  "event_name",
+  "http_method",
+  "http_path",
   "resource",
 ]);
 
@@ -192,14 +215,22 @@ export function EventDetailDrawer({
   if (mode === "docked" && !open) return null;
 
   const record = event as Record<string, unknown>;
-  const eventId = hasNonEmptyValue(record.event_id) ? String(record.event_id) : "";
-  const traceId = hasNonEmptyValue(record.trace_id) ? String(record.trace_id) : "";
-  const incidentId = hasNonEmptyValue(record.incident_id) ? String(record.incident_id) : "";
-  const service = hasNonEmptyValue(record.service) ? String(record.service) : "";
-  const level = hasNonEmptyValue(record.level) ? String(record.level).toLowerCase() : "";
-  const timestamp = hasNonEmptyValue(record.timestamp) ? String(record.timestamp) : "";
-  const durationMs = typeof record.duration_ms === "number" ? record.duration_ms : undefined;
-  const eventName = hasNonEmptyValue(record.event) ? String(record.event) : "";
+  const normalized = normalizeLozaEvent(event);
+  const eventId = normalized.event_id;
+  const traceId = normalized.trace_id || "";
+  const incidentId = normalized.incident_id || "";
+  const service = getServiceName(normalized.service, "");
+  const level = normalized.level ? normalized.level.toLowerCase() : "";
+  const timestamp = normalized.timestamp;
+  const durationMs = normalized.duration_ms;
+  const eventName = normalized.event;
+  const statusCode = normalized.status_code ?? normalized.http?.status_code;
+  const environment = normalized.deployment?.environment ?? normalized.environment ?? "";
+  const region = normalized.deployment?.region;
+  const host = normalized.http?.host;
+  const httpRoute = normalized.route ?? normalized.http?.route ?? normalized.path ?? normalized.http?.path ?? "";
+  const httpMethod = normalized.method ?? normalized.http?.method ?? "";
+  const eventError = normalized.error;
 
   const isCanonicalEvent = Boolean(eventId || eventName);
   const cortexTargetId = incidentId || traceId || eventId;
@@ -217,7 +248,7 @@ export function EventDetailDrawer({
     });
   };
 
-  const attrs = (record.attrs && typeof record.attrs === "object" ? record.attrs : {}) as Record<
+  const attrs = (normalized.attrs && typeof normalized.attrs === "object" ? normalized.attrs : {}) as Record<
     string,
     unknown
   >;
@@ -228,10 +259,10 @@ export function EventDetailDrawer({
       String(v).toLowerCase().includes(attrSearch.toLowerCase())
   );
 
-  const checkpoints = Array.isArray(record.checkpoints) ? record.checkpoints : [];
-  const processSteps = Array.isArray(record.process) ? record.process : [];
+  const checkpoints = Array.isArray(normalized.checkpoints) ? normalized.checkpoints : [];
+  const processSteps = Array.isArray(normalized.processes) ? normalized.processes : [];
   const hasError = Boolean(
-    record.error_type || record.error_code || record.error_message || record.error_stack
+    eventError?.type || eventError?.code || eventError?.message || eventError?.stack
   );
   const hasAttrs = Object.keys(attrs).length > 0;
   const hasLifecycle = checkpoints.length + processSteps.length > 0;
@@ -256,7 +287,7 @@ export function EventDetailDrawer({
   const queryRowFields = Object.entries(record).filter(([key, val]) => {
     if (val === undefined || val === null) return false;
     if (key === "attrs" && hasAttrs) return false;
-    if ((key === "checkpoints" || key === "process") && hasLifecycle) return false;
+    if ((key === "checkpoints" || key === "process" || key === "processes") && hasLifecycle) return false;
     return true;
   });
 
@@ -351,22 +382,21 @@ export function EventDetailDrawer({
     );
   };
 
-  const routeField = record.route ? "route" : "path";
-  const routeValue = String(record.route || record.path || "");
+  const routeField = normalized.route || normalized.http?.route ? "route" : "path";
 
   const overviewFields: { label: string; field: string; val: string }[] = [
     { label: "Event ID", field: "event_id", val: eventId },
     { label: "Trace ID", field: "trace_id", val: traceId },
-    { label: "Span ID", field: "span_id", val: record.span_id ? String(record.span_id) : "" },
+    { label: "Span ID", field: "span_id", val: normalized.span_id ? String(normalized.span_id) : "" },
     { label: "Incident ID", field: "incident_id", val: incidentId },
-    { label: "Environment", field: "environment", val: String(record.environment || "") },
-    { label: "Release", field: "release", val: String(record.release || "") },
-    { label: "Region", field: "region", val: String(record.region || "") },
-    { label: "Host", field: "host", val: String(record.host || "") },
-    { label: "Outcome", field: "outcome", val: String(record.outcome || "") },
-    { label: "Event State", field: "event_state", val: String(record.event_state || "") },
-    { label: "HTTP Route", field: routeField, val: routeValue },
-    { label: "HTTP Method", field: "method", val: String(record.method || "") },
+    { label: "Environment", field: "environment", val: environment },
+    { label: "Release", field: "release", val: String(normalized.release || "") },
+    { label: "Region", field: "region", val: region || "" },
+    { label: "Host", field: "host", val: host || "" },
+    { label: "Outcome", field: "outcome", val: String(normalized.outcome ?? record.outcome ?? "") },
+    { label: "Event State", field: "event_state", val: String(normalized.event_state ?? record.event_state ?? "") },
+    { label: "HTTP Route", field: routeField, val: httpRoute },
+    { label: "HTTP Method", field: "method", val: httpMethod },
   ];
 
   const showQuickActions =
@@ -414,9 +444,9 @@ export function EventDetailDrawer({
                       {durationMs.toFixed(durationMs < 10 ? 1 : 0)}ms
                     </Badge>
                   )}
-                  {Boolean(record.status_code) && (
+                  {Boolean(statusCode) && (
                     <Badge variant="outline" className="font-mono text-[11px] border-border bg-background/60">
-                      HTTP {String(record.status_code)}
+                      HTTP {String(statusCode)}
                     </Badge>
                   )}
                 </>
@@ -430,9 +460,18 @@ export function EventDetailDrawer({
               )}
             </div>
 
-            <h2 className="text-sm font-bold text-foreground font-mono truncate pt-0.5" title={inspectorTitle}>
-              {inspectorTitle}
-            </h2>
+            {isDocked ? (
+              <h2 className="text-sm font-bold text-foreground font-mono truncate pt-0.5" title={inspectorTitle}>
+                {inspectorTitle}
+              </h2>
+            ) : (
+              <SheetTitle
+                className="text-sm font-bold text-foreground font-mono truncate pt-0.5 normal-case tracking-normal"
+                title={inspectorTitle}
+              >
+                {inspectorTitle}
+              </SheetTitle>
+            )}
             {timestamp && (
               <p className="text-[11px] text-muted-foreground font-mono flex items-center gap-1 truncate">
                 <Clock className="h-3 w-3 shrink-0" />
@@ -589,7 +628,7 @@ export function EventDetailDrawer({
             )}
             {showLifecycleTab && (
               <TabsTrigger value="lifecycle" className="text-[11px] px-1">
-                Lifecycle
+                Lifecycle ({checkpoints.length + processSteps.length})
               </TabsTrigger>
             )}
             {showErrorTab && (
@@ -637,19 +676,19 @@ export function EventDetailDrawer({
                   ))}
                 </div>
 
-                {Boolean(record.message) && (
+                {Boolean(normalized.message) && (
                   <div className="bg-background/60 border border-border/70 p-3 rounded-lg space-y-1">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider">
                         Message
                       </span>
                       <div className="flex items-center gap-0.5">
-                        {renderFilterButtons("message", String(record.message))}
+                        {renderFilterButtons("message", String(normalized.message))}
                         <button
                           type="button"
                           title="Copy Message"
                           aria-label="Copy Message"
-                          onClick={() => handleCopy(String(record.message), "Message")}
+                          onClick={() => handleCopy(String(normalized.message), "Message")}
                           className="h-4 w-4 rounded bg-background border border-border text-muted-foreground hover:text-foreground flex items-center justify-center transition-colors"
                         >
                           {copiedKey === "Message" ? (
@@ -661,7 +700,7 @@ export function EventDetailDrawer({
                       </div>
                     </div>
                     <p className="text-xs font-mono text-foreground whitespace-pre-wrap break-words">
-                      {String(record.message)}
+                      {String(normalized.message)}
                     </p>
                   </div>
                 )}
@@ -787,7 +826,7 @@ export function EventDetailDrawer({
                             Step {step.step || idx + 1}: {String(step.name)}
                           </span>
                           <Badge variant="secondary" className="text-[10px] font-mono">
-                            {String(step.status)}
+                            {String(step.outcome ?? step.status ?? step.status_code ?? "ok")}
                           </Badge>
                         </div>
                         {step.duration_ms !== undefined && (
@@ -816,15 +855,15 @@ export function EventDetailDrawer({
                 <div className="flex items-center gap-2 text-red-400">
                   <AlertTriangle className="h-4 w-4" />
                   <span className="font-mono font-bold text-xs">
-                    {String(record.error_type || "Error")} ({String(record.error_code || "UNKNOWN")})
+                    {String(eventError?.type || "Error")} ({String(eventError?.code || "UNKNOWN")})
                   </span>
                 </div>
                 <p className="text-xs text-foreground font-mono">
-                  {String(record.error_message || record.message || "No error message provided")}
+                  {String(eventError?.message || normalized.message || "No error message provided")}
                 </p>
               </div>
 
-              {Boolean(record.error_stack) && (
+              {Boolean(eventError?.stack) && (
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between">
                     <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
@@ -833,7 +872,7 @@ export function EventDetailDrawer({
                     <Button
                       variant="ghost"
                       size="sm"
-                      onClick={() => handleCopy(String(record.error_stack), "stack")}
+                      onClick={() => handleCopy(String(eventError?.stack), "stack")}
                       className="h-6 text-xs gap-1"
                     >
                       {copiedKey === "stack" ? (
@@ -845,7 +884,7 @@ export function EventDetailDrawer({
                     </Button>
                   </div>
                   <pre className="p-3 rounded bg-muted/70 text-[11px] font-mono overflow-x-auto text-red-300 border border-border/70 leading-relaxed">
-                    {String(record.error_stack)}
+                    {String(eventError?.stack)}
                   </pre>
                 </div>
               )}
