@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
-import { ChevronDown, ChevronRight } from "lucide-react";
-import { CopyButton } from "@/components/common/CopyButton";
+import { Check, ChevronDown, ChevronRight, Copy } from "lucide-react";
+import { Button } from "@/components/ui/button";
 
 interface VirtualizedJsonViewProps {
   rows: Record<string, unknown>[];
@@ -39,6 +39,16 @@ export const VirtualizedJsonView = memo(function VirtualizedJsonView({
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(FALLBACK_VIEWPORT_HEIGHT);
   const [expandedIndices, setExpandedIndices] = useState<Set<number>>(() => new Set());
+  const [copied, setCopied] = useState(false);
+  const copyResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyResetTimerRef.current !== null) {
+        clearTimeout(copyResetTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const el = scrollContainerRef.current;
@@ -87,12 +97,31 @@ export const VirtualizedJsonView = memo(function VirtualizedJsonView({
     });
   }, []);
 
-  const getAllJson = useCallback(() => {
+  const handleCopyAll = useCallback(async () => {
+    let payload: string;
     try {
-      return JSON.stringify(rows, null, 2);
+      payload = JSON.stringify(rows, null, 2);
     } catch {
-      return "[]";
+      payload = "[]";
     }
+    try {
+      await navigator.clipboard.writeText(payload);
+    } catch {
+      const textarea = document.createElement("textarea");
+      textarea.value = payload;
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand("copy");
+      document.body.removeChild(textarea);
+    }
+    if (copyResetTimerRef.current !== null) {
+      clearTimeout(copyResetTimerRef.current);
+    }
+    setCopied(true);
+    copyResetTimerRef.current = setTimeout(() => {
+      setCopied(false);
+      copyResetTimerRef.current = null;
+    }, 2000);
   }, [rows]);
 
   const totalRows = rows.length;
@@ -114,7 +143,16 @@ export const VirtualizedJsonView = memo(function VirtualizedJsonView({
             ? "0 events"
             : `Showing ${startIndex + 1}–${endIndex} of ${totalRows} events`}
         </span>
-        <CopyButton text={getAllJson} className="h-6 w-6" />
+        <Button
+          variant="ghost"
+          size="icon"
+          className="h-6 w-6"
+          onClick={handleCopyAll}
+          title="Copy to clipboard"
+          aria-label="Copy to clipboard"
+        >
+          {copied ? <Check className="h-4 w-4 text-primary" /> : <Copy className="h-4 w-4" />}
+        </Button>
       </div>
 
       <div

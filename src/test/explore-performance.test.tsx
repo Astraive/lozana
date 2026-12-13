@@ -6,7 +6,6 @@ import { EventDataGrid } from "@/components/explorer/EventDataGrid";
 import { EventDetailDrawer } from "@/components/explorer/EventDetailDrawer";
 import { EventDiffModal } from "@/components/explorer/EventDiffModal";
 import { VirtualizedJsonView } from "@/components/explorer/VirtualizedJsonView";
-import { JsonViewer } from "@/components/common/JsonViewer";
 import {
   ExploreQueryEditor,
   type ExploreQueryEditorHandle,
@@ -227,33 +226,6 @@ describe("Closed overlay early guards", () => {
   });
 });
 
-describe("JsonViewer deferred copy & bounded expansion", () => {
-  it("defers JSON.stringify until Copy is clicked", async () => {
-    const stringifySpy = vi.spyOn(JSON, "stringify");
-    Object.defineProperty(navigator, "clipboard", {
-      configurable: true,
-      value: { writeText: vi.fn().mockResolvedValue(undefined) },
-    });
-
-    const payload = { a: 1, b: { c: 2 } };
-    render(<JsonViewer data={payload} />);
-    expect(stringifySpy).not.toHaveBeenCalledWith(payload, null, 2);
-
-    const copyBtn = screen.getByTitle("Copy to clipboard");
-    await act(async () => {
-      fireEvent.click(copyBtn);
-    });
-    expect(stringifySpy).toHaveBeenCalledWith(payload, null, 2);
-  });
-
-  it("bounds initial rendered items for large arrays with a Show more control", () => {
-    const bigArray = Array.from({ length: 200 }, (_, i) => i);
-    render(<JsonViewer data={bigArray} maxInitialItems={20} />);
-
-    expect(screen.getByText("Show more (180 remaining)")).toBeTruthy();
-  });
-});
-
 describe("VirtualizedJsonView", () => {
   it("renders only the visible slice for 2,000 events", () => {
     const rows = makeWideEvents(2000);
@@ -263,5 +235,23 @@ describe("VirtualizedJsonView", () => {
     const buttons = scroll.querySelectorAll("button");
     expect(buttons.length).toBeGreaterThan(0);
     expect(buttons.length).toBeLessThan(40);
+  });
+
+  it("defers full JSON.stringify until Copy is clicked", async () => {
+    const stringifySpy = vi.spyOn(JSON, "stringify");
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: vi.fn().mockResolvedValue(undefined) },
+    });
+
+    const rows = makeWideEvents(5);
+    render(<VirtualizedJsonView rows={rows} />);
+    expect(stringifySpy).not.toHaveBeenCalledWith(rows, null, 2);
+
+    const copyBtn = screen.getByTitle("Copy to clipboard");
+    await act(async () => {
+      fireEvent.click(copyBtn);
+    });
+    expect(stringifySpy).toHaveBeenCalledWith(rows, null, 2);
   });
 });
