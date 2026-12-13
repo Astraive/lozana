@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useAppStore } from "@/stores/app.store";
 import { LQL_LANGUAGE_ID } from "@/lib/lql/monaco-lql";
+import { initializeLqlMonaco } from "@/lib/lql/setup";
 import { PanelRenderer } from "@/components/panels/PanelRenderer";
 import type { Panel, PanelType } from "@/types/dashboard";
 import {
@@ -268,6 +269,7 @@ function PanelEditorForm({ panel, open, onOpenChange, onSave }: PanelEditorModal
                     language={LQL_LANGUAGE_ID}
                     theme={theme === "light" ? "lozana-light" : "lozana-dark"}
                     value={query}
+                    onMount={(_editor, monaco) => initializeLqlMonaco(monaco)}
                     onChange={(val) => setQuery(val || "")}
                     options={{
                       minimap: { enabled: false },

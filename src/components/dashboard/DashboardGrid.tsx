@@ -93,7 +93,7 @@ export function DashboardGrid({ dashboard, onEditPanel }: DashboardGridProps) {
         <div className="flex flex-col items-center justify-center p-12 border-2 border-dashed border-border rounded-xl space-y-3 text-center bg-card/40">
           <LayoutGrid className="h-10 w-10 text-muted-foreground/60" />
           <div>
-            <h3 className="text-sm font-semibold">No panels in this dashboard</h3>
+            <h2 className="text-sm font-semibold">No panels in this dashboard</h2>
             <p className="text-xs text-muted-foreground">
               Add your first visualization panel to start monitoring wide events
             </p>
