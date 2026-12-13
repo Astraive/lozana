@@ -599,7 +599,7 @@ export function EventDataGrid({
       );
     }
 
-    if (col === "status_code" || col === "http_status") {
+    if (col === "status_code" || col === "http.status_code" || col === "http_status") {
       const code = Number(val);
       if (isNaN(code) || code === 0) return <span className="text-muted-foreground/40">—</span>;
       let badgeClass = "bg-emerald-500/15 text-emerald-400 border-emerald-500/30";
@@ -613,6 +613,15 @@ export function EventDataGrid({
         <Badge variant="outline" className={`font-mono text-[10px] px-1.5 py-0 ${badgeClass}`}>
           {code}
         </Badge>,
+      );
+    }
+
+    if (col === "service" && typeof val === "object" && val !== null && "name" in val) {
+      const name = String((val as { name?: unknown }).name ?? "");
+      return (
+        <span className="font-mono text-xs truncate max-w-[240px] block" title={name}>
+          {name || "—"}
+        </span>
       );
     }
 

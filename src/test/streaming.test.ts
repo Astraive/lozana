@@ -768,14 +768,16 @@ describe("Filter-change reconnect", () => {
 describe("Streaming search caching and visibility optimizations", () => {
   it("caches JSON serialization and lowercase text per event object", () => {
     const evt: LozaEvent = {
+      schema_version: "v1",
+      event_version: "v1",
       event_id: "evt-cache-1",
       timestamp: "2026-08-24T04:15:00Z",
       service: "CheckoutAPI",
       event: "OrderCreated",
       kind: "event",
       level: "info",
-      outcome: "ok",
-      event_state: "completed",
+      outcome: "success",
+      event_state: "finished",
       message: "Payment Captured",
     };
 
