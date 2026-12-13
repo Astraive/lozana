@@ -1,178 +1,53 @@
 import type * as MonacoType from "monaco-editor";
+import { LQL_MANIFEST, type LqlAliasEntry } from "./lql-manifest.generated";
 import { formatLql } from "./format-lql";
 
 export const LQL_LANGUAGE_ID = "lql";
 
-export const LQL_KEYWORDS = [
-  "from",
-  "where",
-  "summarize",
-  "by",
-  "sort",
-  "asc",
-  "desc",
-  "nulls",
-  "take",
-  "limit",
-  "offset",
-  "distinct",
-  "project",
-  "extend",
-  "top",
-  "timeseries",
-  "and",
-  "or",
-  "not",
-  "in",
-  "between",
-  "as",
-  "true",
-  "false",
-  "null",
+function aliasesForCategory(category: LqlAliasEntry["category"]): string[] {
+  return LQL_MANIFEST.aliases
+    .filter((entry) => Object.is(entry.category, category))
+    .map((entry) => entry.alias);
+}
+
+export const LQL_KEYWORDS: string[] = [
+  ...LQL_MANIFEST.keywords,
+  ...aliasesForCategory("keyword"),
+  ...(LQL_MANIFEST.keywords.includes("nulls") ? [] : ["nulls"]),
 ];
 
-export const LQL_AGGREGATES = [
-  "count",
-  "sum",
-  "avg",
-  "min",
-  "max",
-  "p50",
-  "p95",
-  "p99",
-  "percentile",
-  "dcount",
-  "first",
-  "last",
+export const LQL_AGGREGATES: string[] = [
+  ...LQL_MANIFEST.aggregates,
+  ...aliasesForCategory("aggregate"),
 ];
 
-export const LQL_OPERATORS = [
-  "contains",
-  "has",
-  "startswith",
-  "endswith",
-  "matches",
+export const LQL_OPERATORS: string[] = [
+  ...LQL_MANIFEST.operators.infix,
+  ...aliasesForCategory("operator"),
 ];
 
-export const LQL_FUNCTIONS = [
-  "ago",
-  "bin",
-  "now",
-  "coalesce",
-  "if",
-  "isempty",
-  "isnotempty",
-  "strlen",
-  "tolower",
-  "toupper",
-  "trim",
-  "substring",
-  "replace",
-  "split",
-  "array_length",
-  "typeof",
-  "to_string",
-  "to_int",
-  "to_float",
-  "abs",
-  "round",
-  "floor",
-  "ceil",
-  "log",
-  "sqrt",
-];
+export const LQL_FUNCTIONS: string[] = LQL_MANIFEST.functions.map((fn) => fn.name);
 
-export const LQL_CANONICAL_FIELDS = [
-  "attrs",
-  "checkpoints",
-  "collector",
-  "delivery_attempts",
-  "deployment",
-  "deployment.environment",
-  "deployment.region",
-  "duration_ms",
-  "environment",
-  "error",
-  "error.cause",
-  "error.code",
-  "error.message",
-  "error.retriable",
-  "error.stack",
-  "error.type",
-  "errors",
-  "event",
-  "event_id",
-  "event_state",
-  "event_version",
-  "finished_at",
-  "groups",
-  "http",
-  "http.client_ip",
-  "http.host",
-  "http.method",
-  "http.path",
-  "http.route",
-  "http.status_code",
-  "http.url",
-  "http.user_agent",
-  "incident_id",
-  "kind",
-  "level",
-  "links",
-  "message",
-  "method",
-  "organization",
-  "organization.id",
-  "outcome",
-  "partial",
-  "partial_reason",
-  "path",
-  "pii",
-  "pii.classification",
-  "pii.redacted",
-  "pii.redaction_policy",
-  "processes",
-  "redaction",
-  "release",
-  "request_id",
-  "resource",
-  "route",
-  "sampling",
-  "schema_version",
-  "sdk",
-  "sdk.language",
-  "sdk.name",
-  "sdk.version",
-  "service",
-  "source",
-  "source.instance_id",
-  "source.sdk",
-  "span_id",
-  "started_at",
-  "status_code",
-  "tenant",
-  "tenant.id",
-  "timers",
-  "timestamp",
-  "trace_flags",
-  "trace_id",
-  "user",
-  "user.email",
-  "user.id",
-  "user.plan",
-  "version",
-  "workspace",
-  "workspace.id",
-];
+export const LQL_CANONICAL_FIELDS: string[] = LQL_MANIFEST.canonical_fields.map(
+  (field) => field.name
+);
 
-let isRegistered = false;
-let isFormatterRegistered = false;
+export const LQL_DURATION_UNITS: string[] = [...LQL_MANIFEST.duration_units];
 
-export function registerLqlLanguage(monaco: typeof MonacoType): void {
-  if (!isRegistered) {
-    monaco.languages.register({ id: LQL_LANGUAGE_ID });
+export const LQL_ALIASES: readonly LqlAliasEntry[] = LQL_MANIFEST.aliases;
 
-  monaco.languages.setMonarchTokensProvider(LQL_LANGUAGE_ID, {
+function buildDurationLiteralRegex(): RegExp {
+  const sortedUnits = [...LQL_DURATION_UNITS].sort((a, b) => b.length - a.length);
+  return new RegExp(`\\b\\d+(?:${sortedUnits.join("|")})\\b`);
+}
+
+function buildLineCommentRegex(): RegExp {
+  const escaped = LQL_MANIFEST.comments.line.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`${escaped}.*$`);
+}
+
+export function createLqlMonarchTokensProvider(): MonacoType.languages.IMonarchLanguage {
+  return {
     defaultToken: "",
     tokenPostfix: ".lql",
     ignoreCase: true,
@@ -191,24 +66,20 @@ export function registerLqlLanguage(monaco: typeof MonacoType): void {
 
     tokenizer: {
       root: [
-        // Whitespace and comments
         { include: "@whitespace" },
 
-        // Pipe operator
+        [/\|\||&&/, "operator.logical"],
         [/\|/, "delimiter.pipe"],
 
-        // Durations e.g. 5m, 1h, 30s, 500ms, 7d, 2w
-        [/\b\d+(?:ms|s|m|h|d|w)\b/, "number.duration"],
+        [new RegExp(LQL_MANIFEST.parameters.pattern), "variable.parameter"],
 
-        // Hex / Numbers
-        [/0[xX][0-9a-fA-F]+/, "number.hex"],
+        [buildDurationLiteralRegex(), "number.duration"],
+
         [/\d+(?:\.\d+)?/, "number"],
 
-        // Strings
         [/"([^"\\]|\\.)*"/, "string"],
         [/'([^'\\]|\\.)*'/, "string"],
 
-        // Identifiers and keywords
         [
           /[a-zA-Z_][a-zA-Z0-9_.]*/,
           {
@@ -223,7 +94,6 @@ export function registerLqlLanguage(monaco: typeof MonacoType): void {
           },
         ],
 
-        // Delimiters and operators
         [/[{}()[\]]/, "@brackets"],
         [/[;,]/, "delimiter"],
         [/=~|!~|!=|<=|>=|<|>|=/, "operator.comparison"],
@@ -232,17 +102,18 @@ export function registerLqlLanguage(monaco: typeof MonacoType): void {
 
       whitespace: [
         [/[ \t\r\n]+/, "white"],
-        [/#.*$/, "comment"],
+        [buildLineCommentRegex(), "comment"],
       ],
     },
-  });
+  };
+}
 
-  // Language configuration
-  monaco.languages.setLanguageConfiguration(LQL_LANGUAGE_ID, {
-    wordPattern: /[a-zA-Z_][a-zA-Z0-9_.]*/,
+export function createLqlLanguageConfiguration(): MonacoType.languages.LanguageConfiguration {
+  return {
     comments: {
-      lineComment: "#",
+      lineComment: LQL_MANIFEST.comments.line,
     },
+    wordPattern: /\$?[a-zA-Z_][a-zA-Z0-9_.]*/,
     brackets: [
       ["(", ")"],
       ["[", "]"],
@@ -255,62 +126,72 @@ export function registerLqlLanguage(monaco: typeof MonacoType): void {
       { open: '"', close: '"', notIn: ["string"] },
       { open: "'", close: "'", notIn: ["string"] },
     ],
-  });
+  };
+}
 
-  // Register dark theme
-  monaco.editor.defineTheme("lozana-dark", {
-    base: "vs-dark",
-    inherit: true,
-    rules: [
-      { token: "keyword", foreground: "C586C0", fontStyle: "bold" },
-      { token: "keyword.aggregate", foreground: "4EC9B0", fontStyle: "bold" },
-      { token: "support.function", foreground: "DCDCAA" },
-      { token: "variable.name", foreground: "9CDCFE" },
-      { token: "identifier", foreground: "D4D4D4" },
-      { token: "number.duration", foreground: "B5CEA8", fontStyle: "italic" },
-      { token: "number", foreground: "B5CEA8" },
-      { token: "string", foreground: "CE9178" },
-      { token: "delimiter.pipe", foreground: "E5C07B", fontStyle: "bold" },
-      { token: "operator", foreground: "569CD6" },
-      { token: "comment", foreground: "6A9955", fontStyle: "italic" },
-    ],
-    colors: {
-      "editor.background": "#0c0e14",
-      "editor.foreground": "#e2e8f0",
-      "editor.lineHighlightBackground": "#161922",
-      "editorLineNumber.foreground": "#475569",
-      "editorLineNumber.activeForeground": "#94a3b8",
-      "editorIndentGuide.background": "#1e293b",
-      "editor.selectionBackground": "#33415580",
-    },
-  });
+let isRegistered = false;
+let isFormatterRegistered = false;
 
-  // Register light theme
-  monaco.editor.defineTheme("lozana-light", {
-    base: "vs",
-    inherit: true,
-    rules: [
-      { token: "keyword", foreground: "AF00DB", fontStyle: "bold" },
-      { token: "keyword.aggregate", foreground: "0070C1", fontStyle: "bold" },
-      { token: "support.function", foreground: "795E26" },
-      { token: "variable.name", foreground: "001080" },
-      { token: "identifier", foreground: "1E293B" },
-      { token: "number.duration", foreground: "098658", fontStyle: "italic" },
-      { token: "number", foreground: "098658" },
-      { token: "string", foreground: "A31515" },
-      { token: "delimiter.pipe", foreground: "D97706", fontStyle: "bold" },
-      { token: "operator", foreground: "0000FF" },
-      { token: "comment", foreground: "008000", fontStyle: "italic" },
-    ],
-    colors: {
-      "editor.background": "#ffffff",
-      "editor.foreground": "#0f172a",
-      "editor.lineHighlightBackground": "#f1f5f9",
-      "editorLineNumber.foreground": "#94a3b8",
-      "editorLineNumber.activeForeground": "#475569",
-      "editorIndentGuide.background": "#e2e8f0",
-    },
-  });
+export function registerLqlLanguage(monaco: typeof MonacoType): void {
+  if (!isRegistered) {
+    monaco.languages.register({ id: LQL_LANGUAGE_ID });
+    monaco.languages.setMonarchTokensProvider(LQL_LANGUAGE_ID, createLqlMonarchTokensProvider());
+    monaco.languages.setLanguageConfiguration(LQL_LANGUAGE_ID, createLqlLanguageConfiguration());
+
+    monaco.editor.defineTheme("lozana-dark", {
+      base: "vs-dark",
+      inherit: true,
+      rules: [
+        { token: "keyword", foreground: "C586C0", fontStyle: "bold" },
+        { token: "keyword.aggregate", foreground: "4EC9B0", fontStyle: "bold" },
+        { token: "support.function", foreground: "DCDCAA" },
+        { token: "variable.name", foreground: "9CDCFE" },
+        { token: "variable.parameter", foreground: "F59E0B" },
+        { token: "identifier", foreground: "D4D4D4" },
+        { token: "number.duration", foreground: "B5CEA8", fontStyle: "italic" },
+        { token: "number", foreground: "B5CEA8" },
+        { token: "string", foreground: "CE9178" },
+        { token: "delimiter.pipe", foreground: "E5C07B", fontStyle: "bold" },
+        { token: "operator", foreground: "569CD6" },
+        { token: "comment", foreground: "6A9955", fontStyle: "italic" },
+      ],
+      colors: {
+        "editor.background": "#0c0e14",
+        "editor.foreground": "#e2e8f0",
+        "editor.lineHighlightBackground": "#161922",
+        "editorLineNumber.foreground": "#475569",
+        "editorLineNumber.activeForeground": "#94a3b8",
+        "editorIndentGuide.background": "#1e293b",
+        "editor.selectionBackground": "#33415580",
+      },
+    });
+
+    monaco.editor.defineTheme("lozana-light", {
+      base: "vs",
+      inherit: true,
+      rules: [
+        { token: "keyword", foreground: "AF00DB", fontStyle: "bold" },
+        { token: "keyword.aggregate", foreground: "0070C1", fontStyle: "bold" },
+        { token: "support.function", foreground: "795E26" },
+        { token: "variable.name", foreground: "001080" },
+        { token: "variable.parameter", foreground: "B45309" },
+        { token: "identifier", foreground: "1E293B" },
+        { token: "number.duration", foreground: "098658", fontStyle: "italic" },
+        { token: "number", foreground: "098658" },
+        { token: "string", foreground: "A31515" },
+        { token: "delimiter.pipe", foreground: "D97706", fontStyle: "bold" },
+        { token: "operator", foreground: "0000FF" },
+        { token: "comment", foreground: "008000", fontStyle: "italic" },
+      ],
+      colors: {
+        "editor.background": "#ffffff",
+        "editor.foreground": "#0f172a",
+        "editor.lineHighlightBackground": "#f1f5f9",
+        "editorLineNumber.foreground": "#94a3b8",
+        "editorLineNumber.activeForeground": "#475569",
+        "editorIndentGuide.background": "#e2e8f0",
+      },
+    });
 
     isRegistered = true;
   }

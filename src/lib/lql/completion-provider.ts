@@ -1,11 +1,13 @@
 import type * as MonacoType from "monaco-editor";
+import { LQL_LANGUAGE_ID } from "./monaco-lql";
 import {
-  LQL_LANGUAGE_ID,
-  LQL_AGGREGATES,
-  LQL_FUNCTIONS,
-  LQL_OPERATORS,
-  LQL_CANONICAL_FIELDS,
-} from "./monaco-lql";
+  LQL_MANIFEST,
+  type LqlAliasEntry,
+  type LqlArity,
+  type LqlCanonicalFieldManifest,
+  type LqlFunctionManifest,
+  type LqlReturnType,
+} from "./lql-manifest.generated";
 import {
   analyzeLqlCompletionContext,
   LQL_CONDITION_KEYWORDS,
@@ -21,197 +23,278 @@ export function setLqlCustomAttributesAccessor(accessor: () => string[]): void {
   customAttributesAccessor = accessor;
 }
 
-const LQL_SYMBOL_OPERATORS = ["=~", "!~"];
+const LQL_SYMBOL_OPERATORS = LQL_MANIFEST.operators.comparison.filter(
+  (op) => op === "=~" || op === "!~"
+);
 
-const FUNCTION_DOCS: Record<string, { desc: string; syntax: string; example: string; snippet?: string }> = {
-  bin: {
-    desc: "Rounds values down to an integer multiple of the given bin size. Commonly used for time-series aggregation.",
-    syntax: "bin(timestamp, duration)",
-    example: "summarize count() by bin(timestamp, 5m)",
-    snippet: "bin(${1:timestamp}, ${2:5m})",
-  },
+interface CallableDoc {
+  desc: string;
+  params?: readonly string[];
+  snippetPlaceholders?: readonly string[];
+  example: string;
+}
+
+const SCALAR_FUNCTION_DOCS: Record<string, CallableDoc> = {
   ago: {
     desc: "Subtracts the given duration from the current time.",
-    syntax: "ago(duration)",
+    params: ["duration"],
+    snippetPlaceholders: ["1h"],
     example: "where timestamp >= ago(1h)",
-    snippet: "ago(${1:1h})",
+  },
+  bin: {
+    desc: "Rounds values down to an integer multiple of the given bin size.",
+    params: ["timestamp", "duration"],
+    snippetPlaceholders: ["timestamp", "5m"],
+    example: "summarize count() by bin(timestamp, 5m)",
   },
   now: {
     desc: "Returns the current UTC timestamp.",
-    syntax: "now()",
+    params: [],
     example: "where timestamp <= now()",
-    snippet: "now()",
   },
+  coalesce: {
+    desc: "Returns the first non-null argument.",
+    params: ["expr1", "expr2"],
+    example: "extend actor = coalesce(user.id, tenant.id, 'anonymous')",
+  },
+  if: {
+    desc: "Evaluates a condition and returns the true branch or false branch.",
+    params: ["condition", "then_expr", "else_expr"],
+    example: 'extend is_err = if(status_code >= 500, "yes", "no")',
+  },
+  isempty: {
+    desc: "Returns true when the argument is null or an empty string.",
+    params: ["expr"],
+    example: "where isempty(error.message)",
+  },
+  isnotempty: {
+    desc: "Returns true when the argument is neither null nor an empty string.",
+    params: ["expr"],
+    example: "where isnotempty(trace_id)",
+  },
+  strlen: {
+    desc: "Returns the character length of a string expression.",
+    params: ["str"],
+    example: "where strlen(message) > 120",
+  },
+  tolower: {
+    desc: "Converts a string expression to lowercase.",
+    params: ["str"],
+    example: 'where tolower(service) = "checkout"',
+  },
+  toupper: {
+    desc: "Converts a string expression to uppercase.",
+    params: ["str"],
+    example: 'where toupper(http.method) = "POST"',
+  },
+  trim: {
+    desc: "Removes leading and trailing whitespace from a string.",
+    params: ["str"],
+    example: "extend clean_msg = trim(message)",
+  },
+  substring: {
+    desc: "Extracts a substring starting at the given offset for the given length.",
+    params: ["str", "start", "length"],
+    snippetPlaceholders: ["field", "0", "10"],
+    example: "extend prefix = substring(trace_id, 1, 8)",
+  },
+  replace: {
+    desc: "Replaces occurrences of a target substring with a replacement string.",
+    params: ["str", "target", "replacement"],
+    snippetPlaceholders: ["field", '"old"', '"new"'],
+    example: 'extend normalized = replace(path, "/v1/", "/v2/")',
+  },
+  split: {
+    desc: "Splits a string into an array using the given delimiter.",
+    params: ["str", "delimiter"],
+    snippetPlaceholders: ["field", '","'],
+    example: 'extend parts = split(route, "/")',
+  },
+  array_length: {
+    desc: "Returns the number of elements in an array expression.",
+    params: ["array"],
+    example: "where array_length(checkpoints) > 0",
+  },
+  typeof: {
+    desc: "Returns the runtime type name of an expression.",
+    params: ["expr"],
+    example: "extend attr_type = typeof(attrs)",
+  },
+  to_string: {
+    desc: "Casts an expression to a string value.",
+    params: ["expr"],
+    example: "extend status_text = to_string(status_code)",
+  },
+  to_int: {
+    desc: "Casts an expression to an integer value.",
+    params: ["expr"],
+    example: "extend ms = to_int(duration_ms)",
+  },
+  to_float: {
+    desc: "Casts an expression to a floating-point value.",
+    params: ["expr"],
+    example: "extend latency = to_float(duration_ms)",
+  },
+  abs: {
+    desc: "Returns the absolute value of a numeric expression.",
+    params: ["number"],
+    example: "extend delta = abs(duration_ms)",
+  },
+  round: {
+    desc: "Rounds a numeric expression to the nearest integer or specified decimal places.",
+    params: ["number", "digits"],
+    example: "extend rounded_ms = round(duration_ms, 2)",
+  },
+  floor: {
+    desc: "Rounds a numeric expression down to the nearest integer.",
+    params: ["number"],
+    example: "extend whole_ms = floor(duration_ms)",
+  },
+  ceil: {
+    desc: "Rounds a numeric expression up to the nearest integer.",
+    params: ["number"],
+    example: "extend whole_ms = ceil(duration_ms)",
+  },
+  log: {
+    desc: "Computes the natural logarithm of a numeric expression.",
+    params: ["number"],
+    example: "extend log_ms = log(duration_ms)",
+  },
+  sqrt: {
+    desc: "Computes the square root of a numeric expression.",
+    params: ["number"],
+    example: "extend root_ms = sqrt(duration_ms)",
+  },
+};
+
+interface AggregateDoc {
+  desc: string;
+  syntax: string;
+  arityLabel: string;
+  snippet: string;
+  example: string;
+}
+
+const AGGREGATE_DOCS: Record<string, AggregateDoc> = {
   count: {
-    desc: "Returns the count of events in each group.",
-    syntax: "count()",
+    desc: "Returns the number of events in each group.",
+    syntax: "count([expr])",
+    arityLabel: "0..1 arguments",
+    snippet: "count()",
     example: "summarize count() by service",
+  },
+  sum: {
+    desc: "Calculates the sum of a numeric expression across events.",
+    syntax: "sum(expr)",
+    arityLabel: "1 argument",
+    snippet: "sum(${1:field})",
+    example: "summarize sum(duration_ms) by service",
+  },
+  avg: {
+    desc: "Calculates the arithmetic average of numeric values.",
+    syntax: "avg(expr)",
+    arityLabel: "1 argument",
+    snippet: "avg(${1:field})",
+    example: "summarize avg(duration_ms) by service",
+  },
+  min: {
+    desc: "Returns the minimum value of an expression in each group.",
+    syntax: "min(expr)",
+    arityLabel: "1 argument",
+    snippet: "min(${1:field})",
+    example: "summarize min(duration_ms) by service",
+  },
+  max: {
+    desc: "Returns the maximum value of an expression in each group.",
+    syntax: "max(expr)",
+    arityLabel: "1 argument",
+    snippet: "max(${1:field})",
+    example: "summarize max(duration_ms) by service",
+  },
+  p50: {
+    desc: "Calculates the 50th percentile (median) of a numeric expression.",
+    syntax: "p50(expr)",
+    arityLabel: "1 argument",
+    snippet: "p50(${1:field})",
+    example: "summarize p50(duration_ms) by service",
   },
   p95: {
     desc: "Calculates the 95th percentile of a numeric expression across events.",
-    syntax: "p95(numeric_field)",
+    syntax: "p95(expr)",
+    arityLabel: "1 argument",
+    snippet: "p95(${1:field})",
     example: "summarize p95(duration_ms) by service",
   },
   p99: {
     desc: "Calculates the 99th percentile of a numeric expression across events.",
-    syntax: "p99(numeric_field)",
+    syntax: "p99(expr)",
+    arityLabel: "1 argument",
+    snippet: "p99(${1:field})",
     example: "summarize p99(duration_ms) by route",
   },
-  avg: {
-    desc: "Calculates the arithmetic average of numeric values.",
-    syntax: "avg(numeric_field)",
-    example: "summarize avg(duration_ms) by service",
+  percentile: {
+    desc: "Calculates an arbitrary percentile (0-100) of a numeric expression.",
+    syntax: "percentile(expr, p)",
+    arityLabel: "2 arguments",
+    snippet: "percentile(${1:field}, ${2:95})",
+    example: "summarize percentile(duration_ms, 95) by service",
   },
   dcount: {
-    desc: "Calculates the approximate distinct count of unique values.",
-    syntax: "dcount(field)",
+    desc: "Calculates the distinct count of unique values in each group.",
+    syntax: "dcount(expr)",
+    arityLabel: "1 argument",
+    snippet: "dcount(${1:field})",
     example: "summarize dcount(user.id) by service",
   },
-  coalesce: {
-    desc: "Returns the first non-null argument.",
-    syntax: "coalesce(expr1, expr2, ...)",
-    example: 'extend user_id = coalesce(user.id, tenant.id, "anonymous")',
-    snippet: "coalesce(${1:expr1}, ${2:expr2})",
+  first: {
+    desc: "Returns the first observed value of an expression in each group.",
+    syntax: "first(expr)",
+    arityLabel: "1 argument",
+    snippet: "first(${1:field})",
+    example: "summarize first(message) by service",
   },
-  if: {
-    desc: "Evaluates a condition and returns the second argument when true, or the third argument otherwise.",
-    syntax: "if(condition, then_expr, else_expr)",
-    example: 'extend status_class = if(status_code >= 500, "5xx", "ok")',
-    snippet: "if(${1:condition}, ${2:then_expr}, ${3:else_expr})",
-  },
-  isempty: {
-    desc: "Returns true if the argument is null or an empty string.",
-    syntax: "isempty(expr)",
-    example: "where isempty(error.message)",
-    snippet: "isempty(${1:field})",
-  },
-  isnotempty: {
-    desc: "Returns true if the argument is neither null nor an empty string.",
-    syntax: "isnotempty(expr)",
-    example: "where isnotempty(error.message)",
-    snippet: "isnotempty(${1:field})",
-  },
-  strlen: {
-    desc: "Returns the character length of a string.",
-    syntax: "strlen(str)",
-    example: "extend msg_len = strlen(message)",
-    snippet: "strlen(${1:field})",
-  },
-  tolower: {
-    desc: "Converts a string to lowercase.",
-    syntax: "tolower(str)",
-    example: 'where tolower(level) = "error"',
-    snippet: "tolower(${1:field})",
-  },
-  toupper: {
-    desc: "Converts a string to uppercase.",
-    syntax: "toupper(str)",
-    example: "extend method_upper = toupper(http.method)",
-    snippet: "toupper(${1:field})",
-  },
-  trim: {
-    desc: "Removes leading and trailing whitespace from a string.",
-    syntax: "trim(str)",
-    example: "extend clean_msg = trim(message)",
-    snippet: "trim(${1:field})",
-  },
-  substring: {
-    desc: "Extracts a substring starting at the given offset with the specified length.",
-    syntax: "substring(str, start, length)",
-    example: "extend trace_prefix = substring(trace_id, 0, 8)",
-    snippet: "substring(${1:field}, ${2:0}, ${3:10})",
-  },
-  replace: {
-    desc: "Replaces occurrences of a target substring with a replacement string.",
-    syntax: "replace(str, from, to)",
-    example: 'extend normalized = replace(path, "/v1/", "/v2/")',
-    snippet: 'replace(${1:field}, ${2:"old"}, ${3:"new"})',
-  },
-  split: {
-    desc: "Splits a string into an array of substrings using the given delimiter.",
-    syntax: "split(str, delimiter)",
-    example: 'extend segments = split(path, "/")',
-    snippet: 'split(${1:field}, ${2:","})',
-  },
-  array_length: {
-    desc: "Returns the number of elements in an array.",
-    syntax: "array_length(array)",
-    example: "extend error_count = array_length(errors)",
-    snippet: "array_length(${1:field})",
-  },
-  typeof: {
-    desc: "Returns the runtime type name of an expression.",
-    syntax: "typeof(expr)",
-    example: "extend payload_type = typeof(attrs.payload)",
-    snippet: "typeof(${1:field})",
-  },
-  to_string: {
-    desc: "Converts an expression to a string.",
-    syntax: "to_string(expr)",
-    example: "extend status_text = to_string(status_code)",
-    snippet: "to_string(${1:field})",
-  },
-  to_int: {
-    desc: "Converts an expression to a 64-bit integer.",
-    syntax: "to_int(expr)",
-    example: "extend retries = to_int(attrs.retries)",
-    snippet: "to_int(${1:field})",
-  },
-  to_float: {
-    desc: "Converts an expression to a floating-point number.",
-    syntax: "to_float(expr)",
-    example: "extend latency_sec = to_float(duration_ms) / 1000",
-    snippet: "to_float(${1:field})",
-  },
-  abs: {
-    desc: "Returns the absolute value of a numeric expression.",
-    syntax: "abs(num)",
-    example: "extend abs_delta = abs(duration_ms - 100)",
-    snippet: "abs(${1:field})",
-  },
-  round: {
-    desc: "Rounds a numeric expression to the nearest integer or specified decimal places.",
-    syntax: "round(num[, precision])",
-    example: "extend rounded_ms = round(duration_ms, 2)",
-    snippet: "round(${1:field})",
-  },
-  floor: {
-    desc: "Rounds a numeric expression down to the nearest integer.",
-    syntax: "floor(num)",
-    example: "extend floor_ms = floor(duration_ms)",
-    snippet: "floor(${1:field})",
-  },
-  ceil: {
-    desc: "Rounds a numeric expression up to the nearest integer.",
-    syntax: "ceil(num)",
-    example: "extend ceil_ms = ceil(duration_ms)",
-    snippet: "ceil(${1:field})",
-  },
-  log: {
-    desc: "Returns the natural logarithm of a positive numeric expression.",
-    syntax: "log(num)",
-    example: "extend log_duration = log(duration_ms)",
-    snippet: "log(${1:field})",
-  },
-  sqrt: {
-    desc: "Returns the square root of a non-negative numeric expression.",
-    syntax: "sqrt(num)",
-    example: "extend root_duration = sqrt(duration_ms)",
-    snippet: "sqrt(${1:field})",
+  last: {
+    desc: "Returns the last observed value of an expression in each group.",
+    syntax: "last(expr)",
+    arityLabel: "1 argument",
+    snippet: "last(${1:field})",
+    example: "summarize last(message) by service",
   },
 };
 
 const KEYWORD_DOCS: Record<string, string> = {
   from: "Specifies the data source table (e.g. `from events`).",
-  where: "Filters rows based on a boolean condition (e.g. `where level = 'error'`).",
-  summarize: "Aggregates data by group keys (e.g. `summarize count() by service`).",
-  by: "Specifies the grouping columns in a summarize clause.",
+  where: 'Filters rows based on a boolean condition (e.g. `where level = "error"`).',
+  summarize: "Aggregates rows by group keys (e.g. `summarize count() by service`).",
+  by: "Specifies the grouping columns in a `summarize` or `top` stage.",
   sort: "Orders output rows (e.g. `sort timestamp desc`).",
-  take: "Limits output to the top N rows (alias: `limit`).",
-  limit: "Limits output to the top N rows.",
-  distinct: "Deduplicates output rows by specified columns.",
-  project: "Selects and renames columns to include in the output.",
-  extend: "Computes and adds new derived columns to output rows.",
+  limit: "Limits output to the first N rows.",
+  offset: "Skips the first N rows before returning results.",
+  distinct: "Deduplicates output rows by the specified columns.",
+  project: "Selects and optionally renames columns to include in the output.",
+  extend: "Computes and appends new derived columns to output rows.",
+  top: "Returns the top N rows ordered by a column (e.g. `top 10 by duration_ms desc`).",
+  timeseries: "Buckets events into time intervals (e.g. `timeseries 5m`).",
+  as: "Assigns an output alias to a projected or aggregated expression.",
+  asc: "Sorts values in ascending order.",
+  desc: "Sorts values in descending order.",
+  and: "Logical conjunction requiring both boolean operands to be true.",
+  or: "Logical disjunction requiring at least one boolean operand to be true.",
+  not: "Logical negation inverting a boolean predicate.",
+  in: 'Checks whether a value matches any item in a list (e.g. `level in ("error", "fatal")`).',
+  between: "Checks whether a value falls within an inclusive range (e.g. `status_code between 500 and 599`).",
+  true: "Boolean literal representing true.",
+  false: "Boolean literal representing false.",
+  null: "Null literal representing an absent value.",
+  nulls: "Controls null ordering in a `sort` stage (e.g. `sort duration_ms desc nulls last`).",
+};
+
+const OPERATOR_DOCS: Record<string, string> = {
+  matches: 'Regular expression match operator (e.g. `path matches "^/api/v[0-9]+"`).',
+  contains: 'Substring containment operator (e.g. `message contains "timeout"`).',
+  has: 'Whole-token/substring membership operator (e.g. `message has "error"`).',
+  startswith: 'Prefix match operator (e.g. `path startswith "/api"`).',
+  endswith: 'Suffix match operator (e.g. `path endswith ".json"`).',
 };
 
 const SNIPPETS = [
@@ -223,7 +306,8 @@ const SNIPPETS = [
   },
   {
     label: "summarize latency percentiles",
-    insertText: "summarize p50_duration_ms = p50(${1:duration_ms}), p95_duration_ms = p95(${1:duration_ms}), p99_duration_ms = p99(${1:duration_ms}) by ${2:service}",
+    insertText:
+      "summarize p50_duration_ms = p50(${1:duration_ms}), p95_duration_ms = p95(${1:duration_ms}), p99_duration_ms = p99(${1:duration_ms}) by ${2:service}",
     detail: "LQL Latency Percentiles",
     documentation: "Compute P50, P95, and P99 latency percentiles by service",
   },
@@ -235,11 +319,212 @@ const SNIPPETS = [
   },
   {
     label: "top routes by latency",
-    insertText: "where route != \"\"\n| summarize event_count = count(), avg_duration_ms = avg(duration_ms), p95_duration_ms = p95(duration_ms) by route\n| sort p95_duration_ms desc\n| take 20",
+    insertText:
+      'where route != ""\n| summarize event_count = count(), avg_duration_ms = avg(duration_ms), p95_duration_ms = p95(duration_ms) by route\n| sort p95_duration_ms desc\n| take 20',
     detail: "LQL Slow Endpoints Snippet",
     documentation: "Find the slowest API endpoints by P95 duration",
   },
 ];
+
+const FUNCTION_MAP = new Map<string, LqlFunctionManifest>(
+  LQL_MANIFEST.functions.map((fn) => [fn.name, fn])
+);
+
+const ALIAS_MAP = new Map<string, LqlAliasEntry>(
+  LQL_MANIFEST.aliases.map((entry) => [entry.alias, entry])
+);
+
+const CANONICAL_FIELD_MAP = new Map<string, LqlCanonicalFieldManifest>(
+  LQL_MANIFEST.canonical_fields.map((field) => [field.name, field])
+);
+
+export function formatArityLabel(arity: LqlArity): string {
+  switch (arity.kind) {
+    case "exact":
+      return arity.count === 1 ? "1 argument" : `${arity.count} arguments`;
+    case "range":
+      return `${arity.min}..${arity.max} arguments`;
+    case "at_least":
+      return `${arity.min}+ arguments`;
+  }
+}
+
+export function formatReturnTypeLabel(returns: LqlReturnType): string {
+  switch (returns.kind) {
+    case "fixed":
+      return returns.value_type;
+    case "arg":
+      return `arg${returns.index} type`;
+  }
+}
+
+function parameterNamesForFunction(fn: LqlFunctionManifest): string[] {
+  const custom = SCALAR_FUNCTION_DOCS[fn.name]?.params;
+  switch (fn.arity.kind) {
+    case "exact": {
+      const names: string[] = [];
+      for (let i = 0; i < fn.arity.count; i++) {
+        names.push(custom?.[i] ?? `arg${i + 1}`);
+      }
+      return names;
+    }
+    case "range": {
+      const names: string[] = [];
+      for (let i = 0; i < fn.arity.max; i++) {
+        names.push(custom?.[i] ?? `arg${i + 1}`);
+      }
+      return names;
+    }
+    case "at_least": {
+      const count = Math.max(fn.arity.min, custom?.length ?? fn.arity.min);
+      const names: string[] = [];
+      for (let i = 0; i < count; i++) {
+        names.push(custom?.[i] ?? `arg${i + 1}`);
+      }
+      return names;
+    }
+  }
+}
+
+export function formatFunctionSignature(fn: LqlFunctionManifest): string {
+  const params = parameterNamesForFunction(fn);
+  let argList: string;
+  switch (fn.arity.kind) {
+    case "exact":
+      argList = params.join(", ");
+      break;
+    case "range": {
+      const required = params.slice(0, fn.arity.min);
+      const optional = params.slice(fn.arity.min).map((name) => `[${name}]`);
+      argList = [...required, ...optional].join(", ");
+      break;
+    }
+    case "at_least":
+      argList = `${params.join(", ")}, ...`;
+      break;
+  }
+  return `${fn.name}(${argList}) -> ${formatReturnTypeLabel(fn.returns)}`;
+}
+
+export function buildFunctionSnippet(fn: LqlFunctionManifest): string {
+  const params = parameterNamesForFunction(fn);
+  const placeholders = SCALAR_FUNCTION_DOCS[fn.name]?.snippetPlaceholders;
+  const placeholderAt = (index: number, fallback: string) => placeholders?.[index] ?? fallback;
+  switch (fn.arity.kind) {
+    case "exact":
+      if (fn.arity.count === 0) return `${fn.name}()`;
+      return `${fn.name}(${params.map((p, i) => `\${${i + 1}:${placeholderAt(i, p)}}`).join(", ")})`;
+    case "range": {
+      const required = params.slice(0, fn.arity.min);
+      return `${fn.name}(${required.map((p, i) => `\${${i + 1}:${placeholderAt(i, p)}}`).join(", ")})`;
+    }
+    case "at_least":
+      return `${fn.name}(${params.map((p, i) => `\${${i + 1}:${placeholderAt(i, p)}}`).join(", ")})`;
+  }
+}
+
+const TOKEN_CHAR_RE = /[a-zA-Z0-9_.$]/;
+const VALID_TOKEN_RE = /^\$?[a-zA-Z_][a-zA-Z0-9_.]*$/;
+
+export function getLqlWordAtPosition(
+  model: MonacoType.editor.ITextModel,
+  position: MonacoType.Position
+): { word: string; startColumn: number; endColumn: number } | null {
+  if (typeof model.getLineContent === "function") {
+    const line = model.getLineContent(position.lineNumber);
+    if (line.length > 0) {
+      let idx = position.column - 1;
+      if (idx >= line.length) idx = line.length - 1;
+      if (idx > 0 && !TOKEN_CHAR_RE.test(line[idx]) && TOKEN_CHAR_RE.test(line[idx - 1])) {
+        idx -= 1;
+      }
+      if (idx >= 0 && idx < line.length && TOKEN_CHAR_RE.test(line[idx])) {
+        let start = idx;
+        while (start > 0 && TOKEN_CHAR_RE.test(line[start - 1])) {
+          start -= 1;
+        }
+        let end = idx + 1;
+        while (end < line.length && TOKEN_CHAR_RE.test(line[end])) {
+          end += 1;
+        }
+        const candidate = line.slice(start, end);
+        if (VALID_TOKEN_RE.test(candidate)) {
+          return {
+            word: candidate,
+            startColumn: start + 1,
+            endColumn: end + 1,
+          };
+        }
+      }
+    }
+  }
+
+  return model.getWordAtPosition(position);
+}
+
+function buildHoverContentsForToken(
+  token: string,
+  aliasNote?: string
+): MonacoType.IMarkdownString[] | null {
+  const aliasPrefix = aliasNote ? [{ value: aliasNote }] : [];
+
+  const fn = FUNCTION_MAP.get(token);
+  if (fn) {
+    const doc = SCALAR_FUNCTION_DOCS[token];
+    const signature = formatFunctionSignature(fn);
+    const contents: MonacoType.IMarkdownString[] = [
+      ...aliasPrefix,
+      { value: `**Function: \`${signature}\`**` },
+      { value: `Arity: \`${formatArityLabel(fn.arity)}\` | Returns: \`${formatReturnTypeLabel(fn.returns)}\`` },
+    ];
+    if (doc) {
+      contents.push({ value: doc.desc });
+      contents.push({ value: `*Example:* \`${doc.example}\`` });
+    }
+    return contents;
+  }
+
+  const agg = AGGREGATE_DOCS[token];
+  if (agg) {
+    return [
+      ...aliasPrefix,
+      { value: `**Aggregate: \`${agg.syntax}\`**` },
+      { value: `Arity: \`${agg.arityLabel}\`` },
+      { value: agg.desc },
+      { value: `*Example:* \`${agg.example}\`` },
+    ];
+  }
+
+  const opDoc = OPERATOR_DOCS[token];
+  if (opDoc) {
+    return [
+      ...aliasPrefix,
+      { value: `**LQL Operator: \`${token}\`**` },
+      { value: opDoc },
+    ];
+  }
+
+  const kwDoc = KEYWORD_DOCS[token];
+  if (kwDoc) {
+    return [
+      ...aliasPrefix,
+      { value: `**LQL Keyword: \`${token}\`**` },
+      { value: kwDoc },
+    ];
+  }
+
+  const field = CANONICAL_FIELD_MAP.get(token);
+  if (field) {
+    return [
+      { value: `**Canonical Field: \`${field.name}\`**` },
+      {
+        value: `Type: \`${field.field_type}\` | Nullable: \`${field.nullable}\` | Structured: \`${field.structured}\` | Storage: \`${field.physical.storage}\``,
+      },
+    ];
+  }
+
+  return null;
+}
 
 export function registerLqlCompletionProvider(
   monaco: typeof MonacoType,
@@ -292,12 +577,13 @@ export function registerLqlCompletionProvider(
         const suggestions: MonacoType.languages.CompletionItem[] = [];
 
         const pushCanonicalFields = () => {
-          for (const field of LQL_CANONICAL_FIELDS) {
+          for (const field of LQL_MANIFEST.canonical_fields) {
             suggestions.push({
-              label: field,
+              label: field.name,
               kind: monaco.languages.CompletionItemKind.Field,
-              insertText: field,
-              detail: "Loza Canonical Field",
+              insertText: field.name,
+              detail: `${field.field_type} (${field.physical.storage})`,
+              documentation: `Type: \`${field.field_type}\` | Nullable: \`${field.nullable}\` | Structured: \`${field.structured}\` | Storage: \`${field.physical.storage}\``,
               range,
             });
           }
@@ -320,25 +606,29 @@ export function registerLqlCompletionProvider(
           }
         };
 
-        const pushFunction = (fn: string) => {
-          const doc = FUNCTION_DOCS[fn];
+        const pushFunction = (fn: LqlFunctionManifest) => {
+          const doc = SCALAR_FUNCTION_DOCS[fn.name];
+          const signature = formatFunctionSignature(fn);
           suggestions.push({
-            label: fn,
+            label: fn.name,
             kind: monaco.languages.CompletionItemKind.Function,
-            insertText: doc?.snippet ?? `${fn}(\${1:arg})`,
+            insertText: buildFunctionSnippet(fn),
             insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
-            detail: doc?.syntax || `Function: ${fn}()`,
-            documentation: doc ? `${doc.desc}\n\nExample: \`${doc.example}\`` : undefined,
+            detail: signature,
+            documentation: doc
+              ? `${doc.desc}\n\nArity: ${formatArityLabel(fn.arity)}\n\nExample: \`${doc.example}\``
+              : `Arity: ${formatArityLabel(fn.arity)}`,
             range,
           });
         };
 
-        const pushKeyword = (kw: string) => {
+        const pushKeyword = (kw: string, detail?: string, docKey = kw) => {
           suggestions.push({
             label: kw,
             kind: monaco.languages.CompletionItemKind.Keyword,
             insertText: kw,
-            documentation: KEYWORD_DOCS[kw],
+            detail,
+            documentation: KEYWORD_DOCS[docKey],
             range,
           });
         };
@@ -372,8 +662,24 @@ export function registerLqlCompletionProvider(
           }
 
           case "stage_keyword": {
+            const seenKeywords = new Set<string>();
             for (const kw of LQL_STAGE_KEYWORDS) {
+              seenKeywords.add(kw);
               pushKeyword(kw);
+            }
+            for (const aliasEntry of LQL_MANIFEST.aliases) {
+              if (
+                aliasEntry.category === "keyword" &&
+                (LQL_STAGE_KEYWORDS as readonly string[]).includes(aliasEntry.canonical) &&
+                !seenKeywords.has(aliasEntry.alias)
+              ) {
+                seenKeywords.add(aliasEntry.alias);
+                pushKeyword(
+                  aliasEntry.alias,
+                  `Alias for ${aliasEntry.canonical}`,
+                  aliasEntry.canonical
+                );
+              }
             }
             for (const snippet of SNIPPETS) {
               suggestions.push({
@@ -397,19 +703,32 @@ export function registerLqlCompletionProvider(
           case "where": {
             pushCanonicalFields();
             pushCustomAttributes();
-            for (const operator of [...LQL_OPERATORS, ...LQL_SYMBOL_OPERATORS]) {
+            for (const operator of [...LQL_MANIFEST.operators.infix, ...LQL_SYMBOL_OPERATORS]) {
               suggestions.push({
                 label: operator,
                 kind: monaco.languages.CompletionItemKind.Operator,
                 insertText: operator,
                 detail: `LQL infix operator: field ${operator} value`,
+                documentation: OPERATOR_DOCS[operator],
                 range,
               });
+            }
+            for (const aliasEntry of LQL_MANIFEST.aliases) {
+              if (aliasEntry.category === "operator") {
+                suggestions.push({
+                  label: aliasEntry.alias,
+                  kind: monaco.languages.CompletionItemKind.Operator,
+                  insertText: aliasEntry.alias,
+                  detail: `Alias for ${aliasEntry.canonical}`,
+                  documentation: OPERATOR_DOCS[aliasEntry.canonical],
+                  range,
+                });
+              }
             }
             for (const kw of LQL_CONDITION_KEYWORDS) {
               pushKeyword(kw);
             }
-            for (const fn of LQL_FUNCTIONS) {
+            for (const fn of LQL_MANIFEST.functions) {
               pushFunction(fn);
             }
             break;
@@ -419,27 +738,41 @@ export function registerLqlCompletionProvider(
             pushCanonicalFields();
             pushCustomAttributes();
             pushKeyword("as");
-            for (const fn of LQL_FUNCTIONS) {
+            for (const fn of LQL_MANIFEST.functions) {
               pushFunction(fn);
             }
             break;
           }
 
           case "summarize_agg": {
-            for (const agg of LQL_AGGREGATES) {
+            for (const agg of LQL_MANIFEST.aggregates) {
+              const doc = AGGREGATE_DOCS[agg];
               suggestions.push({
                 label: agg,
                 kind: monaco.languages.CompletionItemKind.Function,
-                insertText:
-                  agg === "count"
-                    ? "count()"
-                    : agg === "percentile"
-                    ? "percentile(${1:field}, ${2:95})"
-                    : `${agg}(\${1:field})`,
+                insertText: doc?.snippet ?? `${agg}(\${1:field})`,
                 insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
-                detail: `Aggregate function: ${agg}()`,
+                detail: doc ? `Aggregate: ${doc.syntax}` : `Aggregate: ${agg}()`,
+                documentation: doc ? `${doc.desc}\n\nExample: \`${doc.example}\`` : undefined,
                 range,
               });
+            }
+            for (const aliasEntry of LQL_MANIFEST.aliases) {
+              if (aliasEntry.category === "aggregate") {
+                const aggDoc = AGGREGATE_DOCS[aliasEntry.canonical];
+                const snippet = aggDoc
+                  ? aggDoc.snippet.replace(aliasEntry.canonical, aliasEntry.alias)
+                  : `${aliasEntry.alias}(\${1:field})`;
+                suggestions.push({
+                  label: aliasEntry.alias,
+                  kind: monaco.languages.CompletionItemKind.Function,
+                  insertText: snippet,
+                  insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+                  detail: `Alias for ${aliasEntry.canonical}()`,
+                  documentation: aggDoc?.desc,
+                  range,
+                });
+              }
             }
             if (context.hasSummarizeExpr) {
               pushKeyword("by");
@@ -456,7 +789,10 @@ export function registerLqlCompletionProvider(
           case "summarize_by": {
             pushCanonicalFields();
             pushCustomAttributes();
-            pushFunction("bin");
+            const binFn = FUNCTION_MAP.get("bin");
+            if (binFn) {
+              pushFunction(binFn);
+            }
             break;
           }
 
@@ -483,60 +819,33 @@ export function registerLqlCompletionProvider(
   }
 
   if (!isHoverProviderRegistered) {
-
-    // Hover Provider
     monaco.languages.registerHoverProvider(LQL_LANGUAGE_ID, {
       provideHover: (model, position) => {
-        const word = model.getWordAtPosition(position);
+        const word = getLqlWordAtPosition(model, position);
         if (!word) return null;
 
         const token = word.word.toLowerCase();
+        const range = new monaco.Range(
+          position.lineNumber,
+          word.startColumn,
+          position.lineNumber,
+          word.endColumn
+        );
 
-        if (FUNCTION_DOCS[token]) {
-          const info = FUNCTION_DOCS[token];
-          return {
-            range: new monaco.Range(
-              position.lineNumber,
-              word.startColumn,
-              position.lineNumber,
-              word.endColumn
-            ),
-            contents: [
-              { value: `**Function: \`${info.syntax}\`**` },
-              { value: info.desc },
-              { value: `*Example:* \`${info.example}\`` },
-            ],
-          };
+        const aliasEntry = ALIAS_MAP.get(token);
+        if (aliasEntry) {
+          const contents = buildHoverContentsForToken(
+            aliasEntry.canonical,
+            `**Alias: \`${aliasEntry.alias}\` -> \`${aliasEntry.canonical}\`**`
+          );
+          if (contents) {
+            return { range, contents };
+          }
         }
 
-        if (KEYWORD_DOCS[token]) {
-          return {
-            range: new monaco.Range(
-              position.lineNumber,
-              word.startColumn,
-              position.lineNumber,
-              word.endColumn
-            ),
-            contents: [
-              { value: `**LQL Keyword: \`${token}\`**` },
-              { value: KEYWORD_DOCS[token] },
-            ],
-          };
-        }
-
-        if (LQL_CANONICAL_FIELDS.includes(token)) {
-          return {
-            range: new monaco.Range(
-              position.lineNumber,
-              word.startColumn,
-              position.lineNumber,
-              word.endColumn
-            ),
-            contents: [
-              { value: `**Canonical Field: \`${token}\`**` },
-              { value: "Standard indexed attribute of Loza wide events" },
-            ],
-          };
+        const contents = buildHoverContentsForToken(token);
+        if (contents) {
+          return { range, contents };
         }
 
         return null;

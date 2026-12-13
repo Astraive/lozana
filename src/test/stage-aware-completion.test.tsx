@@ -164,7 +164,7 @@ describe("Stage-aware LQL Monaco completion provider", () => {
     registerLqlLanguage(monaco);
 
     const config = getLangConfig();
-    expect(config?.wordPattern).toEqual(/[a-zA-Z_][a-zA-Z0-9_.]*/);
+    expect(config?.wordPattern).toEqual(/\$?[a-zA-Z_][a-zA-Z0-9_.]*/);
   });
 
   it("shows only stage keywords and snippets after pipe, not fields or infix operators", async () => {
