@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { useDashboardStore } from "@/stores/dashboard.store";
 import { PanelRenderer } from "@/components/panels/PanelRenderer";
 import { PanelEditorModal } from "./PanelEditorModal";
@@ -18,36 +19,49 @@ export function DashboardGrid({ dashboard, onEditPanel }: DashboardGridProps) {
     updatePanelInActiveDashboard,
     removePanelFromActiveDashboard,
     duplicatePanelInActiveDashboard,
-  } = useDashboardStore();
+  } = useDashboardStore(
+    useShallow((s) => ({
+      addPanelToActiveDashboard: s.addPanelToActiveDashboard,
+      updatePanelInActiveDashboard: s.updatePanelInActiveDashboard,
+      removePanelFromActiveDashboard: s.removePanelFromActiveDashboard,
+      duplicatePanelInActiveDashboard: s.duplicatePanelInActiveDashboard,
+    }))
+  );
 
   const [editingPanel, setEditingPanel] = useState<Panel | null>(null);
   const [isCreatingPanel, setIsCreatingPanel] = useState(false);
   const [editorModalOpen, setEditorModalOpen] = useState(false);
 
-  const handleOpenEdit = (panel: Panel) => {
-    setIsCreatingPanel(false);
-    setEditingPanel(panel);
-    setEditorModalOpen(true);
-    if (onEditPanel) onEditPanel(panel);
-  };
+  const handleOpenEdit = useCallback(
+    (panel: Panel) => {
+      setIsCreatingPanel(false);
+      setEditingPanel(panel);
+      setEditorModalOpen(true);
+      if (onEditPanel) onEditPanel(panel);
+    },
+    [onEditPanel]
+  );
 
-  const handleSavePanel = (updated: Panel) => {
-    if (isCreatingPanel) {
-      addPanelToActiveDashboard({
-        title: updated.title,
-        description: updated.description,
-        type: updated.type,
-        query: updated.query,
-        content: updated.content,
-        position: updated.position,
-        visualization: updated.visualization,
-      });
-    } else {
-      updatePanelInActiveDashboard(updated.id, updated);
-    }
-    setIsCreatingPanel(false);
-    setEditingPanel(null);
-  };
+  const handleSavePanel = useCallback(
+    (updated: Panel) => {
+      if (isCreatingPanel) {
+        addPanelToActiveDashboard({
+          title: updated.title,
+          description: updated.description,
+          type: updated.type,
+          query: updated.query,
+          content: updated.content,
+          position: updated.position,
+          visualization: updated.visualization,
+        });
+      } else {
+        updatePanelInActiveDashboard(updated.id, updated);
+      }
+      setIsCreatingPanel(false);
+      setEditingPanel(null);
+    },
+    [isCreatingPanel, addPanelToActiveDashboard, updatePanelInActiveDashboard]
+  );
 
   const handleAddDefaultPanel = () => {
     setIsCreatingPanel(true);

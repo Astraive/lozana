@@ -72,8 +72,13 @@ export function PanelWrapper({
 }: PanelWrapperProps) {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [viewMode, setViewMode] = useState<"chart" | "table">("chart");
-  const variableValues = useDashboardStore((s) => s.variableValues);
-  const interpolateQuery = useDashboardStore((s) => s.interpolateQuery);
+  const finalQuery = useDashboardStore((s) =>
+    s.variableValues
+      ? interpolateDashboardQuery(panel.query, s.variableValues)
+      : s.interpolateQuery
+        ? s.interpolateQuery(panel.query)
+        : panel.query
+  );
   const isEditingLayout = useDashboardStore((s) => s.isEditingLayout);
   const activePanels = useDashboardStore(
     (s) => s.dashboards?.find((d) => d.id === s.activeDashboardId)?.panels ?? s.dashboards?.[0]?.panels
@@ -81,12 +86,6 @@ export function PanelWrapper({
   const movePanelInActiveDashboard = useDashboardStore((s) => s.movePanelInActiveDashboard);
   const resizePanelInActiveDashboard = useDashboardStore((s) => s.resizePanelInActiveDashboard);
   const timeRange = useAppStore((s) => s.timeRange);
-
-  const finalQuery = variableValues
-    ? interpolateDashboardQuery(panel.query, variableValues)
-    : interpolateQuery
-      ? interpolateQuery(panel.query)
-      : panel.query;
   const scopedQuery = useMemo(
     () => applyTimeRangeToLql(finalQuery, timeRange),
     [finalQuery, timeRange],

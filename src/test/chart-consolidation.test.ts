@@ -9,11 +9,16 @@ import {
   Tooltip,
 } from "recharts";
 import { TimeSeriesPanel } from "@/components/panels/TimeSeriesPanel";
-import { TimeSeriesChart } from "@/components/charts/TimeSeriesChart";
+import { TimeSeriesChart, type TimeSeriesChartProps } from "@/components/charts/TimeSeriesChart";
 import type { Panel } from "@/types/dashboard";
 import type { QueryResult } from "@/types/event";
 
 type Element = ReactElement<Record<string, unknown>>;
+
+function renderTimeSeriesChart(props: TimeSeriesChartProps): Element {
+  const inner = (TimeSeriesChart as unknown as { type: (p: TimeSeriesChartProps) => Element }).type;
+  return inner(props);
+}
 
 /** Collect every React element in a rendered tree that matches `type`. */
 function findByType(tree: ReactNode, type: unknown): Element[] {
@@ -41,7 +46,7 @@ const baseProps = {
 
 describe("line chart consolidation", () => {
   it("TimeSeriesChart is the single implementation with configurable grid/cursor", () => {
-    const rendered = TimeSeriesChart(baseProps) as Element;
+    const rendered = renderTimeSeriesChart(baseProps);
 
     const grids = findByType(rendered, CartesianGrid);
     const tooltips = findByType(rendered, Tooltip);
@@ -55,11 +60,11 @@ describe("line chart consolidation", () => {
     expect(findByType(rendered, Line)).toHaveLength(1);
 
     // Callers can override the previously hard-coded differences.
-    const overridden = TimeSeriesChart({
+    const overridden = renderTimeSeriesChart({
       ...baseProps,
       gridVertical: false,
       tooltipCursor: { stroke: "var(--border)" },
-    }) as Element;
+    });
     expect(findByType(overridden, CartesianGrid)[0].props.vertical).toBe(false);
     expect(findByType(overridden, Tooltip)[0].props.cursor).toEqual({
       stroke: "var(--border)",
@@ -89,9 +94,9 @@ describe("line chart consolidation", () => {
     const chartElement = findByType(panelContent, TimeSeriesChart)[0];
     expect(chartElement.props.chartType).toBe("area");
 
-    const chartTree = TimeSeriesChart(
-      chartElement.props as unknown as Parameters<typeof TimeSeriesChart>[0]
-    ) as Element;
+    const chartTree = renderTimeSeriesChart(
+      chartElement.props as unknown as TimeSeriesChartProps
+    );
     expect(findByType(chartTree, RechartsAreaChart)).toHaveLength(1);
     expect(findByType(chartTree, Area)[0].props).toMatchObject({
       dataKey: "value",

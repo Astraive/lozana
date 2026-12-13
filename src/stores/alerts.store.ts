@@ -54,7 +54,7 @@ export const PRESET_ALERT_MONITORS: AlertMonitor[] = [
     id: "preset-collector-drops",
     name: "Collector Drops",
     description: "Alerts when events are being dropped by the pipeline",
-    query: 'from events | where outcome = "dropped" | summarize count()',
+    query: 'from events | where event_state = "dropped" | summarize count()',
     operator: ">",
     threshold: 0,
     window: "none",
