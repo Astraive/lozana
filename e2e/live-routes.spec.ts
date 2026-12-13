@@ -425,9 +425,11 @@ test.describe(`Lozana live E2E suite (${MODE} mode)`, () => {
     expect(queryExecJson.rows.length).toBeGreaterThan(0);
     assertGuardsClean(guards, "/queries");
 
-    // ── Route 8: /alerts (redirects to / in app.tsx) ────────────────────────
+    // ── Route 8: /alerts (restored LQL alerts workbench) ────────────────────
     await page.goto("/alerts");
-    await expect(page).toHaveURL(/\/$/);
+    await expect(page).toHaveURL(/\/alerts/);
+    await expect(page.getByRole("heading", { name: /^Alerts$/i })).toBeVisible();
+    await expect(page.getByRole("button", { name: /Test All/i })).toBeVisible();
     assertGuardsClean(guards, "/alerts");
 
     // ── Route 9: /collector ─────────────────────────────────────────────────
