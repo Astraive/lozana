@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  applyMonitorWindow,
   evaluateMonitor,
   evaluateThreshold,
   extractMonitorMetricValue,
+  formatInterval,
   formatMeasuredValue,
   formatThreshold,
   runWithConcurrency,
@@ -27,7 +29,6 @@ describe("Alerts evaluator", () => {
     expect(extractMonitorMetricValue({ columns: ["count_"], rows: [{ count_: 0 }] })).toBe(0);
     expect(extractMonitorMetricValue({ columns: ["event_count"], rows: [{ event_count: "27" }] })).toBe(27);
     expect(extractMonitorMetricValue({ columns: [], rows: [] })).toBe(0);
-    // Raw event rows with no numeric column fall back to row count
     expect(
       extractMonitorMetricValue({
         columns: ["event_id", "service"],
@@ -50,12 +51,32 @@ describe("Alerts evaluator", () => {
     expect(evaluateThreshold(5, "!=", 5)).toBe(false);
   });
 
-  it("formats thresholds and measured values consistently", () => {
+  it("injects rolling time windows unless window is none or timestamp is already filtered", () => {
+    expect(
+      applyMonitorWindow('from events | where level = "error" | summarize count()', "5m"),
+    ).toBe('from events | where timestamp >= ago(5m) | where level = "error" | summarize count()');
+
+    expect(
+      applyMonitorWindow('from events | where level = "error" | summarize count()', "none"),
+    ).toBe('from events | where level = "error" | summarize count()');
+
+    const withAgo = 'from events | where timestamp >= ago(15m) | summarize count()';
+    expect(applyMonitorWindow(withAgo, "5m")).toBe(withAgo);
+
+    const withExplicitTs = 'from events | where timestamp > "2026-01-01T00:00:00Z" | summarize count()';
+    expect(applyMonitorWindow(withExplicitTs, "1h")).toBe(withExplicitTs);
+  });
+
+  it("formats thresholds, intervals, and measured values consistently", () => {
     expect(formatThreshold(">", 100, "1m")).toBe("> 100/min");
     expect(formatThreshold(">", 50, "10m")).toBe("> 50/10min");
     expect(formatThreshold(">", 0, "none")).toBe("> 0");
     expect(formatMeasuredValue(142, "1m")).toBe("142/min");
     expect(formatMeasuredValue(0, "none")).toBe("0");
+    expect(formatInterval(30)).toBe("Every 30s");
+    expect(formatInterval(60)).toBe("Every 1m");
+    expect(formatInterval(300)).toBe("Every 5m");
+    expect(formatInterval(3600)).toBe("Every 1h");
   });
 
   it("caps concurrent requests in runWithConcurrency", async () => {
@@ -74,8 +95,8 @@ describe("Alerts evaluator", () => {
     expect(results).toEqual([2, 4, 6, 8, 10, 12]);
   });
 
-  it("returns breaching, ok, and error states from evaluateMonitor", async () => {
-    const monitor = PRESET_ALERT_MONITORS[0]; // High Error Rate (> 100/min)
+  it("enforces rolling window and returns breaching, ok, and error states from evaluateMonitor", async () => {
+    const monitor = PRESET_ALERT_MONITORS[0]; // High Error Rate (> 100/min, window: 1m)
 
     queryLqlEventsMock.mockResolvedValueOnce({
       columns: ["count"],
@@ -86,6 +107,12 @@ describe("Alerts evaluator", () => {
     expect(breaching.status).toBe("breaching");
     expect(breaching.value).toBe(142);
     expect(breaching.evaluatedAt).toBeTruthy();
+    expect(queryLqlEventsMock).toHaveBeenCalledWith(
+      'from events | where timestamp >= ago(1m) | where level = "error" | summarize count()',
+      {},
+      1000,
+      undefined,
+    );
 
     queryLqlEventsMock.mockResolvedValueOnce({
       columns: ["count"],

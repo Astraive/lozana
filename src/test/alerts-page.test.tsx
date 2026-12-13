@@ -7,8 +7,15 @@ import AlertsPage from "@/pages/alerts";
 import { PRESET_ALERT_MONITORS, useAlertsStore } from "@/stores/alerts.store";
 import { useDashboardStore } from "@/stores/dashboard.store";
 import { STARTER_PRESETS } from "@/lib/storage/dashboard-storage";
+import type { AlertEvaluationRecord, AlertMonitor, NotificationChannel } from "@/types/alerts";
 
-const { navigateMock, testCortexConnectionMock, queryLqlEventsMock, toastMock } = vi.hoisted(() => ({
+const {
+  navigateMock,
+  testCortexConnectionMock,
+  queryLqlEventsMock,
+  toastMock,
+  cortexAlertsMocks,
+} = vi.hoisted(() => ({
   navigateMock: vi.fn(),
   testCortexConnectionMock: vi.fn(),
   queryLqlEventsMock: vi.fn(),
@@ -17,6 +24,23 @@ const { navigateMock, testCortexConnectionMock, queryLqlEventsMock, toastMock } 
     info: vi.fn(),
     warning: vi.fn(),
     error: vi.fn(),
+  },
+  cortexAlertsMocks: {
+    listCortexMonitors: vi.fn(),
+    createCortexMonitor: vi.fn(),
+    updateCortexMonitor: vi.fn(),
+    deleteCortexMonitor: vi.fn(),
+    testCortexMonitor: vi.fn(),
+    silenceCortexMonitor: vi.fn(),
+    unsilenceCortexMonitor: vi.fn(),
+    getCortexMonitorHistory: vi.fn(),
+    listCortexAlertHistory: vi.fn(),
+    listCortexChannels: vi.fn(),
+    createCortexChannel: vi.fn(),
+    updateCortexChannel: vi.fn(),
+    deleteCortexChannel: vi.fn(),
+    testCortexChannel: vi.fn(),
+    subscribeCortexAlerts: vi.fn(() => () => {}),
   },
 }));
 
@@ -34,6 +58,8 @@ vi.mock("@/lib/api/client", async (importOriginal) => {
   };
 });
 
+vi.mock("@/lib/api/cortex-alerts", () => cortexAlertsMocks);
+
 vi.mock("@/lib/api/events", () => ({
   queryLqlEvents: queryLqlEventsMock,
 }));
@@ -42,11 +68,83 @@ vi.mock("sonner", () => ({
   toast: toastMock,
 }));
 
-describe("Alerts workbench page", () => {
+const MOCK_CHANNELS: NotificationChannel[] = [
+  {
+    id: "ch-pd",
+    name: "PagerDuty On-Call",
+    type: "pagerduty",
+    enabled: true,
+    config: { routing_key: "••••••••", severity: "critical" },
+    hasSecret: true,
+    createdAt: "2026-01-01T00:00:00Z",
+    updatedAt: "2026-01-01T00:00:00Z",
+  },
+  {
+    id: "ch-slack",
+    name: "Slack #ops-alerts",
+    type: "slack",
+    enabled: true,
+    config: { webhook_url: "••••••••", channel: "#ops-alerts" },
+    hasSecret: true,
+    createdAt: "2026-01-01T00:00:00Z",
+    updatedAt: "2026-01-01T00:00:00Z",
+  },
+];
+
+const MOCK_MONITORS: AlertMonitor[] = [
+  {
+    id: "mon-1",
+    name: "High Error Rate",
+    description: "Detects elevated error volume",
+    query: 'from events | where level = "error" | summarize count()',
+    operator: ">",
+    threshold: 100,
+    recoveryThreshold: 70,
+    window: "1m",
+    intervalSeconds: 60,
+    severity: "critical",
+    enabled: true,
+    icon: "shield",
+    channelIds: ["ch-pd", "ch-slack"],
+    state: "firing",
+    lastValue: 142,
+    lastEvaluatedAt: "2026-01-01T14:18:02Z",
+    lastTransitionAt: "2026-01-01T14:04:00Z",
+    incidentId: "INC-402",
+    createdAt: "2026-01-01T00:00:00Z",
+    updatedAt: "2026-01-01T14:18:02Z",
+  },
+];
+
+const MOCK_HISTORY: AlertEvaluationRecord[] = [
+  {
+    id: "ev-1",
+    monitorId: "mon-1",
+    monitorName: "High Error Rate",
+    severity: "critical",
+    state: "firing",
+    previousState: "ok",
+    transitioned: true,
+    value: 142,
+    threshold: 100,
+    durationMs: 14,
+    incidentId: "INC-402",
+    silenced: false,
+    evaluatedAt: "2026-01-01T14:18:02Z",
+  },
+];
+
+describe("Alerts console page", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    localStorage.clear();
-    useAlertsStore.setState({ monitors: PRESET_ALERT_MONITORS });
+    useAlertsStore.setState({
+      monitors: PRESET_ALERT_MONITORS,
+      channels: [],
+      history: [],
+      cortexSynced: false,
+      isSyncing: false,
+      syncError: null,
+    });
     useDashboardStore.setState({
       dashboards: STARTER_PRESETS,
       activeDashboardId: STARTER_PRESETS[0].id,
@@ -56,6 +154,15 @@ describe("Alerts workbench page", () => {
       status: 200,
       latencyMs: 14,
     });
+    cortexAlertsMocks.listCortexMonitors.mockResolvedValue(MOCK_MONITORS);
+    cortexAlertsMocks.listCortexChannels.mockResolvedValue(MOCK_CHANNELS);
+    cortexAlertsMocks.listCortexAlertHistory.mockResolvedValue(MOCK_HISTORY);
+    cortexAlertsMocks.getCortexMonitorHistory.mockResolvedValue({
+      evaluations: MOCK_HISTORY,
+      deliveries: [],
+      silences: [],
+    });
+    cortexAlertsMocks.subscribeCortexAlerts.mockReturnValue(() => {});
     queryLqlEventsMock.mockResolvedValue({
       columns: ["count"],
       rows: [{ count: 142 }],
@@ -67,23 +174,66 @@ describe("Alerts workbench page", () => {
     cleanup();
   });
 
-  it("shows Local Mode, Cortex Connected with latency, and zero disabled buttons", async () => {
+  it("shows Cortex Scheduled mode, syncs monitors/channels/history, and renders detail drawer", async () => {
     render(<AlertsPage />);
 
-    expect(screen.getByText("Local Mode")).toBeTruthy();
     await waitFor(() => {
+      expect(screen.getByText("Cortex Scheduled")).toBeTruthy();
       expect(screen.getByText("Cortex Connected (14ms)")).toBeTruthy();
     });
-    expect(screen.queryByText("Alert engine not connected")).toBeNull();
 
-    const buttons = screen.getAllByRole("button");
-    expect(buttons.length).toBeGreaterThan(0);
-    for (const button of buttons) {
-      expect((button as HTMLButtonElement).disabled).toBe(false);
-    }
+    // Monitor card + detail drawer rendered
+    expect(screen.getByRole("tab", { name: "Monitors (1)" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Firing History (1)" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Notification Channels (2)" })).toBeTruthy();
+
+    // Detail drawer shows linked incident chip and routes
+    const drawer = screen.getByLabelText("Details for High Error Rate");
+    expect(within(drawer).getByText("Incident INC-402")).toBeTruthy();
+    expect(within(drawer).getByText("PagerDuty On-Call")).toBeTruthy();
+    expect(within(drawer).getByText("Slack #ops-alerts")).toBeTruthy();
+
+    // Clicking incident chip navigates to /incidents
+    fireEvent.click(within(drawer).getByText("Incident INC-402"));
+    expect(navigateMock).toHaveBeenCalledWith("/incidents");
   });
 
-  it("shows Cortex Offline when unreachable, retries on click, and navigates to /settings", async () => {
+  it("switches to Firing History and Notification Channels tabs and tests channel delivery", async () => {
+    cortexAlertsMocks.testCortexChannel.mockResolvedValueOnce({
+      id: "del-1",
+      monitorId: "test",
+      channelId: "ch-pd",
+      channelName: "PagerDuty On-Call",
+      channelType: "pagerduty",
+      eventType: "test",
+      status: "delivered",
+      attempts: 1,
+      httpStatus: 202,
+      deliveredAt: "2026-01-01T15:00:00Z",
+    });
+
+    render(<AlertsPage />);
+    await waitFor(() => {
+      expect(screen.getByText("Cortex Scheduled")).toBeTruthy();
+    });
+
+    // Firing History tab
+    fireEvent.click(screen.getByRole("tab", { name: "Firing History (1)" }));
+    expect(screen.getByText(/Firing & State Transition History/i)).toBeTruthy();
+
+    // Notification Channels tab
+    fireEvent.click(screen.getByRole("tab", { name: "Notification Channels (2)" }));
+    expect(screen.getByText("PagerDuty On-Call")).toBeTruthy();
+    const pdCard = screen.getByText("PagerDuty On-Call").closest("article");
+    fireEvent.click(within(pdCard!).getByRole("button", { name: /Test Delivery/i }));
+
+    await waitFor(() => {
+      expect(cortexAlertsMocks.testCortexChannel).toHaveBeenCalledWith("ch-pd");
+      expect(within(pdCard!).getByText(/Delivered \(HTTP 202\)/i)).toBeTruthy();
+    });
+  });
+
+  it("falls back to Local Mode when Cortex is offline and runs window-aware dry runs", async () => {
     testCortexConnectionMock.mockResolvedValueOnce({
       ok: false,
       status: 0,
@@ -94,89 +244,88 @@ describe("Alerts workbench page", () => {
     render(<AlertsPage />);
 
     await waitFor(() => {
-      expect(screen.getByText("Cortex Offline")).toBeTruthy();
+      expect(screen.getAllByText("Cortex Offline").length).toBeGreaterThan(0);
     });
+    expect(screen.getByText("Local Mode")).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: /Open Settings/i }));
-    expect(navigateMock).toHaveBeenCalledWith("/settings");
-
-    testCortexConnectionMock.mockResolvedValueOnce({
-      ok: true,
-      status: 200,
-      latencyMs: 9,
-    });
-    fireEvent.click(screen.getByRole("button", { name: /Retry Check/i }));
-    await waitFor(() => {
-      expect(screen.getByText("Cortex Connected (9ms)")).toBeTruthy();
-    });
-  });
-
-  it("evaluates a rule live on Test Now and displays Breaching status", async () => {
-    render(<AlertsPage />);
-
-    const firstCard = screen.getByText("High Error Rate").closest("article");
-    expect(firstCard).toBeTruthy();
-
-    fireEvent.click(within(firstCard!).getByRole("button", { name: /Test Now/i }));
+    const firstCard = screen.getByLabelText("Select monitor High Error Rate");
+    fireEvent.click(within(firstCard).getByRole("button", { name: /Test Now/i }));
 
     await waitFor(() => {
-      expect(within(firstCard!).getByText("Current: 142/min")).toBeTruthy();
-      expect(within(firstCard!).getByText("Breaching")).toBeTruthy();
+      expect(within(firstCard).getByText("142/min")).toBeTruthy();
+      expect(within(firstCard).getByText("Firing")).toBeTruthy();
     });
     expect(queryLqlEventsMock).toHaveBeenCalledWith(
-      'from events | where level = "error" | summarize count()',
+      'from events | where timestamp >= ago(1m) | where level = "error" | summarize count()',
       {},
       1000,
       undefined,
     );
   });
 
-  it("navigates to /explore with encoded LQL query on Run in Explore", () => {
+  it("creates a Cortex-backed monitor with schedule, recovery threshold, and notification channels", async () => {
+    cortexAlertsMocks.createCortexMonitor.mockResolvedValueOnce({
+      ...MOCK_MONITORS[0],
+      id: "mon-new",
+      name: "Checkout Latency",
+      query: 'from events | where service = "checkout" | summarize count()',
+      threshold: 25,
+      recoveryThreshold: 15,
+      intervalSeconds: 300,
+      channelIds: ["ch-slack"],
+      state: "pending",
+    });
+
     render(<AlertsPage />);
-
-    const firstCard = screen.getByText("High Error Rate").closest("article");
-    fireEvent.click(within(firstCard!).getByRole("button", { name: /Run in Explore/i }));
-
-    expect(navigateMock).toHaveBeenCalledWith(
-      `/explore?q=${encodeURIComponent('from events | where level = "error" | summarize count()')}`,
-    );
-  });
-
-  it("pins a monitor panel to the active dashboard and shows a confirmation toast", () => {
-    const initialCount = useDashboardStore.getState().getActiveDashboard()!.panels.length;
-    render(<AlertsPage />);
-
-    const firstCard = screen.getByText("High Error Rate").closest("article");
-    fireEvent.click(within(firstCard!).getByRole("button", { name: /Pin to Dashboard/i }));
-
-    const updatedPanels = useDashboardStore.getState().getActiveDashboard()!.panels;
-    expect(updatedPanels).toHaveLength(initialCount + 1);
-    const added = updatedPanels[updatedPanels.length - 1];
-    expect(added.title).toBe("High Error Rate");
-    expect(added.query).toBe('from events | where level = "error" | summarize count()');
-    expect(toastMock.success).toHaveBeenCalled();
-  });
-
-  it("creates a custom monitor via New Monitor modal and persists it in store", async () => {
-    render(<AlertsPage />);
+    await waitFor(() => {
+      expect(screen.getByText("Cortex Scheduled")).toBeTruthy();
+    });
 
     fireEvent.click(screen.getByRole("button", { name: /New Monitor/i }));
 
-    const nameInput = await screen.findByLabelText("Monitor Name");
-    const queryInput = screen.getByLabelText("LQL Query");
-    const thresholdInput = screen.getByLabelText("Threshold");
-
-    fireEvent.change(nameInput, { target: { value: "Checkout Latency" } });
-    fireEvent.change(queryInput, {
+    fireEvent.change(await screen.findByLabelText("Monitor Name"), {
+      target: { value: "Checkout Latency" },
+    });
+    fireEvent.change(screen.getByLabelText("LQL Query"), {
       target: { value: 'from events | where service = "checkout" | summarize count()' },
     });
-    fireEvent.change(thresholdInput, { target: { value: "25" } });
+    fireEvent.change(screen.getByLabelText("Threshold"), {
+      target: { value: "25" },
+    });
+    fireEvent.change(screen.getByLabelText("Recovery Threshold"), {
+      target: { value: "15" },
+    });
+    fireEvent.change(screen.getByLabelText("Evaluation Schedule"), {
+      target: { value: "300" },
+    });
+    fireEvent.click(screen.getByLabelText(/Slack #ops-alerts/i));
 
     fireEvent.click(screen.getByRole("button", { name: "Create Monitor" }));
 
     await waitFor(() => {
-      expect(screen.getByText("Checkout Latency")).toBeTruthy();
+      expect(cortexAlertsMocks.createCortexMonitor).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: "Checkout Latency",
+          threshold: 25,
+          recoveryThreshold: 15,
+          intervalSeconds: 300,
+          channelIds: ["ch-slack"],
+        }),
+      );
     });
-    expect(useAlertsStore.getState().monitors).toHaveLength(5);
+  });
+
+  it("navigates to /explore with encoded LQL query on Run in Explore", async () => {
+    render(<AlertsPage />);
+    await waitFor(() => {
+      expect(screen.getByText("Cortex Scheduled")).toBeTruthy();
+    });
+
+    const firstCard = screen.getByLabelText("Select monitor High Error Rate");
+    fireEvent.click(within(firstCard).getByRole("button", { name: /Run in Explore/i }));
+
+    expect(navigateMock).toHaveBeenCalledWith(
+      `/explore?q=${encodeURIComponent('from events | where level = "error" | summarize count()')}`,
+    );
   });
 });

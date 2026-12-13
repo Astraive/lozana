@@ -39,6 +39,47 @@ export const MONITOR_OPERATOR_OPTIONS: { value: MonitorOperator; label: string }
   { value: "!=", label: "!= (not equals)" },
 ];
 
+export const MONITOR_INTERVAL_OPTIONS: { value: number; label: string }[] = [
+  { value: 30, label: "Every 30s" },
+  { value: 60, label: "Every 1m" },
+  { value: 300, label: "Every 5m" },
+  { value: 900, label: "Every 15m" },
+  { value: 3600, label: "Every 1h" },
+];
+
+const EXPLICIT_TIMESTAMP_FILTER_RE = /\b(timestamp\s*(?:>=|<=|>|<|=|\bbetween\b)|ago\s*\()/i;
+const FROM_STAGE_RE = /^\s*(from\s+[a-zA-Z_][a-zA-Z0-9_.-]*)(.*)$/i;
+
+/**
+ * Enforces a monitor's rolling time window in LQL by injecting
+ * `| where timestamp >= ago(<window>)` after the `from <source>` stage when
+ * `window` is not `"none"` and the query omits an explicit timestamp filter.
+ */
+export function applyMonitorWindow(query: string, window: MonitorWindow): string {
+  const trimmed = query.trim();
+  if (!trimmed || window === "none") return trimmed;
+  if (EXPLICIT_TIMESTAMP_FILTER_RE.test(trimmed)) return trimmed;
+
+  const windowStage = `where timestamp >= ago(${window})`;
+  const match = trimmed.match(FROM_STAGE_RE);
+  if (match) {
+    const head = match[1].trim();
+    const rest = match[2].trim();
+    if (!rest) return `${head} | ${windowStage}`;
+    if (rest.startsWith("|")) return `${head} | ${windowStage} ${rest}`;
+    return `${head} | ${windowStage} | ${rest}`;
+  }
+  return `${trimmed} | ${windowStage}`;
+}
+
+export function formatInterval(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds <= 0) return "Every 1m";
+  if (seconds < 60) return `Every ${seconds}s`;
+  if (seconds % 3600 === 0) return `Every ${seconds / 3600}h`;
+  if (seconds % 60 === 0) return `Every ${seconds / 60}m`;
+  return `Every ${seconds}s`;
+}
+
 function toFiniteNumber(raw: unknown): number | null {
   if (typeof raw === "number") {
     return Number.isFinite(raw) ? raw : null;
@@ -154,7 +195,8 @@ export async function evaluateMonitor(
 ): Promise<MonitorEvaluationResult> {
   const startedAt = performance.now();
   try {
-    const queryResult = await queryLqlEvents(monitor.query, {}, 1000, connection);
+    const windowedQuery = applyMonitorWindow(monitor.query, monitor.window);
+    const queryResult = await queryLqlEvents(windowedQuery, {}, 1000, connection);
     const value = extractMonitorMetricValue(queryResult);
     const isBreaching = evaluateThreshold(value, monitor.operator, monitor.threshold);
     const durationMs =

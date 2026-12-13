@@ -23,6 +23,7 @@ import {
   LayoutGrid,
   ListChecks,
   Activity,
+  Bell,
   BrainCircuit,
   Settings,
 } from "lucide-react"
@@ -41,6 +42,7 @@ const COMMANDS: Command[] = [
   { id: "errors", label: "View Errors", icon: AlertTriangle, href: "/errors", category: "Navigation" },
   { id: "services", label: "Services", icon: Server, href: "/services", category: "Navigation" },
   { id: "incidents", label: "Cortex Incidents & RCA", icon: BrainCircuit, href: "/incidents", category: "Intelligence" },
+  { id: "alerts", label: "Alerts & Monitors", icon: Bell, href: "/alerts", category: "Intelligence" },
   { id: "dashboards", label: "Dashboards", icon: LayoutGrid, href: "/dashboards", category: "Navigation" },
   { id: "queries", label: "Saved Queries", icon: ListChecks, href: "/queries", category: "Navigation" },
   { id: "collector", label: "Collector Health", icon: Activity, href: "/collector", category: "System" },
