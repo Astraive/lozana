@@ -1,5 +1,7 @@
 import { useCollectorHealth, useTopServices, useTopErrors, useEventsOverTime } from "@/lib/hooks";
 import { errorMessage, isSinkHealthy, sinkStatus } from "@/lib/page-logic";
+import { formatMetricValue } from "@/lib/format";
+import { ErrorRecoveryActions } from "@/components/common/error-recovery-actions";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
@@ -147,16 +149,49 @@ export default function OverviewPage() {
   const errors = useTopErrors(8);
   const eventsOverTime = useEventsOverTime(5, 24);
 
-  const totalEvents = health.data?.events_ingested ?? 0;
-  const accepted = health.data?.events_accepted ?? 0;
-  const rejected = health.data?.events_rejected ?? 0;
-  const dlqSize = health.data?.dlq_size ?? 0;
+  const totalEvents = health.data?.events_ingested;
+  const accepted = health.data?.events_accepted;
+  const rejected = health.data?.events_rejected;
+  const queueDepth = health.data?.queue_depth;
+  const dlqSize = health.data?.dlq_size;
   const isConnected = !!health.data;
   const status = health.data?.status ?? "unknown";
 
-  const errorRate = isConnected
-    ? ((rejected / Math.max(1, totalEvents)) * 100).toFixed(1)
+  const errorRate =
+    isConnected && totalEvents != null && rejected != null
+      ? ((rejected / Math.max(1, totalEvents)) * 100).toFixed(1)
+      : null;
+
+  const queueModeLabel = health.data?.queue_mode
+    ? `${health.data.queue_mode.charAt(0).toUpperCase()}${health.data.queue_mode.slice(1)} mode`
     : null;
+
+  const showQueueDepth = queueDepth != null || dlqSize == null;
+  const queueCardLabel = showQueueDepth ? "Queue Depth" : "DLQ Size";
+  const queueCardValue = showQueueDepth
+    ? formatMetricValue(queueDepth, "\u2014")
+    : formatMetricValue(dlqSize, "\u2014");
+  const queueCardSub = showQueueDepth
+    ? queueDepth != null
+      ? [
+          queueModeLabel,
+          dlqSize != null
+            ? `DLQ: ${formatMetricValue(dlqSize)}`
+            : "DLQ not reported",
+        ]
+          .filter(Boolean)
+          .join(" \u00b7 ")
+      : isConnected
+        ? "DLQ not reported"
+        : "Unavailable"
+    : dlqSize != null && dlqSize > 0
+      ? "Items awaiting retry"
+      : "Queue empty";
+
+  const statusLabel = status === "ok" ? "Healthy" : status;
+  const collectorSub = health.data?.uptime
+    ? `${statusLabel} \u00b7 Uptime ${health.data.uptime}`
+    : statusLabel;
 
   const errorChartData = (errors.data?.rows ?? []).map((r) => {
     // `error.type` is canonical; `error_type` supports older grouped LQL responses.
@@ -222,44 +257,47 @@ export default function OverviewPage() {
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
           <StatCard
             label="Events Ingested"
-            value={totalEvents.toLocaleString()}
+            value={formatMetricValue(totalEvents, "\u2014")}
             icon={BarChart3}
             color="primary"
-            sub={`${accepted.toLocaleString()} accepted`}
+            sub={accepted != null ? `${formatMetricValue(accepted)} accepted` : "\u2014"}
           />
           <StatCard
             label="Error Rate"
             value={errorRate != null ? `${errorRate}%` : "\u2014"}
             icon={AlertTriangle}
             color="destructive"
-            sub={`${rejected.toLocaleString()} rejected`}
+            sub={rejected != null ? `${formatMetricValue(rejected)} rejected` : "\u2014"}
           />
           <StatCard
-            label="DLQ Size"
-            value={dlqSize.toLocaleString()}
+            label={queueCardLabel}
+            value={queueCardValue}
             icon={Zap}
             color="muted"
-            sub={dlqSize > 0 ? "Items awaiting retry" : "Queue empty"}
+            sub={queueCardSub}
           />
           <StatCard
             label="Collector"
             value={health.data?.version || "\u2014"}
             icon={Server}
             color="accent"
-            sub={status === "ok" ? "Healthy" : status}
+            sub={collectorSub}
           />
         </div>
       )}
 
       {/* -- Event Timeline ------------------------------------------------ */}
       {eventsOverTime.isError ? (
-        <Card className="border-destructive/30 bg-destructive/[0.05]">
-          <CardContent className="p-4 flex items-center gap-3" role="alert">
-            <AlertTriangle className="h-5 w-5 text-destructive shrink-0" />
-            <div>
-              <p className="text-sm font-medium text-destructive">Failed to load event volume</p>
-              <p className="text-xs text-muted-foreground mt-0.5">{errorMessage(eventsOverTime.error)}</p>
+        <Card className="border-destructive/30 border-l-2 border-l-destructive bg-destructive/[0.05]">
+          <CardContent className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3" role="alert">
+            <div className="flex items-start sm:items-center gap-3">
+              <AlertTriangle className="h-5 w-5 text-destructive shrink-0 mt-0.5 sm:mt-0" />
+              <div>
+                <p className="text-sm font-medium text-destructive">Failed to load event volume</p>
+                <p className="text-xs text-muted-foreground mt-0.5">{errorMessage(eventsOverTime.error)}</p>
+              </div>
             </div>
+            <ErrorRecoveryActions onRetry={() => void eventsOverTime.refetch?.()} />
           </CardContent>
         </Card>
       ) : eventsOverTime.isLoading ? (
@@ -336,6 +374,7 @@ export default function OverviewPage() {
                   <AlertTriangle className="h-8 w-8 text-destructive opacity-60" />
                   <p className="text-sm font-medium text-destructive">Failed to load error events</p>
                   <p className="text-xs text-muted-foreground">{errorMessage(errors.error)}</p>
+                  <ErrorRecoveryActions onRetry={() => void errors.refetch?.()} className="mt-2" />
                 </div>
               ) : errorChartData.length > 0 ? (
                 <ResponsiveContainer width="100%" height={220}>
@@ -392,6 +431,7 @@ export default function OverviewPage() {
                   <AlertTriangle className="h-8 w-8 text-destructive opacity-60" />
                   <p className="text-sm font-medium text-destructive">Failed to load services</p>
                   <p className="text-xs text-muted-foreground">{errorMessage(services.error)}</p>
+                  <ErrorRecoveryActions onRetry={() => void services.refetch?.()} className="mt-2" />
                 </div>
               ) : serviceChartData.length > 0 ? (
                 <ResponsiveContainer width="100%" height={220}>
@@ -488,17 +528,20 @@ export default function OverviewPage() {
 
       {/* -- Error State ---------------------------------------------------- */}
       {health.error && (
-        <Card className="border-destructive/30 bg-destructive/[0.05]">
-          <CardContent className="p-4 flex items-center gap-3">
-            <AlertTriangle className="h-5 w-5 text-destructive shrink-0" />
-            <div>
-              <p className="text-sm font-medium text-destructive">
-                Cannot connect to collector
-              </p>
-              <p className="text-xs text-muted-foreground mt-0.5">
-                {String(health.error)} &mdash; check your collector URL in Settings
-              </p>
+        <Card className="border-destructive/30 border-l-2 border-l-destructive bg-destructive/[0.05]">
+          <CardContent className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3" role="alert">
+            <div className="flex items-start sm:items-center gap-3">
+              <AlertTriangle className="h-5 w-5 text-destructive shrink-0 mt-0.5 sm:mt-0" />
+              <div>
+                <p className="text-sm font-medium text-destructive">
+                  Cannot connect to collector
+                </p>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  {errorMessage(health.error)} &mdash; check your collector URL in Settings
+                </p>
+              </div>
             </div>
+            <ErrorRecoveryActions onRetry={() => void health.refetch?.()} />
           </CardContent>
         </Card>
       )}
