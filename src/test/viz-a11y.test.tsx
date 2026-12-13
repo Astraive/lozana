@@ -34,7 +34,6 @@ vi.mock("@/stores/dashboard.store", () => ({
 import { TimeSeriesChart } from "@/components/charts/TimeSeriesChart";
 import { BarChart } from "@/components/charts/BarChart";
 import { PieChart } from "@/components/charts/PieChart";
-import { HeatmapChart } from "@/components/charts/HeatmapChart";
 import { TimeSeriesPanel } from "@/components/panels/TimeSeriesPanel";
 import { BarPanel } from "@/components/panels/BarPanel";
 import { PiePanel } from "@/components/panels/PiePanel";
@@ -279,40 +278,49 @@ describe("Standalone charts accessibility and table toggle", () => {
   });
 });
 
-describe("HeatmapChart and HeatmapPanel keyboard grid navigation", () => {
+describe("HeatmapPanel keyboard grid navigation", () => {
   it("supports arrow-key roving focus and updates the accessible readout bar", () => {
+    queryState.rows = [
+      { time_bucket: "14:00", latency_bucket: "50ms", count: 5 },
+      { time_bucket: "14:05", latency_bucket: "50ms", count: 12 },
+      { time_bucket: "14:00", latency_bucket: "100ms", count: 20 },
+      { time_bucket: "14:05", latency_bucket: "100ms", count: 34 },
+    ];
     render(
-      <HeatmapChart
-        title="Latency Heatmap"
-        data={[
-          { x: "14:00", y: "50ms", value: 5 },
-          { x: "14:05", y: "50ms", value: 12 },
-          { x: "14:00", y: "100ms", value: 20 },
-          { x: "14:05", y: "100ms", value: 34 },
-        ]}
+      <HeatmapPanel
+        panel={{
+          id: "hm-nav",
+          title: "Latency Heatmap",
+          type: "heatmap",
+          query: "from events",
+          position: { x: 0, y: 0, w: 6, h: 4 },
+        }}
       />,
     );
 
-    const grid = screen.getByRole("grid", { name: "Latency Heatmap" });
+    const grid = screen.getByRole("grid", { name: "Latency Heatmap heatmap grid" });
     const cells = within(grid).getAllByRole("gridcell");
     expect(cells).toHaveLength(4);
     expect(cells[0].getAttribute("tabindex")).toBe("0");
     expect(cells[1].getAttribute("tabindex")).toBe("-1");
 
     // Focus first cell, move right then down
+    const getReadout = () =>
+      screen.getAllByRole("status").find((el) => el.textContent?.includes("Focused:"))!;
+
     cells[0].focus();
     fireEvent.focus(cells[0]);
-    expect(screen.getByRole("status").textContent).toContain("14:00, 50ms");
+    expect(getReadout().textContent).toContain("14:00, 50ms");
 
     fireEvent.keyDown(cells[0], { key: "ArrowRight" });
     expect(document.activeElement).toBe(cells[1]);
     expect(cells[1].getAttribute("tabindex")).toBe("0");
-    expect(screen.getByRole("status").textContent).toContain("14:05, 50ms");
+    expect(getReadout().textContent).toContain("14:05, 50ms");
 
     fireEvent.keyDown(cells[1], { key: "ArrowDown" });
     expect(document.activeElement).toBe(cells[3]);
-    expect(screen.getByRole("status").textContent).toContain("14:05, 100ms");
-    expect(screen.getByRole("status").textContent).toContain("34");
+    expect(getReadout().textContent).toContain("14:05, 100ms");
+    expect(getReadout().textContent).toContain("34");
   });
 });
 

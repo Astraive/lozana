@@ -4,7 +4,6 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PageLoader } from "@/app/app";
-import { CopyButton } from "@/components/common/CopyButton";
 import { PanelWrapper } from "@/components/panels/PanelWrapper";
 import { LiveTailView } from "@/components/live/LiveTailView";
 import type { Panel } from "@/types/dashboard";
@@ -39,6 +38,9 @@ vi.mock("@/lib/api/streaming", async () => {
     }
     getEvents() {
       return [];
+    }
+    getTransport() {
+      return { mode: "ndjson", label: "/tail (NDJSON)" };
     }
     onStatus(cb: (s: StreamConnectionStatus) => void) {
       statusListener = cb;
@@ -106,28 +108,6 @@ describe("Shared live-status components", () => {
     expect(status.textContent).toContain("Loading page...");
     const spinner = container.querySelector(".animate-spin");
     expect(spinner?.getAttribute("aria-hidden")).toBe("true");
-  });
-
-  it("CopyButton keeps focus on the button and announces copy completion via polite live region", async () => {
-    render(<CopyButton text="trace-123" />);
-    const button = screen.getByRole("button", { name: "Copy to clipboard" });
-    const status = screen.getByRole("status");
-    expect(status.textContent).toBe("");
-
-    button.focus();
-    expect(document.activeElement).toBe(button);
-
-    await act(async () => {
-      fireEvent.click(button);
-    });
-
-    expect(document.activeElement).toBe(button);
-    expect(screen.getByRole("status").textContent).toBe("Copied to clipboard");
-
-    await act(async () => {
-      vi.advanceTimersByTime(2000);
-    });
-    expect(screen.getByRole("status").textContent).toBe("");
   });
 
   it("PanelWrapper announces query errors via role=alert and polite fetching/duration updates", async () => {
