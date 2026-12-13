@@ -1,4 +1,4 @@
-import { lazy, Suspense } from "react";
+import { lazy, memo, Suspense } from "react";
 import { StatPanel } from "./StatPanel";
 import { TimeSeriesPanel } from "./TimeSeriesPanel";
 import { BarPanel } from "./BarPanel";
@@ -29,7 +29,12 @@ interface PanelRendererProps {
   onDuplicate?: (panelId: string) => void;
 }
 
-export function PanelRenderer({ panel, onEdit, onDelete, onDuplicate }: PanelRendererProps) {
+export const PanelRenderer = memo(function PanelRenderer({
+  panel,
+  onEdit,
+  onDelete,
+  onDuplicate,
+}: PanelRendererProps) {
   switch (panel.type) {
     case "stat":
       return <StatPanel panel={panel} onEdit={onEdit} onDelete={onDelete} onDuplicate={onDuplicate} />;
@@ -58,4 +63,4 @@ export function PanelRenderer({ panel, onEdit, onDelete, onDuplicate }: PanelRen
     default:
       return <TimeSeriesPanel panel={panel} onEdit={onEdit} onDelete={onDelete} onDuplicate={onDuplicate} />;
   }
-}
+});

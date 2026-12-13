@@ -1,4 +1,5 @@
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useCallback, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { useDashboardStore } from "@/stores/dashboard.store";
 import { PanelRenderer } from "@/components/panels/PanelRenderer";
 import { Button } from "@/components/ui/button";
@@ -23,20 +24,33 @@ export function DashboardGrid({ dashboard, onEditPanel }: DashboardGridProps) {
     updatePanelInActiveDashboard,
     removePanelFromActiveDashboard,
     duplicatePanelInActiveDashboard,
-  } = useDashboardStore();
+  } = useDashboardStore(
+    useShallow((s) => ({
+      addPanelToActiveDashboard: s.addPanelToActiveDashboard,
+      updatePanelInActiveDashboard: s.updatePanelInActiveDashboard,
+      removePanelFromActiveDashboard: s.removePanelFromActiveDashboard,
+      duplicatePanelInActiveDashboard: s.duplicatePanelInActiveDashboard,
+    }))
+  );
 
   const [editingPanel, setEditingPanel] = useState<Panel | null>(null);
   const [editorModalOpen, setEditorModalOpen] = useState(false);
 
-  const handleOpenEdit = (panel: Panel) => {
-    setEditingPanel(panel);
-    setEditorModalOpen(true);
-    if (onEditPanel) onEditPanel(panel);
-  };
+  const handleOpenEdit = useCallback(
+    (panel: Panel) => {
+      setEditingPanel(panel);
+      setEditorModalOpen(true);
+      if (onEditPanel) onEditPanel(panel);
+    },
+    [onEditPanel]
+  );
 
-  const handleSavePanel = (updated: Panel) => {
-    updatePanelInActiveDashboard(updated.id, updated);
-  };
+  const handleSavePanel = useCallback(
+    (updated: Panel) => {
+      updatePanelInActiveDashboard(updated.id, updated);
+    },
+    [updatePanelInActiveDashboard]
+  );
 
   const handleAddDefaultPanel = () => {
     const newId = addPanelToActiveDashboard(DEFAULT_NEW_PANEL);
