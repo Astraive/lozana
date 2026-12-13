@@ -1,98 +1,139 @@
 import { fetchJSON } from "./client";
+import { ApiError } from "./errors";
 import type { CollectorHealth, SinkHealth } from "@/types/event";
 import type { CollectorSchema } from "@/types/cortex";
 
 interface RawCollectorStatus {
-  status?: unknown;
-  version?: unknown;
-  uptime?: unknown;
-  uptime_seconds?: unknown;
-  events_ingested?: unknown;
-  events_accepted?: unknown;
-  events_rejected?: unknown;
-  events_dropped?: unknown;
-  events_quarantined?: unknown;
-  dlq_size?: unknown;
-  sinks?: SinkHealth[];
+  status?: string;
+  version?: string;
+  uptime?: string;
+  uptime_seconds?: number;
   ingest?: {
-    accepted?: unknown;
-    rejected?: unknown;
-    invalid?: unknown;
-    duplicates?: unknown;
+    accepted?: number;
+    rejected?: number;
+    invalid?: number;
+    duplicates?: number;
   };
-  queue?: {
-    depth?: unknown;
-  };
+  events_ingested?: number;
+  events_accepted?: number;
+  events_rejected?: number;
+  events_dropped?: number;
+  events_quarantined?: number;
+  dlq_size?: number;
+  sinks?: SinkHealth[];
 }
 
-function asNumber(value: unknown, fallback = 0): number {
-  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+interface RawDlqResponse {
+  count?: number;
+  events?: unknown[];
+}
+
+export interface CollectorReadyStatus {
+  status: string;
+  ready: boolean;
+}
+
+function asFiniteNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
 function formatUptimeSeconds(seconds: number): string {
-  const s = Math.max(0, Math.floor(seconds));
-  const hours = Math.floor(s / 3600);
-  const mins = Math.floor((s % 3600) / 60);
-  const secs = s % 60;
-  if (hours > 0) return `${hours}h ${mins}m ${secs}s`;
-  if (mins > 0) return `${mins}m ${secs}s`;
-  return `${secs}s`;
+  const total = Math.max(0, Math.floor(seconds));
+  const days = Math.floor(total / 86_400);
+  const hours = Math.floor((total % 86_400) / 3_600);
+  const minutes = Math.floor((total % 3_600) / 60);
+  const secs = total % 60;
+
+  const parts: string[] = [];
+  if (days > 0) parts.push(`${days}d`);
+  if (hours > 0) parts.push(`${hours}h`);
+  if (minutes > 0) parts.push(`${minutes}m`);
+  if (secs > 0 || parts.length === 0) parts.push(`${secs}s`);
+  return parts.join(" ");
 }
 
-export function normalizeCollectorHealth(raw: RawCollectorStatus): CollectorHealth {
-  if (!raw || typeof raw !== "object" || typeof raw.status !== "string") {
-    throw new Error("Invalid collector /status response: missing status field");
-  }
+export async function getCollectorHealth(): Promise<CollectorHealth> {
+  const [statusRaw, sinksRes, dlqRes] = await Promise.all([
+    fetchJSON<RawCollectorStatus>("/status"),
+    fetchJSON<{ sinks?: SinkHealth[] }>("/sinks").catch(() => null),
+    fetchJSON<RawDlqResponse>("/dlq").catch(() => null),
+  ]);
 
-  const hasNestedIngest = typeof raw.ingest === "object" && raw.ingest !== null;
-  const hasFlatMetrics = typeof raw.events_ingested === "number" || typeof raw.events_accepted === "number";
-  if (!hasNestedIngest && !hasFlatMetrics) {
-    throw new Error("Invalid collector /status response: missing ingest metrics");
-  }
+  const accepted = asFiniteNumber(statusRaw.ingest?.accepted) ?? asFiniteNumber(statusRaw.events_accepted) ?? 0;
+  const rejected = asFiniteNumber(statusRaw.ingest?.rejected) ?? asFiniteNumber(statusRaw.events_rejected) ?? 0;
+  const invalid = asFiniteNumber(statusRaw.ingest?.invalid) ?? asFiniteNumber(statusRaw.events_quarantined) ?? 0;
+  const ingested = asFiniteNumber(statusRaw.events_ingested) ?? accepted + rejected + invalid;
+  const dropped = asFiniteNumber(statusRaw.events_dropped) ?? 0;
 
-  const accepted = hasFlatMetrics
-    ? asNumber(raw.events_accepted, asNumber(raw.events_ingested, 0))
-    : asNumber(raw.ingest?.accepted, 0);
-  const rejected = hasFlatMetrics
-    ? asNumber(raw.events_rejected, 0)
-    : asNumber(raw.ingest?.rejected, 0);
-  const invalid = asNumber(raw.ingest?.invalid, 0);
-  const ingested = hasFlatMetrics
-    ? asNumber(raw.events_ingested, accepted + rejected)
-    : accepted + rejected + invalid;
-
+  const uptimeSeconds = asFiniteNumber(statusRaw.uptime_seconds);
   const uptime =
-    typeof raw.uptime === "string"
-      ? raw.uptime
-      : typeof raw.uptime_seconds === "number" && Number.isFinite(raw.uptime_seconds)
-        ? formatUptimeSeconds(raw.uptime_seconds)
-        : "0s";
+    typeof statusRaw.uptime === "string"
+      ? statusRaw.uptime
+      : uptimeSeconds != null
+        ? formatUptimeSeconds(uptimeSeconds)
+        : "";
+
+  const sinks = Array.isArray(sinksRes?.sinks)
+    ? sinksRes.sinks
+    : Array.isArray(statusRaw.sinks)
+      ? statusRaw.sinks
+      : [];
+
+  const dlqSize =
+    asFiniteNumber(dlqRes?.count) ??
+    (Array.isArray(dlqRes?.events) ? dlqRes.events.length : undefined) ??
+    asFiniteNumber(statusRaw.dlq_size) ??
+    0;
 
   return {
-    status: raw.status,
-    version: typeof raw.version === "string" ? raw.version : "unknown",
+    status: statusRaw.status ?? "unknown",
+    version: statusRaw.version ?? "",
     uptime,
     events_ingested: ingested,
     events_accepted: accepted,
     events_rejected: rejected,
-    events_dropped: asNumber(raw.events_dropped, 0),
-    events_quarantined: asNumber(raw.events_quarantined, invalid),
-    dlq_size: asNumber(raw.dlq_size, asNumber(raw.queue?.depth, 0)),
-    sinks: Array.isArray(raw.sinks) ? raw.sinks : [],
+    events_dropped: dropped,
+    events_quarantined: invalid,
+    dlq_size: dlqSize,
+    sinks,
   };
-}
-
-export async function getCollectorHealth(): Promise<CollectorHealth> {
-  const raw = await fetchJSON<RawCollectorStatus>("/status");
-  return normalizeCollectorHealth(raw);
 }
 
 export async function getCollectorVersion(): Promise<{ version: string; build: string }> {
   return fetchJSON<{ version: string; build: string }>("/version");
 }
 
-export async function getCollectorReady(): Promise<{ ready: boolean }> {
-  return fetchJSON<{ ready: boolean }>("/ready");
+function normalizeReadyPayload(raw: { status?: string; ready?: boolean }): CollectorReadyStatus {
+  if (typeof raw.status === "string") {
+    return {
+      status: raw.status,
+      ready: raw.status === "ready",
+    };
+  }
+  const ready = Boolean(raw.ready);
+  return {
+    status: ready ? "ready" : "not_ready",
+    ready,
+  };
+}
+
+export async function getCollectorReady(): Promise<CollectorReadyStatus> {
+  try {
+    const raw = await fetchJSON<{ status?: string; ready?: boolean }>("/ready");
+    return normalizeReadyPayload(raw);
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 503 && error.body) {
+      try {
+        const parsed = JSON.parse(error.body) as { status?: string; ready?: boolean };
+        if (typeof parsed.status === "string" || typeof parsed.ready === "boolean") {
+          return normalizeReadyPayload(parsed);
+        }
+      } catch {
+        // Fall through and rethrow original ApiError.
+      }
+    }
+    throw error;
+  }
 }
 
 export async function getCollectorSchema(): Promise<CollectorSchema> {

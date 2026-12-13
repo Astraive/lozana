@@ -81,6 +81,10 @@ function attachStrictGuards(
     ) {
       return;
     }
+    // getCollectorHealth() optionally queries /dlq and falls back to 0 when DLQ is disabled (HTTP 500).
+    if (msg.location().url.endsWith("/dlq") && text.includes("500")) {
+      return;
+    }
     report.consoleErrors.push(text);
   });
 
@@ -90,6 +94,10 @@ function attachStrictGuards(
     const contentType = (res.headers()["content-type"] || "").toLowerCase();
 
     if (options.allowCortexFailures && (url.port === "9312" || url.pathname.startsWith("/api/cortex"))) {
+      return;
+    }
+
+    if ((url.pathname === "/dlq" || url.pathname === "/api/collector/dlq") && status === 500) {
       return;
     }
 
@@ -425,8 +433,9 @@ test.describe(`Lozana live E2E suite (${MODE} mode)`, () => {
     // Switch to Pipeline & Sinks tab and assert real non-zero /status counts render.
     await page.getByRole("button", { name: /Pipeline & Sinks/i }).click();
     await expect(page.getByText("Events Ingested")).toBeVisible();
-    const ingestedCard = page.locator("div", { hasText: "Events Ingested" }).first();
+    const ingestedCard = page.getByText("Events Ingested").locator("..");
     await expect(ingestedCard).not.toContainText("—");
+    await expect(ingestedCard).toContainText(/[1-9]\d*/);
     await maybeScreenshot(page, "collector");
     assertGuardsClean(guards, "/collector");
 

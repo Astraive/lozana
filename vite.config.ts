@@ -33,6 +33,7 @@ export default defineConfig(({ mode }) => {
         "/ws/tail": createCollectorProxyConfig(collectorTarget, collectorApiKey, { ws: true }),
         "/events": collectorProxy(),
         "/sinks": collectorProxy(),
+        "/dlq": collectorProxy(),
         "/schema": collectorProxy(),
         "/database": collectorProxy(),
         "/collectors": collectorProxy(),
