@@ -40,16 +40,23 @@ function buildModuleIndex(files: string[]): Map<string, string> {
   return index;
 }
 
-const moduleIndex = buildModuleIndex(sourceFiles);
+function isTestFile(file: string): boolean {
+  const rel = path.relative(SRC, file).split(path.sep).join("/");
+  return rel.startsWith("test/") || /\.test\.tsx?$/.test(rel);
+}
+
+const productionFiles = sourceFiles.filter((file) => !isTestFile(file));
+const moduleIndex = buildModuleIndex(productionFiles);
 const importPattern =
   /(?:import|export)[\s\S]*?\bfrom\s*["']([^"']+)["']|\bimport\s*\(\s*["']([^"']+)["']\s*\)|\brequire\s*\(\s*["']([^"']+)["']\s*\)|\bimport\s*["']([^"']+)["']/g;
 
 function resolveSpecifier(specifier: string, fromFile: string): string | undefined {
+  const clean = specifier.split("?")[0];
   let candidate: string;
-  if (specifier.startsWith("@/")) candidate = specifier.slice(2);
-  else if (specifier.startsWith(".")) {
+  if (clean.startsWith("@/")) candidate = clean.slice(2);
+  else if (clean.startsWith(".")) {
     const fromRel = path.dirname(path.relative(SRC, fromFile));
-    candidate = path.normalize(path.join(fromRel, specifier)).split(path.sep).join("/");
+    candidate = path.normalize(path.join(fromRel, clean)).split(path.sep).join("/");
   } else return undefined;
 
   for (const option of [
@@ -65,33 +72,46 @@ function resolveSpecifier(specifier: string, fromFile: string): string | undefin
   return undefined;
 }
 
-/** Test files, the app entry point and ambient declarations are intentionally root nodes. */
-function isEntryPoint(file: string): boolean {
-  const rel = path.relative(SRC, file).split(path.sep).join("/");
-  return (
-    rel === "app/main.tsx" ||
-    rel === "vite-env.d.ts" ||
-    rel.startsWith("test/") ||
-    /\.test\.tsx?$/.test(rel)
-  );
+/** Production entry points (browser app, Vite dev collector proxy, ambient env types). */
+const PRODUCTION_ROOTS = [
+  "app/main.tsx",
+  "server/collector-proxy.ts",
+  "vite-env.d.ts",
+];
+
+function extractPackageName(specifier: string): string | undefined {
+  const clean = specifier.split("?")[0];
+  if (!clean || clean.startsWith(".") || clean.startsWith("@/") || clean.startsWith("node:")) {
+    return undefined;
+  }
+  const parts = clean.split("/");
+  return clean.startsWith("@") ? parts.slice(0, 2).join("/") : parts[0];
 }
 
-function importerCounts(files: string[]): Map<string, number> {
-  const counts = new Map(files.map((file) => [file, 0]));
-  for (const file of files) {
-    const text = fs.readFileSync(file, "utf8");
+function collectReachableGraph(): { reachable: Set<string>; referencedPackages: Set<string> } {
+  const reachable = new Set<string>();
+  const referencedPackages = new Set<string>();
+  const queue = PRODUCTION_ROOTS.map((rel) => path.join(SRC, rel));
+
+  while (queue.length > 0) {
+    const current = queue.shift()!;
+    if (reachable.has(current) || !fs.existsSync(current)) continue;
+    reachable.add(current);
+
+    const text = fs.readFileSync(current, "utf8");
     importPattern.lastIndex = 0;
-    const targets = new Set<string>();
     let match: RegExpExecArray | null;
     while ((match = importPattern.exec(text)) !== null) {
       const specifier = match[1] ?? match[2] ?? match[3] ?? match[4];
       if (!specifier) continue;
-      const target = resolveSpecifier(specifier, file);
-      if (target && target !== file) targets.add(target);
+      const pkg = extractPackageName(specifier);
+      if (pkg) referencedPackages.add(pkg);
+      const target = resolveSpecifier(specifier, current);
+      if (target && !reachable.has(target)) queue.push(target);
     }
-    for (const target of targets) counts.set(target, (counts.get(target) ?? 0) + 1);
   }
-  return counts;
+
+  return { reachable, referencedPackages };
 }
 
 describe("codebase quality cleanup", () => {
@@ -112,23 +132,22 @@ describe("codebase quality cleanup", () => {
     expect(css).not.toMatch(/Geist/i);
   });
 
-  it("has no unreferenced source files", () => {
-    const counts = importerCounts(sourceFiles);
-    const unreferenced = sourceFiles
-      .filter((file) => !isEntryPoint(file) && (counts.get(file) ?? 0) === 0)
-      .map((file) => path.relative(ROOT, file));
-    expect(unreferenced).toEqual([]);
+  it("has no production source files unreachable from production roots", () => {
+    const { reachable } = collectReachableGraph();
+    const unreachable = productionFiles
+      .filter((file) => !reachable.has(file))
+      .map((file) => path.relative(ROOT, file))
+      .sort();
+    expect(unreachable).toEqual([]);
   });
 
   it("removed the dead modules from the flat-refactor cleanup", () => {
     const removed = [
-      "src/lib/auth/auth.client.ts",
       "src/lib/auth/session.ts",
       "src/lib/api/endpoints.ts",
       "src/lib/dates.ts",
-      "src/lib/format.ts",
       "src/lib/env.ts",
-      "src/lib/storage.ts",
+      "src/lib/url-query-sync.ts",
       "src/config/charts.ts",
       "src/stores/time-range.store.ts",
       "src/lib/lql/wasm.ts",
@@ -140,26 +159,33 @@ describe("codebase quality cleanup", () => {
       "src/components/common/CopyButton.tsx",
       "src/components/common/JsonViewer.tsx",
       "src/components/common/StatusBadge.tsx",
-      "src/components/common/TimeRangePicker.tsx",
       "src/components/data/DataTable.tsx",
+      "src/components/data/data-table-features.ts",
       "src/components/data/EmptyState.tsx",
       "src/components/data/ErrorState.tsx",
       "src/components/data/LoadingState.tsx",
       "src/components/dashboard/stat-card.tsx",
       "src/components/ui/scroll-area.tsx",
-      "src/components/ui/select.tsx",
       "src/components/ui/separator.tsx",
       "src/components/ui/tooltip.tsx",
     ];
-    // Modules that are still imported by live source are no longer dead and
-    // must remain; only genuinely unreferenced files should have been removed.
-    const importCounts = importerCounts(sourceFiles);
-    expect(
-      removed.filter(
-        (rel) =>
-          (importCounts.get(path.join(ROOT, rel)) ?? 0) === 0 &&
-          fs.existsSync(path.join(ROOT, rel))
-      )
-    ).toEqual([]);
+    expect(removed.filter((rel) => fs.existsSync(path.join(ROOT, rel)))).toEqual([]);
+  });
+
+  it("references every package.json runtime dependency in reachable production code", () => {
+    const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")) as {
+      dependencies?: Record<string, string>;
+    };
+    const declaredDeps = Object.keys(pkg.dependencies ?? {});
+    const { referencedPackages } = collectReachableGraph();
+
+    const globalsCss = fs.readFileSync(path.join(SRC, "styles/globals.css"), "utf8");
+    for (const match of globalsCss.matchAll(/@import\s+["']([^"']+)["']/g)) {
+      const pkgName = extractPackageName(match[1]);
+      if (pkgName) referencedPackages.add(pkgName);
+    }
+
+    const unused = declaredDeps.filter((dep) => !referencedPackages.has(dep)).sort();
+    expect(unused).toEqual([]);
   });
 });

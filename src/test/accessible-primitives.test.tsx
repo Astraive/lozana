@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import * as React from "react";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -18,7 +18,6 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { CopyButton } from "@/components/common/CopyButton";
 import { PanelWrapper } from "@/components/panels/PanelWrapper";
 import { VariableBar } from "@/components/dashboard/VariableBar";
 import { LiveTailView } from "@/components/live/LiveTailView";
@@ -207,25 +206,6 @@ describe("Shared accessible UI primitives", () => {
 
     expect(screen.getByRole("button", { name: "Active Mode" }).getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByRole("button", { name: "Inactive Mode" }).getAttribute("aria-pressed")).toBe("false");
-  });
-
-  it("renders CopyButton with aria-label and polite status announcement", async () => {
-    Object.defineProperty(navigator, "clipboard", {
-      configurable: true,
-      value: { writeText: vi.fn().mockResolvedValue(undefined) },
-    });
-
-    render(<CopyButton text="from events | limit 10" />);
-
-    const button = screen.getByRole("button", { name: "Copy to clipboard" });
-    const status = screen.getByRole("status");
-    expect(status.textContent).toBe("");
-
-    await act(async () => {
-      fireEvent.click(button);
-    });
-
-    expect(status.textContent).toBe("Copied to clipboard");
   });
 });
 
