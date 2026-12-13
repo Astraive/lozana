@@ -1,4 +1,5 @@
-import { useState, type DragEvent } from "react";
+import { useCallback, useState, type DragEvent } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { useDashboardStore } from "@/stores/dashboard.store";
 import { PanelRenderer } from "@/components/panels/PanelRenderer";
 import { PanelLayoutProvider } from "@/components/panels/PanelLayoutContext";
@@ -21,7 +22,16 @@ export function DashboardGrid({ dashboard, onEditPanel }: DashboardGridProps) {
     removePanelFromActiveDashboard,
     duplicatePanelInActiveDashboard,
     reorderPanelsInActiveDashboard,
-  } = useDashboardStore();
+  } = useDashboardStore(
+    useShallow((s) => ({
+      isEditingLayout: s.isEditingLayout,
+      addPanelToActiveDashboard: s.addPanelToActiveDashboard,
+      updatePanelInActiveDashboard: s.updatePanelInActiveDashboard,
+      removePanelFromActiveDashboard: s.removePanelFromActiveDashboard,
+      duplicatePanelInActiveDashboard: s.duplicatePanelInActiveDashboard,
+      reorderPanelsInActiveDashboard: s.reorderPanelsInActiveDashboard,
+    }))
+  );
 
   const [editingPanel, setEditingPanel] = useState<Panel | null>(null);
   const [isCreatingDraft, setIsCreatingDraft] = useState(false);
@@ -29,24 +39,30 @@ export function DashboardGrid({ dashboard, onEditPanel }: DashboardGridProps) {
   const [draggedPanelId, setDraggedPanelId] = useState<string | null>(null);
   const [dragOverPanelId, setDragOverPanelId] = useState<string | null>(null);
 
-  const handleOpenEdit = (panel: Panel) => {
-    setIsCreatingDraft(false);
-    setEditingPanel(panel);
-    setEditorModalOpen(true);
-    if (onEditPanel) onEditPanel(panel);
-  };
+  const handleOpenEdit = useCallback(
+    (panel: Panel) => {
+      setIsCreatingDraft(false);
+      setEditingPanel(panel);
+      setEditorModalOpen(true);
+      if (onEditPanel) onEditPanel(panel);
+    },
+    [onEditPanel]
+  );
 
-  const handleSavePanel = (updated: Panel) => {
-    if (isCreatingDraft) {
-      const { id: _draftId, ...panelPayload } = updated;
-      void _draftId;
-      addPanelToActiveDashboard(panelPayload);
-    } else {
-      updatePanelInActiveDashboard(updated.id, updated);
-    }
-    setIsCreatingDraft(false);
-    setEditingPanel(null);
-  };
+  const handleSavePanel = useCallback(
+    (updated: Panel) => {
+      if (isCreatingDraft) {
+        const { id: _draftId, ...panelPayload } = updated;
+        void _draftId;
+        addPanelToActiveDashboard(panelPayload);
+      } else {
+        updatePanelInActiveDashboard(updated.id, updated);
+      }
+      setIsCreatingDraft(false);
+      setEditingPanel(null);
+    },
+    [isCreatingDraft, addPanelToActiveDashboard, updatePanelInActiveDashboard]
+  );
 
   const handleAddDefaultPanel = () => {
     setIsCreatingDraft(true);

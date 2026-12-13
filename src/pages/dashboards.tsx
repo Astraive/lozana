@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useInRouterContext, useSearchParams } from "react-router-dom";
+import { useShallow } from "zustand/react/shallow";
 import { useDashboardStore } from "@/stores/dashboard.store";
 import { useDocumentTitle } from "@/lib/document-title";
 import { useAppStore } from "@/stores/app.store";
@@ -115,10 +116,24 @@ export default function DashboardsPage() {
     addPanelToActiveDashboard,
     isEditingLayout,
     setIsEditingLayout,
-    getActiveDashboard,
-  } = useDashboardStore();
+  } = useDashboardStore(
+    useShallow((s) => ({
+      dashboards: s.dashboards,
+      activeDashboardId: s.activeDashboardId,
+      setActiveDashboardId: s.setActiveDashboardId,
+      addDashboard: s.addDashboard,
+      deleteDashboard: s.deleteDashboard,
+      duplicateDashboard: s.duplicateDashboard,
+      resetToPresets: s.resetToPresets,
+      restoreStarterPresets: s.restoreStarterPresets,
+      addPanelToActiveDashboard: s.addPanelToActiveDashboard,
+      isEditingLayout: s.isEditingLayout,
+      setIsEditingLayout: s.setIsEditingLayout,
+    }))
+  );
 
-  const activeDashboard = getActiveDashboard() || dashboards[0];
+  const activeDashboard =
+    dashboards.find((d) => d.id === activeDashboardId) || dashboards[0];
   const customDashboardCount = dashboards.filter((d) => !d.isPreset).length;
   useDocumentTitle(
     activeDashboard?.title ? `${activeDashboard.title} - Dashboards` : undefined,
