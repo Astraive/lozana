@@ -2,11 +2,13 @@ import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import {
   RingBuffer,
   LiveStreamClient,
+  buildTailNdjsonUrl,
   MAX_NDJSON_LINE_BYTES,
   buildTailWebSocketUrl,
   buildWebSocketProtocols,
   getEventSearchJson,
   getEventSearchTextLower,
+  type StreamConnectionStatus,
   type StreamStats,
   shouldReconnectForFilters,
 } from "@/lib/api/streaming";
@@ -642,6 +644,123 @@ describe("NDJSON tail contract", () => {
     client.disconnect();
   });
 
+  it("builds NDJSON tail URLs for both same-origin Vite proxy and direct collector targets", () => {
+    expect(buildTailNdjsonUrl("http://localhost:3000", "", { service: "api", level: "warn" })).toBe(
+      "http://localhost:3000/tail?service=api&level=warn"
+    );
+    expect(buildTailNdjsonUrl("http://localhost:9308/", "edge/us", { kind: "log" })).toBe(
+      "http://localhost:9308/collectors/edge%2Fus/tail?kind=log"
+    );
+  });
+
+  it("exposes active transport and endpoint metadata via getTransport()", () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {})));
+    vi.stubGlobal("WebSocket", FakeWebSocket);
+
+    useAppStore.setState({ activeCollector: "" });
+    const client = new LiveStreamClient();
+    expect(client.getTransport()).toEqual({
+      transport: "ndjson",
+      endpoint: "/tail",
+      label: "/tail (NDJSON)",
+    });
+
+    client.connect(false);
+    expect(client.getTransport()).toEqual({
+      transport: "ndjson",
+      endpoint: "/tail",
+      label: "/tail (NDJSON)",
+    });
+
+    client.connect(true);
+    expect(client.getTransport()).toEqual({
+      transport: "websocket",
+      endpoint: "/ws/tail",
+      label: "/ws/tail (WebSocket)",
+    });
+
+    useAppStore.setState({ activeCollector: "edge-1" });
+    expect(client.getTransport()).toEqual({
+      transport: "websocket",
+      endpoint: "/collectors/edge-1/ws/tail",
+      label: "/collectors/edge-1/ws/tail (WebSocket)",
+    });
+
+    client.connect(false);
+    expect(client.getTransport()).toEqual({
+      transport: "ndjson",
+      endpoint: "/collectors/edge-1/tail",
+      label: "/collectors/edge-1/tail (NDJSON)",
+    });
+
+    client.disconnect();
+  });
+
+  it("sends Authorization and X-Loza-Env headers and omits X-Loza-Collector on NDJSON requests", () => {
+    const fetchMock = vi.fn(() => new Promise<Response>(() => {}));
+    vi.stubGlobal("fetch", fetchMock);
+    useAppStore.setState({
+      collectorUrl: "http://localhost:9308",
+      apiKey: "lz_sec_live_kadmin_secret",
+      activeCollector: "edge-1",
+      activeEnvironment: "production",
+    });
+
+    const client = new LiveStreamClient();
+    client.connect(false);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("http://localhost:9308/collectors/edge-1/tail");
+    expect(init.headers).toMatchObject({
+      Authorization: "Bearer lz_sec_live_kadmin_secret",
+      "X-Loza-Env": "production",
+    });
+    expect(init.headers).not.toHaveProperty("X-Loza-Collector");
+    client.disconnect();
+  });
+
+  it("preserves error status and message on 401, 403, and network errors", async () => {
+    const statuses: Array<{ status: StreamConnectionStatus; error?: string }> = [];
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 401,
+        statusText: "Unauthorized",
+      } as unknown as Response)
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 403,
+        statusText: "Forbidden",
+      } as unknown as Response)
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = new LiveStreamClient();
+    client.onStatus((status, error) => statuses.push({ status, error }));
+
+    client.connect(false);
+    await vi.waitFor(() => {
+      expect(client.getStatus()).toBe("error");
+    });
+    expect(statuses.at(-1)).toEqual({ status: "error", error: "HTTP 401: Unauthorized" });
+
+    client.reconnect();
+    await vi.waitFor(() => {
+      expect(statuses.at(-1)?.error).toBe("HTTP 403: Forbidden");
+    });
+    expect(client.getStatus()).toBe("error");
+
+    client.reconnect();
+    await vi.waitFor(() => {
+      expect(statuses.at(-1)?.error).toBe("Failed to fetch");
+    });
+    expect(client.getStatus()).toBe("error");
+
+    client.disconnect();
+  });
+
   it("drops oversized NDJSON lines exceeding 1 MiB across chunks without closing the stream", async () => {
     const oversizedPart1 = "x".repeat(Math.floor(MAX_NDJSON_LINE_BYTES * 0.6));
     const oversizedPart2 = "y".repeat(Math.floor(MAX_NDJSON_LINE_BYTES * 0.6));
@@ -808,14 +927,16 @@ describe("Filter-change reconnect", () => {
 describe("Streaming search caching and visibility optimizations", () => {
   it("caches JSON serialization and lowercase text per event object", () => {
     const evt: LozaEvent = {
+      schema_version: "v1",
+      event_version: "v1",
       event_id: "evt-cache-1",
       timestamp: "2026-08-24T04:15:00Z",
       service: "CheckoutAPI",
       event: "OrderCreated",
       kind: "event",
       level: "info",
-      outcome: "ok",
-      event_state: "completed",
+      outcome: "success",
+      event_state: "finished",
       message: "Payment Captured",
     };
 
