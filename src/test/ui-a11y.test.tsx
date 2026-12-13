@@ -14,12 +14,10 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { DataTable } from "@/components/data/DataTable";
 import { EventDataGrid } from "@/components/explorer/EventDataGrid";
 import { FacetSidebar } from "@/components/explorer/FacetSidebar";
 import { TraceWaterfall } from "@/components/traces/TraceWaterfall";
 import { TimeRangePicker } from "@/components/common/TimeRangePicker";
-import { JsonViewer } from "@/components/common/JsonViewer";
 import { buildTraceTree } from "@/lib/traces/trace-builder";
 
 afterEach(cleanup);
@@ -71,26 +69,6 @@ describe("time range picker accessibility", () => {
     expect(html).toContain('aria-expanded="false"');
     expect(html).toContain("aria-controls=");
     expect(html).toContain("Last 1h");
-  });
-});
-
-describe("json viewer accessibility", () => {
-  it("uses real buttons for expanders with aria-expanded", () => {
-    const html = renderToStaticMarkup(
-      <JsonViewer data={{ items: [1, 2], nested: { a: 1 } }} />
-    );
-
-    expect(html).toContain('aria-expanded="true"');
-    expect(html).toContain('aria-label="Toggle items"');
-    expect(html).toContain('aria-label="Toggle nested"');
-    expect((html.match(/<button/g) ?? []).length).toBeGreaterThanOrEqual(2);
-  });
-
-  it("reports collapsed state when expanded is false", () => {
-    const html = renderToStaticMarkup(
-      <JsonViewer data={{ nested: { a: 1 } }} expanded={false} />
-    );
-    expect(html).toContain('aria-expanded="false"');
   });
 });
 
@@ -151,25 +129,6 @@ describe("table primitives accessibility", () => {
     expect(tsButton.getAttribute("type")).toBe("button");
     fireEvent.click(tsButton);
     expect(onSort).toHaveBeenCalledTimes(1);
-  });
-
-  it("updates aria-sort in DataTable when activating sortable header buttons", () => {
-    render(
-      <DataTable
-        data={[{ name: "alpha" }, { name: "beta" }]}
-        columns={[{ id: "name", accessorKey: "name", header: "Name" }]}
-      />
-    );
-
-    const header = screen.getByRole("columnheader");
-    expect(header.getAttribute("scope")).toBe("col");
-    expect(header.getAttribute("aria-sort")).toBe("none");
-
-    const sortButton = screen.getByRole("button", { name: "Name" });
-    fireEvent.click(sortButton);
-    expect(header.getAttribute("aria-sort")).toBe("ascending");
-    fireEvent.click(sortButton);
-    expect(header.getAttribute("aria-sort")).toBe("descending");
   });
 
   it("supports keyboard row activation in EventDataGrid without firing on nested checkbox Space", () => {

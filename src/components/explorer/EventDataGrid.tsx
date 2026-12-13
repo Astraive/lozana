@@ -1,9 +1,8 @@
-import { useState, useMemo, useRef, useEffect, type ReactNode } from "react";
+import { useState, useMemo, useRef, useEffect, useCallback, type ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   SortableTableHead,
-  Table,
   TableBody,
   TableCell,
   TableHead,
@@ -23,6 +22,8 @@ import {
   Copy,
   Check,
   Columns,
+  ArrowUp,
+  ArrowDown,
   ArrowUpDown,
   Split,
   Eye,
@@ -58,6 +59,10 @@ const DEFAULT_VISIBLE_COLUMNS = [
   "route",
   "trace_id",
 ];
+
+const ROW_HEIGHT = 36;
+const OVERSCAN = 10;
+const DEFAULT_VIEWPORT_HEIGHT = 600;
 
 const CANONICAL_COLUMN_SET = new Set([
   "event_id",
@@ -183,6 +188,14 @@ export function EventDataGrid({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const copiedResetTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const copyRequestId = useRef(0);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const headerRef = useRef<HTMLTableSectionElement | null>(null);
+  const rowRefs = useRef<Map<number, HTMLTableRowElement>>(new Map());
+  const pendingFocusIndexRef = useRef<number | null>(null);
+
+  const [scrollTop, setScrollTop] = useState(0);
+  const [viewportHeight, setViewportHeight] = useState(0);
+  const [focusedIndex, setFocusedIndex] = useState(0);
   const [sortColumn, setSortColumn] = useState<string>("timestamp");
   const [sortDirection, setSortDirection] = useState<"asc" | "desc">("desc");
   const [columnOverridesBySchema, setColumnOverridesBySchema] = useState<
@@ -283,8 +296,143 @@ export function EventDataGrid({
     });
   }, [events, effectiveSortColumn, sortDirection]);
 
+  // Measure scroll viewport height for row virtualization
+  useEffect(() => {
+    const container = scrollContainerRef.current;
+    if (!container) return;
+
+    const updateHeight = () => {
+      setViewportHeight(container.clientHeight);
+    };
+    updateHeight();
+
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        setViewportHeight(entry.contentRect.height || container.clientHeight);
+      }
+    });
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, []);
+
+  // Compute virtualized row slice
+  const totalRows = sortedEvents.length;
+  const effectiveViewportHeight =
+    viewportHeight > 0 ? viewportHeight : DEFAULT_VIEWPORT_HEIGHT;
+  const maxScrollTop = Math.max(
+    0,
+    totalRows * ROW_HEIGHT - effectiveViewportHeight,
+  );
+  const clampedScrollTop = Math.min(scrollTop, maxScrollTop);
+  const startIndex = Math.max(
+    0,
+    Math.min(totalRows, Math.floor(clampedScrollTop / ROW_HEIGHT) - OVERSCAN),
+  );
+  const visibleCount = Math.ceil(effectiveViewportHeight / ROW_HEIGHT);
+  const endIndex = Math.min(
+    totalRows,
+    Math.floor(clampedScrollTop / ROW_HEIGHT) + visibleCount + OVERSCAN,
+  );
+  const visibleRows = sortedEvents.slice(startIndex, endIndex);
+  const topSpacerHeight = startIndex * ROW_HEIGHT;
+  const bottomSpacerHeight = Math.max(0, (totalRows - endIndex) * ROW_HEIGHT);
+  const totalColSpan = visibleColumns.length + (onToggleDiffSelect ? 2 : 1);
+
+  const activeFocusedIndex =
+    totalRows === 0 ? -1 : Math.min(Math.max(focusedIndex, 0), totalRows - 1);
+
+  useEffect(() => {
+    if (pendingFocusIndexRef.current === null) return;
+    const targetIdx = pendingFocusIndexRef.current;
+    const rowEl = rowRefs.current.get(targetIdx);
+    if (rowEl) {
+      pendingFocusIndexRef.current = null;
+      rowEl.focus({ preventScroll: true });
+    }
+  }, [activeFocusedIndex, startIndex, endIndex]);
+
+  const moveFocusToRow = useCallback(
+    (nextIndex: number) => {
+      if (totalRows === 0) return;
+      const clamped = Math.min(Math.max(nextIndex, 0), totalRows - 1);
+      setFocusedIndex(clamped);
+      pendingFocusIndexRef.current = clamped;
+
+      const container = scrollContainerRef.current;
+      if (container) {
+        const headerHeight = headerRef.current?.offsetHeight ?? 40;
+        const containerHeight =
+          container.clientHeight > 0
+            ? container.clientHeight
+            : DEFAULT_VIEWPORT_HEIGHT;
+        const visibleBodyHeight = Math.max(
+          ROW_HEIGHT,
+          containerHeight - headerHeight,
+        );
+        const rowTop = clamped * ROW_HEIGHT;
+        const rowBottom = rowTop + ROW_HEIGHT;
+        if (rowTop < container.scrollTop) {
+          container.scrollTop = rowTop;
+          setScrollTop(rowTop);
+        } else if (rowBottom > container.scrollTop + visibleBodyHeight) {
+          const nextScrollTop = rowBottom - visibleBodyHeight;
+          container.scrollTop = nextScrollTop;
+          setScrollTop(nextScrollTop);
+        }
+      }
+    },
+    [totalRows],
+  );
+
+  const handleRowKeyDown = (
+    e: React.KeyboardEvent<HTMLTableRowElement>,
+    evt: LozaEvent | Record<string, unknown>,
+    idx: number,
+  ) => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.target !== e.currentTarget) {
+      const target = e.target as HTMLElement | null;
+      if (
+        target?.closest(
+          "button, input, a, select, textarea, [role='button'], [role='menuitem'], [role='menu']",
+        )
+      ) {
+        return;
+      }
+    }
+
+    switch (e.key) {
+      case "ArrowDown":
+      case "j":
+        e.preventDefault();
+        moveFocusToRow(idx + 1);
+        break;
+      case "ArrowUp":
+      case "k":
+        e.preventDefault();
+        moveFocusToRow(idx - 1);
+        break;
+      case "Home":
+        e.preventDefault();
+        moveFocusToRow(0);
+        break;
+      case "End":
+        e.preventDefault();
+        moveFocusToRow(totalRows - 1);
+        break;
+      case "Enter":
+      case " ":
+        e.preventDefault();
+        setFocusedIndex(idx);
+        onSelectEvent(evt);
+        break;
+    }
+  };
+
   const handleSort = (col: string) => {
     if (effectiveSortColumn === col) {
+      setSortColumn(col);
       setSortDirection((prev) => (prev === "asc" ? "desc" : "asc"));
     } else {
       setSortColumn(col);
@@ -452,7 +600,7 @@ export function EventDataGrid({
       );
     }
 
-    if (col === "status_code" || col === "http_status") {
+    if (col === "status_code" || col === "http.status_code" || col === "http_status") {
       const code = Number(val);
       if (isNaN(code) || code === 0) return <span className="text-muted-foreground/40">—</span>;
       let badgeClass = "bg-emerald-500/15 text-emerald-400 border-emerald-500/30";
@@ -466,6 +614,15 @@ export function EventDataGrid({
         <Badge variant="outline" className={`font-mono text-[10px] px-1.5 py-0 ${badgeClass}`}>
           {code}
         </Badge>,
+      );
+    }
+
+    if (col === "service" && typeof val === "object" && val !== null && "name" in val) {
+      const name = String((val as { name?: unknown }).name ?? "");
+      return (
+        <span className="font-mono text-xs truncate max-w-[240px] block" title={name}>
+          {name || "—"}
+        </span>
       );
     }
 
@@ -529,7 +686,20 @@ export function EventDataGrid({
           )}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-3">
+          {/* Compact Keyboard Navigation Hint */}
+          <div className="hidden sm:flex items-center gap-1.5 text-[11px] text-muted-foreground">
+            <kbd className="px-1.5 py-0.5 rounded bg-background/60 border border-border font-mono text-[10px] text-foreground/80">
+              j/k
+            </kbd>
+            <span>Navigate</span>
+            <span className="opacity-40" aria-hidden="true">·</span>
+            <kbd className="px-1.5 py-0.5 rounded bg-background/60 border border-border font-mono text-[10px] text-foreground/80">
+              Enter
+            </kbd>
+            <span>Inspect</span>
+          </div>
+
           {/* Column Visibility Selector */}
           <DropdownMenu>
             <DropdownMenuTrigger
@@ -580,116 +750,171 @@ export function EventDataGrid({
       </div>
 
       {/* Virtualized Table Container */}
-      <div className="flex-1 overflow-auto">
-        <Table>
-          <TableHeader className="sticky top-0 bg-muted/80 backdrop-blur z-10">
+      <div
+        ref={scrollContainerRef}
+        tabIndex={0}
+        onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
+        className="flex-1 overflow-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      >
+        <table className="w-full caption-bottom text-sm font-mono">
+          <TableHeader
+            ref={headerRef}
+            className="sticky top-0 bg-muted/80 backdrop-blur z-10"
+          >
             <TableRow className="border-b border-border/80 hover:bg-transparent">
               {onToggleDiffSelect && (
                 <TableHead className="w-8 px-2 text-center text-xs">#</TableHead>
               )}
-              {visibleColumns.map((col) => (
-                <SortableTableHead
-                  key={col}
-                  sortDirection={effectiveSortColumn === col ? sortDirection : false}
-                  onSort={() => handleSort(col)}
-                  className="text-xs font-semibold"
-                  buttonClassName="gap-1 hover:text-foreground"
-                >
-                  <span>{col}</span>
-                  <ArrowUpDown
-                    className={`h-3 w-3 ${
-                      effectiveSortColumn === col ? "opacity-90 text-primary" : "opacity-40"
+              {visibleColumns.map((col) => {
+                const isSorted = effectiveSortColumn === col;
+
+                return (
+                  <SortableTableHead
+                    key={col}
+                    sortDirection={isSorted ? sortDirection : false}
+                    onSort={() => handleSort(col)}
+                    className="p-0 text-xs font-semibold select-none"
+                    buttonClassName={`gap-1 h-10 px-2 rounded-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary focus-visible:ring-offset-0 ${
+                      isSorted
+                        ? "text-foreground"
+                        : "text-muted-foreground hover:text-foreground"
                     }`}
-                    aria-hidden="true"
-                  />
-                </SortableTableHead>
-              ))}
+                  >
+                    <span>{col}</span>
+                    {isSorted ? (
+                      sortDirection === "asc" ? (
+                        <ArrowUp className="h-3 w-3 text-primary shrink-0" aria-hidden="true" />
+                      ) : (
+                        <ArrowDown className="h-3 w-3 text-primary shrink-0" aria-hidden="true" />
+                      )
+                    ) : (
+                      <ArrowUpDown className="h-3 w-3 opacity-40 shrink-0" aria-hidden="true" />
+                    )}
+                  </SortableTableHead>
+                );
+              })}
               <TableHead className="w-16 text-right text-xs">Actions</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
-            {sortedEvents.length === 0 ? (
+            {totalRows === 0 ? (
               <TableRow>
                 <TableCell
-                  colSpan={visibleColumns.length + 2}
+                  colSpan={totalColSpan}
                   className="text-center py-12 text-xs text-muted-foreground"
                 >
                   No events found matching current query.
                 </TableCell>
               </TableRow>
             ) : (
-              sortedEvents.map((evt, idx) => {
-                const eventId = getEventRowId(evt, idx);
-                const rowKey = getStableRowKey(evt);
-                const isSelected = Boolean(selectedEventId) && selectedEventId === rowKey;
-                const isDiffSelected = selectedForDiff.some(
-                  (d) => getStableRowKey(d) === rowKey
-                );
+              <>
+                {topSpacerHeight > 0 && (
+                  <tr aria-hidden="true" data-spacer="top">
+                    <td
+                      colSpan={totalColSpan}
+                      style={{ height: topSpacerHeight, padding: 0, border: 0 }}
+                    />
+                  </tr>
+                )}
+                {visibleRows.map((evt, offset) => {
+                  const idx = startIndex + offset;
+                  const eventId = getEventRowId(evt, idx);
+                  const rowKey = getStableRowKey(evt);
+                  const isSelected = Boolean(selectedEventId) && selectedEventId === rowKey;
+                  const isFocused = idx === activeFocusedIndex;
+                  const isDiffSelected = selectedForDiff.some(
+                    (d) => getStableRowKey(d) === rowKey
+                  );
 
-                return (
-                  <TableRow
-                    key={`${rowKey}:${idx}`}
-                    onActivate={() => onSelectEvent(evt)}
-                    className={`transition-colors border-b border-border/40 ${
-                      isSelected
-                        ? "bg-primary/10 hover:bg-primary/15"
-                        : isDiffSelected
-                        ? "bg-purple-500/10 hover:bg-purple-500/15"
-                        : "hover:bg-accent/40"
-                    }`}
-                  >
-                    {onToggleDiffSelect && (
-                      <TableCell className="px-2 text-center" onClick={(e) => e.stopPropagation()}>
-                        <input
-                          type="checkbox"
-                          aria-label="Select event for diff"
-                          checked={isDiffSelected}
-                          onChange={() => onToggleDiffSelect(evt)}
-                          className="rounded text-primary h-3.5 w-3.5 cursor-pointer"
-                        />
+                  return (
+                    <TableRow
+                      key={`${rowKey}:${idx}`}
+                      ref={(el) => {
+                        if (el) {
+                          rowRefs.current.set(idx, el);
+                        } else {
+                          rowRefs.current.delete(idx);
+                        }
+                      }}
+                      tabIndex={isFocused ? 0 : -1}
+                      aria-selected={isSelected || isFocused}
+                      data-row-index={idx}
+                      style={{ height: ROW_HEIGHT }}
+                      onFocus={() => setFocusedIndex(idx)}
+                      onKeyDown={(e) => handleRowKeyDown(e, evt, idx)}
+                      onClick={() => {
+                        setFocusedIndex(idx);
+                        onSelectEvent(evt);
+                      }}
+                      className={`h-9 cursor-pointer transition-colors border-b border-border/40 focus:outline-none focus:ring-1 focus:ring-inset focus:ring-primary focus:bg-primary/10 ${
+                        isSelected
+                          ? "bg-primary/10 hover:bg-primary/15"
+                          : isDiffSelected
+                          ? "bg-purple-500/10 hover:bg-purple-500/15"
+                          : "hover:bg-accent/40"
+                      }`}
+                    >
+                      {onToggleDiffSelect && (
+                        <TableCell className="px-2 py-1 text-center" onClick={(e) => e.stopPropagation()}>
+                          <input
+                            type="checkbox"
+                            aria-label="Select event for diff"
+                            checked={isDiffSelected}
+                            onChange={() => onToggleDiffSelect(evt)}
+                            className="rounded text-primary h-3.5 w-3.5 cursor-pointer"
+                          />
+                        </TableCell>
+                      )}
+
+                      {visibleColumns.map((col) => (
+                        <TableCell key={col} className="py-1.5 px-3">
+                          {renderCellContent(col, (evt as Record<string, unknown>)[col])}
+                        </TableCell>
+                      ))}
+
+                      <TableCell className="py-1.5 px-2 text-right" onClick={(e) => e.stopPropagation()}>
+                        <div className="flex items-center justify-end gap-1">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={(e) => copyEventJson(evt, e, idx)}
+                            title="Copy JSON"
+                            aria-label="Copy JSON"
+                            className="h-6 w-6 p-0 text-muted-foreground hover:text-foreground"
+                          >
+                            {copiedId === eventId ? (
+                              <Check className="h-3 w-3 text-emerald-500" />
+                            ) : (
+                              <Copy className="h-3 w-3" />
+                            )}
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => onSelectEvent(evt)}
+                            title="Inspect Event"
+                            aria-label="Inspect Event"
+                            className="h-6 w-6 p-0 text-muted-foreground hover:text-primary"
+                          >
+                            <Eye className="h-3 w-3" />
+                          </Button>
+                        </div>
                       </TableCell>
-                    )}
-
-                    {visibleColumns.map((col) => (
-                      <TableCell key={col} className="py-2 px-3">
-                        {renderCellContent(col, (evt as Record<string, unknown>)[col])}
-                      </TableCell>
-                    ))}
-
-                    <TableCell className="py-2 px-2 text-right" onClick={(e) => e.stopPropagation()}>
-                      <div className="flex items-center justify-end gap-1">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={(e) => copyEventJson(evt, e, idx)}
-                          title="Copy JSON"
-                          aria-label="Copy JSON"
-                          className="h-6 w-6 p-0 text-muted-foreground hover:text-foreground"
-                        >
-                          {copiedId === eventId ? (
-                            <Check className="h-3 w-3 text-emerald-500" />
-                          ) : (
-                            <Copy className="h-3 w-3" />
-                          )}
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => onSelectEvent(evt)}
-                          title="Inspect Event"
-                          aria-label="Inspect Event"
-                          className="h-6 w-6 p-0 text-muted-foreground hover:text-primary"
-                        >
-                          <Eye className="h-3 w-3" />
-                        </Button>
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                );
-              })
+                    </TableRow>
+                  );
+                })}
+                {bottomSpacerHeight > 0 && (
+                  <tr aria-hidden="true" data-spacer="bottom">
+                    <td
+                      colSpan={totalColSpan}
+                      style={{ height: bottomSpacerHeight, padding: 0, border: 0 }}
+                    />
+                  </tr>
+                )}
+              </>
             )}
           </TableBody>
-        </Table>
+        </table>
       </div>
     </div>
   );
