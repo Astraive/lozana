@@ -7,6 +7,12 @@ import type {
   DatabaseQueryResult,
 } from "@/types/api";
 import { lqlStringLiteral } from "@/lib/lql/query-contract";
+import {
+  buildErrorGroupsLql,
+  buildErrorOccurrencesLql,
+  type ErrorGroupQueryParams,
+  type NormalizedErrorGroup,
+} from "@/lib/errors/error-groups";
 
 export interface LqlQueryValue {
   type?: string;
@@ -119,6 +125,22 @@ export async function getServiceEvents(service: string, limit = 100): Promise<Qu
 export async function getErrorEvents(limit = 100): Promise<QueryResult> {
   const normalized = normalizeLimit(limit);
   return queryLqlEvents(`from events | where level = "error" or level = "fatal" | sort timestamp desc | take ${normalized}`, {}, normalized);
+}
+
+export async function getErrorGroups(params: ErrorGroupQueryParams = {}): Promise<QueryResult> {
+  const limit = normalizePositive(params.limit ?? 200, 200, 1000);
+  const query = buildErrorGroupsLql({ ...params, limit });
+  return queryLqlEvents(query, {}, limit);
+}
+
+export async function getErrorOccurrences(
+  group: Pick<NormalizedErrorGroup, "service" | "raw_error_type" | "raw_error_code">,
+  params: Pick<ErrorGroupQueryParams, "environment" | "timeWindow"> = {},
+  limit = 50,
+): Promise<QueryResult> {
+  const normalized = normalizePositive(limit, 50, 50);
+  const query = buildErrorOccurrencesLql(group, params, normalized);
+  return queryLqlEvents(query, {}, normalized);
 }
 
 export async function getEventById(eventId: string): Promise<QueryResult> {
