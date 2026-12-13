@@ -7,7 +7,7 @@ export interface HeatmapGridProps {
   getValue: (x: string, y: string) => number | undefined;
   minValue: number;
   maxValue: number;
-  /** Fixed pixel cell size (used by standalone HeatmapChart). Omit for responsive flex cells (HeatmapPanel). */
+  /** Optional fixed pixel cell size. Omit for responsive flex cells (HeatmapPanel). */
   cellSize?: number;
   ariaLabel?: string;
   showValueLabels?: boolean;
