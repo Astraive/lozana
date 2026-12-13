@@ -5,7 +5,6 @@ import {
   useRef,
   useCallback,
   type KeyboardEvent,
-  type PointerEvent,
   type WheelEvent,
 } from "react";
 import { Badge } from "@/components/ui/badge";
@@ -26,17 +25,21 @@ import {
   buildServiceExploreHref,
   buildServiceTracesHref,
 } from "@/lib/lql/explore-links";
+import {
+  isEdgeInViewport,
+  isPointInViewport,
+  useSvgViewport,
+} from "@/lib/svg-viewport";
 import { useSvgGraphKeyboard } from "@/lib/use-svg-graph-keyboard";
 import { ViewModeToggle } from "@/components/charts/ChartDataTable";
 import type { ServiceGraph, ServiceNode } from "@/types/cortex";
 
-const VIEWBOX_WIDTH = 800;
-const VIEWBOX_HEIGHT = 520;
-const CENTER_X = VIEWBOX_WIDTH / 2;
-const CENTER_Y = VIEWBOX_HEIGHT / 2;
+const TOPOLOGY_BASE_WIDTH = 700;
+const TOPOLOGY_BASE_HEIGHT = 440;
+const CENTER_X = TOPOLOGY_BASE_WIDTH / 2;
+const CENTER_Y = TOPOLOGY_BASE_HEIGHT / 2;
+const TOPOLOGY_CULL_MARGIN = 60;
 const NODE_HEIGHT = 38;
-const MIN_SCALE = 0.4;
-const MAX_SCALE = 2.5;
 
 interface ServiceTopologyGraphProps {
   graph: ServiceGraph;
@@ -56,10 +59,6 @@ interface LayoutNode extends ServiceNode {
 
 function getNodeWidth(name: string): number {
   return Math.max(120, Math.min(240, Math.round(name.length * 7.8 + 44)));
-}
-
-function clampScale(value: number): number {
-  return Math.min(MAX_SCALE, Math.max(MIN_SCALE, value));
 }
 
 /** Clip a line segment from center of rect A to center of rect B to their borders. */
@@ -143,17 +142,17 @@ export function ServiceTopologyGraph({
   const navigate = useNavigate();
   const [internalSelectedId, setInternalSelectedId] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<"graph" | "list">("graph");
-  const [scale, setScale] = useState(1);
-  const [pan, setPan] = useState({ x: 0, y: 0 });
-  const [isPanning, setIsPanning] = useState(false);
 
   const svgId = useId();
   const titleId = `${svgId}-title`;
   const descId = `${svgId}-desc`;
   const arrowMutedId = `${svgId.replace(/[^a-zA-Z0-9_-]/g, "")}-arrowhead-muted`;
   const arrowActiveId = `${svgId.replace(/[^a-zA-Z0-9_-]/g, "")}-arrowhead-active`;
+  const viewport = useSvgViewport({
+    baseWidth: TOPOLOGY_BASE_WIDTH,
+    baseHeight: TOPOLOGY_BASE_HEIGHT,
+  });
 
-  const panStartRef = useRef<{ clientX: number; clientY: number; panX: number; panY: number } | null>(null);
   const nodeRefs = useRef<Map<string, SVGGElement | null>>(new Map());
 
   const searchQuery = search.trim();
@@ -225,8 +224,6 @@ export function ServiceTopologyGraph({
     });
   }, [graph.nodes, rootService]);
 
-  const { focusedIndex, setNodeRef, getNodeA11yProps } = useSvgGraphKeyboard(layoutNodes.length);
-
   const nodeLookup = useMemo(() => {
     const byId = new Map<string, LayoutNode>();
     const byName = new Map<string, LayoutNode>();
@@ -238,6 +235,39 @@ export function ServiceTopologyGraph({
       get: (key: string) => byId.get(key) ?? byName.get(key),
     };
   }, [layoutNodes]);
+
+  const visibleNodes = useMemo(
+    () =>
+      layoutNodes.filter((node) =>
+        isPointInViewport(node.x, node.y, viewport.bounds, TOPOLOGY_CULL_MARGIN),
+      ),
+    [layoutNodes, viewport.bounds],
+  );
+
+  const { focusedIndex, setNodeRef, getNodeA11yProps } = useSvgGraphKeyboard(visibleNodes.length);
+
+  const visibleEdges = useMemo(
+    () =>
+      graph.edges.flatMap((edge, idx) => {
+        const src = nodeLookup.get(edge.source);
+        const tgt = nodeLookup.get(edge.target);
+        if (!src || !tgt) return [];
+        if (
+          !isEdgeInViewport(
+            src.x,
+            src.y,
+            tgt.x,
+            tgt.y,
+            viewport.bounds,
+            TOPOLOGY_CULL_MARGIN,
+          )
+        ) {
+          return [];
+        }
+        return [{ edge, src, tgt, idx }];
+      }),
+    [graph.edges, nodeLookup, viewport.bounds],
+  );
 
   const isControlled = selectedNodeId !== undefined;
   const effectiveSelectedKey = isControlled ? selectedNodeId : internalSelectedId;
@@ -290,16 +320,9 @@ export function ServiceTopologyGraph({
     [isControlled, onSelectService],
   );
 
-  const handleZoomIn = () => setScale((prev) => clampScale(Number((prev * 1.2).toFixed(2))));
-  const handleZoomOut = () => setScale((prev) => clampScale(Number((prev / 1.2).toFixed(2))));
-  const handleResetView = () => {
-    setScale(1);
-    setPan({ x: 0, y: 0 });
-  };
-
   const handleFitView = () => {
     if (layoutNodes.length === 0) {
-      handleResetView();
+      viewport.resetView();
       return;
     }
     let minX = Number.POSITIVE_INFINITY;
@@ -317,16 +340,16 @@ export function ServiceTopologyGraph({
     const pad = 48;
     const bboxWidth = Math.max(120, maxX - minX + pad * 2);
     const bboxHeight = Math.max(80, maxY - minY + pad * 2);
-    const fitScale = clampScale(
-      Math.min(VIEWBOX_WIDTH / bboxWidth, VIEWBOX_HEIGHT / bboxHeight),
+    const fitZoom = Math.min(
+      TOPOLOGY_BASE_WIDTH / bboxWidth,
+      TOPOLOGY_BASE_HEIGHT / bboxHeight,
     );
     const bboxCenterX = (minX + maxX) / 2;
     const bboxCenterY = (minY + maxY) / 2;
 
-    setScale(Number(fitScale.toFixed(2)));
-    setPan({
-      x: CENTER_X - bboxCenterX * fitScale,
-      y: CENTER_Y - bboxCenterY * fitScale,
+    viewport.setViewport(fitZoom, {
+      x: CENTER_X - bboxCenterX,
+      y: CENTER_Y - bboxCenterY,
     });
   };
 
@@ -334,34 +357,7 @@ export function ServiceTopologyGraph({
     if (event.deltaY === 0) return;
     event.preventDefault();
     const factor = event.deltaY < 0 ? 1.1 : 1 / 1.1;
-    setScale((prev) => clampScale(Number((prev * factor).toFixed(2))));
-  };
-
-  const handlePointerDown = (event: PointerEvent<SVGSVGElement>) => {
-    if ((event.target as Element).closest("[data-node-id]")) return;
-    setIsPanning(true);
-    panStartRef.current = {
-      clientX: event.clientX,
-      clientY: event.clientY,
-      panX: pan.x,
-      panY: pan.y,
-    };
-    event.currentTarget.setPointerCapture?.(event.pointerId);
-  };
-
-  const handlePointerMove = (event: PointerEvent<SVGSVGElement>) => {
-    if (!isPanning || !panStartRef.current) return;
-    const dx = event.clientX - panStartRef.current.clientX;
-    const dy = event.clientY - panStartRef.current.clientY;
-    setPan({
-      x: panStartRef.current.panX + dx,
-      y: panStartRef.current.panY + dy,
-    });
-  };
-
-  const handlePointerEnd = () => {
-    setIsPanning(false);
-    panStartRef.current = null;
+    viewport.zoomBy(factor);
   };
 
   const handleNeighborClick = (neighborName: string) => {
@@ -403,9 +399,6 @@ export function ServiceTopologyGraph({
     }
     return counts;
   }, [graph.nodes]);
-
-  // Transform keeps zoom centered around the SVG viewport center when pan is (0, 0).
-  const groupTransform = `translate(${pan.x + CENTER_X * (1 - scale)}, ${pan.y + CENTER_Y * (1 - scale)}) scale(${scale})`;
 
   return (
     <div className="flex flex-col lg:flex-row gap-4 h-full">
@@ -512,20 +505,17 @@ export function ServiceTopologyGraph({
             )}
           </div>
         ) : (
-          <>
+          <div className="flex-1 flex items-center justify-center relative">
             <svg
               role="group"
               aria-labelledby={titleId}
               aria-describedby={descId}
-              className={`w-full h-full flex-1 min-h-[420px] select-none ${
-                isPanning ? "cursor-grabbing" : "cursor-grab"
+              className={`w-full h-full flex-1 min-h-[420px] select-none touch-none ${
+                viewport.isDragging ? "cursor-grabbing" : "cursor-grab"
               }`}
-              viewBox={`0 0 ${VIEWBOX_WIDTH} ${VIEWBOX_HEIGHT}`}
+              viewBox={viewport.viewBox}
               onWheel={handleWheel}
-              onPointerDown={handlePointerDown}
-              onPointerMove={handlePointerMove}
-              onPointerUp={handlePointerEnd}
-              onPointerCancel={handlePointerEnd}
+              {...viewport.svgHandlers}
             >
               <title id={titleId}>Service Dependency Topology Graph</title>
               <desc id={descId}>
@@ -554,181 +544,177 @@ export function ServiceTopologyGraph({
                 </marker>
               </defs>
 
-              <g data-testid="topology-viewport" transform={groupTransform}>
-                {/* Directed Edges */}
-                {graph.edges.map((edge, idx) => {
-                  const src = nodeLookup.get(edge.source);
-                  const tgt = nodeLookup.get(edge.target);
-                  if (!src || !tgt) return null;
+              {/* Directed Edges */}
+              {visibleEdges.map(({ edge, src, tgt, idx }) => {
+                const isConnectedToActive =
+                  activeNode !== null &&
+                  (src.id === activeNode.id || tgt.id === activeNode.id);
 
-                  const isConnectedToActive =
-                    activeNode !== null &&
-                    (src.id === activeNode.id || tgt.id === activeNode.id);
+                const edgeMatchesSearch =
+                  matchingNodeIds === null ||
+                  matchingNodeIds.has(src.id) ||
+                  matchingNodeIds.has(tgt.id);
 
-                  const edgeMatchesSearch =
-                    matchingNodeIds === null ||
-                    matchingNodeIds.has(src.id) ||
-                    matchingNodeIds.has(tgt.id);
+                const isHighlighted =
+                  (matchingNodeIds !== null && edgeMatchesSearch) ||
+                  (matchingNodeIds === null && isConnectedToActive);
 
-                  const isHighlighted =
-                    (matchingNodeIds !== null && edgeMatchesSearch) ||
-                    (matchingNodeIds === null && isConnectedToActive);
+                const edgeOpacity = matchingNodeIds !== null && !edgeMatchesSearch ? 0.2 : 1;
+                const clipped = clipEdgeToRects(src, tgt);
 
-                  const edgeOpacity = matchingNodeIds !== null && !edgeMatchesSearch ? 0.2 : 1;
-                  const clipped = clipEdgeToRects(src, tgt);
+                return (
+                  <g key={`${edge.source}-${edge.target}-${idx}`} opacity={edgeOpacity}>
+                    <line
+                      x1={clipped.x1}
+                      y1={clipped.y1}
+                      x2={clipped.x2}
+                      y2={clipped.y2}
+                      stroke={isHighlighted ? "#7C3AED" : "var(--graph-edge)"}
+                      strokeWidth={
+                        isHighlighted
+                          ? 2
+                          : Math.max(1.3, Math.min(2.6, edge.call_rate / 25))
+                      }
+                      strokeDasharray={edge.error_rate > 5 ? "4 3" : undefined}
+                      markerEnd={
+                        isHighlighted
+                          ? `url(#${arrowActiveId})`
+                          : `url(#${arrowMutedId})`
+                      }
+                      className="transition-colors duration-200"
+                    />
+                  </g>
+                );
+              })}
 
-                  return (
-                    <g key={`${edge.source}-${edge.target}-${idx}`} opacity={edgeOpacity}>
-                      <line
-                        x1={clipped.x1}
-                        y1={clipped.y1}
-                        x2={clipped.x2}
-                        y2={clipped.y2}
-                        stroke={isHighlighted ? "#7C3AED" : "var(--graph-edge)"}
-                        strokeWidth={
-                          isHighlighted
-                            ? 2
-                            : Math.max(1.3, Math.min(2.6, edge.call_rate / 25))
-                        }
-                        strokeDasharray={edge.error_rate > 5 ? "4 3" : undefined}
-                        markerEnd={
-                          isHighlighted
-                            ? `url(#${arrowActiveId})`
-                            : `url(#${arrowMutedId})`
-                        }
-                        className="transition-colors duration-200"
-                      />
-                    </g>
-                  );
-                })}
+              {/* Nodes */}
+              {visibleNodes.map((node, idx) => {
+                const isSelected = activeNode?.id === node.id;
+                const isFocused = focusedIndex === idx;
+                const isRoot = Boolean(
+                  rootService && (node.name === rootService || node.id === rootService),
+                );
+                const isSearchMatch = matchingNodeIds !== null && matchingNodeIds.has(node.id);
+                const isDimmed = matchingNodeIds !== null && !isSearchMatch;
+                const healthColor = getHealthColor(node.health);
+                const nodeLabel = `${node.name}, status ${node.health}, ${node.request_rate} requests per second, p95 latency ${node.p95_latency_ms}ms, error rate ${node.error_rate}%`;
+                const a11yProps = getNodeA11yProps(idx, {
+                  label: nodeLabel,
+                  pressed: isSelected,
+                  onSelect: () => handleNodeSelect(node),
+                });
 
-                {/* Nodes */}
-                {layoutNodes.map((node, idx) => {
-                  const isSelected = activeNode?.id === node.id;
-                  const isFocused = focusedIndex === idx;
-                  const isRoot = Boolean(
-                    rootService && (node.name === rootService || node.id === rootService),
-                  );
-                  const isSearchMatch = matchingNodeIds !== null && matchingNodeIds.has(node.id);
-                  const isDimmed = matchingNodeIds !== null && !isSearchMatch;
-                  const healthColor = getHealthColor(node.health);
-                  const nodeLabel = `${node.name}, status ${node.health}, ${node.request_rate} requests per second, p95 latency ${node.p95_latency_ms}ms, error rate ${node.error_rate}%`;
-                  const a11yProps = getNodeA11yProps(idx, {
-                    label: nodeLabel,
-                    pressed: isSelected,
-                    onSelect: () => handleNodeSelect(node),
-                  });
+                const halfW = node.width / 2;
+                const halfH = node.height / 2;
 
-                  const halfW = node.width / 2;
-                  const halfH = node.height / 2;
+                return (
+                  <g
+                    key={node.id}
+                    ref={(el) => {
+                      setNodeRef(idx)(el);
+                      nodeRefs.current.set(node.id, el);
+                    }}
+                    transform={`translate(${node.x}, ${node.y})`}
+                    data-node-id={node.id}
+                    data-node-name={node.name}
+                    data-search-match={isSearchMatch ? "true" : "false"}
+                    data-dimmed={isDimmed ? "true" : "false"}
+                    opacity={isDimmed ? 0.32 : 1}
+                    onClick={() => handleNodeSelect(node)}
+                    className="cursor-pointer outline-none group"
+                    {...a11yProps}
+                    onKeyDown={(event) => handleNodeEscape(event, a11yProps.onKeyDown)}
+                  >
+                    <title>{nodeLabel}</title>
 
-                  return (
-                    <g
-                      key={node.id}
-                      ref={(el) => {
-                        setNodeRef(idx)(el);
-                        nodeRefs.current.set(node.id, el);
-                      }}
-                      transform={`translate(${node.x}, ${node.y})`}
-                      data-node-id={node.id}
-                      data-node-name={node.name}
-                      data-search-match={isSearchMatch ? "true" : "false"}
-                      data-dimmed={isDimmed ? "true" : "false"}
-                      opacity={isDimmed ? 0.32 : 1}
-                      onClick={() => handleNodeSelect(node)}
-                      className="cursor-pointer outline-none group"
-                      {...a11yProps}
-                      onKeyDown={(event) => handleNodeEscape(event, a11yProps.onKeyDown)}
-                    >
-                      <title>{nodeLabel}</title>
-
-                      {/* Visible keyboard focus ring (WCAG 2.4.7) or selected electric purple halo */}
-                      {(isFocused || isSelected) && (
-                        <rect
-                          x={-halfW - 5}
-                          y={-halfH - 5}
-                          width={node.width + 10}
-                          height={node.height + 10}
-                          rx={12}
-                          fill="none"
-                          stroke={isFocused ? "var(--graph-focus-ring)" : "#7C3AED"}
-                          strokeWidth={isFocused ? 2.5 : 2}
-                          strokeOpacity={isFocused ? 1 : 0.85}
-                          data-focus-ring={isFocused ? "true" : undefined}
-                        />
-                      )}
-
-                      {/* Node Pill Surface */}
+                    {/* Visible keyboard focus ring (WCAG 2.4.7) or selected electric purple halo */}
+                    {(isFocused || isSelected) && (
                       <rect
-                        x={-halfW}
-                        y={-halfH}
-                        width={node.width}
-                        height={node.height}
-                        rx={8}
-                        fill={isSelected ? "#122127" : "#0B191E"}
-                        stroke={
-                          isSelected || isSearchMatch
-                            ? healthColor
-                            : isRoot
-                            ? "#7C3AED"
-                            : "#23363D"
-                        }
-                        strokeWidth={isSelected || isSearchMatch ? 2 : 1.25}
+                        x={-halfW - 5}
+                        y={-halfH - 5}
+                        width={node.width + 10}
+                        height={node.height + 10}
+                        rx={12}
+                        fill="none"
+                        stroke={isFocused ? "var(--graph-focus-ring)" : "#7C3AED"}
+                        strokeWidth={isFocused ? 2.5 : 2}
+                        strokeOpacity={isFocused ? 1 : 0.85}
+                        data-focus-ring={isFocused ? "true" : undefined}
                       />
+                    )}
 
-                      {/* Health Status Dot */}
-                      <circle
-                        cx={-halfW + 16}
-                        cy={0}
-                        r={isSelected ? 4.5 : 3.8}
-                        fill={healthColor}
-                      />
+                    {/* Node Pill Surface */}
+                    <rect
+                      x={-halfW}
+                      y={-halfH}
+                      width={node.width}
+                      height={node.height}
+                      rx={8}
+                      fill={isSelected ? "#122127" : "#0B191E"}
+                      stroke={
+                        isSelected || isSearchMatch
+                          ? healthColor
+                          : isRoot
+                          ? "#7C3AED"
+                          : "#23363D"
+                      }
+                      strokeWidth={isSelected || isSearchMatch ? 2 : 1.25}
+                    />
 
-                      {/* Service Name Label */}
-                      <text
-                        x={-halfW + 28}
-                        y={4}
-                        fill={isSelected || isSearchMatch || isRoot ? "#F8FAFC" : "#CBD5E1"}
-                        fontSize="12"
-                        fontFamily="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace"
-                        fontWeight={isSelected || isRoot ? "600" : "500"}
-                        pointerEvents="none"
-                      >
-                        {renderHighlightedName(node.name, searchQuery)}
-                      </text>
-                    </g>
-                  );
-                })}
-              </g>
+                    {/* Health Status Dot */}
+                    <circle
+                      cx={-halfW + 16}
+                      cy={0}
+                      r={isSelected ? 4.5 : 3.8}
+                      fill={healthColor}
+                    />
+
+                    {/* Service Name Label */}
+                    <text
+                      x={-halfW + 28}
+                      y={4}
+                      fill={isSelected || isSearchMatch || isRoot ? "#F8FAFC" : "#CBD5E1"}
+                      fontSize="12"
+                      fontFamily="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace"
+                      fontWeight={isSelected || isRoot ? "600" : "500"}
+                      pointerEvents="none"
+                    >
+                      {renderHighlightedName(node.name, searchQuery)}
+                    </text>
+                  </g>
+                );
+              })}
             </svg>
 
-            {/* Bottom-Right Floating Zoom Toolbar */}
+            {/* Bottom-Right Floating Zoom & Viewport Control Bar */}
             <div
               className="absolute bottom-3.5 right-3.5 z-10 flex items-center bg-card/95 border border-border rounded-lg p-1 gap-0.5 shadow-lg backdrop-blur-sm"
               role="toolbar"
-              aria-label="Topology zoom controls"
+              aria-label="Topology viewport controls"
             >
               <button
                 type="button"
-                onClick={handleZoomOut}
+                onClick={viewport.zoomOut}
+                disabled={!viewport.canZoomOut}
                 aria-label="Zoom out"
                 title="Zoom out"
-                className="w-7 h-7 flex items-center justify-center rounded text-muted-foreground hover:text-foreground hover:bg-primary/10 text-sm font-mono focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="w-7 h-7 flex items-center justify-center rounded text-muted-foreground hover:text-foreground hover:bg-primary/10 disabled:opacity-40 disabled:pointer-events-none text-sm font-mono focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 −
               </button>
               <span
-                data-testid="topology-zoom-level"
-                className="px-2 text-[11px] font-mono text-foreground/90 min-w-[44px] text-center"
+                data-testid="topology-zoom-indicator"
+                className="px-2 text-[11px] font-mono text-foreground/90 min-w-[44px] text-center tabular-nums"
               >
-                {Math.round(scale * 100)}%
+                {viewport.zoomPercent}%
               </span>
               <button
                 type="button"
-                onClick={handleZoomIn}
+                onClick={viewport.zoomIn}
+                disabled={!viewport.canZoomIn}
                 aria-label="Zoom in"
                 title="Zoom in"
-                className="w-7 h-7 flex items-center justify-center rounded text-muted-foreground hover:text-foreground hover:bg-primary/10 text-sm font-mono focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="w-7 h-7 flex items-center justify-center rounded text-muted-foreground hover:text-foreground hover:bg-primary/10 disabled:opacity-40 disabled:pointer-events-none text-sm font-mono focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 +
               </button>
@@ -736,6 +722,7 @@ export function ServiceTopologyGraph({
               <button
                 type="button"
                 onClick={handleFitView}
+                aria-label="Fit to view"
                 title="Fit to view"
                 className="px-2 h-7 flex items-center justify-center rounded text-muted-foreground hover:text-foreground hover:bg-primary/10 text-[11px] font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
@@ -743,14 +730,15 @@ export function ServiceTopologyGraph({
               </button>
               <button
                 type="button"
-                onClick={handleResetView}
+                onClick={viewport.resetView}
+                aria-label="Reset view"
                 title="Reset view"
                 className="px-2 h-7 flex items-center justify-center rounded text-muted-foreground hover:text-foreground hover:bg-primary/10 text-[11px] font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 Reset
               </button>
             </div>
-          </>
+          </div>
         )}
       </div>
 

@@ -178,20 +178,25 @@ describe("ServicesPage and ServiceTopologyGraph", () => {
   });
 
   it("supports zoom in, zoom out, fit, and reset controls on the topology canvas", () => {
-    renderServices("/services?service=checkout");
+    const { container } = renderServices("/services?service=checkout");
+    const svg = container.querySelector('svg[role="group"]') as SVGSVGElement;
 
-    expect(screen.getByTestId("topology-zoom-level").textContent).toBe("100%");
+    expect(screen.getByTestId("topology-zoom-indicator").textContent).toBe("100%");
+    expect(svg.getAttribute("viewBox")).toBe("0 0 700 440");
+
     fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
-    expect(screen.getByTestId("topology-zoom-level").textContent).toBe("120%");
+    expect(screen.getByTestId("topology-zoom-indicator").textContent).toBe("125%");
+    expect(svg.getAttribute("viewBox")).not.toBe("0 0 700 440");
 
     fireEvent.click(screen.getByRole("button", { name: "Zoom out" }));
-    expect(screen.getByTestId("topology-zoom-level").textContent).toBe("100%");
+    expect(screen.getByTestId("topology-zoom-indicator").textContent).toBe("100%");
 
-    fireEvent.click(screen.getByRole("button", { name: "Fit" }));
-    expect(screen.getByTestId("topology-viewport").getAttribute("transform")).toContain("scale(");
+    fireEvent.click(screen.getByRole("button", { name: "Fit to view" }));
+    expect(svg.getAttribute("viewBox")).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "Reset" }));
-    expect(screen.getByTestId("topology-zoom-level").textContent).toBe("100%");
+    fireEvent.click(screen.getByRole("button", { name: "Reset view" }));
+    expect(screen.getByTestId("topology-zoom-indicator").textContent).toBe("100%");
+    expect(svg.getAttribute("viewBox")).toBe("0 0 700 440");
   });
 
   it("supports keyboard navigation across nodes with arrow keys, Enter, and Escape", () => {
