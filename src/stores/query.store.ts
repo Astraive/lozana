@@ -194,6 +194,7 @@ interface QueryStoreState {
   tabs: QueryTab[];
   activeTabId: string;
   history: QueryHistoryEntry[];
+  pinnedFacets: string[];
   savedQueries: SavedQuery[];
 
   // Tab actions
@@ -203,6 +204,9 @@ interface QueryStoreState {
   updateActiveTabQuery: (query: string) => void;
   renameTab: (id: string, title: string) => void;
   pinTab: (id: string) => void;
+
+  // Facet actions
+  togglePinFacet: (facetKey: string) => void;
 
   // History actions
   addHistoryEntry: (entry: Omit<QueryHistoryEntry, "id" | "executedAt">) => void;
@@ -217,6 +221,14 @@ interface QueryStoreState {
   getActiveQuery: () => string;
 }
 
+export const DEFAULT_PINNED_FACETS = [
+  "service",
+  "level",
+  "environment",
+  "kind",
+  "status_code",
+];
+
 const DEFAULT_TAB: QueryTab = {
   id: "tab-1",
   title: "Query 1",
@@ -230,6 +242,7 @@ export const useQueryStore = create<QueryStoreState>()(
       tabs: [DEFAULT_TAB],
       activeTabId: "tab-1",
       history: [],
+      pinnedFacets: DEFAULT_PINNED_FACETS,
       savedQueries: [],
 
       addTab: (query = "from events | limit 100", title) => {
@@ -307,6 +320,14 @@ export const useQueryStore = create<QueryStoreState>()(
         }));
       },
 
+      togglePinFacet: (facetKey) => {
+        set((s) => ({
+          pinnedFacets: s.pinnedFacets.includes(facetKey)
+            ? s.pinnedFacets.filter((k) => k !== facetKey)
+            : [...s.pinnedFacets, facetKey],
+        }));
+      },
+
       addHistoryEntry: (entry) => {
         const item: QueryHistoryEntry = {
           id: "hist-" + Math.random().toString(36).substring(2, 9),
@@ -377,6 +398,7 @@ export const useQueryStore = create<QueryStoreState>()(
         tabs: state.tabs,
         activeTabId: state.activeTabId,
         history: state.history,
+        pinnedFacets: state.pinnedFacets,
         savedQueries: state.savedQueries,
       }),
       merge: (persistedState, currentState) => {
@@ -384,6 +406,9 @@ export const useQueryStore = create<QueryStoreState>()(
         return {
           ...currentState,
           ...persisted,
+          pinnedFacets: Array.isArray(persisted.pinnedFacets)
+            ? persisted.pinnedFacets
+            : DEFAULT_PINNED_FACETS,
           savedQueries: Array.isArray(persisted.savedQueries) ? persisted.savedQueries : [],
         };
       },
