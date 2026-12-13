@@ -19,6 +19,14 @@ export type StreamConnectionStatus =
   | "disconnected"
   | "error";
 
+export type StreamTransport = "ndjson" | "websocket";
+
+export interface StreamTransportInfo {
+  transport: StreamTransport;
+  endpoint: string;
+  label: string;
+}
+
 /** A combined error/fatal selection is filtered locally because the collector
  * accepts a single level in its URL, not a severity group. */
 export function matchesStreamLevel(filter: string | undefined, level: string): boolean {
@@ -106,6 +114,41 @@ export function getEventSearchTextLower(event: LozaEvent): string {
  */
 export function buildWebSocketProtocols(): string[] {
   return [TAIL_WEBSOCKET_PROTOCOL];
+}
+
+export function buildTailNdjsonUrl(
+  configuredUrl: string,
+  collector: string,
+  filters: StreamFilterOptions
+): string {
+  const url = validateEndpointUrl(configuredUrl, {
+    purpose: "http",
+    requireTls: Boolean(getApiKey()),
+  });
+
+  let prefix = url.pathname.replace(/\/+$/, "");
+  for (const suffix of ["/ws/tail", "/tail"]) {
+    if (prefix.endsWith(suffix)) {
+      prefix = prefix.slice(0, -suffix.length);
+      break;
+    }
+  }
+
+  const tailPath = collector
+    ? `/collectors/${encodeURIComponent(collector)}/tail`
+    : "/tail";
+  url.pathname = `${prefix}${tailPath}`.replace(/\/{2,}/g, "/");
+
+  for (const name of ["service", "kind", "level", "trace_id", "incident_id"]) {
+    url.searchParams.delete(name);
+  }
+  if (filters.service) url.searchParams.set("service", filters.service);
+  if (filters.kind) url.searchParams.set("kind", filters.kind);
+  if (filters.level && filters.level !== "error-fatal") url.searchParams.set("level", filters.level);
+  if (filters.trace_id) url.searchParams.set("trace_id", filters.trace_id);
+  if (filters.incident_id) url.searchParams.set("incident_id", filters.incident_id);
+
+  return url.toString();
 }
 
 export function buildTailWebSocketUrl(
@@ -253,6 +296,28 @@ export class LiveStreamClient {
     return this.status;
   }
 
+  public getTransport(): StreamTransportInfo {
+    const collector = getActiveCollector();
+    if (this.useWebSocket) {
+      const endpoint = collector
+        ? `/collectors/${encodeURIComponent(collector)}/ws/tail`
+        : "/ws/tail";
+      return {
+        transport: "websocket",
+        endpoint,
+        label: `${endpoint} (WebSocket)`,
+      };
+    }
+    const endpoint = collector
+      ? `/collectors/${encodeURIComponent(collector)}/tail`
+      : "/tail";
+    return {
+      transport: "ndjson",
+      endpoint,
+      label: `${endpoint} (NDJSON)`,
+    };
+  }
+
   public getEvents(): LozaEvent[] {
     return this.ringBuffer.toArray();
   }
@@ -368,21 +433,25 @@ export class LiveStreamClient {
     const controller = new AbortController();
     this.abortController = controller;
 
-    const baseUrl = getCollectorUrl().replace(/\/+$/, "");
     const collector = getActiveCollector();
     const env = getActiveEnvironment();
     const key = getApiKey();
 
-    const params = new URLSearchParams();
-    if (this.filters.service) params.set("service", this.filters.service);
-    if (this.filters.kind) params.set("kind", this.filters.kind);
-    if (this.filters.level && this.filters.level !== "error-fatal") params.set("level", this.filters.level);
-    if (this.filters.trace_id) params.set("trace_id", this.filters.trace_id);
-    if (this.filters.incident_id) params.set("incident_id", this.filters.incident_id);
+    let configuredUrl: string;
+    try {
+      configuredUrl = useAppStore.getState().collectorUrl?.trim() || getCollectorUrl();
+    } catch {
+      configuredUrl = getCollectorUrl();
+    }
 
-    const basePath = collector ? `/collectors/${encodeURIComponent(collector)}/tail` : "/tail";
-    const queryString = params.toString() ? `?${params.toString()}` : "";
-    const url = `${baseUrl}${basePath}${queryString}`;
+    let url: string;
+    try {
+      url = buildTailNdjsonUrl(configuredUrl, collector, this.filters);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Invalid collector endpoint URL";
+      this.setStatus("error", msg);
+      return;
+    }
 
     const headers: Record<string, string> = {
       Accept: "application/x-ndjson, text/event-stream, */*",
@@ -399,7 +468,12 @@ export class LiveStreamClient {
       .then(async (response) => {
         if (this.abortController !== controller) return;
         if (!response.ok) {
-          throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+          const statusDetail = response.statusText ? `: ${response.statusText}` : "";
+          const err = new Error(`HTTP ${response.status}${statusDetail}`) as Error & {
+            status?: number;
+          };
+          err.status = response.status;
+          throw err;
         }
         if (!response.body) {
           throw new Error("No response body available for streaming");
@@ -486,8 +560,14 @@ export class LiveStreamClient {
           return;
         }
         const msg = err instanceof Error ? err.message : "Stream connection error";
+        const httpStatus =
+          err instanceof Error && "status" in err
+            ? (err as { status?: number }).status
+            : undefined;
         this.setStatus("error", msg);
-        this.scheduleReconnect();
+        if (httpStatus !== 401 && httpStatus !== 403) {
+          this.scheduleReconnect(true);
+        }
       });
   }
 
@@ -581,7 +661,7 @@ export class LiveStreamClient {
     }
   }
 
-  private scheduleReconnect(): void {
+  private scheduleReconnect(preserveErrorStatus = false): void {
     if (this.reconnectTimer !== null) return;
     if (this.reconnectAttempts >= this.maxReconnectAttempts) {
       this.setStatus("disconnected", "Max reconnect attempts reached");
@@ -589,7 +669,9 @@ export class LiveStreamClient {
     }
 
     this.reconnectAttempts++;
-    this.setStatus("reconnecting");
+    if (!preserveErrorStatus) {
+      this.setStatus("reconnecting");
+    }
 
     const backoffMs = Math.min(1000 * Math.pow(1.5, this.reconnectAttempts), 15000);
     this.reconnectTimer = window.setTimeout(() => {

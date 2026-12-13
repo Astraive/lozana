@@ -11,7 +11,6 @@ import {
   type StreamConnectionStatus,
 } from "@/lib/api/streaming";
 import { compileSafeRegex, testRegexSafely } from "@/lib/api/safe-regex";
-import { useAppStore } from "@/stores/app.store";
 import { EventDetailDrawer } from "@/components/explorer/EventDetailDrawer";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -39,7 +38,6 @@ const OVERSCAN = 10;
 const DEFAULT_VIEWPORT_HEIGHT = 600;
 
 export function LiveTailView() {
-  const wsUrl = useAppStore((s) => s.wsUrl);
   const [client] = useState(() => new LiveStreamClient(1000));
   const [status, setStatus] = useState<StreamConnectionStatus>("disconnected");
   const [connectionError, setConnectionError] = useState<string | null>(null);
@@ -84,6 +82,8 @@ export function LiveTailView() {
       } else if (error) {
         setConnectionError(error);
         setErrorBannerDismissed(false);
+      } else if (newStatus === "disconnected") {
+        setConnectionError(null);
       }
     });
 
@@ -99,7 +99,7 @@ export function LiveTailView() {
       });
     });
 
-    client.connect(true);
+    client.connect(false);
 
     return () => {
       cancelPendingFlush();
@@ -179,6 +179,8 @@ export function LiveTailView() {
     });
   }, [events, serviceFilter, levelFilter, displayRegex]);
 
+  const transport = client.getTransport();
+
   const normalizedHighlightKeyword = useMemo(
     () => highlightKeyword.toLowerCase(),
     [highlightKeyword]
@@ -206,11 +208,12 @@ export function LiveTailView() {
       setScrollTop(listRef.current.scrollTop);
     }
   }, []);
-
   const isErrorState =
     status === "error" || (status === "reconnecting" && Boolean(connectionError));
   const showInlineErrorBanner =
-    isErrorState && displayEvents.length > 0 && !errorBannerDismissed;
+    (isErrorState || (status === "disconnected" && Boolean(connectionError))) &&
+    displayEvents.length > 0 &&
+    !errorBannerDismissed;
 
   return (
     <div className="flex flex-col h-[calc(100vh-12rem)] min-h-[500px] bg-card border border-border rounded-xl overflow-hidden shadow-sm">
@@ -378,7 +381,7 @@ export function LiveTailView() {
               {connectionError || "Unable to connect to Collector stream."}
             </span>
             <span className="hidden sm:inline-block text-[11px] font-mono text-muted-foreground truncate">
-              ({wsUrl})
+              ({transport.label})
             </span>
           </div>
           <div className="flex items-center gap-1.5 flex-shrink-0">
@@ -434,7 +437,7 @@ export function LiveTailView() {
                     "Unable to connect to Collector stream. Verify the Collector is running or review your endpoint settings."}
                 </p>
                 <div className="font-mono text-[11px] text-foreground/80 bg-muted/60 border border-red-900/30 rounded-md px-3 py-1.5 mb-5 inline-block max-w-full break-all">
-                  Endpoint: {wsUrl} (WebSocket)
+                  Endpoint: {transport.label}
                 </div>
                 <div className="flex items-center justify-center gap-2.5">
                   <Button
@@ -471,7 +474,7 @@ export function LiveTailView() {
                   {connectionError || "The live tail stream is currently disconnected."}
                 </p>
                 <div className="font-mono text-[11px] text-muted-foreground bg-muted/60 border border-border rounded-md px-3 py-1.5 mb-5 inline-block max-w-full break-all">
-                  Endpoint: {wsUrl} (WebSocket)
+                  Endpoint: {transport.label}
                 </div>
                 <div className="flex items-center justify-center gap-2.5">
                   <Button
@@ -497,7 +500,7 @@ export function LiveTailView() {
               <Activity className="h-8 w-8 animate-pulse text-amber-400/70" />
               <p className="text-xs">Connecting to Collector stream...</p>
               <span className="text-[10px] text-muted-foreground font-mono">
-                Endpoint: {wsUrl} (WebSocket)
+                Endpoint: {transport.label}
               </span>
             </div>
           ) : events.length > 0 ? (
@@ -505,7 +508,7 @@ export function LiveTailView() {
               <Search className="h-7 w-7 text-muted-foreground/50" />
               <p className="text-xs">No buffered events match the active filters.</p>
               <span className="text-[10px] text-muted-foreground font-mono">
-                Endpoint: {wsUrl} (WebSocket)
+                Endpoint: {transport.label}
               </span>
             </div>
           ) : (
@@ -513,7 +516,7 @@ export function LiveTailView() {
               <Activity className="h-8 w-8 animate-pulse text-muted-foreground/50" />
               <p className="text-xs">Waiting for live wide events to stream...</p>
               <span className="text-[10px] text-muted-foreground font-mono">
-                Endpoint: {wsUrl} (WebSocket)
+                Endpoint: {transport.label}
               </span>
             </div>
           )
