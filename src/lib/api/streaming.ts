@@ -98,6 +98,18 @@ export function getEventLowerSearchText(event: LozaEvent): string {
 const TAIL_WEBSOCKET_PROTOCOL = "loza.tail.v1";
 
 /**
+ * Returns the cached JSON serialization of a LozaEvent for search/regex matching.
+ * Alias for `getEventSearchText` backed by the same WeakMap cache.
+ */
+export const getEventSearchJson = getEventSearchText;
+
+/**
+ * Returns the cached lowercase JSON serialization of a LozaEvent for case-insensitive highlighting.
+ * Alias for `getEventLowerSearchText` backed by the same WeakMap cache.
+ */
+export const getEventSearchTextLower = getEventLowerSearchText;
+
+/**
  * WebSocket subprotocols are visible in the handshake and are often logged by
  * proxies, so they must never carry credential material (base64 is reversible).
  * Authenticated tail connections rely on a validated WSS endpoint and the
@@ -317,6 +329,7 @@ export class LiveStreamClient {
     this.speedIntervalTimer = window.setInterval(() => {
       this.stats.eventsPerSecond = this.secondWindowEvents;
       this.secondWindowEvents = 0;
+      if (typeof document !== "undefined" && document.hidden) return;
       this.emitStats();
     }, 1000);
   }

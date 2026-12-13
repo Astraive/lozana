@@ -274,7 +274,6 @@ export function LiveTailView() {
     },
     [normalizedHighlight]
   );
-
   const isErrorState =
     status === "error" || (status === "reconnecting" && Boolean(connectionError));
   const showInlineErrorBanner =

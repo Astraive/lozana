@@ -83,8 +83,10 @@ export interface CollectorHealth {
 export interface SinkHealth {
   name: string;
   status: string;
-  events_written: number;
-  errors: number;
+  events_written?: number;
+  errors?: number;
+  circuit_state?: string;
+  last_error?: string;
 }
 
 export interface TimeRange {
