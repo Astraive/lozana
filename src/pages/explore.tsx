@@ -95,7 +95,6 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     updateActiveTabQuery,
     togglePinFacet,
     addHistoryEntry,
-    saveQuery,
     getActiveQuery,
   } = useQueryStore();
 
@@ -472,9 +471,9 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
             variant="outline"
             size="sm"
             onClick={() => setSaveDialogOpen(true)}
-            className="h-7 text-xs gap-1.5 border-primary/40 text-primary hover:bg-primary/10"
+            className="h-7 text-xs gap-1.5"
           >
-            <Bookmark className="h-3.5 w-3.5" />
+            <Bookmark className="h-3.5 w-3.5 text-primary" />
             Save Query
           </Button>
 
@@ -823,14 +822,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
       <SaveQueryDialog
         open={saveDialogOpen}
         onOpenChange={setSaveDialogOpen}
-        mode="create"
         initialQuery={activeQuery}
-        onSave={(title, query) => {
-          const saved = saveQuery({ title, query });
-          if (saved) {
-            toast.success(`Saved query "${saved.title}"`);
-          }
-        }}
       />
       </div>
     </>
