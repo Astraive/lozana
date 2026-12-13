@@ -10,6 +10,7 @@ import {
   listDatabaseConnections,
   testDatabaseConnection,
   queryDatabase,
+  searchTraces,
   getTraceEvents,
   getServiceEvents,
   getErrorEvents,
@@ -18,6 +19,7 @@ import {
   getEventsOverTime,
   getTopServices,
   getTopErrors,
+  getErrorSummary,
   getDistinctServices,
   getDistinctEnvironments,
 } from "@/lib/api/events";
@@ -42,6 +44,7 @@ import {
   useEventsOverTime,
   useTopServices,
   useTopErrors,
+  useErrorSummary,
   useErrorEvents,
   useEventById,
   useTraceEvents,
@@ -158,29 +161,31 @@ describe("API wrappers forward AbortSignal", () => {
     });
   });
 
-  const wrapperCases: Array<[string, (signal: AbortSignal) => Promise<unknown>]> = [
-    ["queryLqlEvents", (signal) => queryLqlEvents("from events | take 1", {}, 10, undefined, signal)],
-    ["listDatabaseConnections", (signal) => listDatabaseConnections(signal)],
-    ["testDatabaseConnection", (signal) => testDatabaseConnection("primary", signal)],
-    ["queryDatabase", (signal) => queryDatabase("from events | take 1", {}, 10, "primary", signal)],
-    ["getTraceEvents", (signal) => getTraceEvents("trace-1", signal)],
-    ["getServiceEvents", (signal) => getServiceEvents("api", 10, signal)],
-    ["getErrorEvents", (signal) => getErrorEvents(10, signal)],
-    ["getEventById", (signal) => getEventById("evt-1", signal)],
-    ["getRecentEvents", (signal) => getRecentEvents(10, signal)],
-    ["getEventsOverTime", (signal) => getEventsOverTime(5, 24, signal)],
-    ["getTopServices", (signal) => getTopServices(10, signal)],
-    ["getTopErrors", (signal) => getTopErrors(10, signal)],
-    ["getDistinctServices", (signal) => getDistinctServices(signal)],
-    ["getDistinctEnvironments", (signal) => getDistinctEnvironments(signal)],
-    ["getCollectorHealth", (signal) => getCollectorHealth(signal)],
-    ["getCollectorVersion", (signal) => getCollectorVersion(signal)],
-    ["getCollectorReady", (signal) => getCollectorReady(signal)],
-    ["getCollectorSchema", (signal) => getCollectorSchema(signal)],
-    ["getCollectorSinks", (signal) => getCollectorSinks(signal)],
-    ["reconstructIncident", (signal) => reconstructIncident("inc-1", "fast", signal)],
-    ["getServiceGraph", (signal) => getServiceGraph("api", 2, signal)],
-    ["getIncidentGraph", (signal) => getIncidentGraph("inc-1", 2, signal)],
+  const wrapperCases: Array<[string, (signal: AbortSignal) => Promise<unknown>, number]> = [
+    ["queryLqlEvents", (signal) => queryLqlEvents("from events | take 1", {}, 10, undefined, signal), 1],
+    ["listDatabaseConnections", (signal) => listDatabaseConnections(signal), 1],
+    ["testDatabaseConnection", (signal) => testDatabaseConnection("primary", signal), 1],
+    ["queryDatabase", (signal) => queryDatabase("from events | take 1", {}, 10, "primary", signal), 1],
+    ["searchTraces", (signal) => searchTraces({ service: "api" }, signal), 1],
+    ["getTraceEvents", (signal) => getTraceEvents("trace-1", signal), 1],
+    ["getServiceEvents", (signal) => getServiceEvents("api", 10, signal), 1],
+    ["getErrorEvents", (signal) => getErrorEvents(10, signal), 1],
+    ["getEventById", (signal) => getEventById("evt-1", signal), 1],
+    ["getRecentEvents", (signal) => getRecentEvents(10, signal), 1],
+    ["getEventsOverTime", (signal) => getEventsOverTime(5, 24, signal), 1],
+    ["getTopServices", (signal) => getTopServices(10, signal), 1],
+    ["getTopErrors", (signal) => getTopErrors(10, signal), 1],
+    ["getErrorSummary", (signal) => getErrorSummary(signal), 1],
+    ["getDistinctServices", (signal) => getDistinctServices(signal), 1],
+    ["getDistinctEnvironments", (signal) => getDistinctEnvironments(signal), 1],
+    ["getCollectorHealth", (signal) => getCollectorHealth(signal), 3],
+    ["getCollectorVersion", (signal) => getCollectorVersion(signal), 1],
+    ["getCollectorReady", (signal) => getCollectorReady(signal), 1],
+    ["getCollectorSchema", (signal) => getCollectorSchema(signal), 1],
+    ["getCollectorSinks", (signal) => getCollectorSinks(signal), 1],
+    ["reconstructIncident", (signal) => reconstructIncident("inc-1", "fast", signal), 1],
+    ["getServiceGraph", (signal) => getServiceGraph("api", 2, signal), 1],
+    ["getIncidentGraph", (signal) => getIncidentGraph("inc-1", 2, signal), 1],
     [
       "submitRemediationFeedback",
       (signal) =>
@@ -188,6 +193,7 @@ describe("API wrappers forward AbortSignal", () => {
           { remediation_id: "rem-1", incident_id: "inc-1", vote: "helpful" },
           signal
         ),
+      1,
     ],
     [
       "submitIncidentFeedback",
@@ -196,22 +202,26 @@ describe("API wrappers forward AbortSignal", () => {
           { incident_id: "inc-1", accurate: true },
           signal
         ),
+      1,
     ],
-    ["getIncidentsList", (signal) => getIncidentsList(10, signal)],
+    ["getIncidentsList", (signal) => getIncidentsList(10, signal), 1],
   ];
 
-  it.each(wrapperCases)("%s aborts its underlying fetch when caller signal aborts", async (_name, invoke) => {
-    const { signals } = createAbortAwareFetch();
-    const controller = new AbortController();
+  it.each(wrapperCases)(
+    "%s aborts its underlying fetch when caller signal aborts",
+    async (_name, invoke, expectedFetchCount) => {
+      const { signals } = createAbortAwareFetch();
+      const controller = new AbortController();
 
-    const pending = invoke(controller.signal);
-    expect(signals).toHaveLength(1);
-    expect(signals[0]?.aborted).toBe(false);
+      const pending = invoke(controller.signal);
+      expect(signals).toHaveLength(expectedFetchCount);
+      expect(signals.every((signal) => !signal.aborted)).toBe(true);
 
-    controller.abort();
-    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
-    expect(signals[0]?.aborted).toBe(true);
-  });
+      controller.abort();
+      await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+      expect(signals.every((signal) => signal.aborted)).toBe(true);
+    }
+  );
 });
 
 describe("TanStack Query hooks and scope switch cancellation", () => {
@@ -240,40 +250,44 @@ describe("TanStack Query hooks and scope switch cancellation", () => {
     return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
   }
 
-  const hookCases: Array<[string, () => void]> = [
-    ["useQueryEvents", () => { useQueryEvents("from events | take 1"); }],
-    ["useRecentEvents", () => { useRecentEvents(10); }],
-    ["useEventsOverTime", () => { useEventsOverTime(5, 1); }],
-    ["useTopServices", () => { useTopServices(5); }],
-    ["useTopErrors", () => { useTopErrors(5); }],
-    ["useErrorEvents", () => { useErrorEvents(10); }],
-    ["useEventById", () => { useEventById("evt-123"); }],
-    ["useTraceEvents", () => { useTraceEvents("trace-123"); }],
-    ["useCollectorHealth", () => { useCollectorHealth(); }],
-    ["useCollectorVersion", () => { useCollectorVersion(); }],
-    ["useDistinctServices", () => { useDistinctServices(); }],
-    ["useIncidentsList", () => { useIncidentsList(10); }],
-    ["useServiceGraph", () => { useServiceGraph("checkout", 2); }],
+  const hookCases: Array<[string, () => void, number]> = [
+    ["useQueryEvents", () => { useQueryEvents("from events | take 1"); }, 1],
+    ["useRecentEvents", () => { useRecentEvents(10); }, 1],
+    ["useEventsOverTime", () => { useEventsOverTime(5, 1); }, 1],
+    ["useTopServices", () => { useTopServices(5); }, 1],
+    ["useTopErrors", () => { useTopErrors(5); }, 1],
+    ["useErrorSummary", () => { useErrorSummary(); }, 1],
+    ["useErrorEvents", () => { useErrorEvents(10); }, 1],
+    ["useEventById", () => { useEventById("evt-123"); }, 1],
+    ["useTraceEvents", () => { useTraceEvents("trace-123"); }, 1],
+    ["useCollectorHealth", () => { useCollectorHealth(); }, 3],
+    ["useCollectorVersion", () => { useCollectorVersion(); }, 1],
+    ["useDistinctServices", () => { useDistinctServices(); }, 1],
+    ["useIncidentsList", () => { useIncidentsList(10); }, 1],
+    ["useServiceGraph", () => { useServiceGraph("checkout", 2); }, 1],
   ];
 
-  it.each(hookCases)("%s aborts its in-flight HTTP request on unmount", async (_name, useHook) => {
-    const { signals } = createAbortAwareFetch();
-    const localClient = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    });
+  it.each(hookCases)(
+    "%s aborts its in-flight HTTP request on unmount",
+    async (_name, useHook, expectedFetchCount) => {
+      const { signals } = createAbortAwareFetch();
+      const localClient = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
 
-    function Harness() {
-      useHook();
-      return null;
+      function Harness() {
+        useHook();
+        return null;
+      }
+
+      const { unmount } = renderWithClient(<Harness />, localClient);
+      await waitFor(() => expect(signals).toHaveLength(expectedFetchCount));
+      expect(signals.every((signal) => !signal.aborted)).toBe(true);
+
+      unmount();
+      await waitFor(() => expect(signals.every((signal) => signal.aborted)).toBe(true));
     }
-
-    const { unmount } = renderWithClient(<Harness />, localClient);
-    await waitFor(() => expect(signals).toHaveLength(1));
-    expect(signals[0]?.aborted).toBe(false);
-
-    unmount();
-    await waitFor(() => expect(signals[0]?.aborted).toBe(true));
-  });
+  );
 
   it("aborts the previous request when query keys change", async () => {
     const { signals } = createAbortAwareFetch();

@@ -29,7 +29,7 @@ function stringAttribute(
   return typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
 }
 
-function adaptServiceGraph(response: CortexGraphViewDTO): ServiceGraph {
+export function adaptServiceGraph(response: CortexGraphViewDTO): ServiceGraph {
   const nodes = (response.nodes ?? []).map((node) => {
     const attributes = node.attributes;
     const health = attributes?.health;
@@ -82,11 +82,13 @@ function adaptIncidentEdgeRelation(rawType: string): IncidentGraphEdge["relation
       return "caused";
     case "preceded":
     case "deployed_before":
+    case "deployment_adjacent":
     case "remediation_sequence":
       return "preceded";
     case "triggered":
     case "metric_spiked_after":
     case "log_error_after":
+    case "remediated_by":
       return "triggered";
     default:
       return "correlated";

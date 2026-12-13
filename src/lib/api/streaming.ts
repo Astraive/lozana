@@ -65,6 +65,38 @@ export type StreamStatsCallback = (stats: StreamStats) => void;
 
 const TAIL_WEBSOCKET_PROTOCOL = "loza.tail.v1";
 
+/** Maximum NDJSON line size (1 MiB) buffered before discarding until the next newline. */
+export const MAX_NDJSON_LINE_BYTES = 1024 * 1024;
+
+const utf8Encoder = new TextEncoder();
+const eventSearchJsonCache = new WeakMap<LozaEvent, string>();
+const eventSearchLowerCache = new WeakMap<LozaEvent, string>();
+
+/**
+ * Returns the cached JSON serialization of a LozaEvent for search/regex matching.
+ * Backed by a WeakMap so evicted ring-buffer events are garbage-collected automatically.
+ */
+export function getEventSearchJson(event: LozaEvent): string {
+  let serialized = eventSearchJsonCache.get(event);
+  if (serialized === undefined) {
+    serialized = JSON.stringify(event);
+    eventSearchJsonCache.set(event, serialized);
+  }
+  return serialized;
+}
+
+/**
+ * Returns the cached lowercase JSON serialization of a LozaEvent for case-insensitive highlighting.
+ */
+export function getEventSearchTextLower(event: LozaEvent): string {
+  let lower = eventSearchLowerCache.get(event);
+  if (lower === undefined) {
+    lower = getEventSearchJson(event).toLowerCase();
+    eventSearchLowerCache.set(event, lower);
+  }
+  return lower;
+}
+
 /**
  * WebSocket subprotocols are visible in the handshake and are often logged by
  * proxies, so they must never carry credential material (base64 is reversible).
@@ -274,6 +306,7 @@ export class LiveStreamClient {
     this.speedIntervalTimer = window.setInterval(() => {
       this.stats.eventsPerSecond = this.secondWindowEvents;
       this.secondWindowEvents = 0;
+      if (typeof document !== "undefined" && document.hidden) return;
       this.emitStats();
     }, 1000);
   }
@@ -376,8 +409,10 @@ export class LiveStreamClient {
         this.setStatus("connected");
 
         const reader = response.body.getReader();
-        const decoder = new TextDecoder();
+        let decoder = new TextDecoder();
         let partialChunk = "";
+        let partialChunkBytes = 0;
+        let droppingOversizedLine = false;
 
         while (true) {
           const { done, value } = await reader.read();
@@ -385,26 +420,60 @@ export class LiveStreamClient {
 
           if (value) {
             this.stats.bytesReceived += value.byteLength;
-            const text = decoder.decode(value, { stream: true });
-            partialChunk += text;
+            let lineStart = 0;
 
-            const lines = partialChunk.split("\n");
-            partialChunk = lines.pop() ?? "";
+            for (let i = 0; i < value.byteLength; i++) {
+              if (value[i] === 0x0a) {
+                const segment = value.subarray(lineStart, i);
+                if (droppingOversizedLine) {
+                  droppingOversizedLine = false;
+                  partialChunk = "";
+                  partialChunkBytes = 0;
+                } else if (partialChunkBytes + segment.byteLength > MAX_NDJSON_LINE_BYTES) {
+                  this.stats.droppedCount++;
+                  partialChunk = "";
+                  partialChunkBytes = 0;
+                  decoder = new TextDecoder();
+                } else {
+                  const line = partialChunk + decoder.decode(segment, { stream: false });
+                  partialChunk = "";
+                  partialChunkBytes = 0;
+                  const trimmed = line.trim();
+                  if (trimmed) {
+                    this.processRawLine(trimmed);
+                  }
+                }
+                lineStart = i + 1;
+              }
+            }
 
-            for (const line of lines) {
-              const trimmed = line.trim();
-              if (!trimmed) continue;
-              this.processRawLine(trimmed);
+            if (lineStart < value.byteLength) {
+              const remainder = value.subarray(lineStart);
+              if (!droppingOversizedLine) {
+                if (partialChunkBytes + remainder.byteLength > MAX_NDJSON_LINE_BYTES) {
+                  this.stats.droppedCount++;
+                  partialChunk = "";
+                  partialChunkBytes = 0;
+                  droppingOversizedLine = true;
+                  decoder = new TextDecoder();
+                } else {
+                  partialChunk += decoder.decode(remainder, { stream: true });
+                  partialChunkBytes += remainder.byteLength;
+                }
+              }
             }
           }
         }
 
-        // The final line may not end with a newline. The split loop above only
+        // The final line may not end with a newline. The loop above only
         // processes complete lines and keeps the remainder in partialChunk, so
         // flush it here or the last event is lost when the stream ends.
-        const trailingLine = partialChunk.trim();
-        if (trailingLine) {
-          this.processRawLine(trailingLine);
+        if (!droppingOversizedLine) {
+          partialChunk += decoder.decode();
+          const trailingLine = partialChunk.trim();
+          if (trailingLine) {
+            this.processRawLine(trailingLine);
+          }
         }
 
         if (this.abortController === controller && !controller.signal.aborted) {
@@ -452,7 +521,7 @@ export class LiveStreamClient {
       socket.onmessage = (event) => {
         if (this.ws !== socket) return;
         if (typeof event.data === "string") {
-          this.stats.bytesReceived += new TextEncoder().encode(event.data).byteLength;
+          this.stats.bytesReceived += utf8Encoder.encode(event.data).byteLength;
           this.processRawLine(event.data);
         }
       };
@@ -490,7 +559,7 @@ export class LiveStreamClient {
       if (!matchesStreamLevel(this.filters.level, event.level)) return;
       if (this.filters.trace_id && event.trace_id !== this.filters.trace_id) return;
       if (this.filters.incident_id && event.incident_id !== this.filters.incident_id) return;
-      if (this.searchRegex && !testRegexSafely(this.searchRegex, JSON.stringify(event))) return;
+      if (this.searchRegex && !testRegexSafely(this.searchRegex, getEventSearchJson(event))) return;
 
       this.stats.eventsReceived++;
       this.secondWindowEvents++;

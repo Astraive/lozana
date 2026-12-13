@@ -55,11 +55,16 @@ export async function queryLqlEvents(
       limit: normalizeLimit(limit, 1000),
     };
     if (connection) body.connection = connection;
-    const result = await postJSON<{ columns?: string[]; rows?: Record<string, unknown>[]; duration_ms?: number }>(
-      "/lql/query",
-      body,
-      signal ? { signal } : undefined
-    );
+    const result = await (signal
+      ? postJSON<{ columns?: string[]; rows?: Record<string, unknown>[]; duration_ms?: number }>(
+          "/lql/query",
+          body,
+          { signal }
+        )
+      : postJSON<{ columns?: string[]; rows?: Record<string, unknown>[]; duration_ms?: number }>(
+          "/lql/query",
+          body
+        ));
     return {
       columns: result.columns || [],
       rows: result.rows || [],
@@ -111,6 +116,88 @@ export async function queryDatabase(
   };
   if (connection) body.connection = connection;
   return postJSON<DatabaseQueryResult>("/database/query", body, signal ? { signal } : undefined);
+}
+
+export type TraceSearchTimeRange = "15m" | "1h" | "6h" | "24h" | "7d";
+export type TraceStatusFilter = "all" | "error" | "4xx" | "5xx";
+
+export interface TraceSearchFilters {
+  service?: string;
+  operation?: string;
+  errorsOnly?: boolean;
+  statusClass?: TraceStatusFilter;
+  minDurationMs?: number;
+  timeRange?: TraceSearchTimeRange;
+  traceId?: string;
+  limit?: number;
+}
+
+const VALID_TRACE_TIME_RANGES = new Set<TraceSearchTimeRange>([
+  "15m",
+  "1h",
+  "6h",
+  "24h",
+  "7d",
+]);
+
+export function buildTraceSearchQuery(filters: TraceSearchFilters = {}): string {
+  const parts: string[] = ['from events', 'where trace_id != ""'];
+
+  const timeRange: TraceSearchTimeRange =
+    filters.timeRange && VALID_TRACE_TIME_RANGES.has(filters.timeRange)
+      ? filters.timeRange
+      : "1h";
+  parts.push(`where timestamp >= ago(${timeRange})`);
+
+  const service = filters.service?.trim();
+  if (service && service !== "all") {
+    parts.push(`where service = ${lqlStringLiteral(service)}`);
+  }
+
+  const operation = filters.operation?.trim();
+  if (operation) {
+    const literal = lqlStringLiteral(operation);
+    parts.push(`where event contains ${literal} or route contains ${literal}`);
+  }
+
+  const statusClass = filters.statusClass ?? "all";
+  if (filters.errorsOnly || statusClass === "error") {
+    parts.push('where level = "error" or level = "fatal" or status_code >= 500');
+  } else if (statusClass === "4xx") {
+    parts.push("where status_code >= 400 and status_code < 500");
+  } else if (statusClass === "5xx") {
+    parts.push("where status_code >= 500");
+  }
+
+  if (
+    typeof filters.minDurationMs === "number" &&
+    Number.isFinite(filters.minDurationMs) &&
+    filters.minDurationMs > 0
+  ) {
+    parts.push(`where duration_ms >= ${filters.minDurationMs}`);
+  }
+
+  const traceId = filters.traceId?.trim();
+  if (traceId) {
+    parts.push(`where trace_id = ${lqlStringLiteral(traceId)}`);
+  }
+
+  const limit = normalizePositive(filters.limit ?? 25, 25, 100);
+  parts.push(
+    "summarize event_count = count(), max_duration_ms = max(duration_ms) by trace_id, service"
+  );
+  parts.push("sort max_duration_ms desc");
+  parts.push(`take ${limit}`);
+
+  return parts.join(" | ");
+}
+
+export async function searchTraces(
+  filters: TraceSearchFilters = {},
+  signal?: AbortSignal
+): Promise<QueryResult> {
+  const limit = normalizePositive(filters.limit ?? 25, 25, 100);
+  return queryLqlEvents(buildTraceSearchQuery({ ...filters, limit }), {}, limit, undefined, signal);
 }
 
 export async function getTraceEvents(traceId: string, signal?: AbortSignal): Promise<QueryResult> {
@@ -195,6 +282,16 @@ export async function getTopErrors(limit = 10, signal?: AbortSignal): Promise<Qu
     `from events | where level = "error" or level = "fatal" | summarize event_count = count() by error.type | sort event_count desc | take ${normalized}`,
     {},
     normalized,
+    undefined,
+    signal
+  );
+}
+
+export async function getErrorSummary(signal?: AbortSignal): Promise<QueryResult> {
+  return queryLqlEvents(
+    `from events | where level = "error" or level = "fatal" | summarize event_count = count()`,
+    {},
+    1,
     undefined,
     signal
   );
