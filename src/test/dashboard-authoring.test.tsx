@@ -4,6 +4,8 @@ import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { applyTimeRangeToLql } from "@/lib/lql/query-contract";
+import { useAppStore } from "@/stores/app.store";
 
 const executedQueries = vi.hoisted(() => [] as string[]);
 
@@ -262,10 +264,14 @@ describe("PanelEditorModal grid sizing and debounced preview", () => {
     );
 
     // Clear initial mount preview query
+    const scopeQuery = (query: string) =>
+      applyTimeRangeToLql(query, useAppStore.getState().timeRange).query;
+    const initialScopedQuery = scopeQuery("from events");
     executedQueries.length = 0;
 
     const editor = screen.getByLabelText("LQL query editor");
     const targetQuery = "from events | where level = 'error' | limit 25";
+    const expectedTargetQuery = scopeQuery(targetQuery);
 
     // Simulate continuous typing (30+ characters, 50ms apart)
     for (let i = 1; i <= targetQuery.length; i++) {
@@ -276,29 +282,31 @@ describe("PanelEditorModal grid sizing and debounced preview", () => {
     }
 
     // No new query should have executed yet (still within 500ms of last keystroke)
-    expect(executedQueries.filter((q) => q !== "from events")).toHaveLength(0);
+    expect(executedQueries.filter((q) => q !== initialScopedQuery)).toHaveLength(0);
 
     // Advance remaining time to hit 500ms after last keystroke
     act(() => {
       vi.advanceTimersByTime(450);
     });
-    expect(executedQueries).toContain(targetQuery);
+    expect(executedQueries).toContain(expectedTargetQuery);
 
     // Test immediate Run Preview button
     executedQueries.length = 0;
     const immediateQuery = "from events | limit 99";
+    const expectedImmediateQuery = scopeQuery(immediateQuery);
     fireEvent.change(editor, { target: { value: immediateQuery } });
-    expect(executedQueries.filter((q) => q === immediateQuery)).toHaveLength(0);
+    expect(executedQueries.filter((q) => q === expectedImmediateQuery)).toHaveLength(0);
     fireEvent.click(screen.getByRole("button", { name: "Run Preview" }));
-    expect(executedQueries).toContain(immediateQuery);
+    expect(executedQueries).toContain(expectedImmediateQuery);
 
     // Test Cmd/Ctrl+Enter shortcut
     executedQueries.length = 0;
     const shortcutQuery = "from events | limit 42";
+    const expectedShortcutQuery = scopeQuery(shortcutQuery);
     fireEvent.change(editor, { target: { value: shortcutQuery } });
-    expect(executedQueries.filter((q) => q === shortcutQuery)).toHaveLength(0);
+    expect(executedQueries.filter((q) => q === expectedShortcutQuery)).toHaveLength(0);
     fireEvent.keyDown(editor, { key: "Enter", ctrlKey: true });
-    expect(executedQueries).toContain(shortcutQuery);
+    expect(executedQueries).toContain(expectedShortcutQuery);
   });
 });
 

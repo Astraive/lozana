@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useInRouterContext, useNavigate } from "react-router-dom";
 import { useQueryEvents } from "@/lib/hooks";
-import { useAppStore } from "@/stores/app.store";
 import { useDashboardStore } from "@/stores/dashboard.store";
+import { useAppStore } from "@/stores/app.store";
+import { applyTimeRangeToLql } from "@/lib/lql/query-contract";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import {
@@ -117,21 +118,20 @@ export function PanelWrapper({
   const interpolateQuery = useDashboardStore((s) => s.interpolateQuery);
   const isEditingLayout = useDashboardStore((s) => s.isEditingLayout);
   const layout = usePanelLayout();
-  const autoRefreshInterval = useAppStore((s) => s.autoRefreshInterval);
-  const effectiveRefetchInterval =
-    refetchInterval ??
-    (Number.isFinite(autoRefreshInterval) && autoRefreshInterval > 0
-      ? autoRefreshInterval * 1000
-      : false);
+  const timeRange = useAppStore((s) => s.timeRange);
 
   const finalQuery = interpolateQuery(panel.query);
+  const scopedQuery = useMemo(
+    () => applyTimeRangeToLql(finalQuery, timeRange),
+    [finalQuery, timeRange],
+  );
   const queryResult = useQueryEvents(
-    finalQuery,
-    {},
+    scopedQuery.query,
+    scopedQuery.parameters,
     500,
     isPanelQueryEnabled(panel, enabled),
     undefined,
-    effectiveRefetchInterval,
+    refetchInterval,
   );
 
   const toggleFullscreen = () => {
