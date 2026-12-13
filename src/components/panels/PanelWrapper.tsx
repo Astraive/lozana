@@ -185,7 +185,7 @@ export function PanelWrapper({
                   <GripVertical className="h-3.5 w-3.5" aria-hidden="true" />
                 </span>
               )}
-              <CardTitle className="text-xs font-semibold tracking-tight text-foreground truncate" title={panel.title}>
+              <CardTitle as="h2" className="text-xs font-semibold tracking-tight text-foreground truncate" title={panel.title}>
                 {panel.title}
               </CardTitle>
               {panel.description && (
@@ -238,15 +238,17 @@ export function PanelWrapper({
 
             {(onEdit || onDelete || onDuplicate) && (
               <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    aria-label={`${panel.title} actions`}
-                    className="h-6 w-6 p-0 text-muted-foreground"
-                  >
-                    <MoreVertical className="h-3.5 w-3.5" aria-hidden="true" />
-                  </Button>
+                <DropdownMenuTrigger
+                  render={
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      aria-label={`${panel.title} actions`}
+                      className="h-6 w-6 p-0 text-muted-foreground"
+                    />
+                  }
+                >
+                  <MoreVertical className="h-3.5 w-3.5" aria-hidden="true" />
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-44 text-xs">
                   {canOpenInExplore && <OpenInExploreMenuItem query={finalQuery} />}

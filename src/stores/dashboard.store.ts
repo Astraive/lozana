@@ -3,9 +3,77 @@ import { persist } from "zustand/middleware";
 import type { Dashboard, Panel } from "@/types/dashboard";
 import { STARTER_PRESETS } from "@/lib/storage/dashboard-storage";
 
+export const MAX_VARIABLE_REGEX_CACHE = 128;
+
+interface VariableRegexSet {
+  conditionSimple: RegExp;
+  conditionWrapped: RegExp;
+  tokenSimple: RegExp;
+  tokenWrapped: RegExp;
+}
+
+const variableRegexCache = new Map<string, VariableRegexSet>();
+
 /** Escape a literal string so it can be embedded safely in a RegExp pattern. */
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function getVariableRegexSet(key: string): VariableRegexSet {
+  const cached = variableRegexCache.get(key);
+  if (cached) {
+    return cached;
+  }
+
+  const escapedKey = escapeRegExp(key);
+  const compiled: VariableRegexSet = {
+    conditionSimple: new RegExp(`(?<![\\w])${escapedKey}\\s*=\\s*"\\$${escapedKey}"`, "gi"),
+    conditionWrapped: new RegExp(
+      `(?<![\\w])${escapedKey}\\s*=\\s*"\\$\\{${escapedKey}\\}"`,
+      "gi"
+    ),
+    tokenSimple: new RegExp(`\\$${escapedKey}\\b`, "g"),
+    tokenWrapped: new RegExp(`\\$\\{${escapedKey}\\}`, "g"),
+  };
+
+  if (variableRegexCache.size >= MAX_VARIABLE_REGEX_CACHE) {
+    const oldestKey = variableRegexCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      variableRegexCache.delete(oldestKey);
+    }
+  }
+  variableRegexCache.set(key, compiled);
+  return compiled;
+}
+
+export function getVariableRegexCacheSize(): number {
+  return variableRegexCache.size;
+}
+
+export function clearVariableRegexCache(): void {
+  variableRegexCache.clear();
+}
+
+function pruneVariableValues(
+  dashboards: Dashboard[],
+  variableValues: Record<string, string>
+): Record<string, string> {
+  const validNames = new Set<string>();
+  for (const dashboard of dashboards) {
+    for (const variable of dashboard.variables ?? []) {
+      if (variable.name) {
+        validNames.add(variable.name);
+      }
+    }
+  }
+
+  const pruned: Record<string, string> = {};
+  for (const [key, value] of Object.entries(variableValues)) {
+    if (validNames.has(key)) {
+      pruned[key] = value;
+    }
+  }
+  return pruned;
 }
 
 interface DashboardStoreState {
@@ -70,19 +138,28 @@ export const useDashboardStore = create<DashboardStoreState>()(
       },
 
       updateDashboard: (id, updates) => {
-        set((s) => ({
-          dashboards: s.dashboards.map((d) =>
+        set((s) => {
+          const nextDashboards = s.dashboards.map((d) =>
             d.id === id ? { ...d, ...updates, updatedAt: new Date().toISOString() } : d
-          ),
-        }));
+          );
+          return {
+            dashboards: nextDashboards,
+            variableValues: pruneVariableValues(nextDashboards, s.variableValues),
+          };
+        });
       },
 
       deleteDashboard: (id) => {
         const remaining = get().dashboards.filter((d) => d.id !== id);
         const fallback = remaining.length > 0 ? remaining[0].id : "";
+        const nextDashboards = remaining.length > 0 ? remaining : STARTER_PRESETS;
         set({
-          dashboards: remaining.length > 0 ? remaining : STARTER_PRESETS,
-          activeDashboardId: get().activeDashboardId === id ? (fallback || STARTER_PRESETS[0].id) : get().activeDashboardId,
+          dashboards: nextDashboards,
+          activeDashboardId:
+            get().activeDashboardId === id
+              ? fallback || STARTER_PRESETS[0].id
+              : get().activeDashboardId,
+          variableValues: pruneVariableValues(nextDashboards, get().variableValues),
         });
       },
 
@@ -110,10 +187,11 @@ export const useDashboardStore = create<DashboardStoreState>()(
       setActiveDashboardId: (activeDashboardId) => set({ activeDashboardId }),
 
       resetToPresets: () => {
-        set({
+        set((s) => ({
           dashboards: STARTER_PRESETS,
           activeDashboardId: STARTER_PRESETS[0].id,
-        });
+          variableValues: pruneVariableValues(STARTER_PRESETS, s.variableValues),
+        }));
       },
 
       restoreStarterPresets: () => {
@@ -244,7 +322,10 @@ export const useDashboardStore = create<DashboardStoreState>()(
 
       setVariableValue: (name, value) => {
         set((s) => ({
-          variableValues: { ...s.variableValues, [name]: value },
+          variableValues: pruneVariableValues(s.dashboards, {
+            ...s.variableValues,
+            [name]: value,
+          }),
         }));
       },
 
@@ -258,42 +339,21 @@ export const useDashboardStore = create<DashboardStoreState>()(
         const vars = get().variableValues;
 
         for (const [key, val] of Object.entries(vars)) {
-          const escapedKey = escapeRegExp(key);
+          const regexSet = getVariableRegexSet(key);
           if (!val || val === "all") {
             // An "all" variable means "no filter": neutralize its condition
             // wherever it occurs, including as a non-leading term of a compound
             // predicate (e.g. `where level = "error" and service = "$service"`).
             // Replacing the condition itself with a tautology keeps the query
-            // valid in any position and under either AND or OR; the previous
-            // `where`-anchored patterns only matched the first term.
-            const conditionSimple = new RegExp(
-              `(?<![\\w])${escapedKey}\\s*=\\s*"\\$${escapedKey}"`,
-              "gi"
-            );
-            result = result.replace(conditionSimple, "1=1");
-            const conditionWrapped = new RegExp(
-              `(?<![\\w])${escapedKey}\\s*=\\s*"\\$\\{${escapedKey}\\}"`,
-              "gi"
-            );
-            result = result.replace(conditionWrapped, "1=1");
-          }
-
-          // Replace $var and ${var}. Use a replacer function so `$` sequences in
-          // the value (e.g. `$&`, `$'`, `` $` ``, `$1`, `$$`) are inserted literally
-          // instead of being interpreted as replacement patterns.
-
-          if (!val || val === "all") {
-            // Remove where filters for "all" if appropriate or replace with true condition
-            const regexSimple = new RegExp(`where\\s+${escapedKey}\\s*=\\s*"\\$${escapedKey}"`, "gi");
-            result = result.replace(regexSimple, "where 1=1");
-            const regexWrapped = new RegExp(`where\\s+${escapedKey}\\s*=\\s*"\\$\\{${escapedKey}\\}"`, "gi");
-            result = result.replace(regexWrapped, "where 1=1");
+            // valid in any position and under either AND or OR.
+            result = result.replace(regexSet.conditionSimple, "1=1");
+            result = result.replace(regexSet.conditionWrapped, "1=1");
           }
 
           // Replace $var and ${var}. Function replacements keep `$` sequences
           // in values (e.g. `$&`, `$'`, `$1`, `$$`) strictly literal.
-          result = result.replace(new RegExp(`\\$${escapedKey}\\b`, "g"), () => val);
-          result = result.replace(new RegExp(`\\$\\{${escapedKey}\\}`, "g"), () => val);
+          result = result.replace(regexSet.tokenSimple, () => val);
+          result = result.replace(regexSet.tokenWrapped, () => val);
         }
 
         return result;

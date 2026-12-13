@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useAppStore } from "@/stores/app.store";
 import { LQL_LANGUAGE_ID } from "@/lib/lql/monaco-lql";
+import { initializeLqlMonaco } from "@/lib/lql/setup";
 import { PanelRenderer } from "@/components/panels/PanelRenderer";
 import type { Panel, PanelType } from "@/types/dashboard";
 import {
@@ -102,9 +103,16 @@ function PanelEditorForm({ panel, open, onOpenChange, onSave }: PanelEditorModal
   };
 
   const handleEditorDidMount: OnMount = (editor, monaco) => {
-    editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
-      handleRunPreview();
-    });
+    initializeLqlMonaco(monaco);
+    if (
+      typeof editor?.addCommand === "function" &&
+      monaco?.KeyMod &&
+      monaco?.KeyCode
+    ) {
+      editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
+        handleRunPreview();
+      });
+    }
   };
 
   const handleSave = () => {
