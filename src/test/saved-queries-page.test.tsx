@@ -2,21 +2,12 @@
 import * as React from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type * as ReactRouterDOM from "react-router-dom";
+import { MemoryRouter } from "react-router-dom";
 import QueriesPage from "@/pages/queries";
 import { useSavedQueriesStore } from "@/stores/saved-queries.store";
 import { useDashboardStore } from "@/stores/dashboard.store";
 import { useQueryStore } from "@/stores/query.store";
 import { STARTER_PRESETS } from "@/lib/storage/dashboard-storage";
-
-const { navigateMock } = vi.hoisted(() => ({
-  navigateMock: vi.fn(),
-}));
-
-vi.mock("react-router-dom", async (importOriginal) => {
-  const actual = await importOriginal<typeof ReactRouterDOM>();
-  return { ...actual, useNavigate: () => navigateMock };
-});
 
 function resetStores() {
   useSavedQueriesStore.setState({ queries: [] });
@@ -48,20 +39,25 @@ describe("Saved Queries page (dedicated library decoupled from dashboards)", () 
       .getState()
       .dashboards.map((d) => d.panels.length);
 
-    render(<QueriesPage />);
+    render(
+      <MemoryRouter initialEntries={["/queries"]}>
+        <QueriesPage />
+      </MemoryRouter>
+    );
 
     // Empty state
     expect(screen.getByText("No saved queries yet")).toBeTruthy();
 
     // Create a saved query
-    fireEvent.click(screen.getByRole("button", { name: /Save Query/i }));
+    const saveButtons = screen.getAllByRole("button", { name: /Save Query/i });
+    fireEvent.click(saveButtons[0]!);
     fireEvent.change(screen.getByLabelText("Query Name"), {
       target: { value: "Checkout Errors" },
     });
     fireEvent.change(screen.getByLabelText("LQL Query"), {
       target: { value: 'from events | where level = "error" | limit 50' },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Save to Library" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Save Query$/i }));
 
     expect(screen.getByText("Checkout Errors")).toBeTruthy();
     expect(useSavedQueriesStore.getState().queries).toHaveLength(1);
@@ -92,7 +88,7 @@ describe("Saved Queries page (dedicated library decoupled from dashboards)", () 
     ).toEqual(initialPanelCounts);
   });
 
-  it("opens a saved query in a new Explore tab and supports explicit Add to Dashboard", () => {
+  it("links Run to /explore?q=... and preserves viewMode when promoting via Add to Dashboard", () => {
     useSavedQueriesStore.getState().addSavedQuery({
       title: "P95 Latency",
       query: "from events | summarize p95(duration_ms) by service",
@@ -101,22 +97,19 @@ describe("Saved Queries page (dedicated library decoupled from dashboards)", () 
 
     const beforePanels = useDashboardStore.getState().getActiveDashboard()!.panels.length;
 
-    render(<QueriesPage />);
+    render(
+      <MemoryRouter initialEntries={["/queries"]}>
+        <QueriesPage />
+      </MemoryRouter>
+    );
 
-    // Open in Explore creates a new tab with the saved title, query, and viewMode
-    fireEvent.click(screen.getByRole("button", { name: /Open in Explore/i }));
-    const tabs = useQueryStore.getState().tabs;
-    expect(tabs).toHaveLength(2);
-    expect(tabs[1].title).toBe("P95 Latency");
-    expect(tabs[1].query).toBe("from events | summarize p95(duration_ms) by service");
-    expect(tabs[1].activeView).toBe("bar");
-    expect(navigateMock).toHaveBeenCalledWith("/explore", {
-      state: { runTabId: tabs[1].id },
-    });
+    const runLink = screen.getByRole("link", { name: /Run/i });
+    expect(runLink.getAttribute("href")).toBe(
+      `/explore?q=${encodeURIComponent("from events | summarize p95(duration_ms) by service")}`
+    );
 
-    // Explicit opt-in Add to Dashboard
+    // Explicit opt-in Add to Dashboard preserves saved viewMode as panel type
     fireEvent.click(screen.getByRole("button", { name: /Add to Dashboard/i }));
-    fireEvent.click(screen.getByRole("button", { name: "Add Panel" }));
 
     const afterPanels = useDashboardStore.getState().getActiveDashboard()!.panels;
     expect(afterPanels.length).toBe(beforePanels + 1);

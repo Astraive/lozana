@@ -1,23 +1,17 @@
-import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useMemo, useState } from "react";
+import { Link } from "react-router-dom";
+import { formatDistanceToNow } from "date-fns";
+import { toast } from "sonner";
 import { Card, CardContent } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { SaveQueryDialog } from "@/components/lql/SaveQueryDialog";
+import { useDashboardStore } from "@/stores/dashboard.store";
 import {
   useSavedQueriesStore,
   type ExploreViewMode,
   type SavedQuery,
 } from "@/stores/saved-queries.store";
-import { useQueryStore } from "@/stores/query.store";
-import { useDashboardStore } from "@/stores/dashboard.store";
 import type { PanelType } from "@/types/dashboard";
 import { cn } from "@/lib/utils";
 import {
@@ -26,22 +20,18 @@ import {
   Play,
   Bookmark,
   Search,
-  BookmarkCheck,
   Pencil,
-  LayoutDashboard,
+  LayoutGrid,
   Compass,
 } from "lucide-react";
-import { toast } from "sonner";
 
-const VIEW_MODE_LABELS: Record<ExploreViewMode, string> = {
-  table: "Table",
-  timeseries: "Time Series",
-  bar: "Bar",
-  pie: "Pie",
-  json: "JSON",
-};
+function formatUpdatedLabel(isoTimestamp: string): string {
+  const parsed = new Date(isoTimestamp);
+  if (Number.isNaN(parsed.getTime())) return "";
+  return formatDistanceToNow(parsed, { addSuffix: true });
+}
 
-function viewModeToPanelType(viewMode: ExploreViewMode): PanelType {
+function viewModeToPanelType(viewMode?: ExploreViewMode): PanelType {
   switch (viewMode) {
     case "timeseries":
       return "timeseries";
@@ -57,119 +47,88 @@ function viewModeToPanelType(viewMode: ExploreViewMode): PanelType {
 /* -- Page ------------------------------------------------------------------ */
 
 export default function QueriesPage() {
-  const navigate = useNavigate();
-  const { queries, addSavedQuery, updateSavedQuery, deleteSavedQuery } =
-    useSavedQueriesStore();
-  const addTab = useQueryStore((s) => s.addTab);
-  const {
-    dashboards,
-    activeDashboardId,
-    setActiveDashboardId,
-    addPanelToActiveDashboard,
-  } = useDashboardStore();
-
-  // Create / Edit dialog state
-  const [editorOpen, setEditorOpen] = useState(false);
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [formTitle, setFormTitle] = useState("");
-  const [formLql, setFormLql] = useState("");
-  const [formDescription, setFormDescription] = useState("");
-  const [formViewMode, setFormViewMode] = useState<ExploreViewMode>("table");
-
-  // Explicit opt-in Add to Dashboard dialog state
-  const [dashboardTargetQuery, setDashboardTargetQuery] = useState<SavedQuery | null>(null);
-  const [selectedDashboardId, setSelectedDashboardId] = useState<string>(
-    activeDashboardId || dashboards[0]?.id || ""
+  const queries = useSavedQueriesStore((state) => state.queries);
+  const deleteQuery = useSavedQueriesStore((state) => state.deleteQuery);
+  const getActiveDashboard = useDashboardStore(
+    (state) => state.getActiveDashboard
+  );
+  const addPanelToActiveDashboard = useDashboardStore(
+    (state) => state.addPanelToActiveDashboard
   );
 
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [editingQuery, setEditingQuery] = useState<SavedQuery | null>(null);
   const [searchFilter, setSearchFilter] = useState("");
+  const [selectedTag, setSelectedTag] = useState<string | null>(null);
+
+  const allTags = useMemo(() => {
+    const tagSet = new Set<string>();
+    for (const item of queries) {
+      for (const tag of item.tags) {
+        tagSet.add(tag);
+      }
+    }
+    return Array.from(tagSet).sort((a, b) =>
+      a.localeCompare(b, undefined, { sensitivity: "base" })
+    );
+  }, [queries]);
+
+  const activeTag =
+    selectedTag && allTags.includes(selectedTag) ? selectedTag : null;
+
+  const filteredQueries = useMemo(() => {
+    const term = searchFilter.trim().toLowerCase();
+    return queries.filter((item) => {
+      if (activeTag && !item.tags.includes(activeTag)) {
+        return false;
+      }
+      if (!term) return true;
+      return (
+        item.name.toLowerCase().includes(term) ||
+        item.description.toLowerCase().includes(term) ||
+        item.query.toLowerCase().includes(term) ||
+        item.tags.some((tag) => tag.toLowerCase().includes(term))
+      );
+    });
+  }, [queries, searchFilter, activeTag]);
 
   const openCreateDialog = () => {
-    setEditingId(null);
-    setFormTitle("");
-    setFormLql("");
-    setFormDescription("");
-    setFormViewMode("table");
-    setEditorOpen(true);
+    setEditingQuery(null);
+    setDialogOpen(true);
   };
 
-  const openEditDialog = (saved: SavedQuery) => {
-    setEditingId(saved.id);
-    setFormTitle(saved.title);
-    setFormLql(saved.query);
-    setFormDescription(saved.description ?? "");
-    setFormViewMode(saved.viewMode);
-    setEditorOpen(true);
+  const openEditDialog = (item: SavedQuery) => {
+    setEditingQuery(item);
+    setDialogOpen(true);
   };
 
-  const handleSaveForm = () => {
-    if (!formTitle.trim() || !formLql.trim()) return;
-    if (editingId) {
-      updateSavedQuery(editingId, {
-        title: formTitle,
-        query: formLql,
-        description: formDescription,
-        viewMode: formViewMode,
-      });
-      toast.success(`Updated "${formTitle.trim()}"`);
-    } else {
-      addSavedQuery({
-        title: formTitle,
-        query: formLql,
-        description: formDescription,
-        viewMode: formViewMode,
-      });
-      toast.success(`Saved "${formTitle.trim()}" to library`);
+  const handleDialogOpenChange = (open: boolean) => {
+    setDialogOpen(open);
+    if (!open) {
+      setEditingQuery(null);
     }
-    setEditorOpen(false);
   };
 
-  const handleOpenInNewTab = (saved: SavedQuery) => {
-    const tabId = addTab(saved.query, saved.title, {
-      activeView: saved.viewMode,
-    });
-    navigate("/explore", { state: { runTabId: tabId } });
+  const handleDelete = (item: SavedQuery) => {
+    deleteQuery(item.id);
+    toast.success(`Deleted saved query "${item.name}"`);
   };
 
-  const handleDelete = (saved: SavedQuery) => {
-    deleteSavedQuery(saved.id);
-    toast.success(`Deleted "${saved.title}" from saved queries`);
-  };
-
-  const openAddToDashboardDialog = (saved: SavedQuery) => {
-    setDashboardTargetQuery(saved);
-    setSelectedDashboardId(activeDashboardId || dashboards[0]?.id || "");
-  };
-
-  const handleConfirmAddToDashboard = () => {
-    if (!dashboardTargetQuery) return;
-    const targetId = selectedDashboardId || activeDashboardId || dashboards[0]?.id;
-    if (targetId && targetId !== activeDashboardId) {
-      setActiveDashboardId(targetId);
+  const handleAddToDashboard = (item: SavedQuery) => {
+    const activeDashboard = getActiveDashboard();
+    if (!activeDashboard) {
+      toast.error("No active dashboard available");
+      return;
     }
     addPanelToActiveDashboard({
-      title: dashboardTargetQuery.title,
-      type: viewModeToPanelType(dashboardTargetQuery.viewMode),
-      query: dashboardTargetQuery.query,
-      description: dashboardTargetQuery.description,
+      title: item.name,
+      description: item.description || undefined,
+      type: viewModeToPanelType(item.viewMode),
+      query: item.query,
       position: { x: 0, y: 0, w: 6, h: 4 },
     });
-    const targetDash = dashboards.find((d) => d.id === targetId);
-    toast.success(
-      `Added "${dashboardTargetQuery.title}" to ${targetDash?.title ?? "dashboard"}`
-    );
-    setDashboardTargetQuery(null);
+    toast.success(`Added "${item.name}" to ${activeDashboard.title}`);
   };
-
-  const filteredQueries = queries.filter((q) => {
-    if (!searchFilter.trim()) return true;
-    const term = searchFilter.toLowerCase();
-    return (
-      q.title.toLowerCase().includes(term) ||
-      q.query.toLowerCase().includes(term) ||
-      (q.description?.toLowerCase().includes(term) ?? false)
-    );
-  });
 
   return (
     <div className="space-y-6">
@@ -177,181 +136,74 @@ export default function QueriesPage() {
       <div className="flex items-start justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Saved Queries</h1>
-          <p className="text-sm text-muted-foreground">
-            Dedicated library of reusable LQL queries stored locally in your browser
+          <p className="text-sm text-muted-foreground mt-0.5">
+            Standalone LQL query library decoupled from dashboards
           </p>
         </div>
         <Button
+          type="button"
           onClick={openCreateDialog}
-          className="inline-flex items-center gap-1.5 bg-primary text-primary-foreground hover:bg-primary/90"
+          className="inline-flex items-center gap-1.5 bg-primary text-primary-foreground hover:bg-primary/90 font-medium"
         >
           <Plus className="h-4 w-4" />
           Save Query
         </Button>
       </div>
 
-      {/* -- Create / Edit Dialog ------------------------------------------ */}
-      <Dialog open={editorOpen} onOpenChange={setEditorOpen}>
-        <DialogContent className="bg-card border-border">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <Bookmark className="h-4 w-4 text-primary" />
-              {editingId ? "Edit Saved Query" : "Save Query"}
-            </DialogTitle>
-          </DialogHeader>
-          <div className="space-y-4 pt-2">
-            <div className="space-y-2">
-              <label
-                htmlFor="saved-query-name"
-                className="text-xs font-medium text-muted-foreground uppercase tracking-wider"
-              >
-                Query Name
-              </label>
-              <Input
-                id="saved-query-name"
-                placeholder="Recent errors"
-                value={formTitle}
-                onChange={(e) => setFormTitle(e.target.value)}
-                className="focus-visible:ring-primary/30"
-              />
-            </div>
-            <div className="space-y-2">
-              <label
-                htmlFor="saved-query-description"
-                className="text-xs font-medium text-muted-foreground uppercase tracking-wider"
-              >
-                Description (Optional)
-              </label>
-              <Input
-                id="saved-query-description"
-                placeholder="Short note on when to use this query"
-                value={formDescription}
-                onChange={(e) => setFormDescription(e.target.value)}
-                className="focus-visible:ring-primary/30"
-              />
-            </div>
-            <div className="space-y-2">
-              <label
-                htmlFor="saved-query-view-mode"
-                className="text-xs font-medium text-muted-foreground uppercase tracking-wider"
-              >
-                Default View Mode
-              </label>
-              <select
-                id="saved-query-view-mode"
-                value={formViewMode}
-                onChange={(e) => setFormViewMode(e.target.value as ExploreViewMode)}
-                className="w-full h-9 rounded-md border border-border bg-background px-3 text-sm"
-              >
-                {(Object.keys(VIEW_MODE_LABELS) as ExploreViewMode[]).map((mode) => (
-                  <option key={mode} value={mode}>
-                    {VIEW_MODE_LABELS[mode]}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="space-y-2">
-              <label
-                htmlFor="saved-query-lql"
-                className="text-xs font-medium text-muted-foreground uppercase tracking-wider"
-              >
-                LQL Query
-              </label>
-              <Textarea
-                id="saved-query-lql"
-                className="w-full h-24 bg-background border-border font-mono text-sm resize-none focus-visible:ring-primary/30"
-                placeholder='from events | where level = "error" | limit 10'
-                value={formLql}
-                onChange={(e) => setFormLql(e.target.value)}
-              />
-            </div>
-            <Button
-              onClick={handleSaveForm}
-              disabled={!formTitle.trim() || !formLql.trim()}
-              className="bg-primary text-primary-foreground hover:bg-primary/90 font-medium w-full"
-            >
-              {editingId ? "Save Changes" : "Save to Library"}
-            </Button>
+      {/* -- Search & Tag Filters ------------------------------------------ */}
+      {queries.length > 0 && (
+        <div className="space-y-3">
+          <div className="relative">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
+            <Input
+              aria-label="Filter saved queries"
+              value={searchFilter}
+              onChange={(e) => setSearchFilter(e.target.value)}
+              placeholder="Filter saved queries..."
+              className="h-9 text-sm bg-card pl-9"
+            />
           </div>
-        </DialogContent>
-      </Dialog>
 
-      {/* -- Explicit Opt-In Add to Dashboard Dialog ----------------------- */}
-      <Dialog
-        open={dashboardTargetQuery !== null}
-        onOpenChange={(open) => {
-          if (!open) setDashboardTargetQuery(null);
-        }}
-      >
-        <DialogContent className="bg-card border-border">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <LayoutDashboard className="h-4 w-4 text-primary" />
-              Add Query to Dashboard
-            </DialogTitle>
-          </DialogHeader>
-          {dashboardTargetQuery && (
-            <div className="space-y-4 pt-2">
-              <p className="text-xs text-muted-foreground">
-                Create a dashboard panel from{" "}
-                <span className="font-medium text-foreground">
-                  {dashboardTargetQuery.title}
-                </span>
-                . Your saved query remains independent in the library.
-              </p>
-              <div className="space-y-2">
-                <label
-                  htmlFor="target-dashboard-select"
-                  className="text-xs font-medium text-muted-foreground uppercase tracking-wider"
-                >
-                  Target Dashboard
-                </label>
-                <select
-                  id="target-dashboard-select"
-                  value={selectedDashboardId}
-                  onChange={(e) => setSelectedDashboardId(e.target.value)}
-                  className="w-full h-9 rounded-md border border-border bg-background px-3 text-sm"
-                >
-                  {dashboards.map((dash) => (
-                    <option key={dash.id} value={dash.id}>
-                      {dash.title} ({dash.panels.length} panels)
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="flex justify-end gap-2">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setDashboardTargetQuery(null)}
-                >
-                  Cancel
-                </Button>
-                <Button
-                  size="sm"
-                  onClick={handleConfirmAddToDashboard}
-                  disabled={dashboards.length === 0}
-                  className="bg-primary text-primary-foreground hover:bg-primary/90"
-                >
-                  Add Panel
-                </Button>
-              </div>
+          {allTags.length > 0 && (
+            <div
+              role="group"
+              aria-label="Filter by tag"
+              className="flex items-center gap-2 flex-wrap"
+            >
+              <button
+                type="button"
+                aria-pressed={activeTag === null}
+                onClick={() => setSelectedTag(null)}
+                className={cn(
+                  "px-3 py-1 rounded-full text-xs font-medium border transition-colors",
+                  activeTag === null
+                    ? "bg-primary/15 text-primary border-primary/40"
+                    : "bg-card text-muted-foreground border-border hover:text-foreground hover:border-border/80"
+                )}
+              >
+                All
+              </button>
+              {allTags.map((tag) => {
+                const isSelected = activeTag === tag;
+                return (
+                  <button
+                    key={tag}
+                    type="button"
+                    aria-pressed={isSelected}
+                    onClick={() => setSelectedTag(isSelected ? null : tag)}
+                    className={cn(
+                      "px-3 py-1 rounded-full text-xs font-medium border transition-colors",
+                      isSelected
+                        ? "bg-primary/15 text-primary border-primary/40"
+                        : "bg-card text-muted-foreground border-border hover:text-foreground hover:border-border/80"
+                    )}
+                  >
+                    {tag}
+                  </button>
+                );
+              })}
             </div>
           )}
-        </DialogContent>
-      </Dialog>
-
-      {/* -- Search -------------------------------------------------------- */}
-      {queries.length > 0 && (
-        <div className="relative">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-          <Input
-            value={searchFilter}
-            onChange={(e) => setSearchFilter(e.target.value)}
-            placeholder="Filter saved queries..."
-            aria-label="Filter saved queries"
-            className="h-10 text-sm bg-card pl-9"
-          />
         </div>
       )}
 
@@ -365,121 +217,160 @@ export default function QueriesPage() {
             <p className="text-sm font-medium text-foreground mb-1">
               No saved queries yet
             </p>
-            <p className="text-xs text-muted-foreground max-w-md mb-6">
-              Save frequently-used LQL queries from the Explore page or create one
-              here. Saved queries live in their own library and never modify your
-              dashboards.
+            <p className="text-xs text-muted-foreground max-w-sm mb-5">
+              Save frequently-used LQL queries from the Explore page or create
+              one here. Your queries are stored locally in your browser.
             </p>
             <div className="flex items-center gap-2.5">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => navigate("/explore")}
-                className="gap-1.5"
+              <Link
+                to="/explore"
+                className={buttonVariants({
+                  variant: "outline",
+                  size: "sm",
+                  className: "gap-1.5",
+                })}
               >
                 <Compass className="h-3.5 w-3.5" />
                 Open Explore
+              </Link>
+              <Button
+                type="button"
+                size="sm"
+                onClick={openCreateDialog}
+                className="gap-1.5 bg-primary text-primary-foreground hover:bg-primary/90"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Save Query
               </Button>
             </div>
           </CardContent>
         </Card>
       ) : filteredQueries.length === 0 ? (
         <Card className="bg-card border-border">
-          <CardContent className="flex flex-col items-center justify-center py-16 text-center">
+          <CardContent className="flex flex-col items-center justify-center py-16 text-center px-4">
             <Search className="h-8 w-8 text-muted-foreground/30 mb-3" />
-            <p className="text-sm font-medium text-muted-foreground mb-1">
+            <p className="text-sm font-medium text-foreground mb-1">
               No matching queries
             </p>
-            <p className="text-xs text-muted-foreground">
-              Try adjusting your search filter
+            <p className="text-xs text-muted-foreground mb-4">
+              Try adjusting your search or tag filter
             </p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setSearchFilter("");
+                setSelectedTag(null);
+              }}
+            >
+              Clear filters
+            </Button>
           </CardContent>
         </Card>
       ) : (
-        <div className="space-y-2">
-          {filteredQueries.map((saved, i) => (
-            <Card
-              key={saved.id}
-              className={cn(
-                "bg-card border-border hover:border-border/60 transition-all group"
-              )}
-            >
-              <CardContent className="p-4">
-                <div className="flex items-center gap-4">
-                  {/* Index */}
-                  <div className="h-8 w-8 rounded-md bg-accent/10 flex items-center justify-center shrink-0">
-                    <span className="text-xs font-mono font-bold text-accent">
-                      {String(i + 1).padStart(2, "0")}
-                    </span>
-                  </div>
+        <div className="space-y-3">
+          {filteredQueries.map((item) => {
+            const updatedLabel = formatUpdatedLabel(item.updatedAt);
+            return (
+              <Card
+                key={item.id}
+                className="bg-card border-border hover:border-border/70 transition-colors"
+              >
+                <CardContent className="px-5 py-4">
+                  <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                    {/* Content */}
+                    <div className="min-w-0 flex-1 space-y-2">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <h2 className="text-sm font-semibold text-foreground">
+                          {item.name}
+                        </h2>
+                        {item.tags.map((tag) => (
+                          <span
+                            key={tag}
+                            className="px-2 py-0.5 rounded text-[11px] font-medium bg-muted/50 text-muted-foreground border border-border"
+                          >
+                            {tag}
+                          </span>
+                        ))}
+                        {updatedLabel && (
+                          <span className="text-xs text-muted-foreground">
+                            · Updated {updatedLabel}
+                          </span>
+                        )}
+                      </div>
 
-                  {/* Content */}
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2 mb-1">
-                      <BookmarkCheck className="h-3.5 w-3.5 text-primary shrink-0" />
-                      <span className="text-sm font-medium truncate">
-                        {saved.title}
-                      </span>
-                      <Badge variant="outline" className="text-[10px] h-4 px-1.5 font-mono">
-                        {VIEW_MODE_LABELS[saved.viewMode] ?? saved.viewMode}
-                      </Badge>
+                      {item.description && (
+                        <p className="text-xs text-muted-foreground">
+                          {item.description}
+                        </p>
+                      )}
+
+                      <code className="block font-mono text-xs text-primary/90 bg-background/60 border border-border/70 rounded px-3 py-1.5 truncate">
+                        {item.query}
+                      </code>
                     </div>
-                    {saved.description && (
-                      <p className="text-xs text-muted-foreground mb-1 pl-5 truncate">
-                        {saved.description}
-                      </p>
-                    )}
-                    <code className="text-xs font-mono text-muted-foreground block truncate pl-5">
-                      {saved.query}
-                    </code>
-                  </div>
 
-                  {/* Actions */}
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => handleOpenInNewTab(saved)}
-                      className="h-7 text-xs border-primary/40 text-violet-300 hover:bg-primary/15 hover:text-violet-200 gap-1"
-                    >
-                      <Play className="h-3 w-3" />
-                      Open in Explore
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => openAddToDashboardDialog(saved)}
-                      className="h-7 text-xs gap-1"
-                      title="Add to Dashboard"
-                    >
-                      <LayoutDashboard className="h-3 w-3" />
-                      Add to Dashboard
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      aria-label={`Edit ${saved.title}`}
-                      className="h-7 text-xs text-muted-foreground hover:text-foreground"
-                      onClick={() => openEditDialog(saved)}
-                    >
-                      <Pencil className="h-3 w-3" />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      aria-label={`Delete ${saved.title}`}
-                      className="h-7 text-xs text-muted-foreground hover:text-destructive hover:bg-destructive/10"
-                      onClick={() => handleDelete(saved)}
-                    >
-                      <Trash2 className="h-3 w-3" />
-                    </Button>
+                    {/* Actions */}
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <Link
+                        to={`/explore?q=${encodeURIComponent(item.query)}`}
+                        className={buttonVariants({
+                          variant: "outline",
+                          size: "sm",
+                          className:
+                            "h-8 text-xs gap-1.5 border-primary/40 bg-primary/10 text-primary hover:bg-primary/20",
+                        })}
+                      >
+                        <Play className="h-3.5 w-3.5" />
+                        Run
+                      </Link>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-8 text-xs gap-1.5 text-muted-foreground hover:text-foreground"
+                        onClick={() => handleAddToDashboard(item)}
+                      >
+                        <LayoutGrid className="h-3.5 w-3.5" />
+                        Add to Dashboard
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        aria-label={`Edit ${item.name}`}
+                        title="Edit query"
+                        className="h-8 w-8 p-0 text-muted-foreground hover:text-foreground"
+                        onClick={() => openEditDialog(item)}
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        aria-label={`Delete ${item.name}`}
+                        title="Delete query"
+                        className="h-8 w-8 p-0 text-muted-foreground hover:text-destructive hover:bg-destructive/10"
+                        onClick={() => handleDelete(item)}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
                   </div>
-                </div>
-              </CardContent>
-            </Card>
-          ))}
+                </CardContent>
+              </Card>
+            );
+          })}
         </div>
       )}
+
+      <SaveQueryDialog
+        open={dialogOpen}
+        onOpenChange={handleDialogOpenChange}
+        editingQuery={editingQuery}
+      />
     </div>
   );
 }

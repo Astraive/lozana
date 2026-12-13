@@ -250,7 +250,7 @@ describe("ExplorePage per-tab execution state, forced refresh, Save Query, and d
     expect(queryLqlEventsMock).toHaveBeenCalledTimes(2);
   });
 
-  it("saves a query via Save Query popover and Ctrl+S without mutating any dashboard panel", async () => {
+  it("saves a query via Save Query dialog and Ctrl+S without mutating any dashboard panel", async () => {
     queryLqlEventsMock.mockResolvedValue({
       columns: ["event"],
       rows: [],
@@ -271,19 +271,20 @@ describe("ExplorePage per-tab execution state, forced refresh, Save Query, and d
       expect(queryLqlEventsMock).toHaveBeenCalledTimes(1);
     });
 
-    // Trigger Ctrl+S to open the Save Query popover
+    // Trigger Ctrl+S to open the Save Query dialog
     await act(async () => {
       fireEvent.keyDown(window, { key: "s", ctrlKey: true });
     });
 
     const nameInput = screen.getByLabelText("Query Name") as HTMLInputElement;
-    expect(nameInput.value).toBe("Error Rate");
-
     fireEvent.change(nameInput, { target: { value: "Enterprise Checkout Errors" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save to Library" }));
+
+    const submitButtons = screen.getAllByRole("button", { name: /^Save Query$/i });
+    fireEvent.click(submitButtons[submitButtons.length - 1]!);
 
     const saved = useSavedQueriesStore.getState().queries;
     expect(saved).toHaveLength(1);
+    expect(saved[0].name).toBe("Enterprise Checkout Errors");
     expect(saved[0].title).toBe("Enterprise Checkout Errors");
     expect(saved[0].query).toBe('from events | where level = "error"');
     expect(saved[0].viewMode).toBe("table");

@@ -53,6 +53,7 @@ const initialDashboardState = useDashboardStore.getState();
 beforeEach(() => {
   toastMocks.success.mockReset();
   toastMocks.error.mockReset();
+  window.localStorage.clear();
   useQueryStore.setState(initialQueryState);
   useSavedQueriesStore.setState({ queries: [] });
   useDashboardStore.setState(initialDashboardState, true);
@@ -60,6 +61,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  window.localStorage.clear();
   useQueryStore.setState(initialQueryState);
   useSavedQueriesStore.setState({ queries: [] });
   useDashboardStore.setState(initialDashboardState, true);
@@ -77,7 +79,7 @@ describe("QueriesPage", () => {
     );
 
     expect(screen.getByText("No saved queries yet")).toBeTruthy();
-    expect(screen.getByRole("button", { name: /Open Explore/i })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /Open Explore/i })).toBeTruthy();
     expect(screen.queryByText("Total Event Rate (5m)")).toBeNull();
   });
 
@@ -91,7 +93,8 @@ describe("QueriesPage", () => {
     );
 
     // Open create modal from header button
-    fireEvent.click(screen.getByRole("button", { name: /Save Query/i }));
+    const saveButtons = screen.getAllByRole("button", { name: /Save Query/i });
+    fireEvent.click(saveButtons[0]!);
 
     fireEvent.change(screen.getByLabelText("Query Name"), {
       target: { value: "Checkout 5xx Errors" },
@@ -99,10 +102,10 @@ describe("QueriesPage", () => {
     fireEvent.change(screen.getByLabelText("LQL Query"), {
       target: { value: 'from events | where service = "checkout" and status_code >= 500' },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Save to Library" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Save Query$/i }));
 
     expect(useSavedQueriesStore.getState().queries).toHaveLength(1);
-    expect(toastMocks.success).toHaveBeenCalledWith('Saved "Checkout 5xx Errors" to library');
+    expect(toastMocks.success).toHaveBeenCalledWith('Saved query "Checkout 5xx Errors"');
     expect(screen.getByText("Checkout 5xx Errors")).toBeTruthy();
 
     // Filter saved queries
@@ -122,18 +125,19 @@ describe("QueriesPage", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
 
-    expect(useSavedQueriesStore.getState().queries[0]!.title).toBe("Checkout 5xx by Route");
-    expect(toastMocks.success).toHaveBeenCalledWith('Updated "Checkout 5xx by Route"');
+    expect(useSavedQueriesStore.getState().queries[0]!.name).toBe("Checkout 5xx by Route");
+    expect(toastMocks.success).toHaveBeenCalledWith('Updated saved query "Checkout 5xx by Route"');
 
-    // Open in Explore action is present
-    expect(screen.getByRole("button", { name: /Open in Explore/i })).toBeTruthy();
+    // Run link points to /explore with encoded query
+    const runLink = screen.getByRole("link", { name: /Run/i });
+    expect(runLink.getAttribute("href")).toBe(
+      `/explore?q=${encodeURIComponent('from events | where service = "checkout" and status_code >= 500')}`
+    );
 
     // Delete saved query
     fireEvent.click(screen.getByRole("button", { name: "Delete Checkout 5xx by Route" }));
     expect(useSavedQueriesStore.getState().queries).toHaveLength(0);
-    expect(toastMocks.success).toHaveBeenCalledWith(
-      'Deleted "Checkout 5xx by Route" from saved queries'
-    );
+    expect(toastMocks.success).toHaveBeenCalledWith('Deleted saved query "Checkout 5xx by Route"');
 
     // Dashboards remained completely untouched
     expect(useDashboardStore.getState().dashboards).toEqual(dashboardsBefore);
@@ -141,7 +145,7 @@ describe("QueriesPage", () => {
 });
 
 describe("ExplorePage Save Query action", () => {
-  it("opens Save Query popover pre-filled with active tab title, validates inputs, and saves to useSavedQueriesStore without mutating dashboards", () => {
+  it("opens Save Query dialog pre-filled with active tab query, validates inputs, and saves to useSavedQueriesStore without mutating dashboards", () => {
     const dashboardsBefore = structuredClone(useDashboardStore.getState().dashboards);
 
     render(
@@ -153,14 +157,15 @@ describe("ExplorePage Save Query action", () => {
     fireEvent.click(screen.getByRole("button", { name: /Save Query/i }));
 
     const titleInput = screen.getByLabelText("Query Name") as HTMLInputElement;
-    const submitButton = screen.getByRole("button", {
-      name: "Save to Library",
-    }) as HTMLButtonElement;
+    const queryInput = screen.getByLabelText("LQL Query") as HTMLTextAreaElement;
+    const submitButtons = screen.getAllByRole("button", { name: /^Save Query$/i });
+    const submitButton = submitButtons[submitButtons.length - 1] as HTMLButtonElement;
 
-    expect(titleInput.value).toBe("Query 1");
-    expect(submitButton.disabled).toBe(false);
+    expect(queryInput.value).toBe('from events | where level = "error" | limit 50');
+    expect(titleInput.value).toBe("");
+    expect(submitButton.disabled).toBe(true);
 
-    // Whitespace-only title disables submit
+    // Whitespace-only title keeps submit disabled
     fireEvent.change(titleInput, { target: { value: "   " } });
     expect(submitButton.disabled).toBe(true);
 
@@ -168,13 +173,21 @@ describe("ExplorePage Save Query action", () => {
     fireEvent.change(titleInput, { target: { value: "Recent Error Events" } });
     expect(submitButton.disabled).toBe(false);
 
+    // Empty query disables submit
+    fireEvent.change(queryInput, { target: { value: "   " } });
+    expect(submitButton.disabled).toBe(true);
+
+    // Restore valid query and submit
+    fireEvent.change(queryInput, {
+      target: { value: 'from events | where level = "error" | limit 50' },
+    });
     fireEvent.click(submitButton);
 
     const saved = useSavedQueriesStore.getState().queries;
     expect(saved).toHaveLength(1);
-    expect(saved[0]!.title).toBe("Recent Error Events");
+    expect(saved[0]!.name).toBe("Recent Error Events");
     expect(saved[0]!.query).toBe('from events | where level = "error" | limit 50');
-    expect(toastMocks.success).toHaveBeenCalledWith('Saved "Recent Error Events" to Queries library');
+    expect(toastMocks.success).toHaveBeenCalledWith('Saved query "Recent Error Events"');
     expect(useDashboardStore.getState().dashboards).toEqual(dashboardsBefore);
   });
 });

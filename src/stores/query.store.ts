@@ -1,9 +1,114 @@
 import { create } from "zustand";
-import { persist } from "zustand/middleware";
-import { queryLqlEvents } from "@/lib/api/events";
+import { createJSONStorage, persist, type StateStorage } from "zustand/middleware";
+import { queryLqlEvents, type LqlQueryValue } from "@/lib/api/events";
 import type { QueryResult } from "@/types/event";
 import type { VisualQueryState } from "@/lib/lql/query-contract";
 import type { ExploreViewMode } from "@/stores/saved-queries.store";
+
+export const MAX_QUERY_TABS = 20;
+export const QUERY_STORE_PERSIST_DEBOUNCE_MS = 300;
+
+export interface DebouncedStorageController {
+  storage: StateStorage;
+  flush: () => void;
+  hasPendingWrites: () => boolean;
+}
+
+export function createDebouncedLocalStorage(
+  delayMs = QUERY_STORE_PERSIST_DEBOUNCE_MS
+): DebouncedStorageController {
+  const pendingWrites = new Map<string, string>();
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let boundPagehideTarget: EventTarget | null = null;
+
+  const getBackend = (): Storage | undefined => {
+    try {
+      return typeof localStorage !== "undefined" ? localStorage : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+
+  const flush = () => {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    if (pendingWrites.size === 0) return;
+
+    const entries = Array.from(pendingWrites.entries());
+    pendingWrites.clear();
+
+    const backend = getBackend();
+    if (!backend) return;
+
+    for (const [name, value] of entries) {
+      try {
+        backend.setItem(name, value);
+      } catch {
+        // Ignore QuotaExceededError or restricted storage so typing never throws
+      }
+    }
+  };
+
+  const ensurePagehideListener = () => {
+    const target =
+      typeof window !== "undefined" && typeof window.addEventListener === "function"
+        ? window
+        : null;
+    if (target && target !== boundPagehideTarget) {
+      target.addEventListener("pagehide", flush);
+      boundPagehideTarget = target;
+    }
+  };
+
+  ensurePagehideListener();
+
+  const storage: StateStorage = {
+    getItem: (name) => {
+      if (pendingWrites.has(name)) {
+        return pendingWrites.get(name) ?? null;
+      }
+      const backend = getBackend();
+      if (!backend) return null;
+      try {
+        return backend.getItem(name);
+      } catch {
+        return null;
+      }
+    },
+    setItem: (name, value) => {
+      ensurePagehideListener();
+      pendingWrites.set(name, value);
+      if (timer !== null) {
+        clearTimeout(timer);
+      }
+      timer = setTimeout(flush, delayMs);
+    },
+    removeItem: (name) => {
+      pendingWrites.delete(name);
+      const backend = getBackend();
+      if (!backend) return;
+      try {
+        backend.removeItem(name);
+      } catch {
+        // Ignore storage removal errors
+      }
+    },
+  };
+
+  return {
+    storage,
+    flush,
+    hasPendingWrites: () => pendingWrites.size > 0,
+  };
+}
+
+const queryStorePersistence = createDebouncedLocalStorage(QUERY_STORE_PERSIST_DEBOUNCE_MS);
+
+export function flushQueryStorePersistence(): void {
+  queryStorePersistence.flush();
+}
 
 export interface QueryTab {
   id: string;
@@ -140,7 +245,8 @@ interface QueryStoreState {
     tabId: string,
     query: string,
     connection?: string,
-    limit?: number
+    limit?: number,
+    parameters?: Record<string, LqlQueryValue>
   ) => Promise<void>;
 
   // Facet actions
@@ -189,9 +295,25 @@ export const useQueryStore = create<QueryStoreState>()(
       savedQueries: [],
 
       addTab: (query = "from events | limit 100", title, options) => {
+        const currentTabs = get().tabs;
+        const activeTabId = get().activeTabId;
+        const nextTabs = [...currentTabs];
+        const evictedIds: string[] = [];
+
+        while (nextTabs.length >= MAX_QUERY_TABS) {
+          const evictIndex = nextTabs.findIndex(
+            (tab) => !tab.isPinned && tab.id !== activeTabId
+          );
+          if (evictIndex === -1) {
+            return activeTabId;
+          }
+          const [evicted] = nextTabs.splice(evictIndex, 1);
+          if (evicted) evictedIds.push(evicted.id);
+        }
+
         const nextId = "tab-" + Math.random().toString(36).substring(2, 9);
-        const existingTitles = new Set(get().tabs.map((tab) => tab.title));
-        let tabCount = get().tabs.length + 1;
+        const existingTitles = new Set(nextTabs.map((tab) => tab.title));
+        let tabCount = nextTabs.length + 1;
         while (existingTitles.has(`Query ${tabCount}`)) tabCount++;
         const newTab: QueryTab = {
           id: nextId,
@@ -200,10 +322,20 @@ export const useQueryStore = create<QueryStoreState>()(
           activeView: options?.activeView ?? "table",
           isVisualMode: options?.isVisualMode ?? false,
         };
-        set((s) => ({
-          tabs: [...s.tabs, newTab],
-          activeTabId: nextId,
-        }));
+        set((s) => {
+          const nextExecution = { ...s.tabExecution };
+          const nextVisual = { ...s.tabVisualState };
+          for (const evictedId of evictedIds) {
+            delete nextExecution[evictedId];
+            delete nextVisual[evictedId];
+          }
+          return {
+            tabs: [...nextTabs, newTab],
+            activeTabId: nextId,
+            tabExecution: nextExecution,
+            tabVisualState: nextVisual,
+          };
+        });
         return nextId;
       },
 
@@ -290,7 +422,7 @@ export const useQueryStore = create<QueryStoreState>()(
         }));
       },
 
-      executeTabQuery: async (tabId, query, connection, limit = 1000) => {
+      executeTabQuery: async (tabId, query, connection, limit = 1000, parameters = {}) => {
         const trimmed = query.trim();
         if (!trimmed) {
           set((s) => ({
@@ -319,7 +451,7 @@ export const useQueryStore = create<QueryStoreState>()(
         }));
 
         try {
-          const result = await queryLqlEvents(trimmed, {}, limit, connection);
+          const result = await queryLqlEvents(trimmed, parameters, limit, connection);
           const latest = get().tabExecution[tabId];
           // Discard stale or closed-tab responses
           if (!latest || latest.requestSeq !== requestSeq) return;
@@ -449,6 +581,7 @@ export const useQueryStore = create<QueryStoreState>()(
     }),
     {
       name: "loza-query-store",
+      storage: createJSONStorage(() => queryStorePersistence.storage),
       partialize: (state) => ({
         tabs: state.tabs,
         activeTabId: state.activeTabId,

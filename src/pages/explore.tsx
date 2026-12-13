@@ -8,16 +8,11 @@ import {
   useQueryStore,
   EMPTY_TAB_EXECUTION,
 } from "@/stores/query.store";
-import {
-  useSavedQueriesStore,
-  type ExploreViewMode,
-} from "@/stores/saved-queries.store";
+import type { ExploreViewMode } from "@/stores/saved-queries.store";
 import { useAppStore } from "@/stores/app.store";
-import { registerLqlLanguage, LQL_LANGUAGE_ID } from "@/lib/lql/monaco-lql";
-import {
-  registerLqlCompletionProvider,
-  extractCustomAttributes,
-} from "@/lib/lql/completion-provider";
+import { LQL_LANGUAGE_ID } from "@/lib/lql/monaco-lql";
+import { initializeLqlMonaco } from "@/lib/lql/setup";
+import { extractCustomAttributes } from "@/lib/lql/completion-provider";
 import { resolveMetricValue } from "@/lib/timeseries-data";
 import {
   buildLqlWhere,
@@ -26,10 +21,20 @@ import {
   extractLqlQueryChips,
   removeLqlStageAt,
   clearLqlFilterAndGroupStages,
+  applyTimeRangeToLql,
 } from "@/lib/lql/query-contract";
+import {
+  parseTimeRangeFromSearchParams,
+  timeRangeEquals,
+  writeTimeRangeToSearchParams,
+  type TimeRange,
+} from "@/lib/time-range";
+import { TimeRangePicker } from "@/components/common/TimeRangePicker";
+import { AutoRefreshControl } from "@/components/common/AutoRefreshControl";
 import { VisualQueryBuilder } from "@/components/lql/VisualQueryBuilder";
 import { QuerySnippetsDrawer } from "@/components/lql/QuerySnippetsDrawer";
 import { QueryHistoryDrawer } from "@/components/lql/QueryHistoryDrawer";
+import { SaveQueryDialog } from "@/components/lql/SaveQueryDialog";
 import { FacetSidebar } from "@/components/explorer/FacetSidebar";
 import { EventDataGrid, getStableRowKey } from "@/components/explorer/EventDataGrid";
 import { EventDetailDrawer } from "@/components/explorer/EventDetailDrawer";
@@ -39,7 +44,6 @@ import { BarChart } from "@/components/charts/BarChart";
 import { PieChart } from "@/components/charts/PieChart";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import {
   Play,
   AlignLeft,
@@ -65,14 +69,6 @@ import {
 import { toast } from "sonner";
 import type { LozaEvent } from "@/types/event";
 
-const VIEW_MODE_LABELS: Record<ExploreViewMode, string> = {
-  table: "Table",
-  timeseries: "Time Series",
-  bar: "Bar",
-  pie: "Pie",
-  json: "JSON",
-};
-
 export default function ExplorePage() {
   const [searchParams] = useSearchParams();
   const urlQuery = searchParams.get("q") ?? "";
@@ -83,10 +79,17 @@ export default function ExplorePage() {
 }
 
 function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
-  const [, setSearchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const location = useLocation();
-  const { theme, activeDatabaseConnection, setActiveDatabaseConnection } = useAppStore();
+  const {
+    theme,
+    activeDatabaseConnection,
+    setActiveDatabaseConnection,
+    timeRange,
+    setTimeRange,
+    autoRefreshInterval,
+  } = useAppStore();
 
   const {
     tabs,
@@ -105,8 +108,6 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     getActiveQuery,
   } = useQueryStore();
 
-  const addSavedQuery = useSavedQueriesStore((s) => s.addSavedQuery);
-
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? tabs[0];
   const resolvedTabId = activeTab?.id ?? activeTabId;
   const activeQuery = activeTab?.query ?? getActiveQuery();
@@ -114,12 +115,10 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const isVisualMode = Boolean(activeTab?.isVisualMode);
   const currentExecution = tabExecution[resolvedTabId] ?? EMPTY_TAB_EXECUTION;
 
-  // Drawers, Popovers & Modals
+  // Drawers & Modals
   const [snippetsOpen, setSnippetsOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [savePopoverOpen, setSavePopoverOpen] = useState(false);
-  const [saveQueryTitle, setSaveQueryTitle] = useState("");
-  const [saveQueryViewMode, setSaveQueryViewMode] = useState<ExploreViewMode>("table");
+  const [saveDialogOpen, setSaveDialogOpen] = useState(false);
   const [selectedEvent, setSelectedEvent] = useState<LozaEvent | Record<string, unknown> | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const diffScopeKey = `${resolvedTabId}:${currentExecution.submittedQuery}`;
@@ -140,14 +139,66 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   );
 
   const editorRef = useRef<MonacoType.editor.IStandaloneCodeEditor | null>(null);
-  const savePopoverRef = useRef<HTMLDivElement | null>(null);
-  const saveNameInputRef = useRef<HTMLInputElement | null>(null);
   const lastSyncedUrlQueryRef = useRef<string | null>(null);
 
   const [databaseConnections, setDatabaseConnections] = useState<{ name: string; backend: string }[]>([]);
   useEffect(() => {
     listDatabaseConnections().then(setDatabaseConnections).catch(() => setDatabaseConnections([]));
   }, []);
+
+  // Synchronize global time range with URL search params without remounting Monaco.
+  // Reads live store state via getState() so React StrictMode double-effects remain idempotent.
+  useEffect(() => {
+    const urlRange = parseTimeRangeFromSearchParams(searchParams);
+    const current = useAppStore.getState().timeRange;
+    if (urlRange) {
+      if (!timeRangeEquals(current, urlRange)) {
+        setTimeRange(urlRange);
+      }
+      return;
+    }
+    setSearchParams(
+      (prev) => writeTimeRangeToSearchParams(prev, current),
+      { replace: true },
+    );
+  }, [searchParams, setSearchParams, setTimeRange]);
+
+  const executeScopedTabQuery = useCallback(
+    (tabId: string, rawQuery: string, rangeOverride?: TimeRange) => {
+      const store = useQueryStore.getState();
+      const trimmed = rawQuery.trim();
+      if (!trimmed) {
+        void store.executeTabQuery(tabId, "", activeDatabaseConnection || undefined);
+        return;
+      }
+      const effectiveRange = rangeOverride ?? useAppStore.getState().timeRange;
+      const scoped = applyTimeRangeToLql(trimmed, effectiveRange);
+      void store.executeTabQuery(
+        tabId,
+        scoped.query,
+        activeDatabaseConnection || undefined,
+        1000,
+        scoped.parameters,
+      );
+    },
+    [activeDatabaseConnection],
+  );
+
+  const handleTimeRangeChange = useCallback(
+    (nextRange: TimeRange) => {
+      setTimeRange(nextRange);
+      setSearchParams(
+        (prev) => writeTimeRangeToSearchParams(prev, nextRange),
+        { replace: true },
+      );
+      const store = useQueryStore.getState();
+      const current = store.getActiveQuery().trim();
+      if (current) {
+        executeScopedTabQuery(store.activeTabId, current, nextRange);
+      }
+    },
+    [setTimeRange, setSearchParams, executeScopedTabQuery],
+  );
 
   const rows = useMemo(
     () => currentExecution.data?.rows ?? [],
@@ -174,10 +225,15 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
         return;
       }
       lastSyncedUrlQueryRef.current = current;
-      setSearchParams({ q: current });
-      void store.executeTabQuery(tabId, current, activeDatabaseConnection || undefined);
+      const effectiveRange = useAppStore.getState().timeRange;
+      setSearchParams((prev) => {
+        const next = writeTimeRangeToSearchParams(prev, effectiveRange);
+        next.set("q", current);
+        return next;
+      });
+      executeScopedTabQuery(tabId, current, effectiveRange);
     },
-    [activeDatabaseConnection, setSearchParams]
+    [activeDatabaseConnection, setSearchParams, executeScopedTabQuery]
   );
 
   const handleExecuteRef = useRef(handleExecute);
@@ -185,58 +241,21 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     handleExecuteRef.current = handleExecute;
   }, [handleExecute]);
 
-  // Open Save Query popover pre-filled with active tab's title, query, and view mode
-  const openSavePopover = useCallback(() => {
-    const store = useQueryStore.getState();
-    const tab = store.tabs.find((t) => t.id === store.activeTabId) ?? store.tabs[0];
-    setSaveQueryTitle(tab?.title || "Untitled Query");
-    setSaveQueryViewMode(tab?.activeView ?? "table");
-    setSavePopoverOpen(true);
-  }, []);
-
-  const openSavePopoverRef = useRef(openSavePopover);
+  // Auto-refresh polling for the active tab when a relative time range is active
   useEffect(() => {
-    openSavePopoverRef.current = openSavePopover;
-  }, [openSavePopover]);
+    if (autoRefreshInterval <= 0 || timeRange.type !== "relative") return;
+    const timer = window.setInterval(() => {
+      handleExecuteRef.current();
+    }, autoRefreshInterval * 1000);
+    return () => window.clearInterval(timer);
+  }, [autoRefreshInterval, timeRange.type]);
 
-  // Focus the name input when the Save Query popover opens
-  useEffect(() => {
-    if (savePopoverOpen) {
-      const timer = window.setTimeout(() => {
-        saveNameInputRef.current?.focus();
-        saveNameInputRef.current?.select();
-      }, 0);
-      return () => window.clearTimeout(timer);
-    }
-  }, [savePopoverOpen]);
-
-  // Close Save Query popover on outside click or Escape
-  useEffect(() => {
-    if (!savePopoverOpen) return;
-    const handlePointerDown = (event: MouseEvent) => {
-      if (savePopoverRef.current && !savePopoverRef.current.contains(event.target as Node)) {
-        setSavePopoverOpen(false);
-      }
-    };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setSavePopoverOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", handlePointerDown);
-    window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.removeEventListener("mousedown", handlePointerDown);
-      window.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [savePopoverOpen]);
-
-  // Global Ctrl+S / Cmd+S shortcut to open Save Query popover
+  // Global Ctrl+S / Cmd+S shortcut to open Save Query dialog
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
         event.preventDefault();
-        openSavePopoverRef.current();
+        setSaveDialogOpen(true);
       }
     };
     window.addEventListener("keydown", handleKeyDown);
@@ -250,6 +269,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const hasAutoRunInitialRef = useRef(false);
 
   useEffect(() => {
+    const urlRange = parseTimeRangeFromSearchParams(searchParams) ?? useAppStore.getState().timeRange;
     const navState = location.state as { runTabId?: string } | null;
     if (navState?.runTabId && navState.runTabId !== handledRunTabIdRef.current) {
       handledRunTabIdRef.current = navState.runTabId;
@@ -258,11 +278,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
       const targetTab = store.tabs.find((t) => t.id === navState.runTabId);
       if (targetTab) {
         store.setActiveTabId(targetTab.id);
-        void store.executeTabQuery(
-          targetTab.id,
-          targetTab.query,
-          activeDatabaseConnection || undefined
-        );
+        executeScopedTabQuery(targetTab.id, targetTab.query, urlRange);
       }
       return;
     }
@@ -272,11 +288,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
       hasAutoRunInitialRef.current = true;
       updateActiveTabQuery(urlQuery);
       const store = useQueryStore.getState();
-      void store.executeTabQuery(
-        store.activeTabId,
-        urlQuery,
-        activeDatabaseConnection || undefined
-      );
+      executeScopedTabQuery(store.activeTabId, urlQuery, urlRange);
       return;
     }
 
@@ -287,23 +299,10 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
       const exec = store.getTabExecution(tabId);
       const initial = store.getActiveQuery().trim();
       if (exec.status === "idle" && initial) {
-        void store.executeTabQuery(tabId, initial, activeDatabaseConnection || undefined);
+        executeScopedTabQuery(tabId, initial, urlRange);
       }
     }
-  }, [urlQuery, location.state, updateActiveTabQuery, activeDatabaseConnection]);
-
-  const handleSaveToLibrary = () => {
-    const trimmedTitle = saveQueryTitle.trim();
-    const trimmedQuery = activeQuery.trim();
-    if (!trimmedTitle || !trimmedQuery) return;
-    addSavedQuery({
-      title: trimmedTitle,
-      query: trimmedQuery,
-      viewMode: saveQueryViewMode,
-    });
-    setSavePopoverOpen(false);
-    toast.success(`Saved "${trimmedTitle}" to Queries library`);
-  };
+  }, [urlQuery, searchParams, location.state, updateActiveTabQuery, executeScopedTabQuery]);
 
   // Format query handler (triggers Monaco DocumentFormattingEditProvider)
   const handleFormat = useCallback(() => {
@@ -313,8 +312,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   // Monaco Editor Mount
   const handleEditorDidMount: OnMount = (editor, monaco) => {
     editorRef.current = editor;
-    registerLqlLanguage(monaco);
-    registerLqlCompletionProvider(monaco, () => customAttributesRef.current);
+    initializeLqlMonaco(monaco, () => customAttributesRef.current);
 
     // Keyboard shortcut: Ctrl+Enter or Cmd+Enter to execute
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
@@ -323,7 +321,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
 
     // Keyboard shortcut: Ctrl+S or Cmd+S to save query
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
-      openSavePopoverRef.current();
+      setSaveDialogOpen(true);
     });
   };
 
@@ -472,7 +470,9 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const queryErrorDisplay = resolveQueryError(currentExecution.error);
 
   return (
-    <div className="flex flex-col h-[calc(100vh-4rem)] space-y-3">
+    <>
+      <h1 className="sr-only">Explore</h1>
+      <div className="flex flex-col h-[calc(100vh-4rem)] space-y-3">
       {/* Top Header & Tab Bar */}
       <div className="flex items-center justify-between border-b border-border pb-2 px-1">
         <div className="flex items-center gap-1.5 overflow-x-auto flex-1 mr-4" role="tablist">
@@ -569,102 +569,15 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
             History
           </Button>
 
-          {/* Save Query button + anchored popover */}
-          <div className="relative" ref={savePopoverRef}>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                if (savePopoverOpen) {
-                  setSavePopoverOpen(false);
-                } else {
-                  openSavePopover();
-                }
-              }}
-              aria-expanded={savePopoverOpen}
-              aria-haspopup="dialog"
-              className="h-7 text-xs gap-1.5 border-primary/50 text-violet-300 hover:border-primary hover:bg-primary/15 hover:text-violet-200"
-            >
-              <Bookmark className="h-3.5 w-3.5 text-violet-400" />
-              Save Query
-            </Button>
-
-            {savePopoverOpen && (
-              <div
-                role="dialog"
-                aria-label="Save Query"
-                className="absolute right-0 top-full mt-2 w-72 rounded-lg bg-card border border-border shadow-2xl p-3.5 z-50"
-              >
-                <form
-                  className="space-y-3"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    handleSaveToLibrary();
-                  }}
-                >
-                  <div>
-                    <label
-                      htmlFor="explore-save-query-name"
-                      className="block text-[11px] font-medium text-muted-foreground mb-1"
-                    >
-                      Query Name
-                    </label>
-                    <Input
-                      ref={saveNameInputRef}
-                      id="explore-save-query-name"
-                      type="text"
-                      value={saveQueryTitle}
-                      onChange={(e) => setSaveQueryTitle(e.target.value)}
-                      placeholder="e.g. Enterprise Checkout Errors"
-                      className="h-8 text-xs bg-background border-border"
-                    />
-                  </div>
-
-                  <div className="flex items-center justify-between gap-2 text-[11px]">
-                    <label
-                      htmlFor="explore-save-query-view"
-                      className="font-medium text-muted-foreground"
-                    >
-                      View Mode
-                    </label>
-                    <select
-                      id="explore-save-query-view"
-                      value={saveQueryViewMode}
-                      onChange={(e) =>
-                        setSaveQueryViewMode(e.target.value as ExploreViewMode)
-                      }
-                      className="h-7 rounded-md border border-border bg-background px-2 text-xs text-foreground"
-                    >
-                      {(Object.keys(VIEW_MODE_LABELS) as ExploreViewMode[]).map((mode) => (
-                        <option key={mode} value={mode}>
-                          {VIEW_MODE_LABELS[mode]}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="rounded bg-background/80 border border-border/70 px-2 py-1.5">
-                    <code className="block text-[11px] font-mono text-muted-foreground truncate">
-                      {activeQuery.trim() || "(empty query)"}
-                    </code>
-                  </div>
-
-                  <Button
-                    type="submit"
-                    size="sm"
-                    disabled={!saveQueryTitle.trim() || !activeQuery.trim()}
-                    className="w-full h-8 text-xs font-medium bg-primary text-primary-foreground hover:bg-primary/90"
-                  >
-                    Save to Library
-                  </Button>
-
-                  <p className="text-[11px] text-muted-foreground leading-snug">
-                    Saved to Queries library (does not modify dashboards)
-                  </p>
-                </form>
-              </div>
-            )}
-          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setSaveDialogOpen(true)}
+            className="h-7 text-xs gap-1.5"
+          >
+            <Bookmark className="h-3.5 w-3.5 text-primary" />
+            Save Query
+          </Button>
 
           {diffEvents.length > 0 && (
             <Button
@@ -677,6 +590,17 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
               Compare ({diffEvents.length})
             </Button>
           )}
+
+          <div className="h-5 w-px bg-border mx-0.5" aria-hidden="true" />
+
+          <TimeRangePicker value={timeRange} onChange={handleTimeRangeChange} />
+
+          <AutoRefreshControl
+            onRefresh={() => {
+              handleExecute();
+            }}
+            isRefreshing={isRunning}
+          />
         </div>
       </div>
 
@@ -928,6 +852,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                     yField="value"
                     height={320}
                     title="Time Series Chart"
+                    titleAs="h2"
                     enableTableToggle
                   />
                 </div>
@@ -943,6 +868,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                     yField="value"
                     height={320}
                     title="Bar Aggregation Chart"
+                    titleAs="h2"
                     enableTableToggle
                   />
                 </div>
@@ -956,6 +882,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                     data={pieData}
                     height={320}
                     title="Distribution Pie Chart"
+                    titleAs="h2"
                     enableTableToggle
                   />
                 </div>
@@ -1005,6 +932,14 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
         onOpenChange={setDiffModalOpen}
         onClearDiff={() => setDiffState({ query: diffScopeKey, events: [] })}
       />
-    </div>
+
+      <SaveQueryDialog
+        open={saveDialogOpen}
+        onOpenChange={setSaveDialogOpen}
+        initialQuery={activeQuery}
+        initialViewMode={activeView}
+      />
+      </div>
+    </>
   );
 }
