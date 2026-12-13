@@ -12,6 +12,7 @@ import IncidentsPage from "@/pages/incidents";
 const mockUseCollectorHealth = vi.fn();
 const mockUseTopServices = vi.fn();
 const mockUseTopErrors = vi.fn();
+const mockUseErrorSummary = vi.fn();
 const mockUseEventsOverTime = vi.fn();
 const mockUseQueryEvents = vi.fn();
 const mockUseTraceEvents = vi.fn();
@@ -27,6 +28,7 @@ vi.mock("@/lib/hooks", async () => {
     useCollectorHealth: () => mockUseCollectorHealth(),
     useTopServices: () => mockUseTopServices(),
     useTopErrors: () => mockUseTopErrors(),
+    useErrorSummary: () => mockUseErrorSummary(),
     useEventsOverTime: () => mockUseEventsOverTime(),
     useQueryEvents: () => mockUseQueryEvents(),
     useTraceEvents: () => mockUseTraceEvents(),
@@ -66,6 +68,7 @@ beforeEach(() => {
   mockUseCollectorHealth.mockReturnValue({ data: undefined, isLoading: false, error: null });
   mockUseTopServices.mockReturnValue({ data: undefined, isLoading: false, isError: false, error: null });
   mockUseTopErrors.mockReturnValue({ data: undefined, isLoading: false, isError: false, error: null });
+  mockUseErrorSummary.mockReturnValue({ data: undefined, isLoading: false, isError: false, error: null });
   mockUseEventsOverTime.mockReturnValue({ data: undefined, isLoading: false, isError: false, error: null });
   mockUseQueryEvents.mockReturnValue({
     data: { rows: [], duration_ms: 12 },

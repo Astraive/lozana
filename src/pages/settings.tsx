@@ -8,6 +8,7 @@ import { FormField } from "@/components/ui/form-field";
 import { LiveStatus } from "@/components/ui/live-status";
 import { useTheme } from "@/components/layout/theme-provider";
 import { useAppStore } from "@/stores/app.store";
+import { AUTO_REFRESH_OPTIONS } from "@/lib/time-range";
 import { testCollectorConnection, testCortexConnection } from "@/lib/api/client";
 import { validateEndpointUrl, type EndpointPurpose } from "@/lib/api/endpoint-policy";
 import {
@@ -20,6 +21,7 @@ import {
   listDatabaseConnections,
   testDatabaseConnection,
 } from "@/lib/api/events";
+import { errorMessage } from "@/lib/page-logic";
 import type { DatabaseConnectionSummary } from "@/types/api";
 import {
   Key,
@@ -36,6 +38,7 @@ import {
   RefreshCw,
   X,
   Zap,
+  AlertTriangle,
 } from "lucide-react";
 import { toast } from "sonner";
 import { APP_VERSION } from "@/lib/version";
@@ -143,16 +146,25 @@ export default function SettingsPage() {
 
   const [databaseConnections, setDatabaseConnections] = useState<DatabaseConnectionSummary[]>([]);
   const [databaseLoading, setDatabaseLoading] = useState(false);
+  const [databaseError, setDatabaseError] = useState<unknown>(null);
+  const [databaseRetry, setDatabaseRetry] = useState(0);
   const [databaseTest, setDatabaseTest] = useState<Record<string, ConnectionTestState>>({});
   useEffect(() => {
     let cancelled = false;
     setDatabaseLoading(true);
+    setDatabaseError(null);
     listDatabaseConnections()
       .then((connections) => {
-        if (!cancelled) setDatabaseConnections(connections);
+        if (!cancelled) {
+          setDatabaseConnections(connections);
+          setDatabaseError(null);
+        }
       })
-      .catch(() => {
-        if (!cancelled) setDatabaseConnections([]);
+      .catch((error: unknown) => {
+        if (!cancelled) {
+          setDatabaseConnections([]);
+          setDatabaseError(error);
+        }
       })
       .finally(() => {
         if (!cancelled) setDatabaseLoading(false);
@@ -160,7 +172,7 @@ export default function SettingsPage() {
     return () => {
       cancelled = true;
     };
-  }, [store.collectorUrl, store.activeCollector, store.activeEnvironment]);
+  }, [store.collectorUrl, store.activeCollector, store.activeEnvironment, store.apiKey, databaseRetry]);
 
   const [cortexTest, setCortexTest] = useState<ConnectionTestState>({
     testing: false,
@@ -192,6 +204,8 @@ export default function SettingsPage() {
     });
     if (result.ok) {
       toast.success(`Collector online (${result.latencyMs}ms)`);
+    } else if (result.status === 401 || result.status === 403) {
+      toast.error(`Collector unauthorized (HTTP ${result.status}): check your API key`);
     } else {
       toast.error(`Collector connection failed: ${result.error || "Offline"}`);
     }
@@ -278,29 +292,39 @@ export default function SettingsPage() {
       ),
     };
 
-    if (nextErrors.collectorUrl || nextErrors.cortexUrl || nextErrors.wsUrl) {
+    const firstError = nextErrors.collectorUrl || nextErrors.cortexUrl || nextErrors.wsUrl;
+    if (firstError) {
       setEndpointErrors(nextErrors);
-      toast.error("Please fix the invalid endpoint URLs before saving");
+      toast.error(firstError);
       return;
     }
 
     setEndpointErrors({});
     try {
-      validateEndpointUrl(collectorUrl, { purpose: "http", requireTls: requireCollectorTls });
-      validateEndpointUrl(cortexUrl, { purpose: "http", requireTls: requireCortexTls });
-      validateEndpointUrl(wsUrl, { purpose: "websocket", requireTls: requireCollectorTls });
+      validateEndpointUrl(collectorUrl.trim().replace(/\/+$/, ""), {
+        purpose: "http",
+        requireTls: requireCollectorTls,
+      });
+      validateEndpointUrl(cortexUrl.trim().replace(/\/+$/, ""), {
+        purpose: "http",
+        requireTls: requireCortexTls,
+      });
+      validateEndpointUrl(wsUrl.trim(), {
+        purpose: "websocket",
+        requireTls: requireCollectorTls,
+      });
+      store.setApiKey(apiKey);
       store.setCollectorUrl(collectorUrl);
       store.setCortexUrl(cortexUrl);
       store.setWsUrl(wsUrl);
+      store.setCortexApiKey(cortexApiKey);
+      store.setActiveCollector(activeCollector);
+      store.setActiveEnvironment(activeEnvironment);
+      store.setAutoRefreshInterval(autoRefreshInterval);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Invalid endpoint URL");
       return;
     }
-    store.setApiKey(apiKey);
-    store.setCortexApiKey(cortexApiKey);
-    store.setActiveCollector(activeCollector);
-    store.setActiveEnvironment(activeEnvironment);
-    store.setAutoRefreshInterval(autoRefreshInterval);
 
     if (redirectTarget) {
       if (trimmedApiKey) {
@@ -319,15 +343,17 @@ export default function SettingsPage() {
 
   const handleResetDefaults = () => {
     store.resetConnectionDefaults();
-    setCollectorUrl("http://localhost:9308");
-    setCortexUrl("http://localhost:9312");
-    setWsUrl("ws://localhost:9308/ws/tail");
+    const resetState = useAppStore.getState();
+    setCollectorUrl(resetState.collectorUrl);
+    setCortexUrl(resetState.cortexUrl);
+    setWsUrl(resetState.wsUrl);
     setEndpointErrors({});
     setApiKey("");
     setCortexApiKey("");
     setActiveCollector("");
     setActiveEnvironment("all");
     setAutoRefreshInterval(0);
+    store.setAutoRefreshInterval(0);
     toast.info("Connection settings reset to defaults");
   };
 
@@ -397,7 +423,7 @@ export default function SettingsPage() {
         {/* Row 1 Left: Collector Authentication Card (promoted above the fold) */}
         <Card className="bg-card border-border flex flex-col">
           <CardHeader className="pb-3">
-            <CardTitle className="text-base font-semibold flex items-center gap-2">
+            <CardTitle as="h2" className="text-base font-semibold flex items-center gap-2">
               <div className="h-7 w-7 rounded-md bg-blue-500/10 flex items-center justify-center text-blue-400">
                 <Key className="h-4 w-4" />
               </div>
@@ -466,7 +492,7 @@ export default function SettingsPage() {
         <Card className="bg-card border-border flex flex-col">
           <CardHeader className="pb-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <CardTitle className="text-base font-semibold flex items-center gap-2 whitespace-nowrap">
+              <CardTitle as="h2" className="text-base font-semibold flex items-center gap-2 whitespace-nowrap">
                 <div className="h-7 w-7 rounded-md bg-primary/10 flex items-center justify-center text-primary shrink-0">
                   <Server className="h-4 w-4" />
                 </div>
@@ -496,7 +522,9 @@ export default function SettingsPage() {
                     </Badge>
                   ) : (
                     <Badge variant="destructive" className="text-xs whitespace-nowrap shrink-0">
-                      Offline
+                      {collectorTest.status === 401 || collectorTest.status === 403
+                        ? "Unauthorized"
+                        : "Offline"}
                     </Badge>
                   )
                 )}
@@ -566,7 +594,7 @@ export default function SettingsPage() {
         <Card className="bg-card border-border flex flex-col">
           <CardHeader className="pb-3">
             <div className="flex items-center justify-between">
-              <CardTitle className="text-base font-semibold flex items-center gap-2">
+              <CardTitle as="h2" className="text-base font-semibold flex items-center gap-2">
                 <div className="h-7 w-7 rounded-md bg-purple-500/10 flex items-center justify-center text-purple-400">
                   <BrainCircuit className="h-4 w-4" />
                 </div>
@@ -663,7 +691,7 @@ export default function SettingsPage() {
         {/* Row 2 Right: Environment & Tenancy Card */}
         <Card className="bg-card border-border flex flex-col">
           <CardHeader className="pb-3">
-            <CardTitle className="text-base font-semibold flex items-center gap-2">
+            <CardTitle as="h2" className="text-base font-semibold flex items-center gap-2">
               <div className="h-7 w-7 rounded-md bg-blue-500/10 flex items-center justify-center text-blue-400">
                 <Layers className="h-4 w-4" />
               </div>
@@ -702,7 +730,7 @@ export default function SettingsPage() {
         {/* Row 3 Full-Width: Database Connections Card */}
         <Card className="bg-card border-border md:col-span-2">
           <CardHeader className="pb-3">
-            <CardTitle className="text-base font-semibold flex items-center gap-2">
+            <CardTitle as="h2" className="text-base font-semibold flex items-center gap-2">
               <div className="h-7 w-7 rounded-md bg-emerald-500/10 flex items-center justify-center text-emerald-400">
                 <Layers className="h-4 w-4" />
               </div>
@@ -717,56 +745,84 @@ export default function SettingsPage() {
               {databaseLoading && (
                 <p className="text-sm text-muted-foreground">Loading connections...</p>
               )}
-              {!databaseLoading && databaseConnections.length === 0 && (
+              {!databaseLoading && !databaseError && databaseConnections.length === 0 && (
                 <p className="text-sm text-muted-foreground">No configured database connections.</p>
               )}
             </LiveStatus>
-            {databaseConnections.map((connection) => {
-              const test = databaseTest[connection.name];
-              return (
-                <div key={connection.name} className="flex flex-wrap items-center gap-3 rounded-md border border-border p-3">
-                  <input
-                    type="radio"
-                    name="active-database-connection"
-                    checked={store.activeDatabaseConnection === connection.name}
-                    onChange={() => store.setActiveDatabaseConnection(connection.name)}
-                  />
-                  <div className="min-w-48 flex-1">
-                    <div className="flex items-center gap-2">
-                      <span className="font-medium">{connection.name}</span>
-                      <Badge variant="outline" className="text-xs">{connection.backend}</Badge>
-                      {connection.primary && <Badge className="text-xs">Primary</Badge>}
-                    </div>
-                    <p className="text-xs text-muted-foreground">
-                      {connection.path || [connection.host, connection.port].filter(Boolean).join(":") || "server-managed"}
-                      {connection.database ? ` · ${connection.database}` : ""}
+            {!databaseLoading && databaseError ? (
+              <div
+                role="alert"
+                className="flex items-center justify-between gap-4 rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3"
+              >
+                <div className="flex items-start gap-3">
+                  <AlertTriangle aria-hidden="true" className="h-4 w-4 text-destructive shrink-0 mt-0.5" />
+                  <div>
+                    <p className="text-sm font-semibold text-destructive leading-snug">
+                      Failed to load database connections
+                    </p>
+                    <p className="text-xs text-muted-foreground mt-0.5">
+                      {errorMessage(databaseError)}
                     </p>
                   </div>
-                  <Badge variant={connection.health === "healthy" ? "default" : "secondary"}>{connection.health}</Badge>
-                  <LiveStatus
-                    as="span"
-                    politeness={test?.tested && !test.ok ? "assertive" : "polite"}
-                    busy={test?.testing}
-                    className="text-xs text-muted-foreground"
-                  >
-                    {test?.testing && <span className="sr-only">Testing {connection.name}...</span>}
-                    {test?.tested && (
-                      test.ok ? `${test.latencyMs}ms` : test.error || `HTTP ${test.status}`
-                    )}
-                  </LiveStatus>
-                  <Button size="sm" variant="secondary" onClick={() => handleTestDatabase(connection.name)} disabled={test?.testing}>
-                    {test?.testing ? "Testing..." : "Test"}
-                  </Button>
                 </div>
-              );
-            })}
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setDatabaseRetry((retry) => retry + 1)}
+                  className="shrink-0"
+                >
+                  Retry
+                </Button>
+              </div>
+            ) : !databaseLoading ? (
+              databaseConnections.map((connection) => {
+                const test = databaseTest[connection.name];
+                return (
+                  <div key={connection.name} className="flex flex-wrap items-center gap-3 rounded-md border border-border p-3">
+                    <input
+                      type="radio"
+                      name="active-database-connection"
+                      checked={store.activeDatabaseConnection === connection.name}
+                      onChange={() => store.setActiveDatabaseConnection(connection.name)}
+                    />
+                    <div className="min-w-48 flex-1">
+                      <div className="flex items-center gap-2">
+                        <span className="font-medium">{connection.name}</span>
+                        <Badge variant="outline" className="text-xs">{connection.backend}</Badge>
+                        {connection.primary && <Badge className="text-xs">Primary</Badge>}
+                      </div>
+                      <p className="text-xs text-muted-foreground">
+                        {connection.path || [connection.host, connection.port].filter(Boolean).join(":") || "server-managed"}
+                        {connection.database ? ` · ${connection.database}` : ""}
+                      </p>
+                    </div>
+                    <Badge variant={connection.health === "healthy" ? "default" : "secondary"}>{connection.health}</Badge>
+                    <LiveStatus
+                      as="span"
+                      politeness={test?.tested && !test.ok ? "assertive" : "polite"}
+                      busy={test?.testing}
+                      className="text-xs text-muted-foreground"
+                    >
+                      {test?.testing && <span className="sr-only">Testing {connection.name}...</span>}
+                      {test?.tested && (
+                        test.ok ? `${test.latencyMs}ms` : test.error || `HTTP ${test.status}`
+                      )}
+                    </LiveStatus>
+                    <Button size="sm" variant="secondary" onClick={() => handleTestDatabase(connection.name)} disabled={test?.testing}>
+                      {test?.testing ? "Testing..." : "Test"}
+                    </Button>
+                  </div>
+                );
+              })
+            ) : null}
           </CardContent>
         </Card>
       </div>
       {/* UI Preferences Card */}
       <Card className="bg-card border-border">
         <CardHeader className="pb-3">
-          <CardTitle className="text-base font-semibold flex items-center gap-2">
+          <CardTitle as="h2" className="text-base font-semibold flex items-center gap-2">
             <div className="h-7 w-7 rounded-md bg-amber-500/10 flex items-center justify-center text-amber-400">
               <Palette className="h-4 w-4" />
             </div>
@@ -808,19 +864,16 @@ export default function SettingsPage() {
                 Auto-Refresh Interval
               </label>
               <div className="grid grid-cols-5 gap-1.5">
-                {[
-                  { value: 0, label: "Off" },
-                  { value: 5, label: "5s" },
-                  { value: 15, label: "15s" },
-                  { value: 30, label: "30s" },
-                  { value: 60, label: "1m" },
-                ].map(({ value, label }) => (
+                {AUTO_REFRESH_OPTIONS.map(({ value, label }) => (
                   <Button
                     key={value}
                     type="button"
                     variant={autoRefreshInterval === value ? "default" : "outline"}
                     size="sm"
-                    onClick={() => setAutoRefreshInterval(value)}
+                    onClick={() => {
+                      setAutoRefreshInterval(value);
+                      store.setAutoRefreshInterval(value);
+                    }}
                     className="text-xs"
                   >
                     {label}

@@ -1,4 +1,5 @@
-import { useCollectorHealth, useTopServices, useTopErrors, useEventsOverTime } from "@/lib/hooks";
+import { useCollectorHealth, useTopServices, useTopErrors, useErrorSummary, useEventsOverTime } from "@/lib/hooks";
+import { formatMetricValue } from "@/lib/format";
 import { errorMessage, isSinkHealthy, sinkStatus } from "@/lib/page-logic";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -105,7 +106,7 @@ function StatCard({
   return (
     <Card className="bg-card border-border relative overflow-hidden group hover:border-border/60 transition-colors">
       <CardHeader className="flex flex-row items-center justify-between pb-1">
-        <CardTitle className="text-[11px] font-medium text-muted-foreground uppercase tracking-wider">
+        <CardTitle as="h2" className="text-[11px] font-medium text-muted-foreground uppercase tracking-wider">
           {label}
         </CardTitle>
         <Icon className={cn("h-4 w-4 opacity-70", colorText[color])} />
@@ -149,18 +150,36 @@ export default function OverviewPage() {
   const health = useCollectorHealth();
   const services = useTopServices(8);
   const errors = useTopErrors(8);
+  const errorSummary = useErrorSummary();
   const eventsOverTime = useEventsOverTime(5, 24);
 
   const totalEvents = health.data?.events_ingested ?? 0;
   const accepted = health.data?.events_accepted ?? 0;
-  const rejected = health.data?.events_rejected ?? 0;
   const dlqSize = health.data?.dlq_size ?? 0;
   const isConnected = !!health.data;
   const status = health.data?.status ?? "unknown";
 
-  const errorRate = isConnected
-    ? ((rejected / Math.max(1, totalEvents)) * 100).toFixed(1)
-    : null;
+  const errorSummaryRow = errorSummary.data?.rows?.[0];
+  const parsedErrorCount = errorSummaryRow
+    ? Number(errorSummaryRow.event_count ?? errorSummaryRow.error_count ?? errorSummaryRow.count)
+    : errorSummary.data
+      ? 0
+      : null;
+  const errorCount =
+    !errorSummary.isError && parsedErrorCount != null && Number.isFinite(parsedErrorCount)
+      ? parsedErrorCount
+      : null;
+
+  const errorRate =
+    isConnected && totalEvents > 0 && errorCount != null
+      ? ((errorCount / totalEvents) * 100).toFixed(1)
+      : null;
+
+  const errorRateSub = errorSummary.isError
+    ? "Error summary unavailable"
+    : errorCount != null
+      ? `${errorCount.toLocaleString()} error event${errorCount === 1 ? "" : "s"}`
+      : undefined;
 
   const errorChartData = (errors.data?.rows ?? []).map((r) => {
     // `error.type` is canonical; `error_type` supports older grouped LQL responses.
@@ -240,7 +259,7 @@ export default function OverviewPage() {
             value={errorRate != null ? `${errorRate}%` : "\u2014"}
             icon={AlertTriangle}
             color="destructive"
-            sub={`${rejected.toLocaleString()} rejected`}
+            sub={errorRateSub}
           />
           <StatCard
             label="DLQ Size"
@@ -277,7 +296,7 @@ export default function OverviewPage() {
         <Card className="bg-card border-border">
           <CardHeader className="pb-2">
             <div className="flex items-center justify-between">
-              <CardTitle className="text-sm font-medium flex items-center gap-2">
+              <CardTitle as="h2" className="text-sm font-medium flex items-center gap-2">
                 <TrendingUp className="h-4 w-4 text-primary" />
                 Event Volume (24h)
               </CardTitle>
@@ -330,7 +349,7 @@ export default function OverviewPage() {
           <Card className="bg-card border-border">
             <CardHeader className="pb-2">
               <div className="flex items-center justify-between">
-                <CardTitle className="text-sm font-medium flex items-center gap-2">
+                <CardTitle as="h2" className="text-sm font-medium flex items-center gap-2">
                   <AlertTriangle className="h-4 w-4 text-destructive" />
                   Top Error Events
                 </CardTitle>
@@ -390,7 +409,7 @@ export default function OverviewPage() {
           <Card className="bg-card border-border">
             <CardHeader className="pb-2">
               <div className="flex items-center justify-between">
-                <CardTitle className="text-sm font-medium flex items-center gap-2">
+                <CardTitle as="h2" className="text-sm font-medium flex items-center gap-2">
                   <Activity className="h-4 w-4 text-primary" />
                   Top Services
                 </CardTitle>
@@ -450,7 +469,7 @@ export default function OverviewPage() {
         <Card className="bg-card border-border">
           <CardHeader className="pb-3">
             <div className="flex items-center justify-between">
-              <CardTitle className="text-sm font-medium flex items-center gap-2">
+              <CardTitle as="h2" className="text-sm font-medium flex items-center gap-2">
                 <Shield className="h-4 w-4 text-accent" />
                 Sink Health
               </CardTitle>
@@ -485,14 +504,16 @@ export default function OverviewPage() {
                       )} />
                     </div>
                     <div className="text-lg font-bold font-mono">
-                      {sink.events_written.toLocaleString()}
+                      {formatMetricValue(sink.events_written, "\u2014")}
                     </div>
                     <div className="text-[11px] text-muted-foreground">
                       <span className={isHealthy ? "text-primary" : "text-destructive font-medium"}>
                         {statusLabel}
                       </span>
-                      {sink.errors > 0 && (
-                        <span className="ml-2 text-destructive font-medium">{sink.errors} errors</span>
+                      {(sink.errors ?? 0) > 0 && (
+                        <span className="ml-2 text-destructive font-medium">
+                          {formatMetricValue(sink.errors)} errors
+                        </span>
                       )}
                     </div>
                   </div>

@@ -21,6 +21,7 @@ vi.mock("@/lib/hooks", () => ({
   useCollectorHealth: () => ({ data: { status: "ok", events_ingested: 12, sinks: [] }, isLoading: false }),
   useTopServices: () => ({ data: { rows: [{ service: "checkout", event_count: 11 }] }, isLoading: false }),
   useTopErrors: () => ({ data: { rows: fixture.errors }, isLoading: false }),
+  useErrorSummary: () => ({ data: { rows: [{ event_count: 0 }] }, isLoading: false, isError: false }),
   useEventsOverTime: () => ({ data: { rows: [] }, isLoading: false }),
 }));
 
