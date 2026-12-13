@@ -16,6 +16,7 @@ import {
 import { Button } from "@/components/ui/button";
 import type { LozaEvent } from "@/types/event";
 import { isLqlIdentifier } from "@/lib/lql/query-contract";
+import { cn } from "@/lib/utils";
 
 interface FacetValue {
   value: string;
@@ -40,6 +41,7 @@ interface FacetSidebarProps {
   isError?: boolean;
   errorMessage?: string;
   onRetry?: () => void;
+  className?: string;
 }
 
 export const MAX_ATTR_FLATTEN_DEPTH = 3;
@@ -128,6 +130,7 @@ export function FacetSidebar({
   isError = false,
   errorMessage,
   onRetry,
+  className,
 }: FacetSidebarProps) {
   const [search, setSearch] = useState("");
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
@@ -234,7 +237,12 @@ export function FacetSidebar({
   }, [facetGroups, search]);
 
   return (
-    <div className="w-64 border-r border-border bg-card/60 flex flex-col h-full overflow-hidden select-none">
+    <div
+      className={cn(
+        "w-64 border-r border-border bg-card/60 flex flex-col h-full overflow-hidden select-none",
+        className
+      )}
+    >
       {/* Header */}
       <div className="p-3 border-b border-border space-y-2">
         <div className="flex items-center justify-between">

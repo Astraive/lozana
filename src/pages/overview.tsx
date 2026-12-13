@@ -32,10 +32,10 @@ import {
 /* -- Brand Colors (recharts fill props) ------------------------------------ */
 
 const BRAND = {
-  primary: "#6F00FF",
-  accent: "#E9B3FB",
-  destructive: "#FF5C7A",
-  muted: "#FFF1F1",
+  primary: "var(--primary)",
+  accent: "var(--accent)",
+  destructive: "var(--destructive)",
+  muted: "var(--warning)",
 } as const;
 
 /* -- Skeletons ------------------------------------------------------------- */
@@ -96,7 +96,7 @@ function StatCard({
     primary: "text-primary",
     accent: "text-accent",
     destructive: "text-destructive",
-    muted: "text-[#FFF1F1]",
+    muted: "text-warning",
   };
 
   return (
@@ -324,7 +324,7 @@ export default function OverviewPage() {
                   stroke={BRAND.primary}
                   strokeWidth={2}
                   dot={false}
-                  activeDot={{ r: 4, fill: BRAND.primary, stroke: "#050D10", strokeWidth: 2 }}
+                  activeDot={{ r: 4, fill: BRAND.primary, stroke: "var(--background)", strokeWidth: 2 }}
                 />
               </LineChart>
             </ResponsiveContainer>
