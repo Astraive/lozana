@@ -12,6 +12,11 @@ import type {
   SchemaRegistryEntry,
 } from "@/types/cortex";
 
+export interface CollectorReadyStatus {
+  status: string;
+  ready: boolean;
+}
+
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -31,9 +36,9 @@ function toOptionalString(value: unknown): string | undefined {
 
 export function formatUptimeSeconds(seconds: number): string {
   const whole = Math.max(0, Math.floor(seconds));
-  const days = Math.floor(whole / 86400);
-  const hours = Math.floor((whole % 86400) / 3600);
-  const minutes = Math.floor((whole % 3600) / 60);
+  const days = Math.floor(whole / 86_400);
+  const hours = Math.floor((whole % 86_400) / 3_600);
+  const minutes = Math.floor((whole % 3_600) / 60);
   const secs = whole % 60;
   const parts: string[] = [];
   if (days > 0) parts.push(`${days}d`);
@@ -50,9 +55,15 @@ export function normalizeSinkHealth(raw: unknown): SinkHealth {
   const result: SinkHealth = {
     name,
     status,
-    events_written: toFiniteNumber(sink.events_written) ?? 0,
-    errors: toFiniteNumber(sink.errors) ?? 0,
   };
+  const eventsWritten = toFiniteNumber(sink.events_written);
+  if (eventsWritten !== undefined) {
+    result.events_written = eventsWritten;
+  }
+  const errors = toFiniteNumber(sink.errors);
+  if (errors !== undefined) {
+    result.errors = errors;
+  }
   const circuitState = toOptionalString(sink.circuit_state);
   if (circuitState !== undefined) {
     result.circuit_state = circuitState;
@@ -64,52 +75,57 @@ export function normalizeSinkHealth(raw: unknown): SinkHealth {
   return result;
 }
 
-export function normalizeCollectorHealth(raw: unknown): CollectorHealth {
+export function normalizeCollectorHealth(
+  raw: unknown,
+  sinksRaw?: unknown,
+  dlqRaw?: unknown,
+): CollectorHealth {
   const payload = asRecord(raw);
   const ingest = asRecord(payload.ingest);
-  const queue = asRecord(payload.queue);
+  const sinksPayload = asRecord(sinksRaw);
+  const dlqPayload = asRecord(dlqRaw);
 
   const uptimeSeconds = toFiniteNumber(payload.uptime_seconds);
   const rawUptime = toOptionalString(payload.uptime);
   const uptime =
-    rawUptime && rawUptime.length > 0
+    rawUptime !== undefined
       ? rawUptime
       : uptimeSeconds !== undefined
         ? formatUptimeSeconds(uptimeSeconds)
-        : "0s";
+        : "";
 
   const eventsAccepted =
-    toFiniteNumber(payload.events_accepted) ??
     toFiniteNumber(ingest.accepted) ??
+    toFiniteNumber(payload.events_accepted) ??
     0;
   const eventsRejected =
-    toFiniteNumber(payload.events_rejected) ??
     toFiniteNumber(ingest.rejected) ??
-    0;
-  const eventsDropped =
-    toFiniteNumber(payload.events_dropped) ??
-    toFiniteNumber(ingest.duplicates) ??
+    toFiniteNumber(payload.events_rejected) ??
     0;
   const eventsQuarantined =
-    toFiniteNumber(payload.events_quarantined) ??
     toFiniteNumber(ingest.invalid) ??
+    toFiniteNumber(payload.events_quarantined) ??
     0;
   const eventsIngested =
     toFiniteNumber(payload.events_ingested) ??
-    eventsAccepted + eventsRejected;
-  const queueDepth = toFiniteNumber(queue.depth);
+    eventsAccepted + eventsRejected + eventsQuarantined;
+  const eventsDropped = toFiniteNumber(payload.events_dropped) ?? 0;
+
   const dlqSize =
+    toFiniteNumber(dlqPayload.count) ??
+    (Array.isArray(dlqPayload.events) ? dlqPayload.events.length : undefined) ??
     toFiniteNumber(payload.dlq_size) ??
-    queueDepth ??
     0;
 
-  const sinks = Array.isArray(payload.sinks)
-    ? payload.sinks.map(normalizeSinkHealth)
-    : [];
+  const sinks = Array.isArray(sinksPayload.sinks)
+    ? sinksPayload.sinks.map(normalizeSinkHealth)
+    : Array.isArray(payload.sinks)
+      ? payload.sinks.map(normalizeSinkHealth)
+      : [];
 
-  const result: CollectorHealth = {
-    status: toOptionalString(payload.status) || "unknown",
-    version: toOptionalString(payload.version) || "",
+  return {
+    status: toOptionalString(payload.status) ?? "unknown",
+    version: toOptionalString(payload.version) ?? "",
     uptime,
     events_ingested: eventsIngested,
     events_accepted: eventsAccepted,
@@ -119,19 +135,6 @@ export function normalizeCollectorHealth(raw: unknown): CollectorHealth {
     dlq_size: dlqSize,
     sinks,
   };
-
-  if (uptimeSeconds !== undefined) {
-    result.uptime_seconds = uptimeSeconds;
-  }
-  const reliabilityMode = toOptionalString(payload.reliability_mode);
-  if (reliabilityMode !== undefined) {
-    result.reliability_mode = reliabilityMode;
-  }
-  if (queueDepth !== undefined) {
-    result.queue_depth = queueDepth;
-  }
-
-  return result;
 }
 
 export function normalizeCollectorVersion(raw: unknown): CollectorVersion {
@@ -150,22 +153,20 @@ export function normalizeCollectorVersion(raw: unknown): CollectorVersion {
   return result;
 }
 
-export function normalizeCollectorReady(raw: unknown): CollectorReady {
+export function normalizeCollectorReady(raw: unknown): CollectorReadyStatus {
   const payload = asRecord(raw);
   const status = toOptionalString(payload.status);
-  if (typeof payload.ready === "boolean") {
-    return {
-      ready: payload.ready,
-      status: status ?? (payload.ready ? "ready" : "not_ready"),
-    };
-  }
   if (status !== undefined) {
     return {
-      ready: status.trim().toLowerCase() === "ready",
       status,
+      ready: status.trim().toLowerCase() === "ready",
     };
   }
-  return { ready: false };
+  const ready = Boolean(payload.ready);
+  return {
+    status: ready ? "ready" : "not_ready",
+    ready,
+  };
 }
 
 function normalizeSchemaRegistryEntry(raw: unknown): SchemaRegistryEntry | null {
@@ -270,8 +271,12 @@ export function normalizeCollectorSchema(raw: unknown): CollectorSchema {
 }
 
 export async function getCollectorHealth(): Promise<CollectorHealth> {
-  const raw = await fetchJSON<unknown>("/status");
-  return normalizeCollectorHealth(raw);
+  const [statusRaw, sinksRes, dlqRes] = await Promise.all([
+    fetchJSON<unknown>("/status"),
+    fetchJSON<unknown>("/sinks").catch(() => null),
+    fetchJSON<unknown>("/dlq").catch(() => null),
+  ]);
+  return normalizeCollectorHealth(statusRaw, sinksRes, dlqRes);
 }
 
 export async function getCollectorVersion(): Promise<CollectorVersion> {
@@ -279,12 +284,12 @@ export async function getCollectorVersion(): Promise<CollectorVersion> {
   return normalizeCollectorVersion(raw);
 }
 
-export async function getCollectorReady(): Promise<CollectorReady> {
+export async function getCollectorReady(): Promise<CollectorReady & CollectorReadyStatus> {
   try {
     const raw = await fetchJSON<unknown>("/ready");
     return normalizeCollectorReady(raw);
   } catch (error) {
-    if (error instanceof ApiError && error.status === 503) {
+    if (error instanceof ApiError && error.status === 503 && error.body) {
       try {
         const parsed = JSON.parse(error.body) as unknown;
         const record = asRecord(parsed);
@@ -292,7 +297,7 @@ export async function getCollectorReady(): Promise<CollectorReady> {
           return normalizeCollectorReady(record);
         }
       } catch {
-        // Rethrow original ApiError if body is not valid JSON
+        // Fall through and rethrow original ApiError.
       }
     }
     throw error;

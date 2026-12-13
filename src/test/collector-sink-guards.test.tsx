@@ -31,6 +31,7 @@ vi.mock("@/lib/hooks", () => ({
   }),
   useTopServices: () => ({ data: { rows: [] }, isLoading: false, isError: false }),
   useTopErrors: () => ({ data: { rows: [] }, isLoading: false, isError: false }),
+  useErrorSummary: () => ({ data: { rows: [] }, isLoading: false, isError: false }),
   useEventsOverTime: () => ({ data: { rows: [] }, isLoading: false, isError: false }),
 }));
 
@@ -103,7 +104,7 @@ describe("Sink counter guards and Settings database test feedback", () => {
     await screen.findByText("primary");
 
     expect(screen.getByText("primary")).toBeTruthy();
-    expect(screen.getByText("—")).toBeTruthy();
+    expect(screen.getAllByText("—")).toHaveLength(2);
   });
 
   it("renders OverviewPage sinks without throwing when counters are undefined", () => {

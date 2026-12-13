@@ -62,22 +62,25 @@ describe("collector API contract adapters", () => {
       ],
     };
 
-    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(jsonResponse(fixture));
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.endsWith("/status")) {
+        return jsonResponse(fixture);
+      }
+      return jsonResponse({ error: "not_found" }, 404);
+    });
 
     const health = await getCollectorHealth();
     expect(health).toEqual({
       status: "ok",
       version: "0.4.2",
       uptime: "1h 1m 5s",
-      uptime_seconds: 3665,
-      reliability_mode: "hybrid",
-      events_ingested: 125,
+      events_ingested: 127,
       events_accepted: 120,
       events_rejected: 5,
-      events_dropped: 3,
+      events_dropped: 0,
       events_quarantined: 2,
-      dlq_size: 4,
-      queue_depth: 4,
+      dlq_size: 0,
       sinks: [
         {
           name: "primary",
@@ -90,8 +93,6 @@ describe("collector API contract adapters", () => {
           name: "archive",
           status: "down",
           circuit_state: "not_configured",
-          events_written: 0,
-          errors: 0,
         },
       ],
     });
@@ -112,8 +113,6 @@ describe("collector API contract adapters", () => {
         name: "primary",
         status: "healthy",
         circuit_state: "not_configured",
-        events_written: 0,
-        errors: 0,
       },
     ]);
   });
