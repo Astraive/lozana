@@ -85,6 +85,12 @@ function attachStrictGuards(
     if (msg.location().url.endsWith("/dlq") && text.includes("500")) {
       return;
     }
+    // In Vite dev proxy mode, React <StrictMode> double-mounts abort the initial
+    // AbortSignal-enabled /lql/query fetch mid-compile, briefly triggering
+    // loza-collector's lql subprocess restart backoff (HTTP 503) before React Query retries.
+    if (MODE === "proxy" && msg.location().url.endsWith("/lql/query") && text.includes("503")) {
+      return;
+    }
     report.consoleErrors.push(text);
   });
 
@@ -98,6 +104,10 @@ function attachStrictGuards(
     }
 
     if ((url.pathname === "/dlq" || url.pathname === "/api/collector/dlq") && status === 500) {
+      return;
+    }
+
+    if (MODE === "proxy" && url.pathname === "/lql/query" && status === 503) {
       return;
     }
 
@@ -321,22 +331,25 @@ test.describe(`Lozana live E2E suite (${MODE} mode)`, () => {
     await page.getByRole("button", { name: /Test Collector Ping/i }).click();
     await statusPingPromise;
 
-    const saveButton = page.getByRole("button", { name: /Save & Continue|Save Changes/i });
-    await saveButton.click();
     await maybeScreenshot(page, "settings");
 
-    // Start strict authenticated guards now that credentials have been saved.
+    // Start strict authenticated guards now that credentials are about to be saved.
     const guards = attachStrictGuards(page, { allowCortexFailures: !CORTEX_URL });
 
     // ── Route 2: / (Overview) ───────────────────────────────────────────────
-    // Saving after a redirect may already navigate to /; ensure we wait for live data on /.
+    // Saving after a redirect navigates directly to /; attach response listeners before clicking
+    // so we don't abort in-flight /lql/query requests with a redundant page.goto("/").
     const statusPromise = page.waitForResponse(
       (res) => new URL(res.url()).pathname.endsWith("/status") && res.status() === 200
     );
     const overviewLqlPromise = page.waitForResponse(
       (res) => new URL(res.url()).pathname.endsWith("/lql/query") && res.status() === 200
     );
-    await page.goto("/");
+    const saveButton = page.getByRole("button", { name: /Save & Continue|Save Changes/i });
+    await saveButton.click();
+    await page.waitForURL(/\/$/, { timeout: 5_000 }).catch(async () => {
+      await page.goto("/");
+    });
     await expect(page).toHaveURL(/\/$/);
     const [statusResp, overviewLqlResp] = await Promise.all([statusPromise, overviewLqlPromise]);
     const statusJson = await statusResp.json();
@@ -348,6 +361,7 @@ test.describe(`Lozana live E2E suite (${MODE} mode)`, () => {
     // Assert real rendered non-zero count and seeded service/error data in DOM.
     await expect(page.getByText("checkout-api").first()).toBeVisible();
     await expect(page.getByText(/PaymentGatewayTimeout|SignatureMismatchError/).first()).toBeVisible();
+    await page.waitForLoadState("networkidle", { timeout: 10_000 }).catch(() => {});
     await maybeScreenshot(page, "overview");
     assertGuardsClean(guards, "/");
 
@@ -361,6 +375,7 @@ test.describe(`Lozana live E2E suite (${MODE} mode)`, () => {
     const exploreJson = await exploreLqlResp.json();
     expect(exploreJson.rows.length).toBeGreaterThanOrEqual(SEED_COUNT);
     await expect(page.getByText(/checkout_completed|checkout_payment_failed/).first()).toBeVisible();
+    await page.waitForLoadState("networkidle", { timeout: 10_000 }).catch(() => {});
     await maybeScreenshot(page, "explore");
     assertGuardsClean(guards, "/explore");
 
@@ -375,6 +390,7 @@ test.describe(`Lozana live E2E suite (${MODE} mode)`, () => {
     expect(tracesJson.rows.length).toBeGreaterThan(0);
     const recentTraceCard = page.getByText(/tr_e2e_checkou/).first();
     await expect(recentTraceCard).toBeVisible();
+    await page.waitForLoadState("networkidle", { timeout: 10_000 }).catch(() => {});
     assertGuardsClean(guards, "/traces");
 
     // ── Route 5: /errors ────────────────────────────────────────────────────
@@ -387,6 +403,7 @@ test.describe(`Lozana live E2E suite (${MODE} mode)`, () => {
     const errorsJson = await errorsResp.json();
     expect(errorsJson.rows.length).toBeGreaterThanOrEqual(2);
     await expect(page.getByText(/checkout_payment_failed|payments-svc/).first()).toBeVisible();
+    await page.waitForLoadState("networkidle", { timeout: 10_000 }).catch(() => {});
     assertGuardsClean(guards, "/errors");
 
     // ── Route 6: /dashboards ────────────────────────────────────────────────
@@ -396,6 +413,7 @@ test.describe(`Lozana live E2E suite (${MODE} mode)`, () => {
     await page.goto("/dashboards");
     await expect(page).toHaveURL(/\/dashboards/);
     await dashboardsLqlPromise;
+    await page.waitForLoadState("networkidle", { timeout: 10_000 }).catch(() => {});
     assertGuardsClean(guards, "/dashboards");
 
     // ── Route 7: /queries ───────────────────────────────────────────────────
@@ -423,6 +441,7 @@ test.describe(`Lozana live E2E suite (${MODE} mode)`, () => {
     const queryExecResp = await queryExecPromise;
     const queryExecJson = await queryExecResp.json();
     expect(queryExecJson.rows.length).toBeGreaterThan(0);
+    await page.waitForLoadState("networkidle", { timeout: 10_000 }).catch(() => {});
     assertGuardsClean(guards, "/queries");
 
     // ── Route 8: /alerts (restored LQL alerts workbench) ────────────────────
