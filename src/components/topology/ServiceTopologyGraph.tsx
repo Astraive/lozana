@@ -540,7 +540,7 @@ export function ServiceTopologyGraph({
                   refY="3.5"
                   orient="auto"
                 >
-                  <polygon points="0 0.5, 7 3.5, 0 6.5" fill="#7C3AED" />
+                  <polygon points="0 0.5, 7 3.5, 0 6.5" fill="var(--topology-edge-active)" />
                 </marker>
               </defs>
 
@@ -569,7 +569,7 @@ export function ServiceTopologyGraph({
                       y1={clipped.y1}
                       x2={clipped.x2}
                       y2={clipped.y2}
-                      stroke={isHighlighted ? "#7C3AED" : "var(--graph-edge)"}
+                      stroke={isHighlighted ? "var(--topology-edge-active)" : "var(--graph-edge)"}
                       strokeWidth={
                         isHighlighted
                           ? 2
@@ -650,13 +650,13 @@ export function ServiceTopologyGraph({
                       width={node.width}
                       height={node.height}
                       rx={8}
-                      fill={isSelected ? "#122127" : "#0B191E"}
+                      fill={isSelected ? "var(--card)" : "var(--topology-node-fill)"}
                       stroke={
                         isSelected || isSearchMatch
                           ? healthColor
                           : isRoot
-                          ? "#7C3AED"
-                          : "#23363D"
+                          ? "var(--primary)"
+                          : "var(--border)"
                       }
                       strokeWidth={isSelected || isSearchMatch ? 2 : 1.25}
                     />
@@ -673,7 +673,11 @@ export function ServiceTopologyGraph({
                     <text
                       x={-halfW + 28}
                       y={4}
-                      fill={isSelected || isSearchMatch || isRoot ? "#F8FAFC" : "#CBD5E1"}
+                      fill={
+                        isSelected || isSearchMatch || isRoot
+                          ? "var(--topology-node-text)"
+                          : "var(--topology-label)"
+                      }
                       fontSize="12"
                       fontFamily="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace"
                       fontWeight={isSelected || isRoot ? "600" : "500"}
@@ -801,7 +805,7 @@ export function ServiceTopologyGraph({
                   <span className="text-[10px] text-muted-foreground block">
                     P95 Latency
                   </span>
-                  <span className="text-sm font-bold font-mono text-foreground">
+                  <span className="text-sm font-bold font-mono text-log-duration">
                     {activeNode.p95_latency_ms}{" "}
                     <span className="text-[10px] text-muted-foreground font-normal">ms</span>
                   </span>
@@ -813,9 +817,7 @@ export function ServiceTopologyGraph({
                   </span>
                   <span
                     className={`text-sm font-bold font-mono ${
-                      activeNode.error_rate > 5
-                        ? "text-amber-400"
-                        : "text-foreground"
+                      activeNode.error_rate > 5 ? "text-log-error" : "text-foreground"
                     }`}
                   >
                     {activeNode.error_rate}%
@@ -886,7 +888,7 @@ export function ServiceTopologyGraph({
                             className="flex-1 flex items-center justify-between text-xs font-mono bg-background/60 hover:border-primary/50 px-2.5 py-2 rounded-lg border border-border/60 text-left group transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                           >
                             <span className="truncate">
-                              <span className="text-foreground">{e.target}</span>
+                              <span className="text-log-service">{e.target}</span>
                               <span className="text-muted-foreground"> · {e.p95_latency_ms}ms</span>
                             </span>
                             <ChevronRight className="h-3.5 w-3.5 text-muted-foreground group-hover:text-primary shrink-0 transition-colors" />
