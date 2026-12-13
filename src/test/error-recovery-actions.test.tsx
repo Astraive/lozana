@@ -26,6 +26,13 @@ const hooksState = vi.hoisted(() => ({
     error: null as unknown,
     refetch: vi.fn(),
   },
+  errorSummary: {
+    data: { rows: [{ event_count: 1_686 }] as Record<string, unknown>[] },
+    isLoading: false,
+    isError: false,
+    error: null as unknown,
+    refetch: vi.fn(),
+  },
   eventsOverTime: {
     data: { rows: [] as Record<string, unknown>[] },
     isLoading: false,
@@ -40,6 +47,7 @@ vi.mock("@/lib/hooks", () => ({
   useCollectorHealth: () => hooksState.health,
   useTopServices: () => hooksState.services,
   useTopErrors: () => hooksState.errors,
+  useErrorSummary: () => hooksState.errorSummary,
   useEventsOverTime: () => hooksState.eventsOverTime,
 }));
 
@@ -115,6 +123,13 @@ beforeEach(() => {
     error: null,
     refetch: vi.fn(),
   };
+  hooksState.errorSummary = {
+    data: { rows: [{ event_count: 1_686 }] },
+    isLoading: false,
+    isError: false,
+    error: null,
+    refetch: vi.fn(),
+  };
   hooksState.eventsOverTime = {
     data: { rows: [] },
     isLoading: false,
@@ -145,7 +160,7 @@ describe("Overview adapted KPIs and error recovery actions", () => {
     expect(screen.getByText((142_890).toLocaleString())).toBeTruthy();
     expect(screen.getByText(`${(141_204).toLocaleString()} accepted`)).toBeTruthy();
     expect(screen.getByText("1.2%")).toBeTruthy();
-    expect(screen.getByText(`${(1_686).toLocaleString()} rejected`)).toBeTruthy();
+    expect(screen.getByText(`${(1_686).toLocaleString()} error events`)).toBeTruthy();
     expect(screen.getByText("Queue Depth")).toBeTruthy();
     expect(screen.getByText("18")).toBeTruthy();
     expect(screen.getByText("Spool mode · DLQ not reported")).toBeTruthy();

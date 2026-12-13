@@ -79,7 +79,7 @@ export interface CollectorHealth {
   events_dropped: number;
   events_quarantined: number | null;
   dlq_size: number | null;
-  queue_depth: number | null;
+  queue_depth?: number | null;
   queue_mode?: string;
   sinks: SinkHealth[];
 }
@@ -100,8 +100,10 @@ export interface CollectorReady {
 export interface SinkHealth {
   name: string;
   status: string;
-  events_written: number;
-  errors: number;
+  events_written?: number;
+  errors?: number;
+  circuit_state?: string;
+  last_error?: string;
 }
 
 export interface TimeRange {

@@ -22,23 +22,52 @@ beforeEach(() => {
 
 describe("Collector status adapter", () => {
   it("adapts nested /status payloads from Collector control_handlers.go", async () => {
-    fetchJSONMock.mockResolvedValueOnce({
+    fetchJSONMock.mockImplementation(async (path: string) => {
+      if (path === "/status") {
+        return {
+          status: "ok",
+          version: "1.4.2",
+          uptime_seconds: 4 * 86_400 + 12 * 3_600,
+          reliability_mode: "spool",
+          ingest: {
+            accepted: 141_204,
+            rejected: 1_200,
+            invalid: 486,
+            duplicates: 0,
+          },
+          queue: {
+            mode: "spool",
+            depth: 18,
+            spool_bytes: 4096,
+            queue_bytes: 8192,
+          },
+          sinks: [
+            {
+              name: "duckdb-primary",
+              status: "healthy",
+              circuit_state: "not_configured",
+              events_written: 141_204,
+              errors: 0,
+            },
+          ],
+        };
+      }
+      return {};
+    });
+
+    const health = await getCollectorHealth();
+
+    expect(fetchJSONMock).toHaveBeenCalledWith("/status");
+    expect(health).toEqual({
       status: "ok",
       version: "1.4.2",
-      uptime_seconds: 4 * 86_400 + 12 * 3_600,
-      reliability_mode: "spool",
-      ingest: {
-        accepted: 141_204,
-        rejected: 1_200,
-        invalid: 486,
-        duplicates: 0,
-      },
-      queue: {
-        mode: "spool",
-        depth: 18,
-        spool_bytes: 4096,
-        queue_bytes: 8192,
-      },
+      uptime: "4d 12h",
+      events_ingested: 142_890,
+      events_accepted: 141_204,
+      events_rejected: 1_200,
+      events_dropped: 0,
+      events_quarantined: 486,
+      dlq_size: 0,
       sinks: [
         {
           name: "duckdb-primary",
@@ -49,36 +78,9 @@ describe("Collector status adapter", () => {
         },
       ],
     });
-
-    const health = await getCollectorHealth();
-
-    expect(fetchJSONMock).toHaveBeenCalledWith("/status");
-    expect(health).toEqual({
-      status: "ok",
-      version: "1.4.2",
-      uptime: "4d 12h",
-      uptime_seconds: 388_800,
-      reliability_mode: "spool",
-      events_ingested: 142_890,
-      events_accepted: 141_204,
-      events_rejected: 1_686,
-      events_dropped: 0,
-      events_quarantined: null,
-      dlq_size: null,
-      queue_depth: 18,
-      queue_mode: "spool",
-      sinks: [
-        {
-          name: "duckdb-primary",
-          status: "healthy",
-          events_written: 141_204,
-          errors: 0,
-        },
-      ],
-    });
   });
 
-  it("includes duplicates in events_ingested while excluding them from events_rejected", () => {
+  it("maps omitted quarantined and dlq fields to null in normalizeCollectorHealth", () => {
     const health = normalizeCollectorHealth({
       status: "ok",
       version: "1.4.2",
@@ -86,18 +88,12 @@ describe("Collector status adapter", () => {
       ingest: {
         accepted: 100,
         rejected: 5,
-        invalid: 3,
-        duplicates: 12,
-      },
-      queue: {
-        depth: 0,
       },
     });
 
-    expect(health.events_ingested).toBe(120);
+    expect(health.events_ingested).toBe(105);
     expect(health.events_accepted).toBe(100);
-    expect(health.events_rejected).toBe(8);
-    expect(health.queue_depth).toBe(0);
+    expect(health.events_rejected).toBe(5);
     expect(health.uptime).toBe("1m 35s");
     expect(health.events_quarantined).toBeNull();
     expect(health.dlq_size).toBeNull();
@@ -114,7 +110,6 @@ describe("Collector status adapter", () => {
       events_dropped: 2,
       events_quarantined: 0,
       dlq_size: 4,
-      queue_depth: 7,
       sinks: [{ name: "local", status: "ok", events_written: 480, errors: 0 }],
     });
 
@@ -128,7 +123,6 @@ describe("Collector status adapter", () => {
       events_dropped: 2,
       events_quarantined: 0,
       dlq_size: 4,
-      queue_depth: 7,
       sinks: [{ name: "local", status: "ok", events_written: 480, errors: 0 }],
     });
   });
@@ -140,6 +134,7 @@ describe("Collector status adapter", () => {
     expect(formatUptime(125)).toBe("2m 5s");
     expect(formatUptime(3_600)).toBe("1h");
     expect(formatUptime(3_660)).toBe("1h 1m");
+    expect(formatUptime(3_665)).toBe("1h 1m 5s");
     expect(formatUptime(86_400)).toBe("1d");
     expect(formatUptime(4 * 86_400 + 12 * 3_600)).toBe("4d 12h");
   });
