@@ -72,6 +72,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import type { LozaEvent } from "@/types/event";
+import { getEventError, getServiceName } from "@/lib/events/normalize";
 
 export default function ExplorePage() {
   const [searchParams] = useSearchParams();
@@ -490,16 +491,22 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const timeSeriesData = rows.map((r) => ({
     timestamp: String(r.bin || r.bin_timestamp || r.timestamp || ""),
     value: resolveMetricValue(r),
-    service: String(r.service || "events"),
+    service: getServiceName(r.service, "events"),
   }));
 
   const barData = rows.slice(0, 20).map((r) => ({
-    name: String(r.service || r.route || r.status_code || r.error_type || "Item"),
+    name: String(
+      getServiceName(r.service) ||
+        r.route ||
+        r.status_code ||
+        getEventError(r)?.type ||
+        "Item"
+    ),
     value: Number(r.event_count || r.count_ || r.count || r.duration_ms || 0),
   }));
 
   const pieData = rows.slice(0, 10).map((r) => ({
-    name: String(r.service || r.level || r.status_code || r.outcome || "Category"),
+    name: String(getServiceName(r.service) || r.level || r.status_code || r.outcome || "Category"),
     value: Number(r.event_count || r.count_ || r.count || 1),
   }));
 

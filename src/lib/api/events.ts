@@ -7,6 +7,9 @@ import type {
   DatabaseQueryResult,
 } from "@/types/api";
 import { lqlStringLiteral } from "@/lib/lql/query-contract";
+import { normalizeLozaEvent, normalizeQueryRow } from "@/lib/events/normalize";
+
+export { normalizeLozaEvent, normalizeQueryRow };
 
 export interface LqlQueryValue {
   type?: string;
@@ -77,7 +80,7 @@ export async function queryLqlEvents(
         ));
     return {
       columns: result.columns || [],
-      rows: result.rows || [],
+      rows: (result.rows || []).map(normalizeQueryRow),
       duration_ms: result.duration_ms,
     };
   } catch (error) {
