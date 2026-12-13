@@ -214,7 +214,7 @@ export function HeatmapGrid({
                             }}
                             onKeyDown={(e) => handleCellKeyDown(rowIdx, colIdx, e)}
                             className={cn(
-                              "rounded-sm flex items-center justify-center font-mono text-[10px] transition-all duration-150 focus:outline-none",
+                              "rounded-sm flex items-center justify-center font-mono text-[10px] focus:outline-none",
                               isFocused
                                 ? "ring-2 ring-[var(--graph-focus-ring)] ring-offset-1 ring-offset-card z-10"
                                 : "hover:ring-1 hover:ring-[var(--graph-focus-ring)]",
@@ -288,7 +288,7 @@ export function HeatmapGrid({
                         }}
                         onKeyDown={(e) => handleCellKeyDown(rowIdx, colIdx, e)}
                         className={cn(
-                          "flex-1 min-w-5 h-full rounded-sm flex items-center justify-center font-mono text-[10px] transition-all focus:outline-none",
+                          "flex-1 min-w-5 h-full rounded-sm flex items-center justify-center font-mono text-[10px] focus:outline-none",
                           isFocused
                             ? "ring-2 ring-[var(--graph-focus-ring)] ring-offset-1 ring-offset-card z-10"
                             : "hover:ring-1 hover:ring-[var(--graph-focus-ring)]",
