@@ -288,17 +288,19 @@ export function MonitorCard({
           </Button>
 
           <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                type="button"
-                variant="outline"
-                size="icon"
-                className="h-8 w-8 text-muted-foreground hover:text-foreground"
-                aria-label={`More actions for ${monitor.name}`}
-                title="More actions"
-              >
-                <MoreHorizontal className="h-3.5 w-3.5" />
-              </Button>
+            <DropdownMenuTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  className="h-8 w-8 text-muted-foreground hover:text-foreground"
+                  aria-label={`More actions for ${monitor.name}`}
+                  title="More actions"
+                />
+              }
+            >
+              <MoreHorizontal className="h-3.5 w-3.5" />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-44">
               <DropdownMenuItem onClick={() => onDuplicate(monitor)}>
