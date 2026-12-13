@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { queryLqlEvents, getErrorSummary } from "@/lib/api/events";
+import { queryLqlEvents, getErrorKpiSummary } from "@/lib/api/events";
 import { EventDataGrid } from "@/components/explorer/EventDataGrid";
 import { TablePanel } from "@/components/panels/TablePanel";
 import ExplorePage from "@/pages/explore";
@@ -89,7 +89,7 @@ describe("queryLqlEvents cursor pagination & AbortSignal contract", () => {
     expect(result.row_count).toBe(1);
   });
 
-  it("queries server-side count() and dcount() in getErrorSummary", async () => {
+  it("queries server-side count() and dcount() in getErrorKpiSummary", async () => {
     const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue({
       ok: true,
       json: async () => ({
@@ -101,7 +101,7 @@ describe("queryLqlEvents cursor pagination & AbortSignal contract", () => {
       }),
     } as Response);
 
-    const summary = await getErrorSummary();
+    const summary = await getErrorKpiSummary();
     const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body));
     expect(body.query).toContain("summarize");
     expect(body.query).toContain("count()");

@@ -1,6 +1,6 @@
 import { useState, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
-import { useInfiniteErrorEvents, useErrorSummary } from "@/lib/hooks";
+import { useInfiniteErrorEvents, useErrorKpiSummary } from "@/lib/hooks";
 import { errorMessage } from "@/lib/page-logic";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -56,7 +56,7 @@ export default function ErrorsPage() {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const errorQuery = useInfiniteErrorEvents(100);
-  const summaryQuery = useErrorSummary();
+  const summaryQuery = useErrorKpiSummary();
 
   const pages = errorQuery.data?.pages;
   const rows = useMemo(

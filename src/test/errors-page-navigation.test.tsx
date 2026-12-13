@@ -18,7 +18,7 @@ vi.mock("react-router-dom", async (importOriginal) => {
 
 vi.mock("@/lib/hooks", () => ({
   useInfiniteErrorEvents: useInfiniteErrorEventsMock,
-  useErrorSummary: useErrorSummaryMock,
+  useErrorKpiSummary: useErrorSummaryMock,
 }))
 
 afterEach(() => {

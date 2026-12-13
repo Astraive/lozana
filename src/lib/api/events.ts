@@ -78,11 +78,9 @@ export async function queryLqlEvents(
     if (options?.cursor) {
       body.cursor = options.cursor;
     }
-    const result = await postJSON<RawLqlQueryResponse>(
-      "/lql/query",
-      body,
-      options?.signal ? { signal: options.signal } : undefined,
-    );
+    const result = options?.signal
+      ? await postJSON<RawLqlQueryResponse>("/lql/query", body, { signal: options.signal })
+      : await postJSON<RawLqlQueryResponse>("/lql/query", body);
     const hasMore = Boolean(result.has_more);
     return {
       columns: result.columns || [],
@@ -139,6 +137,85 @@ export async function queryDatabase(
   return postJSON<DatabaseQueryResult>("/database/query", body);
 }
 
+export type TraceSearchTimeRange = "15m" | "1h" | "6h" | "24h" | "7d";
+export type TraceStatusFilter = "all" | "error" | "4xx" | "5xx";
+
+export interface TraceSearchFilters {
+  service?: string;
+  operation?: string;
+  errorsOnly?: boolean;
+  statusClass?: TraceStatusFilter;
+  minDurationMs?: number;
+  timeRange?: TraceSearchTimeRange;
+  traceId?: string;
+  limit?: number;
+}
+
+const VALID_TRACE_TIME_RANGES = new Set<TraceSearchTimeRange>([
+  "15m",
+  "1h",
+  "6h",
+  "24h",
+  "7d",
+]);
+
+export function buildTraceSearchQuery(filters: TraceSearchFilters = {}): string {
+  const parts: string[] = ['from events', 'where trace_id != ""'];
+
+  const timeRange: TraceSearchTimeRange =
+    filters.timeRange && VALID_TRACE_TIME_RANGES.has(filters.timeRange)
+      ? filters.timeRange
+      : "1h";
+  parts.push(`where timestamp >= ago(${timeRange})`);
+
+  const service = filters.service?.trim();
+  if (service && service !== "all") {
+    parts.push(`where service = ${lqlStringLiteral(service)}`);
+  }
+
+  const operation = filters.operation?.trim();
+  if (operation) {
+    const literal = lqlStringLiteral(operation);
+    parts.push(`where event contains ${literal} or route contains ${literal}`);
+  }
+
+  const statusClass = filters.statusClass ?? "all";
+  if (filters.errorsOnly || statusClass === "error") {
+    parts.push('where level = "error" or level = "fatal" or status_code >= 500');
+  } else if (statusClass === "4xx") {
+    parts.push("where status_code >= 400 and status_code < 500");
+  } else if (statusClass === "5xx") {
+    parts.push("where status_code >= 500");
+  }
+
+  if (
+    typeof filters.minDurationMs === "number" &&
+    Number.isFinite(filters.minDurationMs) &&
+    filters.minDurationMs > 0
+  ) {
+    parts.push(`where duration_ms >= ${filters.minDurationMs}`);
+  }
+
+  const traceId = filters.traceId?.trim();
+  if (traceId) {
+    parts.push(`where trace_id = ${lqlStringLiteral(traceId)}`);
+  }
+
+  const limit = normalizePositive(filters.limit ?? 25, 25, 100);
+  parts.push(
+    "summarize event_count = count(), max_duration_ms = max(duration_ms) by trace_id, service"
+  );
+  parts.push("sort max_duration_ms desc");
+  parts.push(`take ${limit}`);
+
+  return parts.join(" | ");
+}
+
+export async function searchTraces(filters: TraceSearchFilters = {}): Promise<QueryResult> {
+  const limit = normalizePositive(filters.limit ?? 25, 25, 100);
+  return queryLqlEvents(buildTraceSearchQuery({ ...filters, limit }), {}, limit);
+}
+
 export async function getTraceEvents(traceId: string): Promise<QueryResult> {
   return queryLqlEvents(`from events | where trace_id = ${lqlStringLiteral(traceId)} | sort timestamp asc | take 500`, {}, 500);
 }
@@ -162,7 +239,7 @@ export async function getErrorEvents(
   );
 }
 
-export async function getErrorSummary(signal?: AbortSignal): Promise<QueryResult> {
+export async function getErrorKpiSummary(signal?: AbortSignal): Promise<QueryResult> {
   return queryLqlEvents(
     `from events | where level = "error" or level = "fatal" | summarize total_errors = count(), distinct_signatures = dcount(error.type), failing_services = dcount(service)`,
     {},
@@ -202,6 +279,14 @@ export async function getTopErrors(limit = 10): Promise<QueryResult> {
     `from events | where level = "error" or level = "fatal" | summarize event_count = count() by error.type | sort event_count desc | take ${normalized}`,
     {},
     normalized,
+  );
+}
+
+export async function getErrorSummary(): Promise<QueryResult> {
+  return queryLqlEvents(
+    `from events | where level = "error" or level = "fatal" | summarize event_count = count()`,
+    {},
+    1,
   );
 }
 

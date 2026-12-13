@@ -143,6 +143,82 @@ describe("EventDataGrid copy-success timer", () => {
   });
 });
 
+describe("EventDataGrid click-to-filter cell popover", () => {
+  it("opens a cell popover with Include, Exclude, Group by, and Copy without triggering row selection", async () => {
+    const onSelectEvent = vi.fn();
+    const onFilterByValue = vi.fn();
+    const onGroupBy = vi.fn();
+    const onViewTrace = vi.fn();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+
+    render(
+      createElement(EventDataGrid, {
+        events: [
+          {
+            event_id: "evt-1",
+            service: "checkout-api",
+            status_code: 502,
+            trace_id: "tr_4a19e7b29999",
+            attrs: { env: "prod" },
+            tags: ["a", "b"],
+            route: null,
+          },
+        ],
+        columns: ["service", "status_code", "trace_id", "attrs", "tags", "route"],
+        onSelectEvent,
+        onFilterByValue,
+        onGroupBy,
+        onViewTrace,
+      }),
+    );
+
+    // Click the 502 status_code cell trigger
+    const statusTrigger = screen.getByLabelText("Filter actions for status_code 502");
+    fireEvent.click(statusTrigger);
+    expect(onSelectEvent).not.toHaveBeenCalled();
+
+    // Click Include
+    fireEvent.click(screen.getByText(/status_code = 502/));
+    expect(onFilterByValue).toHaveBeenCalledWith("status_code", "=", "502");
+    expect(onSelectEvent).not.toHaveBeenCalled();
+
+    // Re-open and click Exclude
+    fireEvent.click(statusTrigger);
+    fireEvent.click(screen.getByText(/status_code != 502/));
+    expect(onFilterByValue).toHaveBeenCalledWith("status_code", "!=", "502");
+
+    // Re-open and click Group by
+    fireEvent.click(statusTrigger);
+    fireEvent.click(screen.getByText("Group by status_code"));
+    expect(onGroupBy).toHaveBeenCalledWith("status_code");
+
+    // Re-open and click Copy value
+    fireEvent.click(statusTrigger);
+    await act(async () => {
+      fireEvent.click(screen.getByText("Copy value"));
+    });
+    expect(writeText).toHaveBeenCalledWith("502");
+
+    // Trace waterfall button still triggers onViewTrace without row selection
+    fireEvent.click(screen.getByTitle("View Trace Waterfall"));
+    expect(onViewTrace).toHaveBeenCalledWith("tr_4a19e7b29999");
+    expect(onSelectEvent).not.toHaveBeenCalled();
+
+    // Null, object, and array cells do NOT render filter triggers
+    expect(screen.queryByLabelText(/Filter actions for attrs/)).toBeNull();
+    expect(screen.queryByLabelText(/Filter actions for tags/)).toBeNull();
+    expect(screen.queryByLabelText(/Filter actions for route/)).toBeNull();
+
+    // Clicking the inspect button / row still selects the event
+    fireEvent.click(screen.getByTitle("Inspect Event"));
+    expect(onSelectEvent).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("EventDataGrid schema sync, overrides, sort fallback, and diff keys", () => {
   const getHeaderLabels = (container: HTMLElement) =>
     Array.from(container.querySelectorAll("thead th"))

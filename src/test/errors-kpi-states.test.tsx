@@ -11,7 +11,7 @@ const { useInfiniteErrorEventsMock, useErrorSummaryMock } = vi.hoisted(() => ({
 
 vi.mock("@/lib/hooks", () => ({
   useInfiniteErrorEvents: useInfiniteErrorEventsMock,
-  useErrorSummary: useErrorSummaryMock,
+  useErrorKpiSummary: useErrorSummaryMock,
 }));
 
 afterEach(cleanup);
