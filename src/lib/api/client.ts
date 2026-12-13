@@ -236,8 +236,9 @@ export function getCortexApiKey(): string {
  * If activeCollector is "edge-1" and path is "/lql/query", returns "/collectors/edge-1/lql/query".
  * If path already starts with "/collectors/" or is unscoped/global like "/health", leaves it as is.
  */
-export function resolveCollectorPath(path: string): string {
-  const collector = getActiveCollector();
+export function resolveCollectorPath(path: string, collectorOverride?: string): string {
+  const collector =
+    collectorOverride !== undefined ? collectorOverride.trim() : getActiveCollector();
   if (!collector) {
     return path;
   }
@@ -453,7 +454,8 @@ export async function deleteCortexJSON<T>(path: string): Promise<T> {
 }
 
 export async function testCollectorConnection(
-  optionsOrUrl?: string | CollectorConnectionTestOptions
+  optionsOrUrl?: string | CollectorConnectionTestOptions,
+  extraOptions?: CollectorConnectionTestOptions
 ): Promise<{
   ok: boolean;
   status: number;
@@ -462,15 +464,20 @@ export async function testCollectorConnection(
 }> {
   const start = performance.now();
   const options: CollectorConnectionTestOptions =
-    typeof optionsOrUrl === "string" ? { url: optionsOrUrl } : (optionsOrUrl ?? {});
+    typeof optionsOrUrl === "string"
+      ? { ...extraOptions, url: optionsOrUrl }
+      : (optionsOrUrl ?? {});
   // An explicit (unsaved draft) URL takes precedence over the saved setting.
   const baseUrl = (options.url?.trim() || getCollectorUrl()).replace(/\/+$/, "");
+  const collector =
+    options.activeCollector !== undefined ? options.activeCollector.trim() : getActiveCollector();
+  const resolvedPath = resolveCollectorPath("/status", collector);
   try {
     const headers = buildCollectorHeaders(undefined, {
       ...options,
       url: baseUrl,
     });
-    const res = await fetch(`${baseUrl}/health`, {
+    const res = await fetch(`${baseUrl}${resolvedPath}`, {
       method: "GET",
       headers,
       signal: AbortSignal.timeout(5000),

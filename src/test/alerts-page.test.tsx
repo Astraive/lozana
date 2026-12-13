@@ -261,6 +261,10 @@ describe("Alerts console page", () => {
       1000,
       undefined,
     );
+    // Stored monitor query in Zustand remains unmutated
+    expect(useAlertsStore.getState().monitors[0].query).toBe(
+      'from events | where level = "error" | summarize count()',
+    );
   });
 
   it("creates a Cortex-backed monitor with schedule, recovery threshold, and notification channels", async () => {
@@ -325,7 +329,28 @@ describe("Alerts console page", () => {
     fireEvent.click(within(firstCard).getByRole("button", { name: /Run in Explore/i }));
 
     expect(navigateMock).toHaveBeenCalledWith(
-      `/explore?q=${encodeURIComponent('from events | where level = "error" | summarize count()')}`,
+      `/explore?q=${encodeURIComponent('from events | where timestamp >= ago(1m) | where level = "error" | summarize count()')}`,
     );
+  });
+
+  it("shows explicit timestamp override notice in New Monitor modal", async () => {
+    render(<AlertsPage />);
+    await waitFor(() => {
+      expect(screen.getByText("Cortex Scheduled")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /New Monitor/i }));
+
+    const queryInput = await screen.findByLabelText("LQL Query");
+    expect(screen.getByText(/Effective window:/i)).toBeTruthy();
+
+    fireEvent.change(queryInput, {
+      target: {
+        value: 'from events | where timestamp >= ago(30m) | where service = "checkout" | summarize count()',
+      },
+    });
+    expect(
+      screen.getByText(/its own time window will be used instead of the Time Window selector/i),
+    ).toBeTruthy();
   });
 });

@@ -11,6 +11,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import {
+  formatWindowLabel,
+  hasLqlTimestampFilter,
   MONITOR_INTERVAL_OPTIONS,
   MONITOR_OPERATOR_OPTIONS,
   MONITOR_WINDOW_OPTIONS,
@@ -79,6 +81,7 @@ function MonitorEditorForm({
   const [error, setError] = useState<string | null>(null);
 
   const isEditing = monitor !== null;
+  const hasCustomTimestampFilter = hasLqlTimestampFilter(query);
 
   const toggleChannel = (id: string) => {
     setSelectedChannelIds((prev) =>
@@ -307,6 +310,40 @@ function MonitorEditorForm({
           </select>
         </div>
       </div>
+
+      <p
+        className={
+          hasCustomTimestampFilter
+            ? "text-xs text-amber-700 dark:text-amber-300 bg-amber-500/10 border border-amber-500/25 rounded-md px-3 py-2"
+            : "text-xs text-muted-foreground"
+        }
+      >
+        {hasCustomTimestampFilter ? (
+          <>
+            Query contains an explicit{" "}
+            <code className="font-mono">timestamp</code> filter — its own time
+            window will be used instead of the Time Window selector.
+          </>
+        ) : windowValue !== "none" ? (
+          <>
+            Effective window:{" "}
+            <span className="font-medium text-foreground">
+              {formatWindowLabel(windowValue)}
+            </span>{" "}
+            (injects{" "}
+            <code className="font-mono">
+              where timestamp &gt;= ago({windowValue})
+            </code>{" "}
+            on evaluation).
+          </>
+        ) : (
+          <>
+            Effective window:{" "}
+            <span className="font-medium text-foreground">All time</span> (no
+            automatic timestamp filter).
+          </>
+        )}
+      </p>
 
       <div className="space-y-1.5">
         <span className="text-xs font-medium text-foreground block">

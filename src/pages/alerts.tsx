@@ -19,6 +19,7 @@ import {
   formatThreshold,
   MAX_CONCURRENT_MONITOR_TESTS,
   runWithConcurrency,
+  scopeMonitorQuery,
 } from "@/lib/alerts-evaluator";
 import {
   subscribeCortexAlerts,
@@ -213,11 +214,13 @@ export default function AlertsPage() {
   };
 
   const handleRunInExplore = (monitor: AlertMonitor) => {
-    navigate(`/explore?q=${encodeURIComponent(monitor.query)}`);
+    const { query: scopedQuery } = scopeMonitorQuery(monitor.query, monitor.window);
+    navigate(`/explore?q=${encodeURIComponent(scopedQuery)}`);
   };
 
   const handlePinToDashboard = (monitor: AlertMonitor) => {
     const activeDashboard = getActiveDashboard();
+    const { query: scopedQuery } = scopeMonitorQuery(monitor.query, monitor.window);
     const thresholdColor =
       monitor.severity === "critical" ? "#FF5C7A" : "#F59E0B";
 
@@ -227,7 +230,7 @@ export default function AlertsPage() {
         monitor.description ||
         `Alert threshold: ${formatThreshold(monitor.operator, monitor.threshold, monitor.window)}`,
       type: "stat",
-      query: monitor.query,
+      query: scopedQuery,
       position: { x: 0, y: 100, w: 4, h: 3 },
       visualization: {
         unit: "count",

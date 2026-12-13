@@ -20,10 +20,10 @@ import {
   GitBranch,
   AlertTriangle,
   Server,
+  Bell,
   LayoutGrid,
   ListChecks,
   Activity,
-  Bell,
   BrainCircuit,
   Settings,
 } from "lucide-react"
@@ -83,7 +83,7 @@ export function CommandMenu() {
   useEffect(() => {
     const el = itemRefs.current[activeIndex]
     if (el) {
-      el.scrollIntoView({ block: "nearest" })
+      el.scrollIntoView?.({ block: "nearest" })
     }
   }, [activeIndex])
 
@@ -142,27 +142,32 @@ export function CommandMenu() {
         </DialogHeader>
 
         {/* Search input */}
-        <div className="flex items-center border-b border-border px-4">
-          <Search className="h-4 w-4 shrink-0 text-muted-foreground" />
-          <Input
-            value={filter}
-            onChange={(e) => {
-              dispatch({ type: "setFilter", filter: e.target.value })
-            }}
-            onKeyDown={handleKeyDown}
-            placeholder="Type a command..."
-            className="border-0 bg-transparent pl-2.5 text-sm shadow-none focus-visible:ring-0 h-12"
-            autoFocus
-            role="combobox"
-            aria-expanded={open}
-            aria-controls="command-menu-listbox"
-            aria-autocomplete="list"
-            aria-activedescendant={
-              filtered[activeIndex]
-                ? `command-option-${filtered[activeIndex].id}`
-                : undefined
-            }
-          />
+        <div className="flex items-center border-b border-border py-2 pl-3 pr-12">
+          <div className="relative flex flex-1 items-center">
+            <Search
+              className="pointer-events-none absolute left-3 h-4 w-4 shrink-0 text-muted-foreground"
+              aria-hidden="true"
+            />
+            <Input
+              value={filter}
+              onChange={(e) => {
+                dispatch({ type: "setFilter", filter: e.target.value })
+              }}
+              onKeyDown={handleKeyDown}
+              placeholder="Type a command..."
+              className="h-9 rounded-md border-transparent bg-transparent pl-9 pr-3 text-sm shadow-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-0"
+              autoFocus
+              role="combobox"
+              aria-expanded={open}
+              aria-controls="command-menu-listbox"
+              aria-autocomplete="list"
+              aria-activedescendant={
+                filtered[activeIndex]
+                  ? `command-option-${filtered[activeIndex].id}`
+                  : undefined
+              }
+            />
+          </div>
         </div>
 
         {/* Results list */}
@@ -171,6 +176,7 @@ export function CommandMenu() {
           id="command-menu-listbox"
           role="listbox"
           aria-label="Commands"
+          tabIndex={-1}
           className="max-h-72 overflow-y-auto p-1.5"
         >
           {filtered.length === 0 ? (
@@ -193,8 +199,10 @@ export function CommandMenu() {
                       <li key={cmd.id} role="presentation">
                         <button
                           ref={(el) => { itemRefs.current[index] = el }}
+                          type="button"
                           id={`command-option-${cmd.id}`}
                           role="option"
+                          tabIndex={-1}
                           aria-selected={index === activeIndex}
                           className={cn(
                             "flex w-full items-center gap-3 rounded-md px-3 py-2 text-left text-sm transition-colors duration-75",

@@ -7,6 +7,7 @@ import { Toaster } from "@/components/ui/sonner";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { isAuthenticated } from "@/lib/auth/auth.client";
 import { buildRedirectTarget, saveRedirectTarget } from "@/lib/auth/redirect";
+import { resolveRouteTitle } from "@/lib/document-title";
 import { useAppStore } from "@/stores/app.store";
 
 const OverviewPage = lazy(() => import("@/pages/overview"));
@@ -16,9 +17,9 @@ const ErrorsPage = lazy(() => import("@/pages/errors"));
 const ServicesPage = lazy(() => import("@/pages/services"));
 const DashboardsPage = lazy(() => import("@/pages/dashboards"));
 const QueriesPage = lazy(() => import("@/pages/queries"));
+const AlertsPage = lazy(() => import("@/pages/alerts"));
 const CollectorPage = lazy(() => import("@/pages/collector"));
 const IncidentsPage = lazy(() => import("@/pages/incidents"));
-const AlertsPage = lazy(() => import("@/pages/alerts"));
 const SettingsPage = lazy(() => import("@/pages/settings"));
 const NotFoundPage = lazy(() => import("@/pages/not-found"));
 
@@ -85,10 +86,21 @@ export function RequireAuth() {
   return <Outlet />;
 }
 
+export function RouteTitleSync() {
+  const { pathname } = useLocation();
+
+  useEffect(() => {
+    document.title = resolveRouteTitle(pathname);
+  }, [pathname]);
+
+  return null;
+}
+
 export default function App() {
   return (
     <Providers>
       <ThemeProvider>
+        <RouteTitleSync />
         <AppShell>
           <RoutedErrorBoundary>
             <Suspense fallback={<PageLoader />}>

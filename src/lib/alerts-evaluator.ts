@@ -1,4 +1,9 @@
 import { queryLqlEvents } from "@/lib/api/events";
+import {
+  hasLqlTimestampFilter,
+  scopeLqlQueryToWindow,
+  type ScopedLqlQueryResult,
+} from "@/lib/lql/query-contract";
 import { resolveStatTargetKey } from "@/lib/stat-panel-values";
 import type {
   AlertMonitor,
@@ -47,8 +52,18 @@ export const MONITOR_INTERVAL_OPTIONS: { value: number; label: string }[] = [
   { value: 3600, label: "Every 1h" },
 ];
 
-const EXPLICIT_TIMESTAMP_FILTER_RE = /\b(timestamp\s*(?:>=|<=|>|<|=|\bbetween\b)|ago\s*\()/i;
-const FROM_STAGE_RE = /^\s*(from\s+[a-zA-Z_][a-zA-Z0-9_.-]*)(.*)$/i;
+export { hasLqlTimestampFilter };
+
+/**
+ * Returns the time-scoped LQL query for a monitor without mutating its stored
+ * query string.
+ */
+export function scopeMonitorQuery(
+  query: string,
+  window: MonitorWindow,
+): ScopedLqlQueryResult {
+  return scopeLqlQueryToWindow(query, window);
+}
 
 /**
  * Enforces a monitor's rolling time window in LQL by injecting
@@ -56,20 +71,7 @@ const FROM_STAGE_RE = /^\s*(from\s+[a-zA-Z_][a-zA-Z0-9_.-]*)(.*)$/i;
  * `window` is not `"none"` and the query omits an explicit timestamp filter.
  */
 export function applyMonitorWindow(query: string, window: MonitorWindow): string {
-  const trimmed = query.trim();
-  if (!trimmed || window === "none") return trimmed;
-  if (EXPLICIT_TIMESTAMP_FILTER_RE.test(trimmed)) return trimmed;
-
-  const windowStage = `where timestamp >= ago(${window})`;
-  const match = trimmed.match(FROM_STAGE_RE);
-  if (match) {
-    const head = match[1].trim();
-    const rest = match[2].trim();
-    if (!rest) return `${head} | ${windowStage}`;
-    if (rest.startsWith("|")) return `${head} | ${windowStage} ${rest}`;
-    return `${head} | ${windowStage} | ${rest}`;
-  }
-  return `${trimmed} | ${windowStage}`;
+  return scopeLqlQueryToWindow(query, window).query;
 }
 
 export function formatInterval(seconds: number): string {
@@ -78,6 +80,11 @@ export function formatInterval(seconds: number): string {
   if (seconds % 3600 === 0) return `Every ${seconds / 3600}h`;
   if (seconds % 60 === 0) return `Every ${seconds / 60}m`;
   return `Every ${seconds}s`;
+}
+
+/** Human-readable label for a monitor's configured time window. */
+export function formatWindowLabel(window: MonitorWindow): string {
+  return window === "none" ? "All time" : `last ${window}`;
 }
 
 function toFiniteNumber(raw: unknown): number | null {
@@ -91,13 +98,42 @@ function toFiniteNumber(raw: unknown): number | null {
   return null;
 }
 
+function extractRowMetricValue(row: Record<string, unknown>): number | null {
+  const targetKey = resolveStatTargetKey(row);
+  if (targetKey) {
+    const candidate = toFiniteNumber(row[targetKey]);
+    if (candidate !== null) return candidate;
+  }
+
+  for (const val of Object.values(row)) {
+    const candidate = toFiniteNumber(val);
+    if (candidate !== null) return candidate;
+  }
+
+  return null;
+}
+
+function extractAllRowMetricValues(result: QueryResult): number[] {
+  const rows = result.rows ?? [];
+  const values: number[] = [];
+  for (const row of rows) {
+    if (row && typeof row === "object") {
+      const candidate = extractRowMetricValue(row);
+      if (candidate !== null) {
+        values.push(candidate);
+      }
+    }
+  }
+  return values;
+}
+
 /**
  * Extracts a single numeric metric value from an LQL query result.
  *
  * - Empty result sets evaluate to `0`.
- * - Single-row aggregate queries (e.g. `summarize count()`) resolve their
- *   metric column via `resolveStatTargetKey`, falling back to the first finite
- *   numeric field in the row.
+ * - Single-row or grouped aggregate queries (e.g. `summarize count()`) resolve
+ *   their metric column via `resolveStatTargetKey`, falling back to the first
+ *   finite numeric field in each row and returning the maximum value across rows.
  * - Multi-row or raw event queries without an aggregate column fall back to
  *   `result.rows.length` so filter-only LQL rules still produce a meaningful count.
  */
@@ -105,21 +141,64 @@ export function extractMonitorMetricValue(result: QueryResult): number {
   const rows = result.rows ?? [];
   if (rows.length === 0) return 0;
 
-  const firstRow = rows[0];
-  if (firstRow && typeof firstRow === "object") {
-    const targetKey = resolveStatTargetKey(firstRow);
-    if (targetKey) {
-      const candidate = toFiniteNumber(firstRow[targetKey]);
-      if (candidate !== null) return candidate;
-    }
-
-    for (const val of Object.values(firstRow)) {
-      const candidate = toFiniteNumber(val);
-      if (candidate !== null) return candidate;
-    }
+  const values = extractAllRowMetricValues(result);
+  if (values.length > 0) {
+    return Math.max(...values);
   }
 
   return rows.length;
+}
+
+/**
+ * Evaluates all rows of an LQL query result against a monitor threshold so
+ * grouped queries breach whenever any group crosses the threshold.
+ */
+export function evaluateMonitorResult(
+  result: QueryResult,
+  operator: MonitorOperator,
+  threshold: number,
+): { value: number; isBreaching: boolean } {
+  const rows = result.rows ?? [];
+  if (rows.length === 0) {
+    return {
+      value: 0,
+      isBreaching: evaluateThreshold(0, operator, threshold),
+    };
+  }
+
+  const values = extractAllRowMetricValues(result);
+  if (values.length === 0) {
+    const count = rows.length;
+    return {
+      value: count,
+      isBreaching: evaluateThreshold(count, operator, threshold),
+    };
+  }
+
+  const breachingValues = values.filter((val) =>
+    evaluateThreshold(val, operator, threshold),
+  );
+  const pickRepresentative = (candidates: number[]): number => {
+    if (operator === ">" || operator === ">=") {
+      return Math.max(...candidates);
+    }
+    if (operator === "<" || operator === "<=") {
+      return Math.min(...candidates);
+    }
+    return candidates[0];
+  };
+
+  if (breachingValues.length > 0) {
+    return {
+      value: pickRepresentative(breachingValues),
+      isBreaching: true,
+    };
+  }
+
+  return {
+    value: pickRepresentative(values),
+    isBreaching: false,
+  };
 }
 
 /** Returns true when `value` breaches the monitor's threshold condition. */
@@ -195,10 +274,13 @@ export async function evaluateMonitor(
 ): Promise<MonitorEvaluationResult> {
   const startedAt = performance.now();
   try {
-    const windowedQuery = applyMonitorWindow(monitor.query, monitor.window);
-    const queryResult = await queryLqlEvents(windowedQuery, {}, 1000, connection);
-    const value = extractMonitorMetricValue(queryResult);
-    const isBreaching = evaluateThreshold(value, monitor.operator, monitor.threshold);
+    const { query: scopedQuery } = scopeMonitorQuery(monitor.query, monitor.window);
+    const queryResult = await queryLqlEvents(scopedQuery, {}, 1000, connection);
+    const { value, isBreaching } = evaluateMonitorResult(
+      queryResult,
+      monitor.operator,
+      monitor.threshold,
+    );
     const durationMs =
       typeof queryResult.duration_ms === "number"
         ? Math.round(queryResult.duration_ms)

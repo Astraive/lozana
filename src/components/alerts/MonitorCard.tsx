@@ -23,6 +23,7 @@ import {
   formatInterval,
   formatMeasuredValue,
   formatThreshold,
+  hasLqlTimestampFilter,
 } from "@/lib/alerts-evaluator";
 import { cn } from "@/lib/utils";
 import type {
@@ -74,6 +75,7 @@ export function MonitorCard({
   const isWarning = monitor.severity === "warning";
   const isRunning = evaluation?.status === "running";
   const silenced = isMonitorSilenced(monitor);
+  const hasCustomTimestampFilter = hasLqlTimestampFilter(monitor.query);
 
   // Determine effective state badge (prioritize local test result if present, else Cortex state)
   const effectiveState = (() => {
@@ -98,8 +100,11 @@ export function MonitorCard({
     .map((id) => channels.find((ch) => ch.id === id))
     .filter((ch): ch is NotificationChannel => Boolean(ch));
 
-  const windowLabel =
-    monitor.window === "none" ? "no window" : `${monitor.window} window`;
+  const windowLabel = hasCustomTimestampFilter
+    ? "query time filter"
+    : monitor.window === "none"
+      ? "no window"
+      : `${monitor.window} window`;
   const scheduleLabel = monitor.enabled
     ? `${formatInterval(monitor.intervalSeconds)} · ${windowLabel}`
     : `Paused · ${windowLabel}`;
@@ -164,9 +169,9 @@ export function MonitorCard({
       {/* Top Row: Monitor Name + Severity + Live State */}
       <div className="flex items-start justify-between gap-2.5">
         <div className="flex items-center gap-2 min-w-0 flex-wrap">
-          <h3 className="text-sm font-semibold text-foreground truncate">
+          <h2 className="text-sm font-semibold text-foreground truncate">
             {monitor.name}
-          </h3>
+          </h2>
           {monitor.enabled && (
             <Badge
               variant="outline"
@@ -339,17 +344,19 @@ export function MonitorCard({
           </Button>
 
           <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                className="h-7 w-7 text-muted-foreground hover:text-foreground"
-                aria-label={`More actions for ${monitor.name}`}
-                title="More actions"
-              >
-                <MoreHorizontal className="h-3.5 w-3.5" />
-              </Button>
+            <DropdownMenuTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className="h-7 w-7 text-muted-foreground hover:text-foreground"
+                  aria-label={`More actions for ${monitor.name}`}
+                  title="More actions"
+                />
+              }
+            >
+              <MoreHorizontal className="h-3.5 w-3.5" />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-44">
               <DropdownMenuItem onClick={() => onEdit(monitor)}>
