@@ -179,9 +179,9 @@ export function IncidentQueueRail({
       <div className="p-3.5 border-b border-border space-y-2.5">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-foreground">
+            <span className="text-xs font-semibold uppercase tracking-wider text-foreground">
               Incidents
-            </h2>
+            </span>
             <span className="text-[11px] font-mono text-muted-foreground">
               {total} total
             </span>

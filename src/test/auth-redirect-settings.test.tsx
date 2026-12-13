@@ -168,7 +168,9 @@ describe("Draft-key connection tests", () => {
 
     expect(result.ok).toBe(true);
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(String(fetchMock.mock.calls[0]?.[0])).toBe("http://localhost:9308/health");
+    expect(String(fetchMock.mock.calls[0]?.[0])).toBe(
+      "http://localhost:9308/collectors/edge-west/status"
+    );
     const headers = new Headers(fetchMock.mock.calls[0]?.[1]?.headers);
     expect(headers.get("Authorization")).toBe("Bearer lz_draft_token_123");
     expect(headers.get("X-Loza-Collector")).toBe("edge-west");
