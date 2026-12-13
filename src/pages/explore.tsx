@@ -105,7 +105,6 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     updateActiveTabQuery,
     togglePinFacet,
     addHistoryEntry,
-    saveQuery,
     getActiveQuery,
   } = useQueryStore();
 
@@ -502,7 +501,9 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   );
 
   return (
-    <div className="flex flex-col h-[calc(100vh-4rem)] space-y-3">
+    <>
+      <h1 className="sr-only">Explore</h1>
+      <div className="flex flex-col h-[calc(100vh-4rem)] space-y-3">
       {/* Top Header & Tab Bar */}
       <div className="flex items-center justify-between border-b border-border pb-2 px-1">
         <div className="flex items-center gap-1.5 overflow-x-auto flex-1 mr-4">
@@ -579,9 +580,9 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
             variant="outline"
             size="sm"
             onClick={() => setSaveDialogOpen(true)}
-            className="h-7 text-xs gap-1.5 border-primary/40 text-primary hover:bg-primary/10"
+            className="h-7 text-xs gap-1.5"
           >
-            <Bookmark className="h-3.5 w-3.5" />
+            <Bookmark className="h-3.5 w-3.5 text-primary" />
             Save Query
           </Button>
 
@@ -871,6 +872,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                     yField="value"
                     height={320}
                     title="Time Series Chart"
+                    titleAs="h2"
                     enableTableToggle
                   />
                 </div>
@@ -886,6 +888,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                     yField="value"
                     height={320}
                     title="Bar Aggregation Chart"
+                    titleAs="h2"
                     enableTableToggle
                   />
                 </div>
@@ -899,6 +902,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                     data={pieData}
                     height={320}
                     title="Distribution Pie Chart"
+                    titleAs="h2"
                     enableTableToggle
                   />
                 </div>
@@ -948,19 +952,12 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
         onOpenChange={setDiffModalOpen}
         onClearDiff={() => setDiffState({ query: submittedQuery, events: [] })}
       />
-
       <SaveQueryDialog
         open={saveDialogOpen}
         onOpenChange={setSaveDialogOpen}
-        mode="create"
         initialQuery={activeQuery}
-        onSave={(title, query) => {
-          const saved = saveQuery({ title, query });
-          if (saved) {
-            toast.success(`Saved query "${saved.title}"`);
-          }
-        }}
       />
-    </div>
+      </div>
+    </>
   );
 }
