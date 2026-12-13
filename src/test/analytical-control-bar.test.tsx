@@ -9,6 +9,7 @@ import { useAppStore } from "@/stores/app.store";
 
 vi.mock("@/components/layout/sidebar", () => ({
   Sidebar: () => <aside data-testid="sidebar" />,
+  SidebarNavContent: () => <nav data-testid="sidebar-nav-content" />,
 }));
 
 vi.mock("@/components/layout/command-menu", () => ({
