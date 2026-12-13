@@ -1,4 +1,5 @@
 import type { DashboardVariable } from "@/types/dashboard";
+import { isAbortError } from "@/lib/api/errors";
 
 /** Extract option values from a query result (first column of each row). */
 export function extractQueryOptions(rows: Record<string, unknown>[]): string[] {
@@ -26,7 +27,10 @@ export function describeQueryError(error: unknown): string {
   return text && text !== "[object Object]" ? text : "Unknown error";
 }
 
-type OptionsQuery = (query: string) => Promise<{ rows: Record<string, unknown>[] }>;
+type OptionsQuery = (
+  query: string,
+  signal?: AbortSignal
+) => Promise<{ rows: Record<string, unknown>[] }>;
 
 type ApplyVariableOptions = (
   name: string,
@@ -36,7 +40,7 @@ type ApplyVariableOptions = (
 
 /**
  * Starts one option load per query variable for the current effect generation
- * and returns its cleanup. Cleanup marks the generation stale so a late
+ * and returns its cleanup. Cleanup aborts the in-flight requests so a late
  * resolution - after `variables` changed or the component unmounted - cannot
  * overwrite the options or errors currently shown.
  */
@@ -45,23 +49,23 @@ export function loadVariableOptions(
   queryLql: OptionsQuery,
   apply: ApplyVariableOptions
 ): () => void {
-  let cancelled = false;
+  const controller = new AbortController();
 
   for (const v of variables) {
     if (v.type === "query" && v.query) {
-      queryLql(v.query)
+      queryLql(v.query, controller.signal)
         .then((res) => {
-          if (cancelled) return;
+          if (controller.signal.aborted) return;
           apply(v.name, extractQueryOptions(res.rows), undefined);
         })
         .catch((error: unknown) => {
-          if (cancelled) return;
+          if (controller.signal.aborted || isAbortError(error)) return;
           apply(v.name, getVariableFallbackOptions(v), describeQueryError(error));
         });
     }
   }
 
   return () => {
-    cancelled = true;
+    controller.abort();
   };
 }

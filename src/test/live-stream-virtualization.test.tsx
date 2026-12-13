@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import {
   LiveStreamClient,
@@ -196,22 +196,100 @@ describe("LiveStreamClient batching, TextEncoder reuse, and cached search text",
   });
 });
 
+function createControlledNdjsonStream() {
+  const encoder = new TextEncoder();
+  const queue: Array<Uint8Array | null> = [];
+  let waitingResolve: ((result: { done: boolean; value?: Uint8Array }) => void) | null = null;
+  let closed = false;
+
+  const pushChunk = (text: string) => {
+    const chunk = encoder.encode(text);
+    if (waitingResolve) {
+      const resolve = waitingResolve;
+      waitingResolve = null;
+      resolve({ done: false, value: chunk });
+    } else {
+      queue.push(chunk);
+    }
+  };
+
+  const pushLines = (lines: string[]) => {
+    pushChunk(`${lines.join("\n")}\n`);
+  };
+
+  const close = () => {
+    closed = true;
+    if (waitingResolve) {
+      const resolve = waitingResolve;
+      waitingResolve = null;
+      resolve({ done: true, value: undefined });
+    } else {
+      queue.push(null);
+    }
+  };
+
+  const response = {
+    ok: true,
+    status: 200,
+    statusText: "OK",
+    body: {
+      getReader() {
+        return {
+          read(): Promise<{ done: boolean; value?: Uint8Array }> {
+            if (queue.length > 0) {
+              const next = queue.shift();
+              if (next === null || next === undefined) {
+                return Promise.resolve({ done: true, value: undefined });
+              }
+              return Promise.resolve({ done: false, value: next });
+            }
+            if (closed) {
+              return Promise.resolve({ done: true, value: undefined });
+            }
+            return new Promise((resolve) => {
+              waitingResolve = resolve;
+            });
+          },
+          cancel() {
+            close();
+          },
+        };
+      },
+    },
+  } as unknown as Response;
+
+  return { response, pushLines, close };
+}
+
 describe("LiveTailView virtualization, decoupled stats, and auto-scroll", () => {
-  it("caps mounted DOM rows below 100 for 5,000 buffered events and decouples stats ticks from RingBuffer.toArray", () => {
+  it("caps mounted DOM rows below 100 for 5,000 buffered events and decouples stats ticks from RingBuffer.toArray", async () => {
     const rafQueue: FrameRequestCallback[] = [];
     const intervalCallbacks: Array<() => void> = [];
+    const stream = createControlledNdjsonStream();
 
     vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
       rafQueue.push(cb);
       return rafQueue.length;
     });
     vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
-    vi.spyOn(window, "setInterval").mockImplementation(((cb: TimerHandler) => {
-      if (typeof cb === "function") intervalCallbacks.push(cb as () => void);
-      return intervalCallbacks.length;
+    const realSetInterval = window.setInterval.bind(window);
+    const realClearInterval = window.clearInterval.bind(window);
+    vi.spyOn(window, "setInterval").mockImplementation(((
+      cb: TimerHandler,
+      delay?: number,
+      ...args: unknown[]
+    ) => {
+      if (typeof cb === "function" && delay === 1000) {
+        intervalCallbacks.push(cb as () => void);
+        return -intervalCallbacks.length;
+      }
+      return realSetInterval(cb, delay, ...args);
     }) as typeof window.setInterval);
-    vi.spyOn(window, "clearInterval").mockImplementation(() => {});
-    vi.stubGlobal("WebSocket", MockWebSocket);
+    vi.spyOn(window, "clearInterval").mockImplementation(((id?: number) => {
+      if (typeof id === "number" && id < 0) return;
+      realClearInterval(id);
+    }) as typeof window.clearInterval);
+    vi.stubGlobal("fetch", vi.fn(async () => stream.response));
 
     const payloads = Array.from({ length: 5000 }, (_, i) => makeRawEvent(i));
     const toArraySpy = vi.spyOn(RingBuffer.prototype, "toArray");
@@ -221,7 +299,10 @@ describe("LiveTailView virtualization, decoupled stats, and auto-scroll", () => 
         <LiveTailView />
       </MemoryRouter>
     );
-    const socket = MockWebSocket.instances[0]!;
+
+    await waitFor(() => {
+      expect(view.getByText("connected")).toBeTruthy();
+    });
 
     // Switch capacity to 5,000 max
     const capacitySelect = view.container.querySelector("select")!;
@@ -229,11 +310,12 @@ describe("LiveTailView virtualization, decoupled stats, and auto-scroll", () => 
 
     toArraySpy.mockClear();
 
+    stream.pushLines(payloads);
+    await waitFor(() => {
+      expect(rafQueue.length).toBeGreaterThan(0);
+    });
+
     act(() => {
-      socket.open();
-      for (const payload of payloads) {
-        socket.emitRaw(payload);
-      }
       while (rafQueue.length > 0) {
         rafQueue.shift()!(16);
       }
@@ -268,30 +350,36 @@ describe("LiveTailView virtualization, decoupled stats, and auto-scroll", () => 
       ([arg]) => typeof arg === "object" && arg !== null && "event_id" in arg
     );
     expect(eventStringifyCalls).toHaveLength(0);
+    stream.close();
   });
 
-  it("stops auto-scroll immediately when the user scrolls upward", () => {
+  it("stops auto-scroll immediately when the user scrolls upward", async () => {
+    const stream = createControlledNdjsonStream();
     vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
       cb(16);
       return 1;
     });
     vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
-    vi.stubGlobal("WebSocket", MockWebSocket);
+    vi.stubGlobal("fetch", vi.fn(async () => stream.response));
 
     const view = render(
       <MemoryRouter>
         <LiveTailView />
       </MemoryRouter>
     );
-    const socket = MockWebSocket.instances[0]!;
+
+    await waitFor(() => {
+      expect(view.getByText("connected")).toBeTruthy();
+    });
+
     const scrollContainer = view.container.querySelector<HTMLElement>(".overflow-y-auto")!;
 
     Object.defineProperty(scrollContainer, "scrollHeight", { configurable: true, value: 1200 });
     Object.defineProperty(scrollContainer, "clientHeight", { configurable: true, value: 400 });
 
-    act(() => {
-      socket.open();
-      socket.emitRaw(makeRawEvent(1));
+    stream.pushLines([makeRawEvent(1)]);
+    await waitFor(() => {
+      expect(view.getByText("order.processed.1")).toBeTruthy();
     });
 
     // Auto-scroll is active initially
@@ -303,6 +391,7 @@ describe("LiveTailView virtualization, decoupled stats, and auto-scroll", () => 
     fireEvent.scroll(scrollContainer);
 
     expect(autoScrollButton.className).not.toContain("text-primary");
+    stream.close();
   });
 });
 

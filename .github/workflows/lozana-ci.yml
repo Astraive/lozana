@@ -27,6 +27,9 @@ jobs:
       - name: Check env var docs/code agreement
         run: bun run check:env
 
+      - name: Check documentation consistency
+        run: bun run check:docs
+
       - name: Check LQL manifest integrity
         run: bun run check:lql-manifest
 
@@ -137,3 +140,18 @@ jobs:
               exit 1
             fi
           done
+
+  cross-repo-ci:
+    name: Cross-Repo Integration CI
+    needs: build
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository
+    permissions:
+      contents: read
+    uses: Astraive/loza/.github/workflows/cross-repo-ci.yml@269995989ea97083a298f4e13e530126e8097f5a # main
+    with:
+      loza_ref: 269995989ea97083a298f4e13e530126e8097f5a
+      lql_ref: 8350a96fc6f726766ff6456561586cd265126d14 # v0.5.1
+      lozana_ref: ${{ github.sha }}
+      build_lql_from_source: false
