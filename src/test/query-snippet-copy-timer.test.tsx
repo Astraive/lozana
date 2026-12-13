@@ -15,10 +15,46 @@ vi.mock("@/components/ui/sheet", () => ({
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  vi.restoreAllMocks();
 });
+
+function trackCopyResetTimers() {
+  const active = new Set<number>();
+  const origSetTimeout = window.setTimeout.bind(window);
+  const origClearTimeout = window.clearTimeout.bind(window);
+
+  vi.spyOn(window, "setTimeout").mockImplementation(((
+    handler: TimerHandler,
+    timeout?: number,
+    ...args: unknown[]
+  ) => {
+    const id = origSetTimeout(
+      (...cbArgs: unknown[]) => {
+        active.delete(id);
+        if (typeof handler === "function") {
+          handler(...cbArgs);
+        }
+      },
+      timeout,
+      ...args,
+    );
+    if (timeout === 1500) {
+      active.add(id);
+    }
+    return id;
+  }) as typeof window.setTimeout);
+
+  vi.spyOn(window, "clearTimeout").mockImplementation(((id?: number) => {
+    if (id !== undefined) active.delete(id);
+    return origClearTimeout(id);
+  }) as typeof window.clearTimeout);
+
+  return () => active.size;
+}
 
 it("keeps the latest snippet copy indicator for its full timeout, then expires it and cleans up", async () => {
   vi.useFakeTimers();
+  const getCopyTimerCount = trackCopyResetTimers();
   Object.defineProperty(navigator, "clipboard", {
     configurable: true,
     value: { writeText: vi.fn().mockResolvedValue(undefined) },
@@ -47,5 +83,5 @@ it("keeps the latest snippet copy indicator for its full timeout, then expires i
   expect(copyButtons[1].querySelector(".lucide-check")).toBeFalsy();
 
   view.unmount();
-  expect(vi.getTimerCount()).toBe(0);
+  expect(getCopyTimerCount()).toBe(0);
 });

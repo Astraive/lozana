@@ -2,66 +2,29 @@ import * as React from "react"
 import { Dialog } from "@base-ui/react"
 import { cn } from "@/lib/cn"
 
-interface SheetProps {
-  open?: boolean
-  defaultOpen?: boolean
-  onOpenChange?: (open: boolean) => void
-  modal?: Dialog.Root.Props["modal"]
-  children: React.ReactNode
-}
-
-function Sheet({ open, defaultOpen = false, onOpenChange, modal = true, children }: SheetProps) {
-  const handleOpenChange = React.useCallback(
-    (nextOpen: boolean) => {
-      onOpenChange?.(nextOpen)
-    },
-    [onOpenChange],
-  )
-
-  return (
-    <Dialog.Root
-      open={open}
-      defaultOpen={defaultOpen}
-      onOpenChange={onOpenChange ? handleOpenChange : undefined}
-      modal={modal}
-    >
-      {children}
-    </Dialog.Root>
-  )
-}
-
-/**
- * Composes the sheet's open/close side effect with a consumer-supplied `onClick`.
- *
- * Spread button props *before* the returned handler so a caller's `onClick`
- * cannot silently replace the open/close behavior.
- */
-export function composeSheetClickHandler(
-  onOpen: () => void,
-  onClick?: React.MouseEventHandler<HTMLButtonElement>,
-): React.MouseEventHandler<HTMLButtonElement> {
-  return (event) => {
-    onClick?.(event)
-    if (!event.defaultPrevented) {
-      onOpen()
-    }
-  }
-}
-
-type BaseUIMouseEvent = React.MouseEvent<HTMLButtonElement> & {
-  preventBaseUIHandler?: () => void
-}
-
-interface SheetTriggerProps extends React.ComponentProps<"button"> {
-  asChild?: boolean
-}
-
-const SHEET_TRIGGER_FOCUS_CLASSES =
+const TRIGGER_FOCUS_CLASS =
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
 
+interface SheetProps
+  extends Omit<React.ComponentPropsWithoutRef<typeof Dialog.Root>, "onOpenChange"> {
+  onOpenChange?: (open: boolean) => void
+}
+
+function Sheet({ onOpenChange, ...props }: SheetProps) {
+  return (
+    <Dialog.Root
+      {...props}
+      onOpenChange={onOpenChange ? (nextOpen) => onOpenChange(nextOpen) : undefined}
+    />
+  )
+}
+
+interface SheetTriggerProps
+  extends Omit<React.ComponentProps<typeof Dialog.Trigger>, "className"> {
+  className?: string
+}
+
 function SheetTrigger({
-  children,
-  asChild,
   className,
   onClick,
   type,
@@ -69,60 +32,20 @@ function SheetTrigger({
   ref,
   ...props
 }: SheetTriggerProps) {
-  if (asChild && React.isValidElement(children)) {
-    const child = children as React.ReactElement<{
-      onClick?: React.MouseEventHandler<HTMLButtonElement>
-      className?: string
-      type?: React.ButtonHTMLAttributes<HTMLButtonElement>["type"]
-      "aria-haspopup"?: React.AriaAttributes["aria-haspopup"]
-      ref?: React.Ref<HTMLButtonElement>
-      [key: string]: unknown
-    }>
-    const childProps = child.props
-    const renderElement = React.cloneElement(child, {
-      className: undefined,
-      onClick: undefined,
-    })
-
-    const handleClick = (event: BaseUIMouseEvent) => {
-      childProps.onClick?.(event)
-      onClick?.(event)
-      if (event.defaultPrevented) {
-        event.preventBaseUIHandler?.()
-      }
-    }
-
-    return (
-      <Dialog.Trigger
-        ref={ref}
-        render={renderElement}
-        type={type ?? childProps.type ?? "button"}
-        aria-haspopup={ariaHasPopup ?? childProps["aria-haspopup"] ?? "dialog"}
-        className={cn(SHEET_TRIGGER_FOCUS_CLASSES, childProps.className, className)}
-        {...props}
-        onClick={handleClick}
-      />
-    )
-  }
-
-  const handleClick = (event: BaseUIMouseEvent) => {
-    onClick?.(event)
-    if (event.defaultPrevented) {
-      event.preventBaseUIHandler?.()
-    }
-  }
-
   return (
     <Dialog.Trigger
       ref={ref}
+      {...props}
       type={type ?? "button"}
       aria-haspopup={ariaHasPopup ?? "dialog"}
-      className={cn(SHEET_TRIGGER_FOCUS_CLASSES, className)}
-      {...props}
-      onClick={handleClick}
-    >
-      {children}
-    </Dialog.Trigger>
+      className={cn(TRIGGER_FOCUS_CLASS, className)}
+      onClick={(event) => {
+        onClick?.(event)
+        if (event.defaultPrevented) {
+          event.preventBaseUIHandler()
+        }
+      }}
+    />
   )
 }
 
@@ -192,7 +115,7 @@ function SheetHeader({ className, ...props }: React.HTMLAttributes<HTMLDivElemen
 function SheetTitle({
   className,
   ...props
-}: Omit<React.ComponentPropsWithoutRef<typeof Dialog.Title>, "className"> & {
+}: Omit<React.ComponentProps<typeof Dialog.Title>, "className"> & {
   className?: string
 }) {
   return (
@@ -206,7 +129,7 @@ function SheetTitle({
 function SheetDescription({
   className,
   ...props
-}: Omit<React.ComponentPropsWithoutRef<typeof Dialog.Description>, "className"> & {
+}: Omit<React.ComponentProps<typeof Dialog.Description>, "className"> & {
   className?: string
 }) {
   return (
@@ -221,31 +144,25 @@ function SheetFooter({ className, ...props }: React.HTMLAttributes<HTMLDivElemen
   return <div className={cn("flex flex-col-reverse sm:flex-row sm:justify-end sm:space-x-2", className)} {...props} />
 }
 
-function SheetClose({
-  children,
-  className,
-  onClick,
-  type,
-  ref,
-  ...props
-}: React.ComponentProps<"button">) {
-  const handleClick = (event: BaseUIMouseEvent) => {
-    onClick?.(event)
-    if (event.defaultPrevented) {
-      event.preventBaseUIHandler?.()
-    }
-  }
+interface SheetCloseProps
+  extends Omit<React.ComponentProps<typeof Dialog.Close>, "className"> {
+  className?: string
+}
 
+function SheetClose({ className, onClick, ref, ...props }: SheetCloseProps) {
   return (
     <Dialog.Close
       ref={ref}
-      type={type ?? "button"}
-      className={className}
       {...props}
-      onClick={handleClick}
-    >
-      {children}
-    </Dialog.Close>
+      type={props.type ?? "button"}
+      className={className}
+      onClick={(event) => {
+        onClick?.(event)
+        if (event.defaultPrevented) {
+          event.preventBaseUIHandler()
+        }
+      }}
+    />
   )
 }
 

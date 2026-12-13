@@ -1,11 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   evaluateMonitor,
+  evaluateMonitorResult,
   evaluateThreshold,
   extractMonitorMetricValue,
   formatMeasuredValue,
   formatThreshold,
+  formatWindowLabel,
+  hasLqlTimestampFilter,
   runWithConcurrency,
+  scopeMonitorQuery,
 } from "@/lib/alerts-evaluator";
 import { PRESET_ALERT_MONITORS } from "@/stores/alerts.store";
 
@@ -74,32 +78,190 @@ describe("Alerts evaluator", () => {
     expect(results).toEqual([2, 4, 6, 8, 10, 12]);
   });
 
-  it("returns breaching, ok, and error states from evaluateMonitor", async () => {
-    const monitor = PRESET_ALERT_MONITORS[0]; // High Error Rate (> 100/min)
+  it("returns breaching, ok, and error states from evaluateMonitor with time-scoped queries", async () => {
+    const highErrorMonitor = PRESET_ALERT_MONITORS[0]; // High Error Rate (> 100/min, window: 1m)
+    const paymentMonitor = PRESET_ALERT_MONITORS[1]; // Payment Failures (> 50/10min, window: 10m)
+    const dropsMonitor = PRESET_ALERT_MONITORS[3]; // Collector Drops (> 0, window: none)
 
     queryLqlEventsMock.mockResolvedValueOnce({
       columns: ["count"],
       rows: [{ count: 142 }],
       duration_ms: 18,
     });
-    const breaching = await evaluateMonitor(monitor);
+    const breaching = await evaluateMonitor(highErrorMonitor);
     expect(breaching.status).toBe("breaching");
     expect(breaching.value).toBe(142);
     expect(breaching.evaluatedAt).toBeTruthy();
+    expect(queryLqlEventsMock).toHaveBeenLastCalledWith(
+      'from events | where timestamp >= ago(1m) | where level = "error" | summarize count()',
+      {},
+      1000,
+      undefined,
+    );
 
     queryLqlEventsMock.mockResolvedValueOnce({
       columns: ["count"],
       rows: [{ count: 12 }],
       duration_ms: 9,
     });
-    const ok = await evaluateMonitor(monitor);
+    const ok = await evaluateMonitor(paymentMonitor);
     expect(ok.status).toBe("ok");
     expect(ok.value).toBe(12);
+    expect(queryLqlEventsMock).toHaveBeenLastCalledWith(
+      'from events | where timestamp >= ago(10m) | where event = "checkout_payment_failed" | summarize count()',
+      {},
+      1000,
+      undefined,
+    );
+
+    queryLqlEventsMock.mockResolvedValueOnce({
+      columns: ["count"],
+      rows: [{ count: 0 }],
+      duration_ms: 4,
+    });
+    const dropsResult = await evaluateMonitor(dropsMonitor);
+    expect(dropsResult.status).toBe("ok");
+    expect(queryLqlEventsMock).toHaveBeenLastCalledWith(
+      'from events | where outcome = "dropped" | summarize count()',
+      {},
+      1000,
+      undefined,
+    );
 
     queryLqlEventsMock.mockRejectedValueOnce(new Error("Collector unreachable"));
-    const failed = await evaluateMonitor(monitor);
+    const failed = await evaluateMonitor(highErrorMonitor);
     expect(failed.status).toBe("error");
     expect(failed.value).toBeNull();
     expect(failed.error).toBe("Collector unreachable");
+  });
+
+  it("scopes LQL queries to monitor windows and skips injection when an explicit timestamp filter exists", () => {
+    expect(formatWindowLabel("1m")).toBe("last 1m");
+    expect(formatWindowLabel("10m")).toBe("last 10m");
+    expect(formatWindowLabel("none")).toBe("All time");
+
+    const scoped1m = scopeMonitorQuery(
+      'from events | where level = "error" | summarize count()',
+      "1m",
+    );
+    expect(scoped1m).toEqual({
+      query: 'from events | where timestamp >= ago(1m) | where level = "error" | summarize count()',
+      windowApplied: true,
+      hasCustomTimestampFilter: false,
+    });
+
+    const unscoped = scopeMonitorQuery(
+      'from events | where outcome = "dropped" | summarize count()',
+      "none",
+    );
+    expect(unscoped).toEqual({
+      query: 'from events | where outcome = "dropped" | summarize count()',
+      windowApplied: false,
+      hasCustomTimestampFilter: false,
+    });
+
+    const explicitTs = scopeMonitorQuery(
+      'from events | where timestamp >= ago(30m) | where level = "error" | summarize count()',
+      "5m",
+    );
+    expect(explicitTs).toEqual({
+      query: 'from events | where timestamp >= ago(30m) | where level = "error" | summarize count()',
+      windowApplied: false,
+      hasCustomTimestampFilter: true,
+    });
+
+    // Compound where predicate with timestamp filter
+    expect(
+      hasLqlTimestampFilter(
+        'from events | where level = "error" and timestamp >= ago(15m) | summarize count()',
+      ),
+    ).toBe(true);
+
+    // Non-filter references to timestamp (sort, bin, string literals, URLs) must not suppress injection
+    expect(
+      hasLqlTimestampFilter(
+        'from events | where url = "https://example.com/timestamp" | sort timestamp desc',
+      ),
+    ).toBe(false);
+    expect(
+      hasLqlTimestampFilter(
+        'from events | where message contains "timestamp >= ago(5m)" | summarize count() by bin(timestamp, 1m)',
+      ),
+    ).toBe(false);
+  });
+
+  it("executes custom monitors with explicit timestamp filters without duplicate clauses", async () => {
+    const customMonitor = {
+      ...PRESET_ALERT_MONITORS[0],
+      id: "custom-ts",
+      query: 'from events | where timestamp >= ago(30m) | where level = "error" | summarize count()',
+      window: "1m" as const,
+    };
+
+    queryLqlEventsMock.mockResolvedValueOnce({
+      columns: ["count"],
+      rows: [{ count: 25 }],
+      duration_ms: 6,
+    });
+
+    const res = await evaluateMonitor(customMonitor);
+    expect(res.status).toBe("ok");
+    expect(queryLqlEventsMock).toHaveBeenCalledWith(
+      'from events | where timestamp >= ago(30m) | where level = "error" | summarize count()',
+      {},
+      1000,
+      undefined,
+    );
+  });
+
+  it("evaluates grouped multi-row results across all rows so later breaching rows trigger breaches", async () => {
+    const groupedMonitor = {
+      ...PRESET_ALERT_MONITORS[0],
+      query: 'from events | where level = "error" | summarize count() by service',
+      operator: ">" as const,
+      threshold: 100,
+    };
+
+    queryLqlEventsMock.mockResolvedValueOnce({
+      columns: ["service", "count"],
+      rows: [
+        { service: "auth", count: 12 },
+        { service: "payments", count: 145 },
+        { service: "search", count: 4 },
+      ],
+      duration_ms: 15,
+    });
+
+    const result = await evaluateMonitor(groupedMonitor);
+    expect(result.status).toBe("breaching");
+    expect(result.value).toBe(145);
+
+    // Lower-bound operator (`<`) also inspects all rows
+    const lowBound = evaluateMonitorResult(
+      {
+        columns: ["service", "count"],
+        rows: [
+          { service: "auth", count: 50 },
+          { service: "payments", count: 2 },
+        ],
+      },
+      "<",
+      10,
+    );
+    expect(lowBound).toEqual({ value: 2, isBreaching: true });
+
+    // All rows within threshold evaluate as OK with representative value
+    const allOk = evaluateMonitorResult(
+      {
+        columns: ["service", "count"],
+        rows: [
+          { service: "auth", count: 12 },
+          { service: "payments", count: 45 },
+        ],
+      },
+      ">",
+      100,
+    );
+    expect(allOk).toEqual({ value: 45, isBreaching: false });
   });
 });

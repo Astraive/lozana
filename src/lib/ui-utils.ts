@@ -4,46 +4,6 @@
  * without a DOM test environment.
  */
 
-/** Run handlers in order so a consumer handler can never replace an internal one. */
-export function chainEventHandlers<E>(
-  ...handlers: Array<((event: E) => void) | undefined>
-): (event: E) => void {
-  return (event) => {
-    for (const handler of handlers) handler?.(event)
-  }
-}
-
-/** Track overlapping locks without losing the original overflow value. */
-const scrollLocks = new WeakMap<object, { count: number; original: string }>()
-
-/** Lock scrolling on an element, restoring its previous overflow on final release. */
-export function createScrollLock(
-  element: { style: { overflow: string } } = document.body
-): () => void {
-  let state = scrollLocks.get(element)
-  if (!state) {
-    state = { count: 0, original: element.style.overflow }
-    scrollLocks.set(element, state)
-  }
-  state.count++
-  element.style.overflow = "hidden"
-  let released = false
-  return () => {
-    if (released) return
-    released = true
-    if (--state.count === 0) {
-      element.style.overflow = state.original
-      const currentState = scrollLocks.get(element)
-      if (currentState === state) {
-        if (state.count === 0) scrollLocks.delete(element)
-        else element.style.overflow = "hidden"
-      } else if (currentState) {
-        element.style.overflow = "hidden"
-      }
-    }
-  }
-}
-
 /** Next index for arrow-key navigation with wraparound. -1 means "nothing focused". */
 export function getArrowKeyIndex(
   key: string,

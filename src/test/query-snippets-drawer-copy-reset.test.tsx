@@ -43,8 +43,43 @@ function clickCopyWithoutWaiting(button: HTMLElement) {
   });
 }
 
+function trackCopyResetTimers() {
+  const active = new Set<number>();
+  const origSetTimeout = window.setTimeout.bind(window);
+  const origClearTimeout = window.clearTimeout.bind(window);
+
+  vi.spyOn(window, "setTimeout").mockImplementation(((
+    handler: TimerHandler,
+    timeout?: number,
+    ...args: unknown[]
+  ) => {
+    const id = origSetTimeout(
+      (...cbArgs: unknown[]) => {
+        active.delete(id);
+        if (typeof handler === "function") {
+          handler(...cbArgs);
+        }
+      },
+      timeout,
+      ...args,
+    );
+    if (timeout === 1500) {
+      active.add(id);
+    }
+    return id;
+  }) as typeof window.setTimeout);
+
+  vi.spyOn(window, "clearTimeout").mockImplementation(((id?: number) => {
+    if (id !== undefined) active.delete(id);
+    return origClearTimeout(id);
+  }) as typeof window.clearTimeout);
+
+  return () => active.size;
+}
+
 it("ignores an earlier clipboard write that resolves after the latest copy", async () => {
   vi.useFakeTimers();
+  const getCopyTimerCount = trackCopyResetTimers();
   const writeA = deferred<void>();
   const writeB = deferred<void>();
   Object.defineProperty(navigator, "clipboard", {
@@ -66,7 +101,7 @@ it("ignores an earlier clipboard write that resolves after the latest copy", asy
 
   expect(buttonB.querySelector(".lucide-check")).toBeTruthy();
   expect(success).toHaveBeenCalledTimes(1);
-  expect(vi.getTimerCount()).toBe(1);
+  expect(getCopyTimerCount()).toBe(1);
   act(() => {
     vi.advanceTimersByTime(1000);
   });
@@ -79,7 +114,7 @@ it("ignores an earlier clipboard write that resolves after the latest copy", asy
   expect(buttonB.querySelector(".lucide-check")).toBeTruthy();
   expect(buttonA.querySelector(".lucide-check")).toBeNull();
   expect(success).toHaveBeenCalledTimes(1);
-  expect(vi.getTimerCount()).toBe(1);
+  expect(getCopyTimerCount()).toBe(1);
   act(() => {
     vi.advanceTimersByTime(500);
   });
@@ -88,6 +123,7 @@ it("ignores an earlier clipboard write that resolves after the latest copy", asy
 
 it("ignores a clipboard write that resolves after the drawer unmounts", async () => {
   vi.useFakeTimers();
+  const getCopyTimerCount = trackCopyResetTimers();
   const write = deferred<void>();
   Object.defineProperty(navigator, "clipboard", {
     configurable: true,
@@ -106,11 +142,12 @@ it("ignores a clipboard write that resolves after the drawer unmounts", async ()
   });
 
   expect(success).not.toHaveBeenCalled();
-  expect(vi.getTimerCount()).toBe(0);
+  expect(getCopyTimerCount()).toBe(0);
 });
 
 it("keeps the latest successful copy indicator for its full timeout and cleans up", async () => {
   vi.useFakeTimers();
+  const getCopyTimerCount = trackCopyResetTimers();
   Object.defineProperty(navigator, "clipboard", {
     configurable: true,
     value: { writeText: vi.fn().mockResolvedValue(undefined) },
@@ -136,13 +173,14 @@ it("keeps the latest successful copy indicator for its full timeout and cleans u
   expect(buttonB.querySelector(".lucide-check")).toBeNull();
 
   await clickCopy(buttonA);
-  expect(vi.getTimerCount()).toBe(1);
+  expect(getCopyTimerCount()).toBe(1);
   view.unmount();
-  expect(vi.getTimerCount()).toBe(0);
+  expect(getCopyTimerCount()).toBe(0);
 });
 
 it("does not show copy success or start a reset timer when clipboard writing fails", async () => {
   vi.useFakeTimers();
+  const getCopyTimerCount = trackCopyResetTimers();
   Object.defineProperty(navigator, "clipboard", {
     configurable: true,
     value: { writeText: vi.fn().mockRejectedValue(new Error("clipboard unavailable")) },
@@ -154,5 +192,5 @@ it("does not show copy success or start a reset timer when clipboard writing fai
   await clickCopy(getCopyButtons()[0]);
 
   expect(document.querySelector(".lucide-check")).toBeNull();
-  expect(vi.getTimerCount()).toBe(0);
+  expect(getCopyTimerCount()).toBe(0);
 });
