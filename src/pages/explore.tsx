@@ -7,8 +7,8 @@ import { shouldSyncUrlQuery, resolveQueryError } from "@/lib/page-logic";
 import { useInfiniteQueryEvents } from "@/lib/hooks";
 import { useQueryStore } from "@/stores/query.store";
 import { useAppStore } from "@/stores/app.store";
-import { registerLqlLanguage, LQL_LANGUAGE_ID } from "@/lib/lql/monaco-lql";
-import { registerLqlCompletionProvider } from "@/lib/lql/completion-provider";
+import { LQL_LANGUAGE_ID } from "@/lib/lql/monaco-lql";
+import { initializeLqlMonaco } from "@/lib/lql/setup";
 import { resolveMetricValue } from "@/lib/timeseries-data";
 import {
   buildLqlWhere,
@@ -256,8 +256,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   // Monaco Editor Mount
   const handleEditorDidMount: OnMount = (editor, monaco) => {
     editorRef.current = editor;
-    registerLqlLanguage(monaco);
-    registerLqlCompletionProvider(monaco);
+    initializeLqlMonaco(monaco);
 
     // Keyboard shortcut: Ctrl+Enter or Cmd+Enter to execute
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {

@@ -53,6 +53,18 @@ describe("vite dev proxy target reads .env files", () => {
     }
   });
 
+  it("proxies /database, /ws/tail, and /collectors with WebSocket upgrades enabled", async () => {
+    const proxy = (await proxyTargetsFromDotEnv("")) as Record<
+      string,
+      { target?: string; ws?: boolean }
+    >;
+    for (const route of ["/database", "/ws/tail", "/collectors", "/lql/query", "/status"]) {
+      expect(proxy[route], `missing proxy route ${route}`).toBeDefined();
+    }
+    expect(proxy["/ws/tail"]?.ws).toBe(true);
+    expect(proxy["/collectors"]?.ws).toBe(true);
+  });
+
   it("builds the target with Vite loadEnv rather than process.env", () => {
     const source = readFileSync(join(import.meta.dirname, "../../vite.config.ts"), "utf-8");
     expect(source).toContain("loadEnv(");
