@@ -68,10 +68,14 @@ export function TablePanel({ panel, onEdit, onDelete, onDuplicate, onRowClick }:
                         <TableCell key={col} className="py-1.5 px-2 font-mono text-[11px] truncate max-w-[150px]">
                           {col === "level" ? (
                             <Badge
-                              variant="outline"
+                              variant={
+                                String(val) === "error" || String(val) === "fatal"
+                                  ? "error"
+                                  : "outline"
+                              }
                               className={`text-[9px] uppercase px-1 py-0 ${
                                 String(val) === "error" || String(val) === "fatal"
-                                  ? "text-red-400 border-red-500/30"
+                                  ? ""
                                   : "text-muted-foreground"
                               }`}
                             >

@@ -7,6 +7,7 @@ import { LiveTailView } from "@/components/live/LiveTailView";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { formatMetricValue } from "@/lib/format";
 import { Badge } from "@/components/ui/badge";
+import { StatusBanner } from "@/components/ui/status-banner";
 import {
   Table,
   TableBody,
@@ -76,12 +77,8 @@ export default function CollectorPage() {
               <h1 className="text-xl font-bold tracking-tight">Collector & Live Tail</h1>
               {d?.status && (
                 <Badge
-                  variant="outline"
-                  className={`text-[10px] uppercase font-mono ${
-                    d.status === "ok"
-                      ? "text-emerald-400 border-emerald-500/30 bg-emerald-500/10"
-                      : "text-amber-400 border-amber-500/30"
-                  }`}
+                  variant={d.status === "ok" ? "success" : "warning"}
+                  className="text-[10px] uppercase font-mono"
                 >
                   {d.status}
                 </Badge>
@@ -101,7 +98,7 @@ export default function CollectorPage() {
               activeTab === "livetail" ? "bg-background shadow text-foreground" : "text-muted-foreground"
             }`}
           >
-            <Radio className="h-3.5 w-3.5 text-emerald-400 animate-pulse" />
+            <Radio className="h-3.5 w-3.5 text-status-success animate-pulse" />
             <span>Live Tail Stream</span>
           </button>
           <button
@@ -122,13 +119,13 @@ export default function CollectorPage() {
       ) : (
         <div className="space-y-6">
           {health.isError && (
-            <div role="alert" className="flex items-center gap-3 rounded-lg border border-destructive/30 bg-destructive/[0.05] p-4">
-              <AlertTriangle className="h-5 w-5 text-destructive shrink-0" />
-              <div>
-                <p className="text-sm font-medium text-destructive">Failed to load collector health</p>
-                <p className="text-xs text-muted-foreground mt-0.5">{errorMessage(health.error)}</p>
-              </div>
-            </div>
+            <StatusBanner
+              variant="error"
+              icon={<AlertTriangle className="h-5 w-5" />}
+              title="Failed to load collector health"
+              description={errorMessage(health.error)}
+              className="p-4"
+            />
           )}
 
           {/* Health Summary Cards */}
@@ -148,10 +145,10 @@ export default function CollectorPage() {
             <Card className="bg-card border-border">
               <CardContent className="p-4 space-y-1">
                 <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider flex items-center gap-1">
-                  <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
+                  <ShieldCheck className="h-3.5 w-3.5 text-status-success" />
                   Accepted
                 </span>
-                <div className="text-2xl font-bold font-mono text-emerald-400">
+                <div className="text-2xl font-bold font-mono text-status-success">
                   {formatMetricValue(d?.events_accepted, "—")}
                 </div>
               </CardContent>
@@ -160,10 +157,10 @@ export default function CollectorPage() {
             <Card className="bg-card border-border">
               <CardContent className="p-4 space-y-1">
                 <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider flex items-center gap-1">
-                  <ShieldX className="h-3.5 w-3.5 text-amber-400" />
+                  <ShieldX className="h-3.5 w-3.5 text-status-warning" />
                   Quarantined
                 </span>
-                <div className="text-2xl font-bold font-mono text-amber-400">
+                <div className="text-2xl font-bold font-mono text-status-warning">
                   {formatMetricValue(d?.events_quarantined, "0")}
                 </div>
               </CardContent>
@@ -172,10 +169,10 @@ export default function CollectorPage() {
             <Card className="bg-card border-border">
               <CardContent className="p-4 space-y-1">
                 <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider flex items-center gap-1">
-                  <Trash2 className="h-3.5 w-3.5 text-red-400" />
+                  <Trash2 className="h-3.5 w-3.5 text-status-error" />
                   DLQ Size
                 </span>
-                <div className="text-2xl font-bold font-mono text-red-400">
+                <div className="text-2xl font-bold font-mono text-status-error">
                   {formatMetricValue(d?.dlq_size, "0")}
                 </div>
               </CardContent>
@@ -216,12 +213,8 @@ export default function CollectorPage() {
                           <TableCell className="font-mono font-semibold">{sink.name}</TableCell>
                           <TableCell>
                             <Badge
-                              variant="outline"
-                              className={`text-[10px] font-mono capitalize ${
-                                healthy
-                                  ? "text-emerald-400 border-emerald-500/30"
-                                  : "text-amber-400 border-amber-500/30"
-                              }`}
+                              variant={healthy ? "success" : "warning"}
+                              className="text-[10px] font-mono capitalize"
                             >
                               {sink.status}
                             </Badge>
@@ -229,7 +222,7 @@ export default function CollectorPage() {
                           <TableCell className="text-right font-mono">
                             {sink.events_written.toLocaleString()}
                           </TableCell>
-                          <TableCell className="text-right font-mono text-red-400">
+                          <TableCell className="text-right font-mono text-status-error">
                             {sink.errors}
                           </TableCell>
                         </TableRow>

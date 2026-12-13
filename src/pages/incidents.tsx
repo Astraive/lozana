@@ -4,7 +4,7 @@ import { reconstructIncident, getIncidentGraph } from "@/lib/api/cortex";
 import { useIncidentsList } from "@/lib/hooks";
 import { isLatestRequest } from "@/lib/page-logic";
 import { IncidentWorkbench } from "@/components/cortex/IncidentWorkbench";
-import { Badge } from "@/components/ui/badge";
+import { Badge, type BadgeProps } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent } from "@/components/ui/card";
@@ -13,18 +13,20 @@ import { toast } from "sonner";
 import { RequestGuard } from "@/lib/incident-request-guard";
 import type { CortexReconstruction, IncidentGraph } from "@/types/cortex";
 
-function severityBadgeClass(severity: CortexReconstruction["severity"] | string | undefined): string {
+function severityBadgeVariant(
+  severity: CortexReconstruction["severity"] | string | undefined,
+): BadgeProps["variant"] {
   switch (severity) {
     case "critical":
-      return "text-red-400 border-red-500/30 bg-red-500/10";
+      return "error";
     case "high":
-      return "text-orange-400 border-orange-500/30 bg-orange-500/10";
+      return "high";
     case "medium":
-      return "text-amber-400 border-amber-500/30 bg-amber-500/10";
+      return "warning";
     case "low":
-      return "text-sky-400 border-sky-500/30 bg-sky-500/10";
+      return "info";
     default:
-      return "text-muted-foreground";
+      return "outline";
   }
 }
 
@@ -109,8 +111,8 @@ function RecentIncidentsPicker({
                         {incident.incident_id}
                       </span>
                       <Badge
-                        variant="outline"
-                        className={`text-[10px] capitalize font-mono ${severityBadgeClass(severity)}`}
+                        variant={severityBadgeVariant(severity)}
+                        className="text-[10px] capitalize font-mono"
                       >
                         {severity}
                       </Badge>
@@ -247,7 +249,7 @@ function IncidentWorkbenchPage({
     <div className="space-y-6 max-w-7xl pb-16">
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-border pb-4">
         <div className="flex items-center gap-3">
-          <div className="h-8 w-8 rounded-lg bg-purple-500/10 flex items-center justify-center text-purple-400">
+          <div className="h-8 w-8 rounded-lg bg-status-accent-surface border border-status-accent-border flex items-center justify-center text-status-accent">
             <BrainCircuit className="h-4 w-4" />
           </div>
           <div>

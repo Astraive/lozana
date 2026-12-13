@@ -141,7 +141,7 @@ export function SpanDetailPanel({
                 >
                   {span.service}
                 </Badge>
-                <Badge variant="outline" className="font-mono text-xs text-emerald-400 border-emerald-500/30">
+                <Badge variant="success" className="font-mono text-xs">
                   {span.duration_ms.toFixed(1)}ms
                 </Badge>
                 {span.status_code && (
@@ -190,7 +190,7 @@ export function SpanDetailPanel({
                   onReconstructCortex(span.trace_id);
                   onOpenChange(false);
                 }}
-                className="h-7 text-xs gap-1.5 text-purple-400 bg-purple-500/10 hover:bg-purple-500/20"
+                className="h-7 text-xs gap-1.5 text-status-accent bg-status-accent-surface border border-status-accent-border hover:opacity-90"
               >
                 <BrainCircuit className="h-3.5 w-3.5" />
                 Reconstruct Trace in Cortex RCA
@@ -274,7 +274,7 @@ export function SpanDetailPanel({
                         <div className="h-2 w-2 rounded-full bg-primary" />
                         <span className="font-mono font-semibold">{cp.name}</span>
                       </div>
-                      <Badge variant="outline" className="font-mono text-[10px] text-emerald-400">
+                      <Badge variant="success" className="font-mono text-[10px]">
                         +{cp.at_ms}ms
                       </Badge>
                     </div>
@@ -352,8 +352,8 @@ export function SpanDetailPanel({
 
             {/* Error & Stack */}
             <TabsContent value="errors" className="space-y-3 pt-1">
-              <div className="p-3 rounded-lg bg-red-500/10 border border-red-500/20 space-y-1.5">
-                <div className="flex items-center gap-2 text-red-400">
+              <div className="p-3 rounded-lg bg-status-error-surface border border-status-error-border space-y-1.5">
+                <div className="flex items-center gap-2 text-status-error">
                   <AlertTriangle className="h-4 w-4" />
                   <span className="font-mono font-bold text-xs">
                     {span.error_type || "Span Error"}
@@ -365,7 +365,7 @@ export function SpanDetailPanel({
               </div>
 
               {span.error_stack && (
-                <pre className="p-3 rounded bg-muted/70 text-[11px] font-mono overflow-x-auto text-red-300 border border-border/70 leading-relaxed">
+                <pre className="p-3 rounded bg-surface-code text-[11px] font-mono overflow-x-auto text-surface-code-error border border-surface-code-border leading-relaxed">
                   {span.error_stack}
                 </pre>
               )}

@@ -288,10 +288,10 @@ export default function SettingsPage() {
       {showOnboardingBanner && (
         <section
           aria-label="Collector Connection Onboarding"
-          className="w-full rounded-lg bg-violet-500/10 dark:bg-violet-950/25 border border-violet-500/30 px-4 py-3.5 flex items-center justify-between gap-3.5"
+          className="w-full rounded-lg bg-status-accent-surface border border-status-accent-border px-4 py-3.5 flex items-center justify-between gap-3.5"
         >
           <div role="status" className="flex items-start sm:items-center gap-3.5 min-w-0">
-            <div className="mt-0.5 sm:mt-0 h-8 w-8 rounded-md bg-violet-600/20 border border-violet-500/30 flex items-center justify-center text-violet-500 dark:text-violet-400 shrink-0">
+            <div className="mt-0.5 sm:mt-0 h-8 w-8 rounded-md bg-status-accent-surface border border-status-accent-border flex items-center justify-center text-status-accent shrink-0">
               <Key className="h-4 w-4" />
             </div>
             <div className="min-w-0">
@@ -302,7 +302,7 @@ export default function SettingsPage() {
                 {redirectTarget ? (
                   <>
                     A collector API key is required for this browser session. Enter your token below and save to return to{" "}
-                    <code className="font-mono text-violet-600 dark:text-violet-300 break-all">
+                    <code className="font-mono text-status-accent break-all">
                       {redirectTarget}
                     </code>
                   </>
@@ -330,7 +330,7 @@ export default function SettingsPage() {
         <Card className="bg-card border-border flex flex-col">
           <CardHeader className="pb-3">
             <CardTitle className="text-base font-semibold flex items-center gap-2">
-              <div className="h-7 w-7 rounded-md bg-blue-500/10 flex items-center justify-center text-blue-400">
+              <div className="h-7 w-7 rounded-md bg-status-info-surface border border-status-info-border flex items-center justify-center text-status-info">
                 <Key className="h-4 w-4" />
               </div>
               Collector Authentication
@@ -410,10 +410,10 @@ export default function SettingsPage() {
               {collectorTest.tested && (
                 collectorTest.ok ? (
                   <Badge
-                    variant="outline"
-                    className="gap-1.5 rounded-full text-[11px] font-medium whitespace-nowrap shrink-0 bg-emerald-500/15 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-400 border-emerald-500/30"
+                    variant="success"
+                    className="gap-1.5 rounded-full text-[11px] font-medium whitespace-nowrap shrink-0"
                   >
-                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 dark:bg-emerald-400 shrink-0" />
+                    <span className="h-1.5 w-1.5 rounded-full bg-status-success shrink-0" />
                     {collectorTest.draftKeyVerified
                       ? `${collectorTest.latencyMs}ms · Draft key verified`
                       : `${collectorTest.latencyMs}ms`}
@@ -489,7 +489,7 @@ export default function SettingsPage() {
           <CardHeader className="pb-3">
             <div className="flex items-center justify-between">
               <CardTitle className="text-base font-semibold flex items-center gap-2">
-                <div className="h-7 w-7 rounded-md bg-purple-500/10 flex items-center justify-center text-purple-400">
+                <div className="h-7 w-7 rounded-md bg-status-accent-surface border border-status-accent-border flex items-center justify-center text-status-accent">
                   <BrainCircuit className="h-4 w-4" />
                 </div>
                 Loza Cortex (:9312)
@@ -560,7 +560,7 @@ export default function SettingsPage() {
         <Card className="bg-card border-border flex flex-col">
           <CardHeader className="pb-3">
             <CardTitle className="text-base font-semibold flex items-center gap-2">
-              <div className="h-7 w-7 rounded-md bg-blue-500/10 flex items-center justify-center text-blue-400">
+              <div className="h-7 w-7 rounded-md bg-status-info-surface border border-status-info-border flex items-center justify-center text-status-info">
                 <Layers className="h-4 w-4" />
               </div>
               Environment & Tenancy
@@ -599,7 +599,7 @@ export default function SettingsPage() {
         <Card className="bg-card border-border md:col-span-2">
           <CardHeader className="pb-3">
             <CardTitle className="text-base font-semibold flex items-center gap-2">
-              <div className="h-7 w-7 rounded-md bg-emerald-500/10 flex items-center justify-center text-emerald-400">
+              <div className="h-7 w-7 rounded-md bg-status-success-surface border border-status-success-border flex items-center justify-center text-status-success">
                 <Layers className="h-4 w-4" />
               </div>
               Database Connections
@@ -654,7 +654,7 @@ export default function SettingsPage() {
       <Card className="bg-card border-border">
         <CardHeader className="pb-3">
           <CardTitle className="text-base font-semibold flex items-center gap-2">
-            <div className="h-7 w-7 rounded-md bg-amber-500/10 flex items-center justify-center text-amber-400">
+            <div className="h-7 w-7 rounded-md bg-status-warning-surface border border-status-warning-border flex items-center justify-center text-status-warning">
               <Palette className="h-4 w-4" />
             </div>
             Appearance & Refresh

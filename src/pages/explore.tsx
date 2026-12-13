@@ -31,6 +31,7 @@ import { BarChart } from "@/components/charts/BarChart";
 import { PieChart } from "@/components/charts/PieChart";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { StatusBanner } from "@/components/ui/status-banner";
 import {
   Play,
   AlignLeft,
@@ -517,7 +518,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
               <div className="flex items-center gap-3 text-xs text-muted-foreground">
                 {queryResult.data?.duration_ms !== undefined && (
                   <div className="flex items-center gap-1 font-mono">
-                    <Zap className="h-3.5 w-3.5 text-amber-400" />
+                    <Zap className="h-3.5 w-3.5 text-status-warning" />
                     <span>{queryResult.data.duration_ms}ms</span>
                   </div>
                 )}
@@ -530,17 +531,18 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
 
       {/* Diagnostics / Error Banner (LQL diagnostics and generic/network failures) */}
       {queryErrorDisplay && (
-        <div role="alert" className="p-3 rounded-lg bg-red-500/10 border border-red-500/30 text-xs space-y-1">
-          <div className="flex items-center gap-1.5 text-red-400 font-semibold">
-            <AlertTriangle className="h-4 w-4" />
-            <span>{queryErrorDisplay.title}</span>
-          </div>
+        <StatusBanner
+          variant="error"
+          icon={<AlertTriangle className="h-4 w-4" />}
+          title={queryErrorDisplay.title}
+          className="p-3"
+        >
           {queryErrorDisplay.messages.map((message, i) => (
-            <p key={i} className="font-mono text-red-300 pl-5">
+            <p key={i} className="font-mono text-status-error">
               • {message}
             </p>
           ))}
-        </div>
+        </StatusBanner>
       )}
 
       {/* Results Workspace: Facet Sidebar + Visualizations */}
@@ -573,8 +575,8 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                     onClick={() => handleRemoveQueryChip(chip.stageIndex)}
                     className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded border text-[11px] font-mono transition-colors ${
                       chip.kind === "group"
-                        ? "bg-amber-500/15 border-amber-500/40 text-amber-700 dark:text-amber-200 hover:border-amber-400"
-                        : "bg-primary/15 border-primary/40 text-foreground dark:text-violet-200 hover:border-primary/80"
+                        ? "bg-status-warning-surface border-status-warning-border text-status-warning hover:opacity-90"
+                        : "bg-status-accent-surface border-status-accent-border text-status-accent hover:opacity-90"
                     }`}
                   >
                     <span className="truncate max-w-[260px]">{chip.label}</span>

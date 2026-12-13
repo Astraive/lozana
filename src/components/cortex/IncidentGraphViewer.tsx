@@ -56,7 +56,7 @@ export function IncidentGraphViewer({ graph, onSelectNode }: IncidentGraphViewer
     <div className="bg-card border border-border rounded-xl p-4 space-y-3 shadow-sm">
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <div className="flex items-center gap-2">
-          <BrainCircuit className="h-4 w-4 text-purple-400" aria-hidden="true" />
+          <BrainCircuit className="h-4 w-4 text-status-accent" aria-hidden="true" />
           <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
             Causal Chain DAG
           </h3>
@@ -103,7 +103,7 @@ export function IncidentGraphViewer({ graph, onSelectNode }: IncidentGraphViewer
                           {idx + 1}. {node.service}
                         </span>
                         {isCulprit && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-red-500/20 border border-red-400 text-red-400 text-[10px] font-mono font-bold">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-status-error-surface border border-status-error-border text-status-error text-[10px] font-mono font-bold">
                             <AlertOctagon className="h-3 w-3" aria-hidden="true" />
                             CULPRIT
                           </span>

@@ -84,7 +84,7 @@ export function LogStreamPanel({ panel, onEdit, onDelete, onDuplicate }: LogStre
                 followBottomRef.current =
                   element.scrollHeight - element.scrollTop - element.clientHeight <= 24;
               }}
-              className="flex-1 overflow-y-auto space-y-1 font-mono text-[11px] p-1 bg-black/30 rounded border border-border/40"
+              className="flex-1 overflow-y-auto space-y-1 font-mono text-[11px] p-1 bg-surface-code rounded border border-surface-code-border"
             >
               {rows.length === 0 ? (
                 <div className="text-center py-6 text-muted-foreground">
@@ -98,22 +98,22 @@ export function LogStreamPanel({ panel, onEdit, onDelete, onDuplicate }: LogStre
                   const msg = String(r.message ?? r.event ?? JSON.stringify(r));
 
                   return (
-                    <div key={i} className="flex items-start gap-2 leading-tight py-0.5 hover:bg-white/5 rounded px-1">
+                    <div key={i} className="flex items-start gap-2 leading-tight py-0.5 hover:bg-muted/50 rounded px-1">
                       <span className="text-muted-foreground text-[10px] select-none">{time}</span>
                       <Badge
-                        variant="outline"
-                        className={`text-[9px] uppercase px-1 py-0 ${
+                        variant={
                           level === "error" || level === "fatal"
-                            ? "text-red-400 border-red-500/30"
+                            ? "error"
                             : level === "warn"
-                            ? "text-amber-400 border-amber-500/30"
-                            : "text-blue-400 border-blue-500/30"
-                        }`}
+                            ? "warning"
+                            : "info"
+                        }
+                        className="text-[9px] uppercase px-1 py-0"
                       >
                         {level}
                       </Badge>
-                      <span className="text-purple-400 text-[10px]">{service}</span>
-                      <span className="text-foreground truncate flex-1">{msg}</span>
+                      <span className="text-status-accent text-[10px]">{service}</span>
+                      <span className="text-surface-code-foreground truncate flex-1">{msg}</span>
                     </div>
                   );
                 })

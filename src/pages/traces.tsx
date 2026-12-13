@@ -212,7 +212,7 @@ export default function TracesPage() {
                       >
                         <div className="flex items-center justify-between text-xs font-mono">
                           <span className="font-semibold text-primary truncate max-w-[130px]">{tid.substring(0, 14)}…</span>
-                          <Badge variant="outline" className="text-[10px] text-emerald-400">
+                          <Badge variant="success" className="text-[10px] font-mono">
                             {dur}ms
                           </Badge>
                         </div>

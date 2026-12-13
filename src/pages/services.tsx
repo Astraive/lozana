@@ -283,16 +283,16 @@ export default function ServicesPage() {
                     )}
                   </div>
                   <Badge
-                    variant="outline"
-                    className={`text-[10px] capitalize font-mono ${
+                    variant={
                       svc.health === "failing"
-                        ? "text-red-400 border-red-500/30 bg-red-500/10"
+                        ? "error"
                         : svc.health === "degraded"
-                        ? "text-amber-400 border-amber-500/30 bg-amber-500/10"
+                        ? "warning"
                         : svc.health === "healthy"
-                        ? "text-emerald-400 border-emerald-500/30 bg-emerald-500/10"
-                        : "text-muted-foreground"
-                    }`}
+                        ? "success"
+                        : "outline"
+                    }
+                    className="text-[10px] capitalize font-mono"
                   >
                     {svc.health}
                   </Badge>
@@ -309,7 +309,7 @@ export default function ServicesPage() {
                   </div>
                   <div className="space-y-0.5">
                     <span className="text-[9px] uppercase text-muted-foreground font-semibold block">Error Rate</span>
-                    <span className={`text-xs font-bold font-mono ${svc.error_rate > 5 ? "text-red-400" : ""}`}>
+                    <span className={`text-xs font-bold font-mono ${svc.error_rate > 5 ? "text-status-error" : ""}`}>
                       {svc.error_rate}%
                     </span>
                   </div>

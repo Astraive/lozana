@@ -31,6 +31,28 @@
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
+  --color-status-error: var(--status-error);
+  --color-status-error-surface: var(--status-error-surface);
+  --color-status-error-border: var(--status-error-border);
+  --color-status-warning: var(--status-warning);
+  --color-status-warning-surface: var(--status-warning-surface);
+  --color-status-warning-border: var(--status-warning-border);
+  --color-status-success: var(--status-success);
+  --color-status-success-surface: var(--status-success-surface);
+  --color-status-success-border: var(--status-success-border);
+  --color-status-info: var(--status-info);
+  --color-status-info-surface: var(--status-info-surface);
+  --color-status-info-border: var(--status-info-border);
+  --color-status-accent: var(--status-accent);
+  --color-status-accent-surface: var(--status-accent-surface);
+  --color-status-accent-border: var(--status-accent-border);
+  --color-status-high: var(--status-high);
+  --color-status-high-surface: var(--status-high-surface);
+  --color-status-high-border: var(--status-high-border);
+  --color-surface-code: var(--surface-code);
+  --color-surface-code-foreground: var(--surface-code-foreground);
+  --color-surface-code-error: var(--surface-code-error);
+  --color-surface-code-border: var(--surface-code-border);
   --radius: var(--radius);
   /* No webfont is bundled; fall back to native system font stacks. */
   --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
@@ -77,6 +99,28 @@
   --heatmap-2: #8E6BF5;
   --heatmap-3: #B392FF;
   --heatmap-4: #DFC9FF;
+  --status-error: #F87171;
+  --status-error-surface: #260D12;
+  --status-error-border: #EF4444;
+  --status-warning: #FBBF24;
+  --status-warning-surface: #241A08;
+  --status-warning-border: #D97706;
+  --status-success: #34D399;
+  --status-success-surface: #08241C;
+  --status-success-border: #10B981;
+  --status-info: #60A5FA;
+  --status-info-surface: #0B1C30;
+  --status-info-border: #3B82F6;
+  --status-accent: #C084FC;
+  --status-accent-surface: #1D102B;
+  --status-accent-border: #A855F7;
+  --status-high: #FB923C;
+  --status-high-surface: #26150A;
+  --status-high-border: #F97316;
+  --surface-code: #040A0D;
+  --surface-code-foreground: #EEEEEE;
+  --surface-code-error: #FCA5A5;
+  --surface-code-border: #5C6E82;
 }
 
 .light {
@@ -118,6 +162,28 @@
   --heatmap-2: #7344D4;
   --heatmap-3: #571BC1;
   --heatmap-4: #3B0270;
+  --status-error: #B91C1C;
+  --status-error-surface: #FEF2F2;
+  --status-error-border: #DC2626;
+  --status-warning: #92400E;
+  --status-warning-surface: #FFFBEB;
+  --status-warning-border: #B45309;
+  --status-success: #047857;
+  --status-success-surface: #ECFDF5;
+  --status-success-border: #059669;
+  --status-info: #1D4ED8;
+  --status-info-surface: #EFF6FF;
+  --status-info-border: #2563EB;
+  --status-accent: #6D28D9;
+  --status-accent-surface: #F5F3FF;
+  --status-accent-border: #7C3AED;
+  --status-high: #9A3412;
+  --status-high-surface: #FFF7ED;
+  --status-high-border: #C2410C;
+  --surface-code: #F1F5F9;
+  --surface-code-foreground: #1A1A2E;
+  --surface-code-error: #991B1B;
+  --surface-code-border: #64748B;
 }
 
 @layer base {

@@ -200,9 +200,9 @@ export function EventDetailDrawer({
       typeof val === "number" && (key === "duration_ms" || key.endsWith("_duration_ms"));
     const valueClass = isSlowDuration
       ? val >= 1000
-        ? "text-red-400 font-semibold"
+        ? "text-status-error font-semibold"
         : val >= 300
-        ? "text-amber-300"
+        ? "text-status-warning"
         : "text-foreground"
       : "text-foreground";
 
@@ -248,14 +248,14 @@ export function EventDetailDrawer({
                   <>
                     {level && (
                       <Badge
-                        variant="outline"
-                        className={`text-xs font-mono uppercase px-2 py-0.5 ${
+                        variant={
                           level === "error" || level === "fatal"
-                            ? "bg-red-500/15 text-red-400 border-red-500/30"
+                            ? "error"
                             : level === "warn"
-                            ? "bg-amber-500/15 text-amber-400 border-amber-500/30"
-                            : "bg-blue-500/15 text-blue-400 border-blue-500/30"
-                        }`}
+                            ? "warning"
+                            : "info"
+                        }
+                        className="text-xs font-mono uppercase px-2 py-0.5"
                       >
                         {level}
                       </Badge>
@@ -266,7 +266,7 @@ export function EventDetailDrawer({
                       </Badge>
                     )}
                     {durationMs !== undefined && (
-                      <Badge variant="outline" className="font-mono text-xs text-emerald-400 border-emerald-500/30">
+                      <Badge variant="success" className="font-mono text-xs">
                         {durationMs.toFixed(1)}ms
                       </Badge>
                     )}
@@ -342,7 +342,7 @@ export function EventDetailDrawer({
                     onReconstructCortex(cortexTargetId);
                     onOpenChange(false);
                   }}
-                  className="h-7 text-xs gap-1.5 text-purple-400 bg-purple-500/10 hover:bg-purple-500/20"
+                  className="h-7 text-xs gap-1.5 text-status-accent bg-status-accent-surface border border-status-accent-border hover:opacity-90"
                 >
                   <BrainCircuit className="h-3.5 w-3.5" />
                   Reconstruct in Cortex
@@ -592,8 +592,8 @@ export function EventDetailDrawer({
             {/* TAB 4: ERROR & STACK */}
             {showErrorTab && (
               <TabsContent value="errors" className="space-y-3 pt-1">
-                <div className="p-3 rounded-lg bg-red-500/10 border border-red-500/20 space-y-2">
-                  <div className="flex items-center gap-2 text-red-400">
+                <div className="p-3 rounded-lg bg-status-error-surface border border-status-error-border space-y-2">
+                  <div className="flex items-center gap-2 text-status-error">
                     <AlertTriangle className="h-4 w-4" />
                     <span className="font-mono font-bold text-xs">
                       {String(record.error_type || "Error")} ({String(record.error_code || "UNKNOWN")})
@@ -617,14 +617,14 @@ export function EventDetailDrawer({
                         className="h-6 text-xs gap-1"
                       >
                         {copiedKey === "stack" ? (
-                          <Check className="h-3 w-3 text-emerald-500" />
+                          <Check className="h-3 w-3 text-status-success" />
                         ) : (
                           <Copy className="h-3 w-3" />
                         )}
                         Copy Stack
                       </Button>
                     </div>
-                    <pre className="p-3 rounded bg-muted/70 text-[11px] font-mono overflow-x-auto text-red-300 border border-border/70 leading-relaxed">
+                    <pre className="p-3 rounded bg-surface-code text-[11px] font-mono overflow-x-auto text-surface-code-error border border-surface-code-border leading-relaxed">
                       {String(record.error_stack)}
                     </pre>
                   </div>

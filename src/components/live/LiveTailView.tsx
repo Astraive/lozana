@@ -14,6 +14,7 @@ import { EventDetailDrawer } from "@/components/explorer/EventDetailDrawer";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { StatusBanner } from "@/components/ui/status-banner";
 import {
   Play,
   Pause,
@@ -163,24 +164,24 @@ export function LiveTailView() {
               <span
                 className={`h-2.5 w-2.5 rounded-full ${
                   status === "connected"
-                    ? "bg-emerald-400 animate-pulse"
+                    ? "bg-status-success animate-pulse"
                     : status === "connecting" || status === "reconnecting"
-                    ? "bg-amber-400 animate-ping"
+                    ? "bg-status-warning animate-ping"
                     : status === "paused"
-                    ? "bg-amber-400"
-                    : "bg-red-400"
+                    ? "bg-status-warning"
+                    : "bg-status-error"
                 }`}
               />
               <span
                 className={`text-xs font-semibold uppercase tracking-wider font-mono ${
-                  status === "error" ? "text-red-400" : ""
+                  status === "error" ? "text-status-error" : ""
                 }`}
               >
                 {status}
               </span>
             </div>
 
-            <Badge variant="outline" className="text-xs font-mono text-emerald-700 dark:text-emerald-400 border-emerald-500/30 gap-1">
+            <Badge variant="success" className="text-xs font-mono gap-1">
               <Zap className="h-3 w-3" />
               {stats.eventsPerSecond} events/sec
             </Badge>
@@ -271,7 +272,7 @@ export function LiveTailView() {
           </div>
 
           <div className="relative">
-            <Highlighter className="absolute left-2 top-2 h-3 w-3 text-amber-400" />
+            <Highlighter className="absolute left-2 top-2 h-3 w-3 text-status-warning" />
             <Input
               value={highlightKeyword}
               onChange={(e) => setHighlightKeyword(e.target.value)}
@@ -308,85 +309,83 @@ export function LiveTailView() {
 
       {/* Dismissible Inline Error Banner when buffered events are visible */}
       {showInlineErrorBanner && (
-        <div
-          role="alert"
-          className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-red-950/30 border-b border-red-900/50 text-xs flex-shrink-0"
-        >
-          <div className="flex items-center gap-2 min-w-0">
-            <AlertTriangle className="h-4 w-4 text-red-400 flex-shrink-0" />
-            <span className="text-red-200 font-medium truncate">
-              {connectionError || "Unable to connect to Collector stream."}
-            </span>
+        <StatusBanner
+          variant="error"
+          layout="strip"
+          className="flex-shrink-0"
+          icon={<AlertTriangle className="h-4 w-4" />}
+          title={connectionError || "Unable to connect to Collector stream."}
+          description={
             <span className="hidden sm:inline-block text-[11px] font-mono text-muted-foreground truncate">
               ({wsUrl})
             </span>
-          </div>
-          <div className="flex items-center gap-1.5 flex-shrink-0">
-            <Button
-              variant="destructive"
-              size="sm"
-              onClick={() => client.reconnect()}
-              className="h-6 px-2.5 text-xs gap-1"
-            >
-              <RotateCw className="h-3 w-3" />
-              Reconnect
-            </Button>
-            <Button variant="outline" size="sm" asChild className="h-6 px-2.5 text-xs">
-              <Link to="/settings">Check Settings</Link>
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label="Dismiss error"
-              onClick={() => setErrorBannerDismissed(true)}
-              className="h-6 w-6 text-muted-foreground hover:text-foreground"
-            >
-              <X className="h-3.5 w-3.5" />
-            </Button>
-          </div>
-        </div>
+          }
+          actions={
+            <>
+              <Button
+                variant="destructive"
+                size="sm"
+                onClick={() => client.reconnect()}
+                className="h-6 px-2.5 text-xs gap-1"
+              >
+                <RotateCw className="h-3 w-3" />
+                Reconnect
+              </Button>
+              <Button variant="outline" size="sm" asChild className="h-6 px-2.5 text-xs">
+                <Link to="/settings">Check Settings</Link>
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label="Dismiss error"
+                onClick={() => setErrorBannerDismissed(true)}
+                className="h-6 w-6 text-muted-foreground hover:text-foreground"
+              >
+                <X className="h-3.5 w-3.5" />
+              </Button>
+            </>
+          }
+        />
       )}
 
       {/* Real-time Streaming Event Log Stream Table */}
       <div
         ref={listRef}
-        className="flex-1 overflow-y-auto font-mono text-[11px] p-2 bg-background dark:bg-black/40 space-y-0.5"
+        className="flex-1 overflow-y-auto font-mono text-[11px] p-2 bg-background dark:bg-surface-code space-y-0.5"
       >
         {displayEvents.length === 0 ? (
           isErrorState ? (
             <div className="flex items-center justify-center h-full p-6">
-              <div
-                role="alert"
-                className="w-full max-w-md bg-red-950/20 border border-red-900/50 rounded-xl p-6 text-center shadow-lg font-sans"
+              <StatusBanner
+                variant="error"
+                layout="card"
+                icon={<AlertTriangle className="h-5 w-5" />}
+                title="Live tail connection failed"
+                description={
+                  connectionError ||
+                  "Unable to connect to Collector stream. Verify the Collector is running or review your endpoint settings."
+                }
+                actions={
+                  <>
+                    <Button
+                      variant="destructive"
+                      size="sm"
+                      onClick={() => client.reconnect()}
+                      className="gap-1.5"
+                    >
+                      <RotateCw className="h-3.5 w-3.5" />
+                      Reconnect
+                    </Button>
+                    <Button variant="outline" size="sm" asChild>
+                      <Link to="/settings">Check Settings</Link>
+                    </Button>
+                  </>
+                }
               >
-                <div className="w-10 h-10 rounded-full bg-red-500/10 border border-red-500/25 flex items-center justify-center mx-auto mb-3.5 text-red-500">
-                  <AlertTriangle className="h-5 w-5" />
-                </div>
-                <h2 className="text-base font-semibold text-foreground mb-1.5">
-                  Live tail connection failed
-                </h2>
-                <p className="text-xs text-muted-foreground leading-relaxed mb-4">
-                  {connectionError ||
-                    "Unable to connect to Collector stream. Verify the Collector is running or review your endpoint settings."}
-                </p>
-                <div className="font-mono text-[11px] text-foreground/80 bg-muted/50 dark:bg-black/40 border border-red-900/30 rounded-md px-3 py-1.5 mb-5 inline-block max-w-full break-all">
+                <div className="font-mono text-[11px] text-surface-code-foreground bg-surface-code border border-surface-code-border rounded-md px-3 py-1.5 mb-5 inline-block max-w-full break-all">
                   Endpoint: {wsUrl} (WebSocket)
                 </div>
-                <div className="flex items-center justify-center gap-2.5">
-                  <Button
-                    variant="destructive"
-                    size="sm"
-                    onClick={() => client.reconnect()}
-                    className="gap-1.5"
-                  >
-                    <RotateCw className="h-3.5 w-3.5" />
-                    Reconnect
-                  </Button>
-                  <Button variant="outline" size="sm" asChild>
-                    <Link to="/settings">Check Settings</Link>
-                  </Button>
-                </div>
-              </div>
+              </StatusBanner>
             </div>
           ) : status === "disconnected" ? (
             <div className="flex items-center justify-center h-full p-6">
@@ -403,7 +402,7 @@ export function LiveTailView() {
                 <p className="text-xs text-muted-foreground leading-relaxed mb-4">
                   {connectionError || "The live tail stream is currently disconnected."}
                 </p>
-                <div className="font-mono text-[11px] text-muted-foreground bg-muted/50 dark:bg-black/40 border border-border rounded-md px-3 py-1.5 mb-5 inline-block max-w-full break-all">
+                <div className="font-mono text-[11px] text-muted-foreground bg-surface-code border border-surface-code-border rounded-md px-3 py-1.5 mb-5 inline-block max-w-full break-all">
                   Endpoint: {wsUrl} (WebSocket)
                 </div>
                 <div className="flex items-center justify-center gap-2.5">
@@ -424,7 +423,7 @@ export function LiveTailView() {
             </div>
           ) : status === "connecting" || status === "reconnecting" ? (
             <div className="flex flex-col items-center justify-center h-full text-center space-y-2 text-muted-foreground py-20">
-              <Activity className="h-8 w-8 animate-pulse text-amber-400/70" />
+              <Activity className="h-8 w-8 animate-pulse text-status-warning" />
               <p className="text-xs">Connecting to Collector stream...</p>
               <span className="text-[10px] text-muted-foreground font-mono">
                 Endpoint: {wsUrl} (WebSocket)
@@ -466,13 +465,13 @@ export function LiveTailView() {
                   setSelectedEvent(evt);
                   setDrawerOpen(true);
                 }}
-                className={`flex items-center gap-2 py-1 px-2 rounded cursor-pointer transition-colors hover:bg-white/10 ${
+                className={`flex items-center gap-2 py-1 px-2 rounded cursor-pointer transition-colors hover:bg-muted/50 ${
                   isHighlighted
-                    ? "bg-amber-500/20 text-amber-200 border-l-2 border-amber-400"
+                    ? "bg-status-warning-surface text-status-warning border-l-2 border-status-warning-border"
                     : level === "error" || level === "fatal"
-                    ? "bg-red-500/10 text-red-300"
+                    ? "bg-status-error-surface text-status-error"
                     : level === "warn"
-                    ? "bg-amber-500/5 text-amber-300"
+                    ? "bg-status-warning-surface text-status-warning"
                     : "text-foreground/90"
                 }`}
               >
@@ -481,19 +480,19 @@ export function LiveTailView() {
                 </span>
 
                 <Badge
-                  variant="outline"
-                  className={`text-[9px] uppercase px-1 py-0 flex-shrink-0 ${
+                  variant={
                     level === "error" || level === "fatal"
-                      ? "text-red-400 border-red-500/30 bg-red-500/10"
+                      ? "error"
                       : level === "warn"
-                      ? "text-amber-400 border-amber-500/30 bg-amber-500/10"
-                      : "text-blue-400 border-blue-500/30 bg-blue-500/10"
-                  }`}
+                      ? "warning"
+                      : "info"
+                  }
+                  className="text-[9px] uppercase px-1 py-0 flex-shrink-0"
                 >
                   {level}
                 </Badge>
 
-                <span className="text-purple-400 font-semibold truncate flex-shrink-0 w-28">
+                <span className="text-status-accent font-semibold truncate flex-shrink-0 w-28">
                   {service}
                 </span>
 
@@ -506,7 +505,7 @@ export function LiveTailView() {
                 )}
 
                 {dur !== undefined && (
-                  <Badge variant="outline" className="text-[9px] font-mono text-emerald-400 flex-shrink-0">
+                  <Badge variant="success" className="text-[9px] font-mono flex-shrink-0">
                     {dur.toFixed(0)}ms
                   </Badge>
                 )}

@@ -176,26 +176,26 @@ export const TraceWaterfall = memo(function TraceWaterfall({
 
             {span.status_code && (
               <Badge
-                variant="outline"
-                className={`text-[9px] h-4 px-1 font-mono mr-1.5 ${
+                variant={
                   span.status_code >= 500
-                    ? "text-red-400 border-red-500/40 bg-red-500/10"
+                    ? "error"
                     : span.status_code >= 400
-                    ? "text-amber-400 border-amber-500/40 bg-amber-500/10"
-                    : "text-emerald-400 border-emerald-500/40 bg-emerald-500/10"
-                }`}
+                    ? "warning"
+                    : "success"
+                }
+                className="text-[9px] h-4 px-1 font-mono mr-1.5"
               >
                 {span.status_code}
               </Badge>
             )}
 
             {(span.level === "error" || span.level === "fatal" || span.error_type) && (
-              <AlertTriangle className="h-3.5 w-3.5 text-red-400 flex-shrink-0 mr-1" />
+              <AlertTriangle className="h-3.5 w-3.5 text-status-error flex-shrink-0 mr-1" />
             )}
 
             {isCritical && (
               <span title="Critical Path" className="flex items-center">
-                <Flame className="h-3.5 w-3.5 text-amber-400 flex-shrink-0 mr-1" />
+                <Flame className="h-3.5 w-3.5 text-status-warning flex-shrink-0 mr-1" />
               </span>
             )}
           </div>
@@ -261,7 +261,7 @@ export const TraceWaterfall = memo(function TraceWaterfall({
               </code>
             </div>
 
-            <Badge variant="outline" className="font-mono text-xs text-emerald-400 border-emerald-500/30">
+            <Badge variant="success" className="font-mono text-xs">
               <Clock className="h-3 w-3 mr-1" />
               {traceTree.total_duration_ms.toFixed(1)}ms total
             </Badge>
@@ -288,7 +288,7 @@ export const TraceWaterfall = memo(function TraceWaterfall({
               size="sm"
               onClick={() => setHighlightCriticalPath((p) => !p)}
               className={`h-7 text-xs gap-1.5 ${
-                highlightCriticalPath ? "bg-amber-500/20 text-amber-400 border-amber-500/40" : ""
+                highlightCriticalPath ? "bg-status-warning-surface text-status-warning border-status-warning-border" : ""
               }`}
             >
               <Flame className="h-3.5 w-3.5" />

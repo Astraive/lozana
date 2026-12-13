@@ -6,6 +6,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { StatusBanner } from "@/components/ui/status-banner";
 import {
   Search,
   BrainCircuit,
@@ -113,7 +114,7 @@ export default function ErrorsPage() {
       {/* Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-border pb-4">
         <div className="flex items-center gap-3">
-          <div className="h-8 w-8 rounded-lg bg-red-500/10 flex items-center justify-center text-red-400">
+          <div className="h-8 w-8 rounded-lg bg-status-error-surface border border-status-error-border flex items-center justify-center text-status-error">
             <Bug className="h-4 w-4" />
           </div>
           <div>
@@ -151,7 +152,7 @@ export default function ErrorsPage() {
             ) : errorQuery.isError ? (
               <div className="text-2xl font-bold font-mono text-muted-foreground">--</div>
             ) : (
-              <div className="text-2xl font-bold font-mono text-red-400">{rows.length}</div>
+              <div className="text-2xl font-bold font-mono text-status-error">{rows.length}</div>
             )}
           </CardContent>
         </Card>
@@ -170,7 +171,7 @@ export default function ErrorsPage() {
             ) : errorQuery.isError ? (
               <div className="text-2xl font-bold font-mono text-muted-foreground">--</div>
             ) : (
-              <div className="text-2xl font-bold font-mono text-purple-400">
+              <div className="text-2xl font-bold font-mono text-status-accent">
                 {errorGroups.length}
               </div>
             )}
@@ -191,7 +192,7 @@ export default function ErrorsPage() {
             ) : errorQuery.isError ? (
               <div className="text-2xl font-bold font-mono text-muted-foreground">--</div>
             ) : (
-              <div className="text-2xl font-bold font-mono text-amber-400">
+              <div className="text-2xl font-bold font-mono text-status-warning">
                 {new Set(errorGroups.map((g) => g.service)).size}
               </div>
             )}
@@ -212,10 +213,12 @@ export default function ErrorsPage() {
             Loading error events…
           </div>
         ) : errorQuery.isError ? (
-          <div role="alert" className="p-12 text-center text-xs border border-destructive/30 rounded-xl bg-destructive/[0.05]">
-            <p className="font-semibold text-destructive">Failed to load error events</p>
-            <p className="mt-1 text-muted-foreground">{errorMessage(errorQuery.error)}</p>
-          </div>
+          <StatusBanner
+            variant="error"
+            className="p-12 text-center rounded-xl"
+            title="Failed to load error events"
+            description={errorMessage(errorQuery.error)}
+          />
         ) : filteredGroups.length === 0 ? (
           <div className="p-12 text-center text-xs text-muted-foreground border border-dashed border-border rounded-xl bg-card/40">
             No error groups matching search query.
@@ -266,7 +269,7 @@ export default function ErrorsPage() {
 
                     <div className="flex items-center gap-3 flex-shrink-0">
                       <div className="text-right">
-                        <div className="font-mono font-bold text-sm text-red-400">
+                        <div className="font-mono font-bold text-sm text-status-error">
                           {group.count} events
                         </div>
                         <div className="text-[10px] text-muted-foreground font-mono">
@@ -306,14 +309,14 @@ export default function ErrorsPage() {
                               className="h-6 text-xs gap-1"
                             >
                               {copiedKey === group.fingerprint ? (
-                                <Check className="h-3 w-3 text-emerald-500" />
+                                <Check className="h-3 w-3 text-status-success" />
                               ) : (
                                 <Copy className="h-3 w-3" />
                               )}
                               Copy
                             </Button>
                           </div>
-                          <pre className="p-3 rounded-lg bg-black/40 text-[11px] font-mono text-red-300 overflow-x-auto border border-border/70 leading-relaxed">
+                          <pre className="p-3 rounded-lg bg-surface-code text-[11px] font-mono text-surface-code-error overflow-x-auto border border-surface-code-border leading-relaxed">
                             {String(sample.error_stack)}
                           </pre>
                         </div>

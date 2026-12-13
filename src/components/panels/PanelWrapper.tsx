@@ -133,7 +133,7 @@ export function PanelWrapper({
         <div className="flex items-center gap-1.5 shrink-0">
           {queryResult.data?.duration_ms !== undefined && (
             <span className="text-[10px] font-mono text-muted-foreground/80 flex items-center gap-0.5 mr-0.5">
-              <Zap className="h-2.5 w-2.5 text-amber-400" aria-hidden="true" />
+              <Zap className="h-2.5 w-2.5 text-status-warning" aria-hidden="true" />
               {queryResult.data.duration_ms}ms
             </span>
           )}
