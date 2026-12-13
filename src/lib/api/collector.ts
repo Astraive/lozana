@@ -52,11 +52,12 @@ function formatUptimeSeconds(seconds: number): string {
   return parts.join(" ");
 }
 
-export async function getCollectorHealth(): Promise<CollectorHealth> {
+export async function getCollectorHealth(signal?: AbortSignal): Promise<CollectorHealth> {
+  const init = signal ? { signal } : undefined;
   const [statusRaw, sinksRes, dlqRes] = await Promise.all([
-    fetchJSON<RawCollectorStatus>("/status"),
-    fetchJSON<{ sinks?: SinkHealth[] }>("/sinks").catch(() => null),
-    fetchJSON<RawDlqResponse>("/dlq").catch(() => null),
+    fetchJSON<RawCollectorStatus>("/status", init),
+    fetchJSON<{ sinks?: SinkHealth[] }>("/sinks", init).catch(() => null),
+    fetchJSON<RawDlqResponse>("/dlq", init).catch(() => null),
   ]);
 
   const accepted = asFiniteNumber(statusRaw.ingest?.accepted) ?? asFiniteNumber(statusRaw.events_accepted) ?? 0;
@@ -99,8 +100,8 @@ export async function getCollectorHealth(): Promise<CollectorHealth> {
   };
 }
 
-export async function getCollectorVersion(): Promise<{ version: string; build: string }> {
-  return fetchJSON<{ version: string; build: string }>("/version");
+export async function getCollectorVersion(signal?: AbortSignal): Promise<{ version: string; build: string }> {
+  return fetchJSON<{ version: string; build: string }>("/version", signal ? { signal } : undefined);
 }
 
 function normalizeReadyPayload(raw: { status?: string; ready?: boolean }): CollectorReadyStatus {
@@ -117,9 +118,12 @@ function normalizeReadyPayload(raw: { status?: string; ready?: boolean }): Colle
   };
 }
 
-export async function getCollectorReady(): Promise<CollectorReadyStatus> {
+export async function getCollectorReady(signal?: AbortSignal): Promise<CollectorReadyStatus> {
   try {
-    const raw = await fetchJSON<{ status?: string; ready?: boolean }>("/ready");
+    const raw = await fetchJSON<{ status?: string; ready?: boolean }>(
+      "/ready",
+      signal ? { signal } : undefined
+    );
     return normalizeReadyPayload(raw);
   } catch (error) {
     if (error instanceof ApiError && error.status === 503 && error.body) {
@@ -136,10 +140,10 @@ export async function getCollectorReady(): Promise<CollectorReadyStatus> {
   }
 }
 
-export async function getCollectorSchema(): Promise<CollectorSchema> {
-  return fetchJSON<CollectorSchema>("/schema");
+export async function getCollectorSchema(signal?: AbortSignal): Promise<CollectorSchema> {
+  return fetchJSON<CollectorSchema>("/schema", signal ? { signal } : undefined);
 }
 
-export async function getCollectorSinks(): Promise<{ sinks: SinkHealth[] }> {
-  return fetchJSON<{ sinks: SinkHealth[] }>("/sinks");
+export async function getCollectorSinks(signal?: AbortSignal): Promise<{ sinks: SinkHealth[] }> {
+  return fetchJSON<{ sinks: SinkHealth[] }>("/sinks", signal ? { signal } : undefined);
 }

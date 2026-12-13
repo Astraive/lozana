@@ -67,6 +67,7 @@ export const queryClient = new QueryClient({
 attachQueryCacheEviction(queryClient, MAX_QUERY_CACHE_ENTRIES);
 
 export function removeScopeQueries(): void {
+  void queryClient.cancelQueries({ queryKey: ["scope"] });
   queryClient.removeQueries({ queryKey: ["scope"] });
 }
 

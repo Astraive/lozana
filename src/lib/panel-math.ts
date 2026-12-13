@@ -6,6 +6,8 @@
  * in isolation without pulling in the whole UI dependency tree.
  */
 
+export const MAX_HEATMAP_AXIS_LABELS = 50;
+
 export interface HeatmapData {
   xLabels: string[];
   yLabels: string[];
@@ -92,6 +94,8 @@ export function getHeatmapValueRange(data: HeatmapPoint[]): { min: number; max: 
 export function buildHeatmapData(rows: Record<string, unknown>[]): HeatmapData | null {
   const xLabels: string[] = [];
   const yLabels: string[] = [];
+  const seenX = new Set<string>();
+  const seenY = new Set<string>();
   const values = new Map<string, number>();
   let maxValue = 0;
 
@@ -115,8 +119,14 @@ export function buildHeatmapData(rows: Record<string, unknown>[]): HeatmapData |
     const key = `${y}\u0000${x}`;
     if (values.has(key)) return null;
     values.set(key, value);
-    if (!xLabels.includes(x)) xLabels.push(x);
-    if (!yLabels.includes(y)) yLabels.push(y);
+    if (!seenX.has(x)) {
+      seenX.add(x);
+      xLabels.push(x);
+    }
+    if (!seenY.has(y)) {
+      seenY.add(y);
+      yLabels.push(y);
+    }
     maxValue = Math.max(maxValue, value);
   }
 
