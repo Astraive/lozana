@@ -107,10 +107,10 @@ vi.mock("@/lib/api/events", () => ({
 import QueriesPage from "@/pages/queries";
 import ExplorePage from "@/pages/explore";
 import { LqlEditor } from "@/components/lql/LqlEditor";
+import { ThemeProvider } from "@/components/layout/theme-provider";
 import { useQueryStore } from "@/stores/query.store";
 import { useSavedQueriesStore } from "@/stores/saved-queries.store";
 import { useDashboardStore } from "@/stores/dashboard.store";
-import { useAppStore } from "@/stores/app.store";
 
 const initialQueryState = {
   tabs: [{ id: "tab-1", title: "Error Triage", query: 'from events | where level = "error"' }],
@@ -129,7 +129,7 @@ describe("Saved Queries decoupling and shared Monaco dialog", () => {
     useQueryStore.setState(initialQueryState);
     useSavedQueriesStore.setState({ queries: [] });
     useDashboardStore.setState(initialDashboardState, true);
-    useAppStore.setState({ theme: "dark" });
+    localStorage.removeItem("lozana-theme");
   });
 
   afterEach(() => {
@@ -137,20 +137,54 @@ describe("Saved Queries decoupling and shared Monaco dialog", () => {
     useQueryStore.setState(initialQueryState);
     useSavedQueriesStore.setState({ queries: [] });
     useDashboardStore.setState(initialDashboardState, true);
+    localStorage.removeItem("lozana-theme");
   });
 
   it("registers LQL language & completion provider on mount and matches app theme", () => {
-    useAppStore.setState({ theme: "light" });
-    const { rerender } = render(<LqlEditor value="from events" onChange={() => {}} />);
+    const originalMatchMedia = window.matchMedia;
+    Object.defineProperty(window, "matchMedia", {
+      writable: true,
+      configurable: true,
+      value: vi.fn(() => ({
+        matches: true,
+        media: "(prefers-color-scheme: dark)",
+        onchange: null,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    });
 
-    expect(registerLqlLanguageMock).toHaveBeenCalled();
-    expect(registerLqlCompletionProviderMock).toHaveBeenCalled();
-    expect(screen.getByTestId("monaco-lql-editor").getAttribute("data-language")).toBe("lql");
-    expect(screen.getByTestId("monaco-lql-editor").getAttribute("data-theme")).toBe("lozana-light");
+    try {
+      localStorage.setItem("lozana-theme", "light");
+      const { unmount } = render(
+        <ThemeProvider>
+          <LqlEditor value="from events" onChange={() => {}} />
+        </ThemeProvider>
+      );
 
-    useAppStore.setState({ theme: "dark" });
-    rerender(<LqlEditor value="from events" onChange={() => {}} />);
-    expect(screen.getByTestId("monaco-lql-editor").getAttribute("data-theme")).toBe("lozana-dark");
+      expect(registerLqlLanguageMock).toHaveBeenCalled();
+      expect(registerLqlCompletionProviderMock).toHaveBeenCalled();
+      expect(screen.getByTestId("monaco-lql-editor").getAttribute("data-language")).toBe("lql");
+      expect(screen.getByTestId("monaco-lql-editor").getAttribute("data-theme")).toBe("lozana-light");
+
+      unmount();
+      localStorage.setItem("lozana-theme", "dark");
+      render(
+        <ThemeProvider>
+          <LqlEditor value="from events" onChange={() => {}} />
+        </ThemeProvider>
+      );
+      expect(screen.getByTestId("monaco-lql-editor").getAttribute("data-theme")).toBe("lozana-dark");
+    } finally {
+      Object.defineProperty(window, "matchMedia", {
+        writable: true,
+        configurable: true,
+        value: originalMatchMedia,
+      });
+    }
   });
 
   it("creates, edits, and deletes saved queries on /queries without mutating dashboards", () => {

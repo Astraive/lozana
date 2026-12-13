@@ -1,86 +1,106 @@
-import { useCallback } from "react";
+import { useEffect, useRef } from "react";
 import Editor, { type BeforeMount, type OnMount } from "@monaco-editor/react";
 import type * as MonacoType from "monaco-editor";
-import { useAppStore } from "@/stores/app.store";
-import { registerLqlLanguage, LQL_LANGUAGE_ID } from "@/lib/lql/monaco-lql";
-import { registerLqlCompletionProvider } from "@/lib/lql/completion-provider";
+import { useTheme } from "@/components/layout/theme-provider";
+import { LQL_LANGUAGE_ID } from "@/lib/lql/monaco-lql";
+import { initializeLqlMonaco } from "@/lib/lql/setup";
 
 export interface LqlEditorProps {
   value: string;
   onChange?: (value: string) => void;
+  onExecute?: () => void;
+  onMount?: OnMount;
   height?: string | number;
   className?: string;
-  onMount?: OnMount;
   options?: MonacoType.editor.IStandaloneEditorConstructionOptions;
   readOnly?: boolean;
   getCustomAttributes?: () => string[];
 }
 
-function resolveMonacoTheme(theme: "dark" | "light" | "system"): "lozana-light" | "lozana-dark" {
-  if (theme === "light") return "lozana-light";
-  if (theme === "system" && typeof window !== "undefined" && typeof window.matchMedia === "function") {
-    return window.matchMedia("(prefers-color-scheme: dark)").matches
-      ? "lozana-dark"
-      : "lozana-light";
-  }
-  return "lozana-dark";
+const DEFAULT_OPTIONS: MonacoType.editor.IStandaloneEditorConstructionOptions = {
+  minimap: { enabled: false },
+  fontSize: 13,
+  lineNumbers: "on",
+  lineNumbersMinChars: 3,
+  scrollBeyondLastLine: false,
+  wordWrap: "on",
+  automaticLayout: true,
+  padding: { top: 6, bottom: 6 },
+  suggestOnTriggerCharacters: true,
+  fixedOverflowWidgets: true,
+};
+
+export function resolveMonacoLqlTheme(resolvedTheme: "dark" | "light"): "lozana-dark" | "lozana-light" {
+  return resolvedTheme === "light" ? "lozana-light" : "lozana-dark";
 }
 
 export function LqlEditor({
   value,
   onChange,
+  onExecute,
+  onMount,
   height = "100%",
   className,
-  onMount,
   options,
-  readOnly = false,
+  readOnly,
   getCustomAttributes,
 }: LqlEditorProps) {
-  const theme = useAppStore((state) => state.theme);
-  const monacoTheme = resolveMonacoTheme(theme);
+  const { resolvedTheme } = useTheme();
+  const monacoTheme = resolveMonacoLqlTheme(resolvedTheme);
 
-  const handleBeforeMount: BeforeMount = useCallback(
-    (monaco) => {
-      registerLqlLanguage(monaco);
-      registerLqlCompletionProvider(monaco, getCustomAttributes);
-    },
-    [getCustomAttributes]
+  const onExecuteRef = useRef(onExecute);
+  useEffect(() => {
+    onExecuteRef.current = onExecute;
+  }, [onExecute]);
+
+  const handleBeforeMount: BeforeMount = (monaco) => {
+    initializeLqlMonaco(monaco, getCustomAttributes);
+  };
+
+  const handleMount: OnMount = (editor, monaco) => {
+    initializeLqlMonaco(monaco, getCustomAttributes);
+    if (typeof editor?.addCommand === "function" && monaco?.KeyMod && monaco?.KeyCode) {
+      editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
+        onExecuteRef.current?.();
+      });
+    }
+    onMount?.(editor, monaco);
+  };
+
+  const mergedOptions: MonacoType.editor.IStandaloneEditorConstructionOptions = {
+    ...DEFAULT_OPTIONS,
+    ...(readOnly !== undefined ? { readOnly } : {}),
+    ...options,
+  };
+
+  const editorElement = (
+    <Editor
+      height={height}
+      language={LQL_LANGUAGE_ID}
+      theme={monacoTheme}
+      value={value}
+      onChange={(val) => onChange?.(val ?? "")}
+      beforeMount={handleBeforeMount}
+      onMount={handleMount}
+      loading={
+        <div
+          aria-busy="true"
+          className="h-full w-full bg-editor-surface text-muted-foreground flex items-center px-3 font-mono text-xs"
+        >
+          Loading LQL editor...
+        </div>
+      }
+      options={mergedOptions}
+    />
   );
 
-  const handleMount: OnMount = useCallback(
-    (editor, monaco) => {
-      registerLqlLanguage(monaco);
-      registerLqlCompletionProvider(monaco, getCustomAttributes);
-      onMount?.(editor, monaco);
-    },
-    [getCustomAttributes, onMount]
-  );
+  if (className) {
+    return (
+      <div className={className} style={typeof height === "number" ? { height } : undefined}>
+        {editorElement}
+      </div>
+    );
+  }
 
-  return (
-    <div className={className} style={typeof height === "number" ? { height } : undefined}>
-      <Editor
-        height={height}
-        language={LQL_LANGUAGE_ID}
-        theme={monacoTheme}
-        value={value}
-        onChange={(val) => onChange?.(val ?? "")}
-        beforeMount={handleBeforeMount}
-        onMount={handleMount}
-        options={{
-          minimap: { enabled: false },
-          fontSize: 13,
-          lineNumbers: "on",
-          lineNumbersMinChars: 3,
-          scrollBeyondLastLine: false,
-          wordWrap: "on",
-          automaticLayout: true,
-          padding: { top: 8, bottom: 8 },
-          suggestOnTriggerCharacters: true,
-          fixedOverflowWidgets: true,
-          readOnly,
-          ...options,
-        }}
-      />
-    </div>
-  );
+  return editorElement;
 }
