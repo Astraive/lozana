@@ -192,6 +192,7 @@ export const ExploreQueryEditor = memo(
               height="100%"
               language={LQL_LANGUAGE_ID}
               theme={theme === "light" ? "lozana-light" : "lozana-dark"}
+              value={storeQuery}
               defaultValue={storeQuery}
               onChange={handleChange}
               onMount={handleEditorDidMount}

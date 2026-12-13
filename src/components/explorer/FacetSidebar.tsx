@@ -298,7 +298,7 @@ export const FacetSidebar = memo(function FacetSidebar({
                         title={isPinned ? "Unpin facet" : "Pin facet"}
                         onClick={() => onTogglePinFacet(group.key)}
                         className={`p-0.5 rounded hover:bg-muted ${
-                          isPinned ? "text-primary" : "text-muted-foreground"
+                          isPinned ? "text-primary bg-primary/15" : "text-muted-foreground"
                         }`}
                       >
                         <Pin className="h-3 w-3" />

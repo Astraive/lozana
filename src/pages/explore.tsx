@@ -13,11 +13,20 @@ import {
   extractLqlQueryChips,
   removeLqlStageAt,
   clearLqlFilterAndGroupStages,
+  applyTimeRangeToLql,
 } from "@/lib/lql/query-contract";
 import {
   ExploreQueryEditor,
   type ExploreQueryEditorHandle,
 } from "@/components/lql/ExploreQueryEditor";
+import {
+  parseTimeRangeFromSearchParams,
+  timeRangeEquals,
+  writeTimeRangeToSearchParams,
+  type TimeRange,
+} from "@/lib/time-range";
+import { TimeRangePicker } from "@/components/common/TimeRangePicker";
+import { AutoRefreshControl } from "@/components/common/AutoRefreshControl";
 import { VisualQueryBuilder } from "@/components/lql/VisualQueryBuilder";
 import { QuerySnippetsDrawer } from "@/components/lql/QuerySnippetsDrawer";
 import { QueryHistoryDrawer } from "@/components/lql/QueryHistoryDrawer";
@@ -65,18 +74,22 @@ export default function ExplorePage() {
 }
 
 function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
-  const [, setSearchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const theme = useAppStore((s) => s.theme);
   const activeDatabaseConnection = useAppStore((s) => s.activeDatabaseConnection);
   const setActiveDatabaseConnection = useAppStore((s) => s.setActiveDatabaseConnection);
+  const timeRange = useAppStore((s) => s.timeRange);
+  const setTimeRange = useAppStore((s) => s.setTimeRange);
 
   const tabs = useQueryStore((s) => s.tabs);
   const activeTabId = useQueryStore((s) => s.activeTabId);
+  const pinnedFacets = useQueryStore((s) => s.pinnedFacets);
   const addTab = useQueryStore((s) => s.addTab);
   const closeTab = useQueryStore((s) => s.closeTab);
   const setActiveTabId = useQueryStore((s) => s.setActiveTabId);
   const updateActiveTabQuery = useQueryStore((s) => s.updateActiveTabQuery);
+  const togglePinFacet = useQueryStore((s) => s.togglePinFacet);
   const addHistoryEntry = useQueryStore((s) => s.addHistoryEntry);
   const saveQuery = useQueryStore((s) => s.saveQuery);
 
@@ -122,9 +135,45 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   useEffect(() => {
     listDatabaseConnections().then(setDatabaseConnections).catch(() => setDatabaseConnections([]));
   }, []);
+
+  // Synchronize global time range with URL search params without remounting Monaco.
+  // Reads live store state via getState() so React StrictMode double-effects remain idempotent.
+  useEffect(() => {
+    const urlRange = parseTimeRangeFromSearchParams(searchParams);
+    const current = useAppStore.getState().timeRange;
+    if (urlRange) {
+      if (!timeRangeEquals(current, urlRange)) {
+        setTimeRange(urlRange);
+      }
+      return;
+    }
+    setSearchParams(
+      (prev) => writeTimeRangeToSearchParams(prev, current),
+      { replace: true },
+    );
+  }, [searchParams, setSearchParams, setTimeRange]);
+
+  const handleTimeRangeChange = useCallback(
+    (nextRange: TimeRange) => {
+      setTimeRange(nextRange);
+      setSearchParams(
+        (prev) => writeTimeRangeToSearchParams(prev, nextRange),
+        { replace: true },
+      );
+    },
+    [setTimeRange, setSearchParams],
+  );
+
+  // Scope LQL with the active global time range at execution time without
+  // mutating the raw query text inside the Monaco editor.
+  const scopedExecution = useMemo(
+    () => applyTimeRangeToLql(submittedQuery, timeRange),
+    [submittedQuery, timeRange],
+  );
+
   const queryResult = useQueryEvents(
-    submittedQuery,
-    {},
+    scopedExecution.query,
+    scopedExecution.parameters,
     1000,
     queryEnabled,
     activeDatabaseConnection || undefined
@@ -160,9 +209,13 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
       }
       setSubmittedQuery(current);
       setQueryEnabled(true);
-      setSearchParams({ q: current });
+      setSearchParams((prev) => {
+        const next = writeTimeRangeToSearchParams(prev, timeRange);
+        next.set("q", current);
+        return next;
+      });
     },
-    [setSearchParams, updateActiveTabQuery],
+    [setSearchParams, updateActiveTabQuery, timeRange],
   );
 
   // Record history on successful/failed query result
@@ -188,7 +241,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
 
   const activeQueryChips = useMemo(() => extractLqlQueryChips(activeQuery), [activeQuery]);
 
-  // Filter injection from Facet Sidebar
+  // Stage-aware filter & group-by injection (FacetSidebar, EventDataGrid, EventDetailDrawer)
   const handleAddFilterFromFacet = useCallback(
     (field: string, operator: "=" | "!=", value: string) => {
       let filterClause: string;
@@ -487,6 +540,17 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
               Compare ({diffEvents.length})
             </Button>
           )}
+
+          <div className="h-5 w-px bg-border mx-0.5" aria-hidden="true" />
+
+          <TimeRangePicker value={timeRange} onChange={handleTimeRangeChange} />
+
+          <AutoRefreshControl
+            onRefresh={() => {
+              void queryResult.refetch();
+            }}
+            isRefreshing={queryResult.isFetching}
+          />
         </div>
       </div>
 
@@ -539,6 +603,8 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
           events={rows}
           onAddFilter={handleAddFilterFromFacet}
           onGroupBy={handleGroupByFromFacet}
+          pinnedFacets={pinnedFacets}
+          onTogglePinFacet={togglePinFacet}
         />
 
         {/* Center Results Container */}
@@ -632,6 +698,8 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                 columns={columns}
                 onSelectEvent={handleSelectEvent}
                 onViewTrace={handleViewTrace}
+                onFilterByValue={handleAddFilterFromFacet}
+                onGroupBy={handleGroupByFromFacet}
                 selectedEventId={selectedEvent ? getStableRowKey(selectedEvent) : undefined}
                 selectedForDiff={diffEvents}
                 onToggleDiffSelect={handleToggleDiff}
@@ -706,6 +774,8 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
         onViewTrace={handleViewTrace}
         onReconstructCortex={handleReconstructCortex}
         onAddToDiff={handleToggleDiff}
+        onAddFilter={handleAddFilterFromFacet}
+        onGroupBy={handleGroupByFromFacet}
       />
 
       <EventDiffModal
