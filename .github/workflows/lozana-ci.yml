@@ -27,6 +27,9 @@ jobs:
       - name: Check env var docs/code agreement
         run: bun run check:env
 
+      - name: Check documentation consistency
+        run: bun run check:docs
+
       - name: Check LQL manifest integrity
         run: bun run check:lql-manifest
 
