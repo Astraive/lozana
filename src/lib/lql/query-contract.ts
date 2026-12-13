@@ -1,3 +1,11 @@
+import {
+  findTopLevelWord,
+  hasUnclosedLineComment,
+  scanLql,
+  splitTopLevelByDelimiter,
+  stripLqlLineComments,
+} from "./scanner";
+
 export const LQL_QUERY_CONTRACT_VERSION = "0.4";
 
 export type QueryOperator = "=" | "!=" | "contains" | ">" | "<" | ">=" | "<=";
@@ -137,6 +145,18 @@ export function buildLqlServiceFilter(service: string): string {
   return `where service = ${lqlStringLiteral(service)}`;
 }
 
+const STAGE_KEYWORD_ALIASES: Record<string, string> = {
+  order: "sort",
+  skip: "offset",
+  select: "project",
+  time_series: "timeseries",
+};
+
+function canonicalizeStageKeyword(keyword: string): string {
+  const lower = keyword.toLowerCase();
+  return STAGE_KEYWORD_ALIASES[lower] ?? lower;
+}
+
 const WHERE_BOUNDARY_STAGES = new Set([
   "summarize",
   "timeseries",
@@ -158,9 +178,11 @@ const GROUP_BY_BOUNDARY_STAGES = new Set([
 ]);
 
 function getStageKeyword(stage: string): string {
-  const cleaned = stage.trim().replace(/^(?:\/\/[^\n]*\n\s*)+/, "").trim();
-  const match = cleaned.match(/^([A-Za-z_][A-Za-z0-9_]*)\b/);
-  return match ? match[1].toLowerCase() : "";
+  for (const token of scanLql(stage)) {
+    if (token.type === "whitespace" || token.type === "comment") continue;
+    return token.type === "word" ? canonicalizeStageKeyword(token.text) : "";
+  }
+  return "";
 }
 
 function splitPipelineStages(query: string): string[] {
@@ -169,16 +191,35 @@ function splitPipelineStages(query: string): string[] {
     .filter((stage) => stage.length > 0);
 }
 
+function joinPipelineStages(stages: string[]): string {
+  if (stages.length === 0) return "";
+  let result = stages[0];
+  for (let i = 1; i < stages.length; i += 1) {
+    const separator = hasUnclosedLineComment(stages[i - 1]) ? "\n| " : " | ";
+    result += `${separator}${stages[i]}`;
+  }
+  return result;
+}
+
 /**
- * Filter a `sort` stage after a `summarize` stage so that sort keys referencing
- * columns dropped by the aggregation are removed. Returns `null` if no valid
- * sort keys remain.
+ * Filter a `sort` (or `order`) stage after a `summarize` stage so that sort keys
+ * referencing columns dropped by the aggregation are removed. Returns `null` if
+ * no valid sort keys remain.
  */
 function filterPostSummarizeSortStage(stage: string, allowedColumns: Set<string>): string | null {
-  const match = stage.match(/^sort\s+(?:by\s+)?(.+)$/i);
-  if (!match) return stage;
+  const tokens = scanLql(stage);
+  const keywordToken = tokens.find(
+    (token) => token.type !== "whitespace" && token.type !== "comment",
+  );
+  if (!keywordToken || keywordToken.type !== "word") return stage;
+  if (canonicalizeStageKeyword(keywordToken.text) !== "sort") return stage;
+
+  const leadingPrefix = stage.slice(0, keywordToken.start);
+  const body = stage.slice(keywordToken.end).replace(/^\s*(?:by\s+)?/i, "");
+  if (!body.trim()) return stage;
+
   const keptKeys: string[] = [];
-  for (const part of splitTopLevel(match[1], ",")) {
+  for (const part of splitTopLevel(body, ",")) {
     const trimmed = part.trim();
     if (!trimmed) continue;
     const keyMatch = trimmed.match(/^([A-Za-z_][A-Za-z0-9_.]*)\b/);
@@ -187,14 +228,14 @@ function filterPostSummarizeSortStage(stage: string, allowedColumns: Set<string>
     }
   }
   if (keptKeys.length === 0) return null;
-  return `sort ${keptKeys.join(", ")}`;
+  return `${leadingPrefix}sort ${keptKeys.join(", ")}`;
 }
 
 /**
  * Insert a `where ...` stage into an LQL pipeline before the first
  * aggregation, projection, ordering, or limiting stage (`summarize`,
- * `timeseries`, `project`, `distinct`, `sort`, `top`, `offset`, `limit`,
- * `take`).
+ * `timeseries`/`time_series`, `project`/`select`, `distinct`, `sort`/`order`,
+ * `top`, `offset`/`skip`, `limit`, `take`).
  */
 export function insertLqlWhereStage(query: string, whereClause: string): string {
   const clause = whereClause.trim();
@@ -211,7 +252,7 @@ export function insertLqlWhereStage(query: string, whereClause: string): string 
   } else {
     stages.splice(boundaryIndex, 0, clause);
   }
-  return stages.join(" | ");
+  return joinPipelineStages(stages);
 }
 
 export interface GroupByRewriteResult {
@@ -275,7 +316,7 @@ export function applyLqlGroupByStage(query: string, field: string): GroupByRewri
   }
 
   return {
-    query: nextStages.join(" | "),
+    query: joinPipelineStages(nextStages),
     replacedSummarize,
   };
 }
@@ -287,18 +328,24 @@ export interface LqlQueryChip {
   rawStage: string;
 }
 
+function isSingleStringLiteral(raw: string): boolean {
+  const nonWhitespace = scanLql(raw).filter((t) => t.type !== "whitespace");
+  return (
+    nonWhitespace.length === 1 &&
+    nonWhitespace[0].type === "string" &&
+    nonWhitespace[0].terminated === true
+  );
+}
+
 function formatWhereChipLabel(stage: string): string {
-  const body = stage.replace(/^where\s+/i, "").trim();
+  const cleaned = stripLineComments(stage).trim();
+  const body = cleaned.replace(/^where\s+/i, "").trim();
   const simple = body.match(/^([A-Za-z_][A-Za-z0-9_.]*)\s*(>=|<=|!=|==|=|>|<|contains)\s*(.+)$/i);
   if (simple) {
     const field = simple[1];
     const op = simple[2] === "==" ? "=" : simple[2];
     const rawVal = simple[3].trim();
-    if (
-      rawVal.length >= 2 &&
-      (rawVal[0] === '"' || rawVal[0] === "'") &&
-      rawVal[rawVal.length - 1] === rawVal[0]
-    ) {
+    if (isSingleStringLiteral(rawVal)) {
       return `${field} ${op} ${unquoteLqlLiteral(rawVal)}`;
     }
     return `${field} ${op} ${rawVal}`;
@@ -308,10 +355,11 @@ function formatWhereChipLabel(stage: string): string {
 
 function formatGroupChipLabel(stage: string): string {
   const keyword = getStageKeyword(stage);
+  const cleaned = stripLineComments(stage).trim();
   if (keyword === "timeseries") {
-    return stage.trim();
+    return cleaned;
   }
-  const body = stage.replace(/^summarize\s+/i, "").trim();
+  const body = cleaned.replace(/^summarize\s+/i, "").trim();
   const byIndex = findTopLevelKeyword(body, "by");
   if (byIndex >= 0) {
     const groupPart = body.slice(byIndex + 2).trim();
@@ -356,7 +404,7 @@ export function removeLqlStageAt(query: string, stageIndex: number): string {
   const stages = splitPipelineStages(query);
   if (stageIndex < 0 || stageIndex >= stages.length) return query;
   stages.splice(stageIndex, 1);
-  return stages.join(" | ");
+  return joinPipelineStages(stages);
 }
 
 /**
@@ -367,7 +415,7 @@ export function clearLqlFilterAndGroupStages(query: string): string {
     const keyword = getStageKeyword(stage);
     return keyword !== "where" && keyword !== "summarize" && keyword !== "timeseries";
   });
-  return stages.length > 0 ? stages.join(" | ") : "from events | limit 100";
+  return stages.length > 0 ? joinPipelineStages(stages) : "from events | limit 100";
 }
 
 export function buildVisualLql(state: VisualQueryState): string {
@@ -423,52 +471,13 @@ const AGGREGATE_FUNCTIONS = new Set<AggregateFunction>([
   "count", "p50", "p95", "p99", "avg", "sum", "min", "max", "dcount",
 ]);
 
-/** Split on a delimiter only at top level (never inside a literal or brackets). */
+/** Split on a delimiter only at top level (never inside a literal, comment, or brackets). */
 function splitTopLevel(text: string, delimiter: "|" | ","): string[] {
-  const segments: string[] = [];
-  let current = "";
-  let quote: string | null = null;
-  let escaped = false;
-  let depth = 0;
-
-  for (const char of text) {
-    if (quote) {
-      current += char;
-      if (escaped) escaped = false;
-      else if (char === "\\") escaped = true;
-      else if (char === quote) quote = null;
-      continue;
-    }
-    if (char === '"' || char === "'") { quote = char; current += char; continue; }
-    if (char === "(" || char === "[" || char === "{") { depth += 1; current += char; continue; }
-    if (char === ")" || char === "]" || char === "}") { depth = Math.max(0, depth - 1); current += char; continue; }
-    if (char === delimiter && depth === 0) { segments.push(current); current = ""; continue; }
-    current += char;
-  }
-  segments.push(current);
-  return segments;
+  return splitTopLevelByDelimiter(text, delimiter);
 }
 
 function findTopLevelKeyword(text: string, keyword: string): number {
-  let quote: string | null = null;
-  let escaped = false;
-  let depth = 0;
-
-  for (let i = 0; i < text.length; i += 1) {
-    const char = text[i];
-    if (quote) {
-      if (escaped) escaped = false;
-      else if (char === "\\") escaped = true;
-      else if (char === quote) quote = null;
-      continue;
-    }
-    if (char === '"' || char === "'") { quote = char; continue; }
-    if (char === "(" || char === "[" || char === "{") { depth += 1; continue; }
-    if (char === ")" || char === "]" || char === "}") { depth = Math.max(0, depth - 1); continue; }
-    if (depth !== 0) continue;
-    if (new RegExp(`^${keyword}\\b`, "i").test(text.slice(i))) return i;
-  }
-  return -1;
+  return findTopLevelWord(text, keyword);
 }
 
 function splitByKeyword(text: string, keyword: string): string[] {
@@ -506,32 +515,41 @@ function unquoteLqlLiteral(raw: string): string {
 }
 
 function stripLineComments(text: string): string {
-  let result = "";
-  let quote: string | null = null;
-  let escaped = false;
+  return stripLqlLineComments(text);
+}
 
-  for (let i = 0; i < text.length; i += 1) {
-    const char = text[i];
-    if (quote) {
-      result += char;
-      if (escaped) escaped = false;
-      else if (char === "\\") escaped = true;
-      else if (char === quote) quote = null;
-      continue;
-    }
-    if (char === '"' || char === "'") {
-      quote = char;
-      result += char;
-      continue;
-    }
-    if (char === "#") {
-      while (i < text.length && text[i] !== "\n") i += 1;
-      if (i < text.length) result += "\n";
-      continue;
-    }
-    result += char;
+function isSimpleScalarValue(value: string): boolean {
+  if (!value) return false;
+  const tokens = scanLql(value).filter((t) => t.type !== "whitespace");
+  if (tokens.length === 0) return false;
+  if (value[0] === '"' || value[0] === "'") {
+    return tokens.length === 1 && tokens[0].type === "string" && tokens[0].terminated === true;
   }
-  return result;
+  for (let i = 0; i < tokens.length; i += 1) {
+    const token = tokens[i];
+    if (
+      token.type === "or" ||
+      token.type === "open-bracket" ||
+      token.type === "close-bracket"
+    ) {
+      return false;
+    }
+    if (
+      token.type === "other" &&
+      token.text === "&" &&
+      tokens[i + 1]?.type === "other" &&
+      tokens[i + 1]?.text === "&"
+    ) {
+      return false;
+    }
+    if (
+      token.type === "word" &&
+      (token.text.toLowerCase() === "and" || token.text.toLowerCase() === "or")
+    ) {
+      return false;
+    }
+  }
+  return true;
 }
 
 function parseWherePredicates(
@@ -553,8 +571,7 @@ function parseWherePredicates(
     const value = comparison[3].trim();
     // The builder only models one scalar comparison per filter. Skip compound
     // expressions so re-serializing cannot silently corrupt the user's query.
-    if (!value || /[()]/.test(value) || /\s+(?:and|or)\s+/i.test(value)) continue;
-    if ((value[0] === '"' || value[0] === "'") && value[value.length - 1] !== value[0]) continue;
+    if (!isSimpleScalarValue(value)) continue;
     state.filters.push({ id: nextId(), field: comparison[1], operator, value: unquoteLqlLiteral(value) });
   }
 }
@@ -640,7 +657,7 @@ export function parseVisualLql(query?: string | null): VisualQueryState {
       continue;
     }
 
-    const sort = text.match(/^sort\s+([A-Za-z_][A-Za-z0-9_.]*)(?:\s+(asc|desc))?$/i);
+    const sort = text.match(/^(?:sort|order)\s+([A-Za-z_][A-Za-z0-9_.]*)(?:\s+(asc|desc))?$/i);
     if (sort && !RESERVED_ALIAS.has(sort[1].toLowerCase())) {
       if (!state.isAggregate && isLqlIdentifier(sort[1])) state.sortField = sort[1];
       if (sort[2]) state.sortDir = sort[2].toLowerCase() as "asc" | "desc";

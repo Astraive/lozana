@@ -12,6 +12,7 @@ import {
   Filter,
 } from "lucide-react";
 import type { LozaEvent } from "@/types/event";
+import { LQL_CANONICAL_FIELDS } from "@/lib/lql/monaco-lql";
 import { isLqlIdentifier } from "@/lib/lql/query-contract";
 
 interface FacetValue {
@@ -37,6 +38,67 @@ interface FacetSidebarProps {
 
 export const MAX_ATTR_FLATTEN_DEPTH = 3;
 export const MAX_DISCOVERED_ATTR_KEYS = 50;
+
+export interface StandardFacetField {
+  canonicalKey: string;
+  sourcePaths: readonly string[];
+}
+
+const CANONICAL_LQL_FIELD_SET = new Set(LQL_CANONICAL_FIELDS);
+
+const RAW_STANDARD_FACET_FIELDS: readonly StandardFacetField[] = [
+  { canonicalKey: "service", sourcePaths: ["service"] },
+  { canonicalKey: "level", sourcePaths: ["level"] },
+  { canonicalKey: "environment", sourcePaths: ["environment"] },
+  { canonicalKey: "kind", sourcePaths: ["kind"] },
+  { canonicalKey: "outcome", sourcePaths: ["outcome"] },
+  { canonicalKey: "status_code", sourcePaths: ["status_code"] },
+  { canonicalKey: "route", sourcePaths: ["route"] },
+  { canonicalKey: "method", sourcePaths: ["method"] },
+  { canonicalKey: "http.host", sourcePaths: ["http.host", "host"] },
+  { canonicalKey: "error.type", sourcePaths: ["error.type", "error_type"] },
+];
+
+/**
+ * Standard facet definitions validated against `LQL_CANONICAL_FIELDS` so
+ * unmapped legacy projection keys (such as `host` or `error_type`) can never
+ * be emitted into LQL queries.
+ */
+export const STANDARD_FACET_FIELDS: readonly StandardFacetField[] =
+  RAW_STANDARD_FACET_FIELDS.filter((field) =>
+    CANONICAL_LQL_FIELD_SET.has(field.canonicalKey),
+  );
+
+function readScalarAtPath(record: Record<string, unknown>, path: string): string | null {
+  const direct = toScalarFacetValue(record[path]);
+  if (direct !== null) {
+    return direct;
+  }
+  if (!path.includes(".")) {
+    return null;
+  }
+  let current: unknown = record;
+  for (const segment of path.split(".")) {
+    if (!isPlainObject(current)) {
+      return null;
+    }
+    current = current[segment];
+  }
+  return toScalarFacetValue(current);
+}
+
+function resolveStandardFacetValue(
+  record: Record<string, unknown>,
+  field: StandardFacetField,
+): string | null {
+  for (const path of field.sourcePaths) {
+    const scalar = readScalarAtPath(record, path);
+    if (scalar !== null) {
+      return scalar;
+    }
+  }
+  return null;
+}
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -132,31 +194,17 @@ export function FacetSidebar({
     const discoveredAttrKeys = new Set<string>();
     const totalEvents = events.length;
 
-    // Standard facet keys to discover
-    const targetKeys = [
-      "service",
-      "level",
-      "environment",
-      "kind",
-      "outcome",
-      "status_code",
-      "route",
-      "method",
-      "host",
-      "error_type",
-    ];
-
-    for (const k of targetKeys) {
-      counts[k] = {};
+    for (const field of STANDARD_FACET_FIELDS) {
+      counts[field.canonicalKey] = {};
     }
 
     // Also scan dynamic attrs.*
     for (const evt of events) {
       const record = evt as Record<string, unknown>;
-      for (const k of targetKeys) {
-        const strVal = toScalarFacetValue(record[k]);
+      for (const field of STANDARD_FACET_FIELDS) {
+        const strVal = resolveStandardFacetValue(record, field);
         if (strVal !== null) {
-          counts[k][strVal] = (counts[k][strVal] || 0) + 1;
+          counts[field.canonicalKey][strVal] = (counts[field.canonicalKey][strVal] || 0) + 1;
         }
       }
       // Flatten nested plain objects in attrs up to depth 3
