@@ -18,6 +18,7 @@ vi.mock("@/lib/hooks", () => ({
   useCollectorHealth: () => ({ data: state.health, isLoading: false, isError: false, error: null }),
   useTopServices: () => ({ data: { rows: [] }, isLoading: false, isError: false }),
   useTopErrors: () => ({ data: { rows: [] }, isLoading: false, isError: false }),
+  useErrorSummary: () => ({ data: { rows: [{ event_count: 0 }] }, isLoading: false, isError: false }),
   useEventsOverTime: () => ({ data: { rows: [] }, isLoading: false, isError: false }),
 }));
 vi.mock("recharts", () => ({

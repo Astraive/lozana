@@ -7,8 +7,8 @@ import { shouldSyncUrlQuery, resolveQueryError } from "@/lib/page-logic";
 import { useQueryEvents } from "@/lib/hooks";
 import { useQueryStore } from "@/stores/query.store";
 import { useAppStore } from "@/stores/app.store";
-import { registerLqlLanguage, LQL_LANGUAGE_ID } from "@/lib/lql/monaco-lql";
-import { registerLqlCompletionProvider } from "@/lib/lql/completion-provider";
+import { LQL_LANGUAGE_ID } from "@/lib/lql/monaco-lql";
+import { initializeLqlMonaco } from "@/lib/lql/setup";
 import {
   analyzeQueryResultSchema,
   buildExploreBarData,
@@ -27,7 +27,16 @@ import {
   extractLqlQueryChips,
   removeLqlStageAt,
   clearLqlFilterAndGroupStages,
+  applyTimeRangeToLql,
 } from "@/lib/lql/query-contract";
+import {
+  parseTimeRangeFromSearchParams,
+  timeRangeEquals,
+  writeTimeRangeToSearchParams,
+  type TimeRange,
+} from "@/lib/time-range";
+import { TimeRangePicker } from "@/components/common/TimeRangePicker";
+import { AutoRefreshControl } from "@/components/common/AutoRefreshControl";
 import { VisualQueryBuilder } from "@/components/lql/VisualQueryBuilder";
 import { QuerySnippetsDrawer } from "@/components/lql/QuerySnippetsDrawer";
 import { QueryHistoryDrawer } from "@/components/lql/QueryHistoryDrawer";
@@ -77,17 +86,25 @@ export default function ExplorePage() {
 }
 
 function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
-  const [, setSearchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
-  const { theme, activeDatabaseConnection, setActiveDatabaseConnection } = useAppStore();
+  const {
+    theme,
+    activeDatabaseConnection,
+    setActiveDatabaseConnection,
+    timeRange,
+    setTimeRange,
+  } = useAppStore();
 
   const {
     tabs,
     activeTabId,
+    pinnedFacets,
     addTab,
     closeTab,
     setActiveTabId,
     updateActiveTabQuery,
+    togglePinFacet,
     addHistoryEntry,
     saveQuery,
     getActiveQuery,
@@ -129,9 +146,45 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   useEffect(() => {
     listDatabaseConnections().then(setDatabaseConnections).catch(() => setDatabaseConnections([]));
   }, []);
+
+  // Synchronize global time range with URL search params without remounting Monaco.
+  // Reads live store state via getState() so React StrictMode double-effects remain idempotent.
+  useEffect(() => {
+    const urlRange = parseTimeRangeFromSearchParams(searchParams);
+    const current = useAppStore.getState().timeRange;
+    if (urlRange) {
+      if (!timeRangeEquals(current, urlRange)) {
+        setTimeRange(urlRange);
+      }
+      return;
+    }
+    setSearchParams(
+      (prev) => writeTimeRangeToSearchParams(prev, current),
+      { replace: true },
+    );
+  }, [searchParams, setSearchParams, setTimeRange]);
+
+  const handleTimeRangeChange = useCallback(
+    (nextRange: TimeRange) => {
+      setTimeRange(nextRange);
+      setSearchParams(
+        (prev) => writeTimeRangeToSearchParams(prev, nextRange),
+        { replace: true },
+      );
+    },
+    [setTimeRange, setSearchParams],
+  );
+
+  // Scope LQL with the active global time range at execution time without
+  // mutating the raw query text inside the Monaco editor.
+  const scopedExecution = useMemo(
+    () => applyTimeRangeToLql(submittedQuery, timeRange),
+    [submittedQuery, timeRange],
+  );
+
   const queryResult = useQueryEvents(
-    submittedQuery,
-    {},
+    scopedExecution.query,
+    scopedExecution.parameters,
     1000,
     queryEnabled,
     activeDatabaseConnection || undefined
@@ -159,9 +212,13 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
       }
       setSubmittedQuery(current);
       setQueryEnabled(true);
-      setSearchParams({ q: current });
+      setSearchParams((prev) => {
+        const next = writeTimeRangeToSearchParams(prev, timeRange);
+        next.set("q", current);
+        return next;
+      });
     },
-    [getActiveQuery, setSearchParams]
+    [getActiveQuery, setSearchParams, timeRange]
   );
 
   // Record history on successful/failed query result
@@ -190,8 +247,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   // Monaco Editor Mount
   const handleEditorDidMount: OnMount = (editor, monaco) => {
     editorRef.current = editor;
-    registerLqlLanguage(monaco);
-    registerLqlCompletionProvider(monaco);
+    initializeLqlMonaco(monaco);
 
     // Keyboard shortcut: Ctrl+Enter or Cmd+Enter to execute
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
@@ -205,7 +261,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const applyAndExecuteQuery = useCallback(
     (nextQuery: string) => {
       updateActiveTabQuery(nextQuery);
-      if (editorRef.current) {
+      if (editorRef.current && editorRef.current.getValue() !== nextQuery) {
         editorRef.current.setValue(nextQuery);
       }
       handleExecute(nextQuery);
@@ -215,52 +271,58 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
 
   const activeQueryChips = useMemo(() => extractLqlQueryChips(activeQuery), [activeQuery]);
 
-  // Filter injection from Facet Sidebar
-  const handleAddFilterFromFacet = (field: string, operator: "=" | "!=", value: string) => {
-    let filterClause: string;
-    try {
-      filterClause = buildLqlWhere(field, operator, value);
-    } catch (error) {
-      toast.error(`Cannot add filter: ${error instanceof Error ? error.message : "invalid field"}`);
-      return;
-    }
-    const newQuery = insertLqlWhereStage(activeQuery, filterClause);
-    applyAndExecuteQuery(newQuery);
-    toast.success(`Filter added: ${filterClause}`);
-  };
+  // Stage-aware filter & group-by injection (FacetSidebar, EventDataGrid, EventDetailDrawer)
+  const handleAddFilterFromFacet = useCallback(
+    (field: string, operator: "=" | "!=", value: string) => {
+      let filterClause: string;
+      try {
+        filterClause = buildLqlWhere(field, operator, value);
+      } catch (error) {
+        toast.error(`Cannot add filter: ${error instanceof Error ? error.message : "invalid field"}`);
+        return;
+      }
+      const newQuery = insertLqlWhereStage(getActiveQuery(), filterClause);
+      applyAndExecuteQuery(newQuery);
+      toast.success(`Filter added: ${filterClause}`);
+    },
+    [getActiveQuery, applyAndExecuteQuery]
+  );
 
-  const handleGroupByFromFacet = (field: string) => {
-    const previousQuery = activeQuery;
-    let rewritten: { query: string; replacedSummarize: boolean };
-    try {
-      rewritten = applyLqlGroupByStage(activeQuery, field);
-    } catch (error) {
-      toast.error(`Cannot group by: ${error instanceof Error ? error.message : "invalid field"}`);
-      return;
-    }
-    applyAndExecuteQuery(rewritten.query);
-    if (rewritten.replacedSummarize) {
-      toast.success(`Grouped by ${field}`, {
-        description: "Replaced existing aggregation stage.",
-        action: {
-          label: "Undo",
-          onClick: () => {
-            applyAndExecuteQuery(previousQuery);
+  const handleGroupByFromFacet = useCallback(
+    (field: string) => {
+      const previousQuery = getActiveQuery();
+      let rewritten: { query: string; replacedSummarize: boolean };
+      try {
+        rewritten = applyLqlGroupByStage(previousQuery, field);
+      } catch (error) {
+        toast.error(`Cannot group by: ${error instanceof Error ? error.message : "invalid field"}`);
+        return;
+      }
+      applyAndExecuteQuery(rewritten.query);
+      if (rewritten.replacedSummarize) {
+        toast.success(`Grouped by ${field}`, {
+          description: "Replaced existing aggregation stage.",
+          action: {
+            label: "Undo",
+            onClick: () => {
+              applyAndExecuteQuery(previousQuery);
+            },
           },
-        },
-      });
-    } else {
-      toast.success(`Grouped by ${field}`);
-    }
-  };
+        });
+      } else {
+        toast.success(`Grouped by ${field}`);
+      }
+    },
+    [getActiveQuery, applyAndExecuteQuery]
+  );
 
   const handleRemoveQueryChip = (stageIndex: number) => {
-    const nextQuery = removeLqlStageAt(activeQuery, stageIndex);
+    const nextQuery = removeLqlStageAt(getActiveQuery(), stageIndex);
     applyAndExecuteQuery(nextQuery);
   };
 
   const handleClearAllQueryChips = () => {
-    const nextQuery = clearLqlFilterAndGroupStages(activeQuery);
+    const nextQuery = clearLqlFilterAndGroupStages(getActiveQuery());
     applyAndExecuteQuery(nextQuery);
   };
 
@@ -484,6 +546,17 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
               Compare ({diffEvents.length})
             </Button>
           )}
+
+          <div className="h-5 w-px bg-border mx-0.5" aria-hidden="true" />
+
+          <TimeRangePicker value={timeRange} onChange={handleTimeRangeChange} />
+
+          <AutoRefreshControl
+            onRefresh={() => {
+              void queryResult.refetch();
+            }}
+            isRefreshing={queryResult.isFetching}
+          />
         </div>
       </div>
 
@@ -609,6 +682,8 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
           events={rows}
           onAddFilter={handleAddFilterFromFacet}
           onGroupBy={handleGroupByFromFacet}
+          pinnedFacets={pinnedFacets}
+          onTogglePinFacet={togglePinFacet}
         />
 
         {/* Center Results Container */}
@@ -745,6 +820,8 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                   setDrawerOpen(true);
                 }}
                 onViewTrace={(traceId) => navigate(`/traces?trace_id=${encodeURIComponent(traceId)}`)}
+                onFilterByValue={handleAddFilterFromFacet}
+                onGroupBy={handleGroupByFromFacet}
                 selectedEventId={selectedEvent ? getStableRowKey(selectedEvent) : undefined}
                 selectedForDiff={diffEvents}
                 onToggleDiffSelect={handleToggleDiff}
@@ -829,6 +906,8 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
         onViewTrace={(traceId) => navigate(`/traces?trace_id=${encodeURIComponent(traceId)}`)}
         onReconstructCortex={(id) => navigate(`/incidents?incident_id=${encodeURIComponent(id)}`)}
         onAddToDiff={handleToggleDiff}
+        onAddFilter={handleAddFilterFromFacet}
+        onGroupBy={handleGroupByFromFacet}
       />
 
       <EventDiffModal
