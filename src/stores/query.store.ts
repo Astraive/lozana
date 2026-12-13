@@ -1,5 +1,110 @@
 import { create } from "zustand";
-import { persist } from "zustand/middleware";
+import { createJSONStorage, persist, type StateStorage } from "zustand/middleware";
+
+export const MAX_QUERY_TABS = 20;
+export const QUERY_STORE_PERSIST_DEBOUNCE_MS = 300;
+
+export interface DebouncedStorageController {
+  storage: StateStorage;
+  flush: () => void;
+  hasPendingWrites: () => boolean;
+}
+
+export function createDebouncedLocalStorage(
+  delayMs = QUERY_STORE_PERSIST_DEBOUNCE_MS
+): DebouncedStorageController {
+  const pendingWrites = new Map<string, string>();
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let boundPagehideTarget: EventTarget | null = null;
+
+  const getBackend = (): Storage | undefined => {
+    try {
+      return typeof localStorage !== "undefined" ? localStorage : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+
+  const flush = () => {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    if (pendingWrites.size === 0) return;
+
+    const entries = Array.from(pendingWrites.entries());
+    pendingWrites.clear();
+
+    const backend = getBackend();
+    if (!backend) return;
+
+    for (const [name, value] of entries) {
+      try {
+        backend.setItem(name, value);
+      } catch {
+        // Ignore QuotaExceededError or restricted storage so typing never throws
+      }
+    }
+  };
+
+  const ensurePagehideListener = () => {
+    const target =
+      typeof window !== "undefined" && typeof window.addEventListener === "function"
+        ? window
+        : null;
+    if (target && target !== boundPagehideTarget) {
+      target.addEventListener("pagehide", flush);
+      boundPagehideTarget = target;
+    }
+  };
+
+  ensurePagehideListener();
+
+  const storage: StateStorage = {
+    getItem: (name) => {
+      if (pendingWrites.has(name)) {
+        return pendingWrites.get(name) ?? null;
+      }
+      const backend = getBackend();
+      if (!backend) return null;
+      try {
+        return backend.getItem(name);
+      } catch {
+        return null;
+      }
+    },
+    setItem: (name, value) => {
+      ensurePagehideListener();
+      pendingWrites.set(name, value);
+      if (timer !== null) {
+        clearTimeout(timer);
+      }
+      timer = setTimeout(flush, delayMs);
+    },
+    removeItem: (name) => {
+      pendingWrites.delete(name);
+      const backend = getBackend();
+      if (!backend) return;
+      try {
+        backend.removeItem(name);
+      } catch {
+        // Ignore storage removal errors
+      }
+    },
+  };
+
+  return {
+    storage,
+    flush,
+    hasPendingWrites: () => pendingWrites.size > 0,
+  };
+}
+
+const queryStorePersistence = createDebouncedLocalStorage(QUERY_STORE_PERSIST_DEBOUNCE_MS);
+
+export function flushQueryStorePersistence(): void {
+  queryStorePersistence.flush();
+}
 
 export interface QueryTab {
   id: string;
@@ -89,6 +194,7 @@ interface QueryStoreState {
   tabs: QueryTab[];
   activeTabId: string;
   history: QueryHistoryEntry[];
+  pinnedFacets: string[];
   savedQueries: SavedQuery[];
 
   // Tab actions
@@ -98,6 +204,9 @@ interface QueryStoreState {
   updateActiveTabQuery: (query: string) => void;
   renameTab: (id: string, title: string) => void;
   pinTab: (id: string) => void;
+
+  // Facet actions
+  togglePinFacet: (facetKey: string) => void;
 
   // History actions
   addHistoryEntry: (entry: Omit<QueryHistoryEntry, "id" | "executedAt">) => void;
@@ -112,6 +221,14 @@ interface QueryStoreState {
   getActiveQuery: () => string;
 }
 
+export const DEFAULT_PINNED_FACETS = [
+  "service",
+  "level",
+  "environment",
+  "kind",
+  "status_code",
+];
+
 const DEFAULT_TAB: QueryTab = {
   id: "tab-1",
   title: "Query 1",
@@ -125,22 +242,37 @@ export const useQueryStore = create<QueryStoreState>()(
       tabs: [DEFAULT_TAB],
       activeTabId: "tab-1",
       history: [],
+      pinnedFacets: DEFAULT_PINNED_FACETS,
       savedQueries: [],
 
       addTab: (query = "from events | limit 100", title) => {
+        const currentTabs = get().tabs;
+        const activeTabId = get().activeTabId;
+        const nextTabs = [...currentTabs];
+
+        while (nextTabs.length >= MAX_QUERY_TABS) {
+          const evictIndex = nextTabs.findIndex(
+            (tab) => !tab.isPinned && tab.id !== activeTabId
+          );
+          if (evictIndex === -1) {
+            return activeTabId;
+          }
+          nextTabs.splice(evictIndex, 1);
+        }
+
         const nextId = "tab-" + Math.random().toString(36).substring(2, 9);
-        const existingTitles = new Set(get().tabs.map((tab) => tab.title));
-        let tabCount = get().tabs.length + 1;
+        const existingTitles = new Set(nextTabs.map((tab) => tab.title));
+        let tabCount = nextTabs.length + 1;
         while (existingTitles.has(`Query ${tabCount}`)) tabCount++;
         const newTab: QueryTab = {
           id: nextId,
           title: title || `Query ${tabCount}`,
           query,
         };
-        set((s) => ({
-          tabs: [...s.tabs, newTab],
+        set({
+          tabs: [...nextTabs, newTab],
           activeTabId: nextId,
-        }));
+        });
         return nextId;
       },
 
@@ -185,6 +317,14 @@ export const useQueryStore = create<QueryStoreState>()(
       pinTab: (id) => {
         set((s) => ({
           tabs: s.tabs.map((t) => (t.id === id ? { ...t, isPinned: !t.isPinned } : t)),
+        }));
+      },
+
+      togglePinFacet: (facetKey) => {
+        set((s) => ({
+          pinnedFacets: s.pinnedFacets.includes(facetKey)
+            ? s.pinnedFacets.filter((k) => k !== facetKey)
+            : [...s.pinnedFacets, facetKey],
         }));
       },
 
@@ -253,10 +393,12 @@ export const useQueryStore = create<QueryStoreState>()(
     }),
     {
       name: "loza-query-store",
+      storage: createJSONStorage(() => queryStorePersistence.storage),
       partialize: (state) => ({
         tabs: state.tabs,
         activeTabId: state.activeTabId,
         history: state.history,
+        pinnedFacets: state.pinnedFacets,
         savedQueries: state.savedQueries,
       }),
       merge: (persistedState, currentState) => {
@@ -264,6 +406,9 @@ export const useQueryStore = create<QueryStoreState>()(
         return {
           ...currentState,
           ...persisted,
+          pinnedFacets: Array.isArray(persisted.pinnedFacets)
+            ? persisted.pinnedFacets
+            : DEFAULT_PINNED_FACETS,
           savedQueries: Array.isArray(persisted.savedQueries) ? persisted.savedQueries : [],
         };
       },

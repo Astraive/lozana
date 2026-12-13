@@ -1,4 +1,4 @@
-import { useState, useMemo, useRef, useEffect } from "react";
+import { useState, useMemo, useRef, useEffect, type ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -25,10 +25,14 @@ import {
   ArrowUpDown,
   Split,
   Eye,
+  Plus,
+  Minus,
+  LayoutGrid,
   RotateCcw,
 } from "lucide-react";
 import { toast } from "sonner";
 import { writeTextWithFeedback } from "@/lib/clipboard";
+import { isLqlIdentifier } from "@/lib/lql/query-contract";
 import type { LozaEvent } from "@/types/event";
 
 interface EventDataGridProps {
@@ -36,7 +40,8 @@ interface EventDataGridProps {
   columns?: string[];
   onSelectEvent: (event: LozaEvent | Record<string, unknown>) => void;
   onViewTrace?: (traceId: string) => void;
-  onFilterByValue?: (field: string, value: string) => void;
+  onFilterByValue?: (field: string, operator: "=" | "!=", value: string) => void;
+  onGroupBy?: (field: string) => void;
   selectedEventId?: string;
   selectedForDiff?: (LozaEvent | Record<string, unknown>)[];
   onToggleDiffSelect?: (event: LozaEvent | Record<string, unknown>) => void;
@@ -168,6 +173,8 @@ export function EventDataGrid({
   columns: providedColumns,
   onSelectEvent,
   onViewTrace,
+  onFilterByValue,
+  onGroupBy,
   selectedEventId,
   selectedForDiff = [],
   onToggleDiffSelect,
@@ -312,6 +319,99 @@ export function EventDataGrid({
     );
   };
 
+  const copyCellValue = (value: string) => {
+    void writeTextWithFeedback(value, value, navigator.clipboard, {
+      onSuccess: () => toast.success("Value copied to clipboard"),
+      onError: () => toast.error("Failed to copy value"),
+    });
+  };
+
+  const wrapFilterableCell = (col: string, rawValue: string, content: ReactNode) => {
+    if ((!onFilterByValue && !onGroupBy) || !rawValue || !isLqlIdentifier(col)) {
+      return content;
+    }
+
+    const triggerActionOnKey = (action: () => void) => (e: React.KeyboardEvent) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.stopPropagation();
+        action();
+      }
+    };
+
+    return (
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          onClick={(e) => e.stopPropagation()}
+          aria-label={`Filter actions for ${col} ${rawValue}`}
+          className="inline-flex items-center max-w-full rounded px-1 -mx-1 text-left transition-colors hover:bg-primary/10 aria-expanded:bg-primary/15 aria-expanded:ring-2 aria-expanded:ring-primary/50"
+        >
+          {content}
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          align="start"
+          onClick={(e) => e.stopPropagation()}
+          className="w-60 font-sans text-xs"
+        >
+          {onFilterByValue && (
+            <>
+              <DropdownMenuItem
+                className="text-xs gap-2"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onFilterByValue(col, "=", rawValue);
+                }}
+                onKeyDown={triggerActionOnKey(() => onFilterByValue(col, "=", rawValue))}
+              >
+                <Plus className="h-3.5 w-3.5 text-emerald-400" />
+                <span className="truncate">
+                  Filter <code className="font-mono text-[11px]">{col} = {rawValue}</code>
+                </span>
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                className="text-xs gap-2"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onFilterByValue(col, "!=", rawValue);
+                }}
+                onKeyDown={triggerActionOnKey(() => onFilterByValue(col, "!=", rawValue))}
+              >
+                <Minus className="h-3.5 w-3.5 text-rose-400" />
+                <span className="truncate">
+                  Exclude <code className="font-mono text-[11px]">{col} != {rawValue}</code>
+                </span>
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+            </>
+          )}
+          {onGroupBy && (
+            <DropdownMenuItem
+              className="text-xs gap-2"
+              onClick={(e) => {
+                e.stopPropagation();
+                onGroupBy(col);
+              }}
+              onKeyDown={triggerActionOnKey(() => onGroupBy(col))}
+            >
+              <LayoutGrid className="h-3.5 w-3.5 text-muted-foreground" />
+              <span className="truncate">Group by {col}</span>
+            </DropdownMenuItem>
+          )}
+          <DropdownMenuItem
+            className="text-xs gap-2"
+            onClick={(e) => {
+              e.stopPropagation();
+              copyCellValue(rawValue);
+            }}
+            onKeyDown={triggerActionOnKey(() => copyCellValue(rawValue))}
+          >
+            <Copy className="h-3.5 w-3.5 text-muted-foreground" />
+            <span>Copy value</span>
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    );
+  };
+
   const renderCellContent = (col: string, val: unknown) => {
     if (val === undefined || val === null) {
       return <span className="text-muted-foreground/40 font-mono text-[11px]">—</span>;
@@ -330,10 +430,12 @@ export function EventDataGrid({
           ? "accent"
           : "secondary";
 
-      return (
+      return wrapFilterableCell(
+        col,
+        String(val),
         <Badge variant={variant} className="font-mono text-[10px] uppercase px-1.5 py-0">
           {level}
-        </Badge>
+        </Badge>,
       );
     }
 
@@ -345,10 +447,12 @@ export function EventDataGrid({
       const formatted =
         val < 10 ? val.toFixed(2) : Number.isInteger(val) ? val.toFixed(0) : val.toFixed(1);
 
-      return (
+      return wrapFilterableCell(
+        col,
+        String(val),
         <span className={`font-mono text-xs ${colorClass}`}>
           {formatted}ms
-        </span>
+        </span>,
       );
     }
 
@@ -364,19 +468,25 @@ export function EventDataGrid({
           ? "info"
           : "success";
 
-      return (
+      return wrapFilterableCell(
+        col,
+        String(code),
         <Badge variant={variant} className="font-mono text-[10px] px-1.5 py-0">
           {code}
-        </Badge>
+        </Badge>,
       );
     }
 
     if (col === "trace_id" && typeof val === "string" && val.trim()) {
       return (
         <div className="flex items-center gap-1">
-          <span className="font-mono text-[11px] truncate max-w-[90px]" title={val}>
-            {val.substring(0, 10)}…
-          </span>
+          {wrapFilterableCell(
+            col,
+            val,
+            <span className="font-mono text-[11px] truncate max-w-[90px]" title={val}>
+              {val.substring(0, 10)}…
+            </span>,
+          )}
           {onViewTrace && (
             <button
               onClick={(e) => {
@@ -402,10 +512,12 @@ export function EventDataGrid({
     }
 
     const str = String(val);
-    return (
+    return wrapFilterableCell(
+      col,
+      str,
       <span className="font-mono text-xs truncate max-w-[240px] block" title={str}>
         {str}
-      </span>
+      </span>,
     );
   };
 

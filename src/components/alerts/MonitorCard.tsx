@@ -21,7 +21,12 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { formatMeasuredValue, formatThreshold } from "@/lib/alerts-evaluator";
+import {
+  formatMeasuredValue,
+  formatThreshold,
+  formatWindowLabel,
+  hasLqlTimestampFilter,
+} from "@/lib/alerts-evaluator";
 import { cn } from "@/lib/utils";
 import type {
   AlertMonitor,
@@ -78,6 +83,8 @@ export function MonitorCard({
   const isWarning = monitor.severity === "warning";
   const isRunning = evaluation?.status === "running";
   const testedTime = formatTestedTime(evaluation?.evaluatedAt ?? null);
+  const hasCustomTimestampFilter = hasLqlTimestampFilter(monitor.query);
+  const windowLabel = formatWindowLabel(monitor.window);
 
   return (
     <article
@@ -152,11 +159,34 @@ export function MonitorCard({
 
       {/* Threshold & Live Evaluation Readout */}
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-        <div>
-          <span className="text-muted-foreground">Threshold:</span>
-          <span className="font-mono text-primary font-medium ml-1.5">
-            {formatThreshold(monitor.operator, monitor.threshold, monitor.window)}
-          </span>
+        <div className="flex flex-wrap items-center gap-2">
+          {hasCustomTimestampFilter ? (
+            <Badge
+              variant="outline"
+              className="text-[11px] font-mono font-medium px-2 py-0.5 bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/25"
+              title="Query contains an explicit timestamp filter, which overrides the selected Time Window."
+            >
+              Query time filter
+            </Badge>
+          ) : (
+            <Badge
+              variant="outline"
+              className={cn(
+                "text-[11px] font-mono font-medium px-2 py-0.5",
+                monitor.window !== "none"
+                  ? "bg-primary/10 text-primary border-primary/30"
+                  : "bg-muted/50 text-muted-foreground border-border",
+              )}
+            >
+              Window: {windowLabel}
+            </Badge>
+          )}
+          <div>
+            <span className="text-muted-foreground">Threshold:</span>
+            <span className="font-mono text-primary font-medium ml-1.5">
+              {formatThreshold(monitor.operator, monitor.threshold, monitor.window)}
+            </span>
+          </div>
         </div>
 
         <div className="flex items-center gap-2">

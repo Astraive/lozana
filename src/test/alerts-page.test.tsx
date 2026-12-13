@@ -111,11 +111,12 @@ describe("Alerts workbench page", () => {
     });
   });
 
-  it("evaluates a rule live on Test Now and displays Breaching status", async () => {
+  it("evaluates a rule live on Test Now with a scoped time window and displays Breaching status", async () => {
     render(<AlertsPage />);
 
     const firstCard = screen.getByText("High Error Rate").closest("article");
     expect(firstCard).toBeTruthy();
+    expect(within(firstCard!).getByText("Window: last 1m")).toBeTruthy();
 
     fireEvent.click(within(firstCard!).getByRole("button", { name: /Test Now/i }));
 
@@ -124,25 +125,29 @@ describe("Alerts workbench page", () => {
       expect(within(firstCard!).getByText("Breaching")).toBeTruthy();
     });
     expect(queryLqlEventsMock).toHaveBeenCalledWith(
-      'from events | where level = "error" | summarize count()',
+      'from events | where timestamp >= ago(1m) | where level = "error" | summarize count()',
       {},
       1000,
       undefined,
     );
+    // Stored monitor query in Zustand remains unmutated
+    expect(useAlertsStore.getState().monitors[0].query).toBe(
+      'from events | where level = "error" | summarize count()',
+    );
   });
 
-  it("navigates to /explore with encoded LQL query on Run in Explore", () => {
+  it("navigates to /explore with time-scoped encoded LQL query on Run in Explore", () => {
     render(<AlertsPage />);
 
     const firstCard = screen.getByText("High Error Rate").closest("article");
     fireEvent.click(within(firstCard!).getByRole("button", { name: /Run in Explore/i }));
 
     expect(navigateMock).toHaveBeenCalledWith(
-      `/explore?q=${encodeURIComponent('from events | where level = "error" | summarize count()')}`,
+      `/explore?q=${encodeURIComponent('from events | where timestamp >= ago(1m) | where level = "error" | summarize count()')}`,
     );
   });
 
-  it("pins a monitor panel to the active dashboard and shows a confirmation toast", () => {
+  it("pins a monitor panel with time-scoped LQL query to the active dashboard and shows a confirmation toast", () => {
     const initialCount = useDashboardStore.getState().getActiveDashboard()!.panels.length;
     render(<AlertsPage />);
 
@@ -153,11 +158,57 @@ describe("Alerts workbench page", () => {
     expect(updatedPanels).toHaveLength(initialCount + 1);
     const added = updatedPanels[updatedPanels.length - 1];
     expect(added.title).toBe("High Error Rate");
-    expect(added.query).toBe('from events | where level = "error" | summarize count()');
+    expect(added.query).toBe(
+      'from events | where timestamp >= ago(1m) | where level = "error" | summarize count()',
+    );
     expect(toastMock.success).toHaveBeenCalled();
   });
 
-  it("creates a custom monitor via New Monitor modal and persists it in store", async () => {
+  it("displays window pills for presets and override badge when query has an explicit timestamp filter", async () => {
+    useAlertsStore.setState({
+      monitors: [
+        ...PRESET_ALERT_MONITORS,
+        {
+          id: "custom-ts-monitor",
+          name: "Custom Window Monitor",
+          description: "Has explicit timestamp filter",
+          query: 'from events | where timestamp >= ago(30m) | where level = "error" | summarize count()',
+          operator: ">",
+          threshold: 5,
+          window: "1m",
+          severity: "warning",
+          enabled: true,
+          icon: "bell",
+          createdAt: "2026-01-01T00:00:00.000Z",
+          updatedAt: "2026-01-01T00:00:00.000Z",
+        },
+      ],
+    });
+
+    render(<AlertsPage />);
+
+    const paymentCard = screen.getByText("Payment Failures").closest("article");
+    expect(within(paymentCard!).getByText("Window: last 10m")).toBeTruthy();
+
+    const dropsCard = screen.getByText("Collector Drops").closest("article");
+    expect(within(dropsCard!).getByText("Window: All time")).toBeTruthy();
+
+    const customCard = screen.getByText("Custom Window Monitor").closest("article");
+    expect(within(customCard!).getByText("Query time filter")).toBeTruthy();
+
+    fireEvent.click(within(customCard!).getByRole("button", { name: /Test Now/i }));
+
+    await waitFor(() => {
+      expect(queryLqlEventsMock).toHaveBeenCalledWith(
+        'from events | where timestamp >= ago(30m) | where level = "error" | summarize count()',
+        {},
+        1000,
+        undefined,
+      );
+    });
+  });
+
+  it("creates a custom monitor via New Monitor modal and shows override notice for explicit timestamp filters", async () => {
     render(<AlertsPage />);
 
     fireEvent.click(screen.getByRole("button", { name: /New Monitor/i }));
@@ -165,6 +216,15 @@ describe("Alerts workbench page", () => {
     const nameInput = await screen.findByLabelText("Monitor Name");
     const queryInput = screen.getByLabelText("LQL Query");
     const thresholdInput = screen.getByLabelText("Threshold");
+
+    expect(screen.getByText(/Effective window:/i)).toBeTruthy();
+
+    fireEvent.change(queryInput, {
+      target: {
+        value: 'from events | where timestamp >= ago(30m) | where service = "checkout" | summarize count()',
+      },
+    });
+    expect(screen.getByText(/its own time window will be used instead of the Time Window selector/i)).toBeTruthy();
 
     fireEvent.change(nameInput, { target: { value: "Checkout Latency" } });
     fireEvent.change(queryInput, {
