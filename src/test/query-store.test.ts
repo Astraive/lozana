@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  DEFAULT_PINNED_FACETS,
   useQueryStore,
   getTabRuntime,
   isTabResultStale,
@@ -17,6 +17,7 @@ const initialState = {
   activeTabId: "tab-1",
   history: [],
   tabRuntimes: {},
+  pinnedFacets: [...DEFAULT_PINNED_FACETS],
   savedQueries: [],
 };
 
@@ -24,12 +25,14 @@ const initialDashboardState = useDashboardStore.getState();
 
 describe("Query store tab titles", () => {
   beforeEach(() => {
+    localStorage.clear();
     useQueryStore.setState(initialState);
   });
 
   afterEach(() => {
     useQueryStore.setState(initialState);
     vi.restoreAllMocks();
+    localStorage.clear();
   });
 
   it("chooses a unique default title after an earlier tab is closed", () => {
@@ -70,6 +73,7 @@ describe("Query store per-tab runtime state and imperative execution", () => {
     expect(persisted).toHaveProperty("tabs");
     expect(persisted).toHaveProperty("activeTabId");
     expect(persisted).toHaveProperty("history");
+    expect(persisted).toHaveProperty("pinnedFacets");
     expect(persisted).toHaveProperty("savedQueries");
     expect(persisted).not.toHaveProperty("tabRuntimes");
   });
@@ -250,6 +254,34 @@ describe("Query store per-tab runtime state and imperative execution", () => {
         getTabRuntime(useQueryStore.getState().tabRuntimes, "tab-1")
       )
     ).toBe(true);
+  });
+});
+
+describe("Query store pinned facets", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    useQueryStore.setState({ ...initialState, pinnedFacets: [...DEFAULT_PINNED_FACETS] });
+  });
+
+  afterEach(() => {
+    useQueryStore.setState({ ...initialState, pinnedFacets: [...DEFAULT_PINNED_FACETS] });
+    localStorage.clear();
+  });
+
+  it("toggles facet keys in pinnedFacets and persists them to localStorage", () => {
+    expect(useQueryStore.getState().pinnedFacets).toEqual(DEFAULT_PINNED_FACETS);
+
+    useQueryStore.getState().togglePinFacet("route");
+    expect(useQueryStore.getState().pinnedFacets).toContain("route");
+
+    useQueryStore.getState().togglePinFacet("service");
+    expect(useQueryStore.getState().pinnedFacets).not.toContain("service");
+
+    const raw = localStorage.getItem("loza-query-store");
+    expect(raw).not.toBeNull();
+    const parsed = JSON.parse(raw!) as { state: { pinnedFacets: string[] } };
+    expect(parsed.state.pinnedFacets).toContain("route");
+    expect(parsed.state.pinnedFacets).not.toContain("service");
   });
 });
 
