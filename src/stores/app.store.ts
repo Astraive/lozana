@@ -3,6 +3,14 @@ import { persist } from "zustand/middleware";
 import { clearStoredValue, writeStoredValue } from "@/lib/storage";
 import { validateEndpointUrl, type EndpointPurpose } from "@/lib/api/endpoint-policy";
 import { removeScopeQueries } from "@/lib/query-client";
+import {
+  DEFAULT_TIME_RANGE,
+  normalizeTimeRange,
+  timeRangeEquals,
+  type TimeRange,
+} from "@/lib/time-range";
+
+export type { TimeRange };
 
 export type Environment = "all" | "production" | "staging" | "dev";
 export type ThemeMode = "dark" | "light" | "system";
@@ -23,7 +31,7 @@ export interface AppState {
   theme: ThemeMode;
   autoRefreshInterval: number; // 0 = off, seconds
   sidebarCollapsed: boolean;
-  timeRange: string;
+  timeRange: TimeRange;
 
   // Setters
   setCollectorUrl: (url: string) => void;
@@ -38,7 +46,7 @@ export interface AppState {
   setAutoRefreshInterval: (seconds: number) => void;
   toggleSidebar: () => void;
   setSidebarCollapsed: (collapsed: boolean) => void;
-  setTimeRange: (range: string) => void;
+  setTimeRange: (range: TimeRange | string) => void;
   resetConnectionDefaults: () => void;
 }
 
@@ -141,19 +149,25 @@ export function selectPersistedAppState(state: AppState): PersistedAppState {
 export function migratePersistedAppState(persistedState: unknown): PersistedAppState {
   const state =
     persistedState && typeof persistedState === "object"
-      ? (persistedState as Partial<PersistedAppState>)
+      ? (persistedState as Record<string, unknown>)
       : {};
+  const rawRefresh = state.autoRefreshInterval;
+  const autoRefreshInterval =
+    typeof rawRefresh === "number" && Number.isFinite(rawRefresh) && rawRefresh >= 0
+      ? rawRefresh
+      : 0;
   return {
     collectorUrl: safeEndpoint(state.collectorUrl, DEFAULT_COLLECTOR_URL, "http"),
     cortexUrl: safeEndpoint(state.cortexUrl, DEFAULT_CORTEX_URL, "http"),
     wsUrl: safeEndpoint(state.wsUrl, DEFAULT_WS_URL, "websocket"),
-    activeCollector: state.activeCollector ?? "",
-    activeEnvironment: state.activeEnvironment ?? "production",
-    activeDatabaseConnection: state.activeDatabaseConnection ?? "",
-    theme: state.theme ?? "dark",
-    autoRefreshInterval: state.autoRefreshInterval ?? 0,
-    sidebarCollapsed: state.sidebarCollapsed ?? false,
-    timeRange: state.timeRange ?? "1h",
+    activeCollector: typeof state.activeCollector === "string" ? state.activeCollector : "",
+    activeEnvironment: (state.activeEnvironment as Environment | undefined) ?? "production",
+    activeDatabaseConnection:
+      typeof state.activeDatabaseConnection === "string" ? state.activeDatabaseConnection : "",
+    theme: (state.theme as ThemeMode | undefined) ?? "dark",
+    autoRefreshInterval,
+    sidebarCollapsed: typeof state.sidebarCollapsed === "boolean" ? state.sidebarCollapsed : false,
+    timeRange: normalizeTimeRange(state.timeRange, DEFAULT_TIME_RANGE),
   };
 }
 
@@ -173,7 +187,7 @@ export const useAppStore = create<AppState>()(
       theme: "dark",
       autoRefreshInterval: 0,
       sidebarCollapsed: false,
-      timeRange: "1h",
+      timeRange: DEFAULT_TIME_RANGE,
 
       setCollectorUrl: (url) => {
         const cleanUrl = url.trim().replace(/\/+$/, "");
@@ -246,7 +260,12 @@ export const useAppStore = create<AppState>()(
       setAutoRefreshInterval: (autoRefreshInterval) => set({ autoRefreshInterval }),
       toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
       setSidebarCollapsed: (sidebarCollapsed) => set({ sidebarCollapsed }),
-      setTimeRange: (timeRange) => set({ timeRange }),
+      setTimeRange: (range) => {
+        const current = get().timeRange;
+        const normalized = normalizeTimeRange(range, current);
+        if (timeRangeEquals(current, normalized)) return;
+        set({ timeRange: normalized });
+      },
       resetConnectionDefaults: () => {
         clearStoredValue("loza-collector-url");
         clearStoredValue("loza-cortex-url");
@@ -289,7 +308,7 @@ export const useAppStore = create<AppState>()(
     }),
     {
       name: "loza-app-store",
-      version: 2,
+      version: 3,
       partialize: selectPersistedAppState,
       migrate: migratePersistedAppState,
     }
