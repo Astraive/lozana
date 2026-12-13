@@ -117,7 +117,7 @@ describe("ExploreWorkspace stage-aware rewriter & docked inspector", () => {
       'from events | where service = "checkout-api" | limit 100',
     );
     expect(mockUseQueryEvents).toHaveBeenLastCalledWith(
-      'from events | where service = "checkout-api" | limit 100',
+      'from events | where timestamp >= ago(1h) | where service = "checkout-api" | limit 100',
       {},
       1000,
       true,
@@ -130,7 +130,7 @@ describe("ExploreWorkspace stage-aware rewriter & docked inspector", () => {
       'from events | where service = "checkout-api" | summarize count() by route | limit 100',
     );
     expect(mockUseQueryEvents).toHaveBeenLastCalledWith(
-      'from events | where service = "checkout-api" | summarize count() by route | limit 100',
+      'from events | where timestamp >= ago(1h) | where service = "checkout-api" | summarize count() by route | limit 100',
       {},
       1000,
       true,

@@ -17,6 +17,7 @@ import {
   Plus,
   Minus,
   X,
+  LayoutGrid,
 } from "lucide-react";
 import { toast } from "sonner";
 import type { LozaEvent } from "@/types/event";
@@ -36,6 +37,8 @@ interface EventDetailDrawerProps {
   onViewTrace?: (traceId: string) => void;
   onReconstructCortex?: (incidentOrTraceId: string) => void;
   onAddToDiff?: (event: LozaEvent | Record<string, unknown>) => void;
+  onAddFilter?: (field: string, operator: "=" | "!=", value: string) => void;
+  onGroupBy?: (field: string) => void;
 }
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -143,6 +146,8 @@ export function EventDetailDrawer({
   onViewTrace,
   onReconstructCortex,
   onAddToDiff,
+  onAddFilter,
+  onGroupBy,
 }: EventDetailDrawerProps) {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [attrSearch, setAttrSearch] = useState("");
@@ -257,28 +262,45 @@ export function EventDetailDrawer({
 
   const isDocked = mode === "docked";
 
+  const filterHandler = onFilterByField ?? onAddFilter;
+
   const renderFilterButtons = (field: string, value: string) => {
-    if (!onFilterByField || !value || !isLqlIdentifier(field)) return null;
+    if ((!filterHandler && !onGroupBy) || !value || !isLqlIdentifier(field)) return null;
     return (
       <>
-        <button
-          type="button"
-          title={`Include ${field} = ${value}`}
-          aria-label={`Include ${field} = ${value}`}
-          onClick={() => onFilterByField(field, "=", value)}
-          className="h-4 w-4 rounded bg-background border border-border hover:border-emerald-500/50 hover:bg-emerald-500/15 text-emerald-400 flex items-center justify-center transition-colors shrink-0"
-        >
-          <Plus className="h-2.5 w-2.5" />
-        </button>
-        <button
-          type="button"
-          title={`Exclude ${field} != ${value}`}
-          aria-label={`Exclude ${field} != ${value}`}
-          onClick={() => onFilterByField(field, "!=", value)}
-          className="h-4 w-4 rounded bg-background border border-border hover:border-rose-500/50 hover:bg-rose-500/15 text-rose-400 flex items-center justify-center transition-colors shrink-0"
-        >
-          <Minus className="h-2.5 w-2.5" />
-        </button>
+        {filterHandler && (
+          <>
+            <button
+              type="button"
+              title={`Include ${field} = ${value}`}
+              aria-label={`Include ${field} = ${value}`}
+              onClick={() => filterHandler(field, "=", value)}
+              className="h-4 w-4 rounded bg-background border border-border hover:border-emerald-500/50 hover:bg-emerald-500/15 text-emerald-400 flex items-center justify-center transition-colors shrink-0"
+            >
+              <Plus className="h-2.5 w-2.5" />
+            </button>
+            <button
+              type="button"
+              title={`Exclude ${field} != ${value}`}
+              aria-label={`Exclude ${field} != ${value}`}
+              onClick={() => filterHandler(field, "!=", value)}
+              className="h-4 w-4 rounded bg-background border border-border hover:border-rose-500/50 hover:bg-rose-500/15 text-rose-400 flex items-center justify-center transition-colors shrink-0"
+            >
+              <Minus className="h-2.5 w-2.5" />
+            </button>
+          </>
+        )}
+        {onGroupBy && (
+          <button
+            type="button"
+            title={`Group by ${field}`}
+            aria-label={`Group by ${field}`}
+            onClick={() => onGroupBy(field)}
+            className="h-4 w-4 rounded bg-background border border-border text-muted-foreground hover:text-primary hover:border-primary/50 flex items-center justify-center transition-colors shrink-0"
+          >
+            <LayoutGrid className="h-2.5 w-2.5" />
+          </button>
+        )}
       </>
     );
   };
