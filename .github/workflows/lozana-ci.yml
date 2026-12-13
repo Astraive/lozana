@@ -60,6 +60,9 @@ jobs:
       - name: Check env var docs/code agreement
         run: bun run check:env
 
+      - name: Check LQL manifest integrity
+        run: bun run check:lql-manifest
+
       - name: Check relative documentation links
         run: bun scripts/check-doc-links.mjs && node --test scripts/test-check-doc-links.mjs
 
