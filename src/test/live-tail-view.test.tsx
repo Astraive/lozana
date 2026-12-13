@@ -1,9 +1,26 @@
 // @vitest-environment jsdom
+import React, { Profiler } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { LiveTailView } from "@/components/live/LiveTailView";
+import { LiveStreamClient } from "@/lib/api/streaming";
 import { useAppStore } from "@/stores/app.store";
+
+function createEventLine(overrides: Record<string, unknown> = {}): string {
+  const id = String(overrides.event_id ?? `evt-${Math.random()}`);
+  return JSON.stringify({
+    event_id: id,
+    timestamp: "2026-08-24T12:00:00Z",
+    service: "checkout",
+    kind: "log",
+    level: "info",
+    event: `event.${id}`,
+    outcome: "ok",
+    event_state: "completed",
+    ...overrides,
+  });
+}
 
 function createControlledNdjsonResponse() {
   const encoder = new TextEncoder();
@@ -11,8 +28,8 @@ function createControlledNdjsonResponse() {
   let waitingResolve: ((result: { done: boolean; value?: Uint8Array }) => void) | null = null;
   let closed = false;
 
-  const pushLine = (line: string) => {
-    const chunk = encoder.encode(`${line}\n`);
+  const pushChunk = (text: string) => {
+    const chunk = encoder.encode(text);
     if (waitingResolve) {
       const resolve = waitingResolve;
       waitingResolve = null;
@@ -20,6 +37,18 @@ function createControlledNdjsonResponse() {
     } else {
       queue.push(chunk);
     }
+  };
+
+  const pushLine = (line: string) => {
+    pushChunk(`${line}\n`);
+  };
+
+  const pushEvent = (overrides: Record<string, unknown> = {}) => {
+    pushLine(createEventLine(overrides));
+  };
+
+  const pushEvents = (items: Array<Record<string, unknown>>) => {
+    pushChunk(`${items.map((item) => createEventLine(item)).join("\n")}\n`);
   };
 
   const close = () => {
@@ -63,7 +92,7 @@ function createControlledNdjsonResponse() {
     },
   } as unknown as Response;
 
-  return { response, pushLine, close };
+  return { response, pushLine, pushEvent, pushEvents, close };
 }
 
 const DEFAULTS = {
@@ -75,13 +104,248 @@ const DEFAULTS = {
   activeEnvironment: "all" as const,
 };
 
-function renderLiveTail() {
-  return render(
-    <MemoryRouter>
-      <LiveTailView />
-    </MemoryRouter>
-  );
+function renderLiveTail(ui: React.ReactNode = <LiveTailView />) {
+  return render(<MemoryRouter>{ui}</MemoryRouter>);
 }
+
+describe("LiveTailView batching, caching, and virtualization", () => {
+  let rafCallbacks: Map<number, FrameRequestCallback>;
+  let nextRafId: number;
+  let cancelledRafIds: number[];
+
+  function flushAnimationFrames() {
+    const entries = Array.from(rafCallbacks.entries());
+    rafCallbacks.clear();
+    for (const [, cb] of entries) {
+      cb(performance.now());
+    }
+  }
+
+  beforeEach(() => {
+    (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    rafCallbacks = new Map();
+    nextRafId = 0;
+    cancelledRafIds = [];
+
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      const id = ++nextRafId;
+      rafCallbacks.set(id, cb);
+      return id;
+    });
+    vi.stubGlobal("cancelAnimationFrame", (id: number) => {
+      cancelledRafIds.push(id);
+      rafCallbacks.delete(id);
+    });
+
+    useAppStore.setState({
+      ...DEFAULTS,
+      activeCollector: "local",
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    useAppStore.setState({ ...DEFAULTS });
+  });
+
+  it("coalesces bursts of incoming events into a single requestAnimationFrame flush", async () => {
+    const stream = createControlledNdjsonResponse();
+    vi.stubGlobal("fetch", vi.fn(async () => stream.response));
+
+    let renderCount = 0;
+    const onRender: React.ProfilerOnRenderCallback = () => {
+      renderCount++;
+    };
+
+    const getEventsSpy = vi.spyOn(LiveStreamClient.prototype, "getEvents");
+
+    renderLiveTail(
+      <Profiler id="LiveTailView" onRender={onRender}>
+        <LiveTailView />
+      </Profiler>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("connected")).toBeTruthy();
+    });
+
+    renderCount = 0;
+    getEventsSpy.mockClear();
+
+    // Emit 25 events in a burst before the animation frame fires
+    stream.pushEvents(
+      Array.from({ length: 25 }, (_, i) => ({ event_id: `burst-${i}`, event: `msg-${i}` }))
+    );
+
+    await waitFor(() => {
+      expect(rafCallbacks.size).toBe(1);
+    });
+
+    // No render or getEvents copy should have occurred before rAF flushes
+    expect(renderCount).toBe(0);
+    expect(getEventsSpy).toHaveBeenCalledTimes(0);
+
+    act(() => {
+      flushAnimationFrames();
+    });
+
+    expect(renderCount).toBe(1);
+    expect(getEventsSpy).toHaveBeenCalledTimes(1);
+    stream.close();
+  });
+
+  it("cancels pending animation frames on clear and on unmount", async () => {
+    const stream = createControlledNdjsonResponse();
+    vi.stubGlobal("fetch", vi.fn(async () => stream.response));
+
+    const view = renderLiveTail();
+    await waitFor(() => {
+      expect(screen.getByText("connected")).toBeTruthy();
+    });
+
+    // Queue a pending frame and click Clear before it fires
+    stream.pushEvent({ event_id: "evt-clear-1" });
+    await waitFor(() => {
+      expect(rafCallbacks.size).toBe(1);
+    });
+    const firstFrameId = nextRafId;
+
+    act(() => {
+      fireEvent.click(view.getByRole("button", { name: /clear/i }));
+    });
+    expect(cancelledRafIds).toContain(firstFrameId);
+    expect(rafCallbacks.size).toBe(0);
+
+    // Queue another frame and unmount before it fires
+    stream.pushEvent({ event_id: "evt-unmount-1" });
+    await waitFor(() => {
+      expect(rafCallbacks.size).toBe(1);
+    });
+    const secondFrameId = nextRafId;
+
+    view.unmount();
+    expect(cancelledRafIds).toContain(secondFrameId);
+    expect(rafCallbacks.size).toBe(0);
+    stream.close();
+  });
+
+  it("virtualizes large event lists and updates the visible slice on scroll", async () => {
+    const stream = createControlledNdjsonResponse();
+    vi.stubGlobal("fetch", vi.fn(async () => stream.response));
+
+    const view = renderLiveTail();
+    await waitFor(() => {
+      expect(screen.getByText("connected")).toBeTruthy();
+    });
+
+    // Disable auto-scroll so we stay at top (scrollTop = 0)
+    act(() => {
+      fireEvent.click(view.getByRole("button", { name: /auto-scroll/i }));
+    });
+
+    // Emit 400 events (exceeds 600px default viewport / 28px row + 20 overscan = ~42 rows)
+    stream.pushEvents(
+      Array.from({ length: 400 }, (_, i) => ({ event_id: `virt-${i}`, event: `row-item-${i}` }))
+    );
+
+    await waitFor(() => {
+      expect(rafCallbacks.size).toBe(1);
+    });
+    act(() => {
+      flushAnimationFrames();
+    });
+
+    const scrollContainer = view.container.querySelector<HTMLElement>(".overflow-y-auto")!;
+    const initialRows = scrollContainer.querySelectorAll(".cursor-pointer");
+    expect(initialRows.length).toBeGreaterThan(0);
+    expect(initialRows.length).toBeLessThan(60);
+    expect(view.queryByText("row-item-0")).not.toBeNull();
+    expect(view.queryByText("row-item-300")).toBeNull();
+
+    // Scroll down to row ~300 (300 * 28 = 8400px)
+    act(() => {
+      scrollContainer.scrollTop = 300 * 28;
+      fireEvent.scroll(scrollContainer);
+    });
+
+    expect(view.queryByText("row-item-0")).toBeNull();
+    expect(view.queryByText("row-item-300")).not.toBeNull();
+    const scrolledRows = scrollContainer.querySelectorAll(".cursor-pointer");
+    expect(scrolledRows.length).toBeLessThan(60);
+    stream.close();
+  });
+
+  it("supports pause/resume, regex filtering, keyword highlighting, and ring buffer resizing", async () => {
+    const stream = createControlledNdjsonResponse();
+    vi.stubGlobal("fetch", vi.fn(async () => stream.response));
+
+    const view = renderLiveTail();
+    await waitFor(() => {
+      expect(screen.getByText("connected")).toBeTruthy();
+    });
+
+    // Emit 600 events into the default 1,000-capacity buffer
+    stream.pushEvents(
+      Array.from({ length: 600 }, (_, i) => ({
+        event_id: `evt-${i}`,
+        event: i === 599 ? "panic-at-checkout" : `normal-op-${i}`,
+        level: i === 599 ? "error" : "info",
+      }))
+    );
+
+    await waitFor(() => {
+      expect(rafCallbacks.size).toBe(1);
+    });
+    act(() => {
+      flushAnimationFrames();
+    });
+
+    // Pause stream: new events should not be added to the buffer
+    act(() => {
+      fireEvent.click(view.getByRole("button", { name: /pause stream/i }));
+    });
+    expect(view.getByRole("button", { name: /resume stream/i })).toBeTruthy();
+
+    stream.pushEvent({ event_id: "evt-while-paused", event: "dropped-while-paused" });
+    await act(async () => {
+      await Promise.resolve();
+      flushAnimationFrames();
+    });
+    expect(view.queryByText("dropped-while-paused")).toBeNull();
+
+    // Resume stream
+    act(() => {
+      fireEvent.click(view.getByRole("button", { name: /resume stream/i }));
+    });
+
+    // Shrink capacity to 500: list updates immediately without waiting for a stats tick
+    const capacitySelect = view.container.querySelectorAll("select")[0]!;
+    act(() => {
+      fireEvent.change(capacitySelect, { target: { value: "500" } });
+    });
+    expect(view.getByText(/500 \/ 500 in buffer/)).toBeTruthy();
+    expect(view.queryByText("normal-op-0")).toBeNull();
+
+    // Regex filter narrows display to the matching event
+    const regexInput = view.getByPlaceholderText("Regex search filter...");
+    act(() => {
+      fireEvent.change(regexInput, { target: { value: "panic-at-checkout" } });
+    });
+    expect(view.queryByText("panic-at-checkout")).not.toBeNull();
+    expect(view.queryByText("normal-op-598")).toBeNull();
+
+    // Keyword highlight applies amber highlight styling
+    const highlightInput = view.getByPlaceholderText("Highlight keyword (e.g. panic, 500)...");
+    act(() => {
+      fireEvent.change(highlightInput, { target: { value: "PANIC" } });
+    });
+    const highlightedRow = view.getByText("panic-at-checkout").closest(".cursor-pointer");
+    expect(highlightedRow?.className).toContain("border-amber-400");
+    stream.close();
+  });
+});
 
 describe("LiveTailView", () => {
   beforeEach(() => {

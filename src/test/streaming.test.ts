@@ -5,10 +5,13 @@ import {
   buildTailNdjsonUrl,
   buildTailWebSocketUrl,
   buildWebSocketProtocols,
+  getEventSearchJson,
+  getEventSearchTextLower,
   type StreamConnectionStatus,
   type StreamStats,
   shouldReconnectForFilters,
 } from "@/lib/api/streaming";
+import type { LozaEvent } from "@/types/event";
 import {
   compileSafeRegex,
   isPotentiallyUnsafeRegex,
@@ -822,5 +825,136 @@ describe("Filter-change reconnect", () => {
     expect(FakeWebSocket.instances[1].url).toContain("service=billing");
     expect(FakeWebSocket.instances[1].url).toContain("level=error");
     filterClient.disconnect();
+  });
+});
+
+describe("Streaming search caching and visibility optimizations", () => {
+  it("caches JSON serialization and lowercase text per event object", () => {
+    const evt: LozaEvent = {
+      event_id: "evt-cache-1",
+      timestamp: "2026-08-24T04:15:00Z",
+      service: "CheckoutAPI",
+      event: "OrderCreated",
+      kind: "event",
+      level: "info",
+      outcome: "ok",
+      event_state: "completed",
+      message: "Payment Captured",
+    };
+
+    const spy = vi.spyOn(JSON, "stringify");
+    const firstJson = getEventSearchJson(evt);
+    const secondJson = getEventSearchJson(evt);
+    const firstLower = getEventSearchTextLower(evt);
+    const secondLower = getEventSearchTextLower(evt);
+
+    expect(firstJson).toBe(secondJson);
+    expect(firstLower).toBe(firstJson.toLowerCase());
+    expect(secondLower).toBe(firstLower);
+    expect(spy).toHaveBeenCalledTimes(1);
+    spy.mockRestore();
+  });
+
+  it("reuses cached serialization across processRawLine regex matching and downstream search helpers", () => {
+    vi.stubGlobal("window", {
+      setInterval: vi.fn(() => 1),
+      clearInterval: vi.fn(),
+      setTimeout: vi.fn(() => 1),
+      clearTimeout: vi.fn(),
+    });
+    vi.stubGlobal("WebSocket", FakeWebSocket);
+    useAppStore.setState({
+      wsUrl: "ws://localhost:9308/ws/tail",
+      apiKey: "",
+      activeCollector: "local",
+      activeEnvironment: "all",
+    });
+
+    const client = new LiveStreamClient();
+    client.setFilters({ searchRegex: "checkout" });
+    client.connect(true);
+    const socket = FakeWebSocket.instances[0];
+    socket.open();
+
+    const payload = JSON.stringify({
+      event_id: "evt-regex-cached",
+      timestamp: "2026-08-24T04:16:00Z",
+      service: "checkout",
+      level: "error",
+      message: "Timeout",
+    });
+
+    const spy = vi.spyOn(JSON, "stringify");
+    socket.message(payload);
+    const [stored] = client.getEvents();
+    expect(stored).toBeDefined();
+    expect(getEventSearchJson(stored!)).toContain("evt-regex-cached");
+    expect(getEventSearchTextLower(stored!)).toContain("timeout");
+    expect(spy).toHaveBeenCalledTimes(1);
+    spy.mockRestore();
+    client.disconnect();
+  });
+
+  it("skips emitStats in startSpeedMeter when document.hidden is true while resetting secondWindowEvents", () => {
+    const intervalTicks: Array<() => void> = [];
+    vi.stubGlobal("window", {
+      setInterval: vi.fn((fn: () => void) => {
+        intervalTicks.push(fn);
+        return 1;
+      }),
+      clearInterval: vi.fn(),
+      setTimeout: vi.fn(() => 1),
+      clearTimeout: vi.fn(),
+    });
+    vi.stubGlobal("WebSocket", FakeWebSocket);
+    let hidden = true;
+    vi.stubGlobal("document", {
+      get hidden() {
+        return hidden;
+      },
+    });
+    useAppStore.setState({
+      wsUrl: "ws://localhost:9308/ws/tail",
+      apiKey: "",
+      activeCollector: "local",
+      activeEnvironment: "all",
+    });
+
+    const client = new LiveStreamClient();
+    const emitted: StreamStats[] = [];
+    client.onStats((s) => emitted.push(s));
+    client.connect(true);
+    const socket = FakeWebSocket.instances[0];
+    socket.open();
+
+    socket.message(
+      JSON.stringify({
+        event_id: "evt-hidden-1",
+        timestamp: "2026-08-24T04:17:00Z",
+        service: "checkout",
+        level: "info",
+      })
+    );
+    socket.message(
+      JSON.stringify({
+        event_id: "evt-hidden-2",
+        timestamp: "2026-08-24T04:17:01Z",
+        service: "checkout",
+        level: "info",
+      })
+    );
+
+    // Tick while hidden: stats listeners are NOT notified, but secondWindowEvents resets.
+    intervalTicks[0]?.();
+    expect(emitted).toHaveLength(0);
+    expect(client.getStats().eventsPerSecond).toBe(2);
+
+    // Next tick while visible with no new events: eventsPerSecond should be 0 (window was reset).
+    hidden = false;
+    intervalTicks[0]?.();
+    expect(emitted).toHaveLength(1);
+    expect(emitted[0]?.eventsPerSecond).toBe(0);
+
+    client.disconnect();
   });
 });
