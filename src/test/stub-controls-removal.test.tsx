@@ -2,7 +2,7 @@
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 
 vi.mock("@/lib/hooks", () => ({
   useCollectorHealth: () => ({ isSuccess: true, data: { status: "ok" } }),
@@ -38,7 +38,7 @@ afterEach(() => {
 });
 
 describe("stub controls removal", () => {
-  it("omits Alerts from the sidebar navigation", () => {
+  it("includes Alerts in the sidebar navigation pointing to /alerts", () => {
     render(
       <MemoryRouter initialEntries={["/dashboards"]}>
         <CommandMenuProvider>
@@ -47,30 +47,47 @@ describe("stub controls removal", () => {
       </MemoryRouter>,
     );
 
-    expect(screen.queryByRole("link", { name: /alerts/i })).toBeNull();
+    const alertsLink = screen.getByRole("link", { name: "Alerts" });
+    expect(alertsLink).toBeTruthy();
+    expect(alertsLink.getAttribute("href")).toBe("/alerts");
     expect(screen.getByRole("link", { name: "Dashboards" })).toBeTruthy();
     expect(screen.getByRole("link", { name: "Collector" })).toBeTruthy();
   });
 
-  it("omits Alerts from the command palette", async () => {
+  it("includes Alerts in the command palette and navigates to /alerts", async () => {
+    function LocationDisplay() {
+      const { pathname } = useLocation();
+      return <div data-testid="pathname">{pathname}</div>;
+    }
+
     render(
       <MemoryRouter initialEntries={["/"]}>
         <CommandMenuProvider>
           <Sidebar open onClose={() => {}} />
           <CommandMenu />
+          <Routes>
+            <Route path="*" element={<LocationDisplay />} />
+          </Routes>
         </CommandMenuProvider>
       </MemoryRouter>,
     );
 
     fireEvent.click(screen.getByRole("button", { name: /to search/i }));
     expect(await screen.findByRole("combobox")).toBeTruthy();
-    expect(screen.queryByRole("option", { name: /alerts/i })).toBeNull();
+    const alertsOption = screen.getByRole("option", { name: /alerts/i });
+    expect(alertsOption).toBeTruthy();
     expect(screen.getByRole("option", { name: /dashboards/i })).toBeTruthy();
+
+    fireEvent.click(alertsOption);
+    await waitFor(() => {
+      expect(screen.getByTestId("pathname").textContent).toBe("/alerts");
+    });
   });
 
-  it("redirects /alerts to / in app routing", async () => {
-    expect(appSource).not.toContain('import("@/pages/alerts")');
-    expect(appSource).toContain('<Route path="/alerts" element={<Navigate to="/" replace />} />');
+  it("routes /alerts to lazy-loaded AlertsPage in app routing", async () => {
+    expect(appSource).toContain('import("@/pages/alerts")');
+    expect(appSource).toContain('<Route path="/alerts" element={<AlertsPage />} />');
+    expect(appSource).not.toContain('<Route path="/alerts" element={<Navigate to="/" replace />} />');
 
     function LocationDisplay() {
       const { pathname } = useLocation();
@@ -80,14 +97,13 @@ describe("stub controls removal", () => {
     render(
       <MemoryRouter initialEntries={["/alerts"]}>
         <Routes>
-          <Route path="/" element={<LocationDisplay />} />
-          <Route path="/alerts" element={<Navigate to="/" replace />} />
+          <Route path="/alerts" element={<LocationDisplay />} />
         </Routes>
       </MemoryRouter>,
     );
 
     await waitFor(() => {
-      expect(screen.getByTestId("pathname").textContent).toBe("/");
+      expect(screen.getByTestId("pathname").textContent).toBe("/alerts");
     });
   });
 
