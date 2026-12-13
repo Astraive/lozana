@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { reconstructIncident, getIncidentGraph } from "@/lib/api/cortex";
+import { isAbortError } from "@/lib/api/errors";
+import { useDocumentTitle } from "@/lib/document-title";
 import { useIncidentsList } from "@/lib/hooks";
 import { isLatestRequest } from "@/lib/page-logic";
 import { IncidentWorkbench } from "@/components/cortex/IncidentWorkbench";
@@ -168,8 +170,18 @@ function IncidentWorkbenchPage({
   const [graph, setGraph] = useState<IncidentGraph | null>(null);
   const [loading, setLoading] = useState(Boolean(urlIncidentId));
   const [error, setError] = useState(false);
+
+  useDocumentTitle(
+    reconstruction?.title
+      ? `${reconstruction.title} - Incidents`
+      : urlIncidentId
+        ? `Incident ${urlIncidentId} - Incidents`
+        : undefined,
+    "Incidents",
+  );
   const modeRef = useRef(mode);
   const requestGuardRef = useRef(new RequestGuard());
+  const abortControllerRef = useRef<AbortController | null>(null);
   // Incremented for every request (and on navigation) so late responses from a
   // superseded request cannot overwrite the current view.
   const requestIdRef = useRef(0);
@@ -178,28 +190,31 @@ function IncidentWorkbenchPage({
     targetId: string,
     targetMode: "fast" | "deep",
   ) => {
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
     const guard = requestGuardRef.current;
     const token = guard.begin();
     const requestId = ++requestIdRef.current;
     void Promise.all([
-      reconstructIncident(targetId, targetMode),
-      getIncidentGraph(targetId),
+      reconstructIncident(targetId, targetMode, controller.signal),
+      getIncidentGraph(targetId, 2, controller.signal),
     ])
       .then(([recData, graphData]) => {
-        if (!guard.isCurrent(token)) return;
+        if (controller.signal.aborted || !guard.isCurrent(token)) return;
         if (!isLatestRequest(requestId, requestIdRef.current)) return;
         setReconstruction(recData);
         setGraph(graphData);
         toast.success("Incident reconstructed by Cortex");
       })
-      .catch(() => {
-        if (!guard.isCurrent(token)) return;
+      .catch((err: unknown) => {
+        if (controller.signal.aborted || isAbortError(err) || !guard.isCurrent(token)) return;
         if (!isLatestRequest(requestId, requestIdRef.current)) return;
         setError(true);
         toast.error("Cortex could not reconstruct this incident");
       })
       .finally(() => {
-        if (!guard.isCurrent(token)) return;
+        if (controller.signal.aborted || !guard.isCurrent(token)) return;
         if (!isLatestRequest(requestId, requestIdRef.current)) return;
         setLoading(false);
       });
@@ -223,9 +238,11 @@ function IncidentWorkbenchPage({
       void loadIncident(urlIncidentId, modeRef.current);
     }
     return () => {
-      // A request still in flight when this keyed page unmounts must not write
-      // stale state.
+      // A request still in flight when this keyed page unmounts must be
+      // aborted and must not write stale state.
       guard.invalidate();
+      abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
     };
   }, [loadIncident, urlIncidentId]);
 

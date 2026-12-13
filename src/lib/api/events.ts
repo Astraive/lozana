@@ -68,6 +68,7 @@ export async function queryLqlEvents(
   parameters: Record<string, LqlQueryValue> = {},
   limit = 1000,
   connection?: string,
+  signal?: AbortSignal,
 ): Promise<QueryResult> {
   try {
     const body: Record<string, unknown> = {
@@ -76,10 +77,16 @@ export async function queryLqlEvents(
       limit: normalizeLimit(limit, 1000),
     };
     if (connection) body.connection = connection;
-    const result = await postJSON<{ columns?: string[]; rows?: Record<string, unknown>[]; duration_ms?: number }>(
-      "/lql/query",
-      body
-    );
+    const result = await (signal
+      ? postJSON<{ columns?: string[]; rows?: Record<string, unknown>[]; duration_ms?: number }>(
+          "/lql/query",
+          body,
+          { signal }
+        )
+      : postJSON<{ columns?: string[]; rows?: Record<string, unknown>[]; duration_ms?: number }>(
+          "/lql/query",
+          body
+        ));
     return {
       columns: result.columns || [],
       rows: result.rows || [],
@@ -120,19 +127,22 @@ export async function checkLqlQuery(
   };
 }
 
-export async function listDatabaseConnections(): Promise<DatabaseConnectionSummary[]> {
+export async function listDatabaseConnections(signal?: AbortSignal): Promise<DatabaseConnectionSummary[]> {
   const result = await fetchJSON<{ connections?: DatabaseConnectionSummary[] }>(
-    "/database/connections"
+    "/database/connections",
+    signal ? { signal } : undefined
   );
   return result.connections || [];
 }
 
 export async function testDatabaseConnection(
-  name: string
+  name: string,
+  signal?: AbortSignal
 ): Promise<DatabaseConnectionTestResult> {
   return postJSON<DatabaseConnectionTestResult>(
     `/database/connections/${encodeURIComponent(name)}/test`,
-    {}
+    {},
+    signal ? { signal } : undefined
   );
 }
 
@@ -140,7 +150,8 @@ export async function queryDatabase(
   query: string,
   parameters: Record<string, LqlQueryValue> = {},
   limit = 1000,
-  connection?: string
+  connection?: string,
+  signal?: AbortSignal
 ): Promise<DatabaseQueryResult> {
   const body: Record<string, unknown> = {
     query,
@@ -148,7 +159,7 @@ export async function queryDatabase(
     limit: normalizeLimit(limit, 1000),
   };
   if (connection) body.connection = connection;
-  return postJSON<DatabaseQueryResult>("/database/query", body);
+  return postJSON<DatabaseQueryResult>("/database/query", body, signal ? { signal } : undefined);
 }
 
 export type TraceSearchTimeRange = "15m" | "1h" | "6h" | "24h" | "7d";
@@ -225,72 +236,117 @@ export function buildTraceSearchQuery(filters: TraceSearchFilters = {}): string 
   return parts.join(" | ");
 }
 
-export async function searchTraces(filters: TraceSearchFilters = {}): Promise<QueryResult> {
+export async function searchTraces(
+  filters: TraceSearchFilters = {},
+  signal?: AbortSignal
+): Promise<QueryResult> {
   const limit = normalizePositive(filters.limit ?? 25, 25, 100);
-  return queryLqlEvents(buildTraceSearchQuery({ ...filters, limit }), {}, limit);
+  return queryLqlEvents(buildTraceSearchQuery({ ...filters, limit }), {}, limit, undefined, signal);
 }
 
-export async function getTraceEvents(traceId: string): Promise<QueryResult> {
-  return queryLqlEvents(`from events | where trace_id = ${lqlStringLiteral(traceId)} | sort timestamp asc | take 500`, {}, 500);
+export async function getTraceEvents(traceId: string, signal?: AbortSignal): Promise<QueryResult> {
+  return queryLqlEvents(
+    `from events | where trace_id = ${lqlStringLiteral(traceId)} | sort timestamp asc | take 500`,
+    {},
+    500,
+    undefined,
+    signal
+  );
 }
 
-export async function getServiceEvents(service: string, limit = 100): Promise<QueryResult> {
+export async function getServiceEvents(service: string, limit = 100, signal?: AbortSignal): Promise<QueryResult> {
   const normalized = normalizeLimit(limit);
-  return queryLqlEvents(`from events | where service = ${lqlStringLiteral(service)} | sort timestamp desc | take ${normalized}`, {}, normalized);
+  return queryLqlEvents(
+    `from events | where service = ${lqlStringLiteral(service)} | sort timestamp desc | take ${normalized}`,
+    {},
+    normalized,
+    undefined,
+    signal
+  );
 }
 
-export async function getErrorEvents(limit = 100): Promise<QueryResult> {
+export async function getErrorEvents(limit = 100, signal?: AbortSignal): Promise<QueryResult> {
   const normalized = normalizeLimit(limit);
-  return queryLqlEvents(`from events | where level = "error" or level = "fatal" | sort timestamp desc | take ${normalized}`, {}, normalized);
+  return queryLqlEvents(
+    `from events | where level = "error" or level = "fatal" | sort timestamp desc | take ${normalized}`,
+    {},
+    normalized,
+    undefined,
+    signal
+  );
 }
 
-export async function getEventById(eventId: string): Promise<QueryResult> {
-  return queryLqlEvents(`from events | where event_id = ${lqlStringLiteral(eventId)} | take 1`, {}, 1);
+export async function getEventById(eventId: string, signal?: AbortSignal): Promise<QueryResult> {
+  return queryLqlEvents(
+    `from events | where event_id = ${lqlStringLiteral(eventId)} | take 1`,
+    {},
+    1,
+    undefined,
+    signal
+  );
 }
 
-export async function getRecentEvents(limit = 50): Promise<QueryResult> {
+export async function getRecentEvents(limit = 50, signal?: AbortSignal): Promise<QueryResult> {
   const normalized = normalizeLimit(limit, 50);
-  return queryLqlEvents(`from events | sort timestamp desc | take ${normalized}`, {}, normalized);
+  return queryLqlEvents(
+    `from events | sort timestamp desc | take ${normalized}`,
+    {},
+    normalized,
+    undefined,
+    signal
+  );
 }
 
-export async function getEventsOverTime(intervalMinutes = 5, hours = 24): Promise<QueryResult> {
+export async function getEventsOverTime(intervalMinutes = 5, hours = 24, signal?: AbortSignal): Promise<QueryResult> {
   const interval = normalizePositive(intervalMinutes, 5, 1440);
   const normalizedHours = normalizePositive(hours, 24, 720);
   return queryLqlEvents(
     `from events | where timestamp >= ago(${normalizedHours}h) | summarize event_count = count() by bin(timestamp, ${interval}m) | sort bin asc`,
     {},
     1000,
+    undefined,
+    signal
   );
 }
 
-export async function getTopServices(limit = 10): Promise<QueryResult> {
+export async function getTopServices(limit = 10, signal?: AbortSignal): Promise<QueryResult> {
   const normalized = normalizePositive(limit, 10, 100);
-  return queryLqlEvents(`from events | summarize event_count = count() by service | sort event_count desc | take ${normalized}`, {}, normalized);
+  return queryLqlEvents(
+    `from events | summarize event_count = count() by service | sort event_count desc | take ${normalized}`,
+    {},
+    normalized,
+    undefined,
+    signal
+  );
 }
 
-export async function getTopErrors(limit = 10): Promise<QueryResult> {
+export async function getTopErrors(limit = 10, signal?: AbortSignal): Promise<QueryResult> {
   const normalized = normalizePositive(limit, 10, 100);
   return queryLqlEvents(
     `from events | where level = "error" or level = "fatal" | summarize event_count = count() by error.type | sort event_count desc | take ${normalized}`,
     {},
     normalized,
+    undefined,
+    signal
   );
 }
 
-export async function getErrorSummary(): Promise<QueryResult> {
+export async function getErrorSummary(signal?: AbortSignal): Promise<QueryResult> {
   return queryLqlEvents(
     `from events | where level = "error" or level = "fatal" | summarize event_count = count()`,
     {},
     1,
+    undefined,
+    signal
   );
 }
 
-export async function getDistinctServices(): Promise<string[]> {
-  const res = await queryLqlEvents("from events | distinct service | take 100");
+export async function getDistinctServices(signal?: AbortSignal): Promise<string[]> {
+  const res = await queryLqlEvents("from events | distinct service | take 100", {}, 1000, undefined, signal);
   return res.rows.map((r) => String(r.service || r.distinct_service || "")).filter(Boolean);
 }
 
-export async function getDistinctEnvironments(): Promise<string[]> {
-  const res = await queryLqlEvents("from events | distinct environment | take 50");
+export async function getDistinctEnvironments(signal?: AbortSignal): Promise<string[]> {
+  const res = await queryLqlEvents("from events | distinct environment | take 50", {}, 1000, undefined, signal);
   return res.rows.map((r) => String(r.environment || r.distinct_environment || "")).filter(Boolean);
 }

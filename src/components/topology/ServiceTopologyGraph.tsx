@@ -337,7 +337,7 @@ export function ServiceTopologyGraph({
                       y1={src.y}
                       x2={tgt.x}
                       y2={tgt.y}
-                      stroke={isHighlighted ? "#3b82f6" : "var(--graph-edge)"}
+                      stroke={isHighlighted ? "var(--topology-edge-active)" : "var(--graph-edge)"}
                       strokeWidth={isHighlighted ? 2.5 : Math.max(1.5, Math.min(3, edge.call_rate / 20))}
                       strokeDasharray={edge.error_rate > 5 ? "4 3" : undefined}
                       markerEnd={`url(#${arrowId})`}
@@ -394,21 +394,21 @@ export function ServiceTopologyGraph({
                     {/* Node Circle */}
                     <circle
                       r="22"
-                      fill="#111827"
-                      stroke={isSelected ? "#3b82f6" : healthColor}
+                      fill="var(--topology-node-fill)"
+                      stroke={isSelected ? "var(--topology-edge-active)" : healthColor}
                       strokeWidth={isSelected ? 3 : 2}
                       className="transition-all group-hover:scale-110 duration-200"
                     />
 
                     {/* Non-color Health Status Badge + Icon */}
-                    <circle cx="14" cy="-14" r="6.5" fill={healthColor} stroke="#081417" strokeWidth="1.5" />
+                    <circle cx="14" cy="-14" r="6.5" fill={healthColor} stroke="var(--card)" strokeWidth="1.5" />
                     <SvgHealthGlyph health={node.health} />
 
                     {/* Service Icon Text */}
                     <text
                       textAnchor="middle"
                       dy="4"
-                      fill="#f3f4f6"
+                      fill="var(--topology-node-text)"
                       fontSize="10"
                       fontFamily="monospace"
                       fontWeight="bold"
@@ -421,7 +421,7 @@ export function ServiceTopologyGraph({
                     <text
                       textAnchor="middle"
                       dy="36"
-                      fill="var(--muted-foreground)"
+                      fill="var(--topology-label)"
                       fontSize="11"
                       fontFamily="sans-serif"
                       fontWeight="500"
@@ -489,7 +489,7 @@ export function ServiceTopologyGraph({
               <div className="flex items-start justify-between">
                 <div>
                   <div className="flex items-center gap-2">
-                    <h3 className="text-sm font-bold font-mono">{activeNode.name}</h3>
+                    <h2 className="text-sm font-bold font-mono">{activeNode.name}</h2>
                     <Badge
                       variant="outline"
                       className="text-[10px] capitalize font-mono gap-1"
@@ -525,7 +525,7 @@ export function ServiceTopologyGraph({
                   <span className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider block">
                     P95 Latency
                   </span>
-                  <span className="text-base font-bold font-mono text-emerald-400">
+                  <span className="text-base font-bold font-mono text-log-duration">
                     {activeNode.p95_latency_ms} <span className="text-[10px] text-muted-foreground font-normal">ms</span>
                   </span>
                 </div>
@@ -536,7 +536,7 @@ export function ServiceTopologyGraph({
                   </span>
                   <span
                     className={`text-base font-bold font-mono ${
-                      activeNode.error_rate > 5 ? "text-red-400" : "text-foreground"
+                      activeNode.error_rate > 5 ? "text-log-error" : "text-foreground"
                     }`}
                   >
                     {activeNode.error_rate}%
@@ -579,7 +579,7 @@ export function ServiceTopologyGraph({
                     <div className="space-y-1">
                       {outboundEdges.map((e, idx) => (
                         <div key={idx} className="flex items-center justify-between text-xs font-mono bg-card p-1.5 rounded border border-border/50">
-                          <span className="text-purple-400 truncate max-w-[120px]">{e.target}</span>
+                          <span className="text-log-service truncate max-w-[120px]">{e.target}</span>
                           <span className="text-[10px] text-muted-foreground">{e.p95_latency_ms}ms</span>
                         </div>
                       ))}
