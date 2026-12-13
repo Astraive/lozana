@@ -583,11 +583,11 @@ export function EventDataGrid({
           )}
           {/* Column Visibility Selector */}
           <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="outline" size="sm" className="h-7 text-xs gap-1.5">
-                <Columns className="h-3.5 w-3.5" />
-                Columns ({visibleColumns.length})
-              </Button>
+            <DropdownMenuTrigger
+              render={<Button variant="outline" size="sm" className="h-7 text-xs gap-1.5" />}
+            >
+              <Columns className="h-3.5 w-3.5" />
+              Columns ({visibleColumns.length})
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-56 max-h-80 overflow-y-auto">
               <DropdownMenuLabel className="text-xs">Toggle Columns</DropdownMenuLabel>

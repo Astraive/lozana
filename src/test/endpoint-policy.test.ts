@@ -12,10 +12,29 @@ import {
   getCortexUrl,
   getWebSocketUrl,
   isCredentialSafeTarget,
+  testCollectorConnection,
   validateBaseUrl,
 } from "@/lib/api/client";
 import { buildTailWebSocketUrl } from "@/lib/api/streaming";
 import { migratePersistedAppState, useAppStore } from "@/stores/app.store";
+
+function createMemoryStorage(): Storage {
+  const data = new Map<string, string>();
+  return {
+    get length() {
+      return data.size;
+    },
+    clear: () => data.clear(),
+    getItem: (key: string) => data.get(key) ?? null,
+    key: (index: number) => Array.from(data.keys())[index] ?? null,
+    removeItem: (key: string) => {
+      data.delete(key);
+    },
+    setItem: (key: string, value: string) => {
+      data.set(key, String(value));
+    },
+  };
+}
 
 function setAllowedOrigins(value?: string): void {
   const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process
@@ -43,6 +62,7 @@ describe("Endpoint URL policy", () => {
   afterEach(() => {
     useAppStore.setState({ ...DEFAULTS });
     setAllowedOrigins(undefined);
+    vi.unstubAllGlobals();
   });
 
   it("recognizes loopback hosts", () => {
@@ -102,6 +122,8 @@ describe("Endpoint URL policy", () => {
   });
 
   it("rejects unsafe URLs in the settings store without persisting them", () => {
+    const storage = createMemoryStorage();
+    vi.stubGlobal("localStorage", storage);
     useAppStore.setState({ apiKey: "lz_key" });
 
     expect(() => useAppStore.getState().setCollectorUrl("http://api.example.com")).toThrow(
@@ -110,6 +132,12 @@ describe("Endpoint URL policy", () => {
     expect(() => useAppStore.getState().setWsUrl("ws://api.example.com/ws/tail")).toThrow();
     expect(useAppStore.getState().collectorUrl).toBe(DEFAULTS.collectorUrl);
     expect(useAppStore.getState().wsUrl).toBe(DEFAULTS.wsUrl);
+    expect(storage.getItem("loza-collector-url")).toBeNull();
+    expect(storage.getItem("loza-ws-url")).toBeNull();
+
+    // Unchanged wsUrl should return early without writing to storage
+    useAppStore.getState().setWsUrl(DEFAULTS.wsUrl);
+    expect(storage.getItem("loza-ws-url")).toBeNull();
 
     expect(() => useAppStore.getState().setCollectorUrl("http://localhost:9309/")).not.toThrow();
     expect(useAppStore.getState().collectorUrl).toBe("http://localhost:9309");
@@ -331,5 +359,22 @@ describe("Credential transport", () => {
     expect(String(fetchMock.mock.calls[0]?.[0])).not.toContain("api.example.com");
     const headers = new Headers(fetchMock.mock.calls[0]?.[1]?.headers);
     expect(headers.get("Authorization")).toBe("Bearer lz_secret");
+  });
+
+  it("refuses to send bearer credentials to a plaintext remote target during connection test", async () => {
+    setAllowedOrigins("http://api.example.com");
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      status: 200,
+    } as Response);
+
+    const result = await testCollectorConnection("http://api.example.com", {
+      apiKey: "lz_draft_secret",
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.status).toBe(0);
+    expect(result.error).toMatch(/https:\/\/ or wss:\/\//);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

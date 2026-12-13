@@ -1,7 +1,9 @@
-import { useState, useCallback, useEffect, useRef } from "react";
+import { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import { useQueryEvents } from "@/lib/hooks";
 import { useQueryStore } from "@/stores/query.store";
+import { applyTimeRangeToLql } from "@/lib/lql/query-contract";
 import { shouldSyncUrlQuery, resolveQueryError, type QueryErrorDisplay } from "@/lib/page-logic";
+import type { TimeRange } from "@/lib/time-range";
 import {
   canExportRows,
   getExploreResultStatus,
@@ -16,6 +18,7 @@ import {
 export interface UseExploreControllerOptions {
   urlQuery: string;
   activeDatabaseConnection: string;
+  timeRange?: TimeRange;
   onSyncUrlQuery: (query: string) => void;
 }
 
@@ -45,6 +48,7 @@ export interface ExploreController {
   setDiffModalOpen: (open: boolean) => void;
   executeQuery: (overrideQuery?: string) => void;
   retryQuery: () => void;
+  refetchQuery: () => void;
   toggleDiffEvent: (event: ExploreRow) => DiffToggleAction;
   clearDiffEvents: () => void;
   isSelectedForDiff: (event: ExploreRow | null) => boolean;
@@ -53,6 +57,7 @@ export interface ExploreController {
 export function useExploreController({
   urlQuery,
   activeDatabaseConnection,
+  timeRange,
   onSyncUrlQuery,
 }: UseExploreControllerOptions): ExploreController {
   const { updateActiveTabQuery, addHistoryEntry, getActiveQuery } = useQueryStore();
@@ -68,9 +73,19 @@ export function useExploreController({
   const [diffEvents, setDiffEvents] = useState<ExploreRow[]>([]);
   const [diffModalOpen, setDiffModalOpen] = useState(false);
 
+  // Scope LQL with the active global time range at execution time without
+  // mutating the raw query text inside the Monaco editor.
+  const scopedExecution = useMemo(
+    () =>
+      timeRange
+        ? applyTimeRangeToLql(submittedQuery, timeRange)
+        : { query: submittedQuery, parameters: {} },
+    [submittedQuery, timeRange],
+  );
+
   const queryResult = useQueryEvents(
-    submittedQuery,
-    {},
+    scopedExecution.query,
+    scopedExecution.parameters,
     1000,
     queryEnabled,
     activeDatabaseConnection || undefined,
@@ -126,6 +141,10 @@ export function useExploreController({
   const retryQuery = useCallback(() => {
     executeQuery(submittedQuery || getActiveQuery());
   }, [executeQuery, getActiveQuery, submittedQuery]);
+
+  const refetchQuery = useCallback(() => {
+    void refetchRef.current?.();
+  }, []);
 
   // Record history once per completed query execution (including refetches).
   const lastRecordedTimestampRef = useRef<string>("");
@@ -224,6 +243,7 @@ export function useExploreController({
     setDiffModalOpen,
     executeQuery,
     retryQuery,
+    refetchQuery,
     toggleDiffEvent,
     clearDiffEvents,
     isSelectedForDiff,

@@ -192,10 +192,13 @@ describe("Explore unified query controller & UI regressions", () => {
     await waitFor(() => {
       expect(queryLqlEventsMock).toHaveBeenCalledTimes(2);
       expect(queryLqlEventsMock).toHaveBeenLastCalledWith(
-        'from events | where service = "checkout-api" | limit 100',
+        'from events | where timestamp >= ago(1h) | where service = "checkout-api" | limit 100',
         {},
         1000,
         undefined,
+      );
+      expect(useQueryStore.getState().getActiveQuery()).toBe(
+        'from events | where service = "checkout-api" | limit 100',
       );
     });
 
@@ -205,10 +208,13 @@ describe("Explore unified query controller & UI regressions", () => {
     await waitFor(() => {
       expect(queryLqlEventsMock).toHaveBeenCalledTimes(3);
       expect(queryLqlEventsMock).toHaveBeenLastCalledWith(
-        'from events | where service = "checkout-api" | summarize count() by service | limit 100',
+        'from events | where timestamp >= ago(1h) | where service = "checkout-api" | summarize count() by service | limit 100',
         {},
         1000,
         undefined,
+      );
+      expect(useQueryStore.getState().getActiveQuery()).toBe(
+        'from events | where service = "checkout-api" | summarize count() by service | limit 100',
       );
     });
   });
