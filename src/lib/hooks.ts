@@ -1,10 +1,11 @@
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { queryLqlEvents, getTraceEvents, getRecentEvents, getEventsOverTime, getTopServices, getTopErrors, getErrorEvents, getEventById, getDistinctServices } from "@/lib/api/events";
+import { queryLqlEvents, getTraceEvents, getRecentEvents, getEventsOverTime, getTopServices, getTopErrors, getErrorSummary, getErrorEvents, getEventById, getDistinctServices } from "@/lib/api/events";
 import { getCollectorHealth, getCollectorVersion } from "@/lib/api/collector";
 import { getIncidentsList, getServiceGraph } from "@/lib/api/cortex";
 import type { CortexReconstruction, ServiceGraph } from "@/types/cortex";
 import type { QueryResult, CollectorHealth } from "@/types/event";
 import { scopedQueryKey } from "@/lib/query-client";
+import { resolveAutoRefreshInterval } from "@/lib/time-range";
 import { useAppStore } from "@/stores/app.store";
 
 function useScopedQueryKey(...parts: readonly unknown[]): readonly unknown[] {
@@ -16,9 +17,10 @@ export function toRefetchInterval(seconds: number): number | false {
   return Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : false;
 }
 
-export function useAutoRefreshInterval(): number | false {
+export function useAutoRefreshInterval(override?: number | false): number | false {
   const autoRefreshInterval = useAppStore((state) => state.autoRefreshInterval);
-  return toRefetchInterval(autoRefreshInterval);
+  const timeRange = useAppStore((state) => state.timeRange);
+  return resolveAutoRefreshInterval(autoRefreshInterval, timeRange, override);
 }
 
 // ── Events ─────────────────────────────────────────────────────────────────
@@ -32,8 +34,7 @@ export function useQueryEvents(
   refetchInterval?: number | false,
 ) {
   const queryKey = useScopedQueryKey("events", "lql", query, parameters, limit, connection);
-  const defaultRefetchInterval = useAutoRefreshInterval();
-  const effectiveRefetchInterval = refetchInterval ?? defaultRefetchInterval;
+  const effectiveRefetchInterval = useAutoRefreshInterval(refetchInterval);
   return useQuery<QueryResult>({
     queryKey,
     queryFn: () => queryLqlEvents(query, parameters, limit, connection),
@@ -82,6 +83,17 @@ export function useTopErrors(limit = 10) {
   return useQuery<QueryResult>({
     queryKey,
     queryFn: () => getTopErrors(limit),
+    refetchInterval,
+    staleTime: 15_000,
+  });
+}
+
+export function useErrorSummary() {
+  const queryKey = useScopedQueryKey("events", "error-summary");
+  const refetchInterval = useAutoRefreshInterval();
+  return useQuery<QueryResult>({
+    queryKey,
+    queryFn: getErrorSummary,
     refetchInterval,
     staleTime: 15_000,
   });

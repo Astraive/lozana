@@ -305,7 +305,7 @@ export function FacetSidebar({
                         aria-label={isPinned ? `Unpin ${group.label} facet` : `Pin ${group.label} facet`}
                         onClick={() => onTogglePinFacet(group.key)}
                         className={`p-0.5 rounded hover:bg-muted cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-                          isPinned ? "text-primary" : "text-muted-foreground"
+                          isPinned ? "text-primary bg-primary/15" : "text-muted-foreground"
                         }`}
                       >
                         <Pin className="h-3 w-3" aria-hidden="true" />
