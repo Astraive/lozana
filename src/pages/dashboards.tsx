@@ -1,6 +1,17 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { useInRouterContext, useSearchParams } from "react-router-dom";
 import { useDashboardStore } from "@/stores/dashboard.store";
 import { useDocumentTitle } from "@/lib/document-title";
+import { useAppStore } from "@/stores/app.store";
+import { queryClient } from "@/lib/query-client";
+import {
+  parseTimeRangeFromSearchParams,
+  timeRangeEquals,
+  writeTimeRangeToSearchParams,
+  type TimeRange,
+} from "@/lib/time-range";
+import { TimeRangePicker } from "@/components/common/TimeRangePicker";
+import { AutoRefreshControl } from "@/components/common/AutoRefreshControl";
 import { exportDashboardJson, importDashboardJson } from "@/lib/storage/dashboard-storage";
 import { DashboardGrid } from "@/components/dashboard/DashboardGrid";
 import { VariableBar } from "@/components/dashboard/VariableBar";
@@ -37,7 +48,58 @@ import {
 import { toast } from "sonner";
 import type { Panel } from "@/types/dashboard";
 
+function DashboardHeaderTimeControls({
+  onRefresh,
+  isRefreshing,
+}: {
+  onRefresh: () => void;
+  isRefreshing: boolean;
+}) {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const timeRange = useAppStore((s) => s.timeRange);
+  const setTimeRange = useAppStore((s) => s.setTimeRange);
+
+  useEffect(() => {
+    const urlRange = parseTimeRangeFromSearchParams(searchParams);
+    const current = useAppStore.getState().timeRange;
+    if (urlRange) {
+      if (!timeRangeEquals(current, urlRange)) {
+        setTimeRange(urlRange);
+      }
+      return;
+    }
+    setSearchParams(
+      (prev) => writeTimeRangeToSearchParams(prev, current),
+      { replace: true },
+    );
+  }, [searchParams, setSearchParams, setTimeRange]);
+
+  const handleTimeRangeChange = useCallback(
+    (nextRange: TimeRange) => {
+      setTimeRange(nextRange);
+      setSearchParams(
+        (prev) => writeTimeRangeToSearchParams(prev, nextRange),
+        { replace: true },
+      );
+    },
+    [setTimeRange, setSearchParams],
+  );
+
+  return (
+    <>
+      <TimeRangePicker value={timeRange} onChange={handleTimeRangeChange} />
+      <AutoRefreshControl onRefresh={onRefresh} isRefreshing={isRefreshing} />
+    </>
+  );
+}
+
 export default function DashboardsPage() {
+  const inRouter = useInRouterContext();
+  const timeRange = useAppStore((s) => s.timeRange);
+  const setTimeRange = useAppStore((s) => s.setTimeRange);
+  const queryScopeRevision = useAppStore((s) => s.queryScopeRevision);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+
   const {
     dashboards,
     activeDashboardId,
@@ -136,14 +198,21 @@ export default function DashboardsPage() {
     setNewPanelOpen(true);
   };
 
+  const handleRefreshAllPanels = () => {
+    setIsRefreshing(true);
+    void queryClient
+      .invalidateQueries({ queryKey: ["scope", queryScopeRevision, "events"] })
+      .finally(() => setIsRefreshing(false));
+  };
+
   return (
     <>
       <h1 className="sr-only">{activeDashboard?.title || "Dashboards"}</h1>
       <div className="space-y-4 pb-16">
       {/* Top Header & Dashboard Selector */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-border pb-3">
-        <div className="flex items-center gap-3 flex-wrap">
-          <div className="h-8 w-8 rounded-lg bg-primary/10 flex items-center justify-center text-primary">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="h-8 w-8 shrink-0 rounded-lg bg-primary/10 flex items-center justify-center text-primary">
             <LayoutGrid className="h-4 w-4" />
           </div>
 
@@ -191,14 +260,31 @@ export default function DashboardsPage() {
           </DropdownMenu>
 
           {activeDashboard?.description && (
-            <p className="text-xs text-muted-foreground hidden lg:inline max-w-md truncate">
+            <p className="text-xs text-muted-foreground hidden 2xl:inline max-w-xs truncate">
               {activeDashboard.description}
             </p>
           )}
         </div>
 
         {/* Dashboard Actions Bar */}
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="flex items-center gap-2 flex-wrap shrink-0">
+          {inRouter ? (
+            <DashboardHeaderTimeControls
+              onRefresh={handleRefreshAllPanels}
+              isRefreshing={isRefreshing}
+            />
+          ) : (
+            <>
+              <TimeRangePicker value={timeRange} onChange={setTimeRange} />
+              <AutoRefreshControl
+                onRefresh={handleRefreshAllPanels}
+                isRefreshing={isRefreshing}
+              />
+            </>
+          )}
+
+          <div className="h-5 w-px bg-border mx-0.5 hidden sm:block" aria-hidden="true" />
+
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button variant="outline" size="sm" className="h-8 text-xs gap-1">

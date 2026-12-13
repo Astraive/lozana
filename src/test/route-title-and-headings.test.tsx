@@ -50,6 +50,12 @@ vi.mock("@/lib/hooks", () => ({
     error: null,
     data: { rows: [{ "error.type": "TimeoutError", event_count: 12 }] },
   }),
+  useErrorSummary: () => ({
+    isLoading: false,
+    isError: false,
+    error: null,
+    data: { rows: [{ total_events: 1000, error_events: 12 }] },
+  }),
   useEventsOverTime: () => ({
     isLoading: false,
     isError: false,
@@ -122,6 +128,7 @@ vi.mock("@/lib/api/events", () => ({
   ]),
   testDatabaseConnection: vi.fn().mockResolvedValue({ healthy: true, duration_ms: 5 }),
   queryLqlEvents: vi.fn().mockResolvedValue({ columns: ["service"], rows: [{ service: "api" }] }),
+  buildTraceSearchQuery: vi.fn(() => "from events | where is_not_null(trace_id) | take 25"),
 }));
 
 const { reconstructIncidentMock, getIncidentGraphMock } = vi.hoisted(() => ({

@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { useTheme } from "@/components/layout/theme-provider";
 import { useAppStore } from "@/stores/app.store";
+import { AUTO_REFRESH_OPTIONS } from "@/lib/time-range";
 import { testCollectorConnection, testCortexConnection } from "@/lib/api/client";
 import { validateEndpointUrl } from "@/lib/api/endpoint-policy";
 import {
@@ -260,6 +261,7 @@ export default function SettingsPage() {
     setActiveCollector("");
     setActiveEnvironment("all");
     setAutoRefreshInterval(0);
+    store.setAutoRefreshInterval(0);
     toast.info("Connection settings reset to defaults");
   };
 
@@ -694,19 +696,16 @@ export default function SettingsPage() {
                 Auto-Refresh Interval
               </label>
               <div className="grid grid-cols-5 gap-1.5">
-                {[
-                  { value: 0, label: "Off" },
-                  { value: 5, label: "5s" },
-                  { value: 15, label: "15s" },
-                  { value: 30, label: "30s" },
-                  { value: 60, label: "1m" },
-                ].map(({ value, label }) => (
+                {AUTO_REFRESH_OPTIONS.map(({ value, label }) => (
                   <Button
                     key={value}
                     type="button"
                     variant={autoRefreshInterval === value ? "default" : "outline"}
                     size="sm"
-                    onClick={() => setAutoRefreshInterval(value)}
+                    onClick={() => {
+                      setAutoRefreshInterval(value);
+                      store.setAutoRefreshInterval(value);
+                    }}
                     className="text-xs"
                   >
                     {label}
