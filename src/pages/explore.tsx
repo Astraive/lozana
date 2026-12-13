@@ -2,6 +2,7 @@ import { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import type * as MonacoType from "monaco-editor";
 import { listDatabaseConnections } from "@/lib/api/events";
+import { isAbortError } from "@/lib/api/errors";
 import { shouldSyncUrlQuery, resolveQueryError } from "@/lib/page-logic";
 import { useQueryEvents } from "@/lib/hooks";
 import { useQueryStore } from "@/stores/query.store";
@@ -143,7 +144,18 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
 
   const [databaseConnections, setDatabaseConnections] = useState<{ name: string; backend: string }[]>([]);
   useEffect(() => {
-    listDatabaseConnections().then(setDatabaseConnections).catch(() => setDatabaseConnections([]));
+    const controller = new AbortController();
+    listDatabaseConnections(controller.signal)
+      .then((connections) => {
+        if (!controller.signal.aborted) setDatabaseConnections(connections);
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted || isAbortError(error)) return;
+        setDatabaseConnections([]);
+      });
+    return () => {
+      controller.abort();
+    };
   }, []);
 
   // Synchronize global time range with URL search params without remounting Monaco.
