@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { useDistinctServices, useServiceGraph } from "@/lib/hooks";
+import { errorMessage } from "@/lib/page-logic";
 import { ServiceTopologyGraph } from "@/components/topology/ServiceTopologyGraph";
 import { buildServiceExploreHref } from "@/lib/lql/explore-links";
 import { Card, CardContent } from "@/components/ui/card";
@@ -236,12 +237,18 @@ export default function ServicesPage() {
         </Card>
       ) : graphQuery.error ? (
         <Card className="min-h-[420px] bg-card border-destructive/40">
-          <CardContent className="h-full min-h-[420px] flex flex-col items-center justify-center gap-3 text-center">
+          <CardContent
+            role="alert"
+            className="h-full min-h-[420px] flex flex-col items-center justify-center gap-3 text-center"
+          >
             <AlertCircle className="h-7 w-7 text-destructive" />
             <div>
               <p className="text-sm font-semibold">Service topology unavailable</p>
               <p className="mt-1 text-xs text-muted-foreground">
-                Cortex did not return a service graph for the active scope.
+                {errorMessage(
+                  graphQuery.error,
+                  "Cortex did not return a service graph for the active scope.",
+                )}
               </p>
             </div>
             <Button variant="outline" size="sm" onClick={() => graphQuery.refetch()} className="gap-1.5">
@@ -267,60 +274,62 @@ export default function ServicesPage() {
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {filteredServices.map((svc) => (
-            <Card
+            <Link
               key={svc.id}
-              className="bg-card border-border hover:border-primary/40 transition-all cursor-pointer group shadow-sm"
-              onClick={() => navigate(buildServiceExploreHref(svc.name))}
+              to={buildServiceExploreHref(svc.name)}
+              className="block rounded-xl group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
             >
-              <CardContent className="p-4 space-y-3">
-                <div className="flex items-start justify-between">
-                  <div>
-                    <h2 className="text-sm font-bold font-mono group-hover:text-primary transition-colors">
-                      {svc.name}
-                    </h2>
-                    {svc.version && (
-                      <span className="text-[10px] text-muted-foreground font-mono">v{svc.version}</span>
-                    )}
+              <Card className="bg-card border-border hover:border-primary/40 transition-all shadow-sm h-full">
+                <CardContent className="p-4 space-y-3">
+                  <div className="flex items-start justify-between">
+                    <div>
+                      <h2 className="text-sm font-bold font-mono group-hover:text-primary transition-colors">
+                        {svc.name}
+                      </h2>
+                      {svc.version && (
+                        <span className="text-[10px] text-muted-foreground font-mono">v{svc.version}</span>
+                      )}
+                    </div>
+                    <Badge
+                      variant="outline"
+                      className={`text-[10px] capitalize font-mono ${
+                        svc.health === "failing"
+                          ? "text-red-400 border-red-500/30 bg-red-500/10"
+                          : svc.health === "degraded"
+                          ? "text-amber-400 border-amber-500/30 bg-amber-500/10"
+                          : svc.health === "healthy"
+                          ? "text-emerald-400 border-emerald-500/30 bg-emerald-500/10"
+                          : "text-muted-foreground"
+                      }`}
+                    >
+                      {svc.health}
+                    </Badge>
                   </div>
-                  <Badge
-                    variant="outline"
-                    className={`text-[10px] capitalize font-mono ${
-                      svc.health === "failing"
-                        ? "text-red-400 border-red-500/30 bg-red-500/10"
-                        : svc.health === "degraded"
-                        ? "text-amber-400 border-amber-500/30 bg-amber-500/10"
-                        : svc.health === "healthy"
-                        ? "text-emerald-400 border-emerald-500/30 bg-emerald-500/10"
-                        : "text-muted-foreground"
-                    }`}
-                  >
-                    {svc.health}
-                  </Badge>
-                </div>
 
-                <div className="grid grid-cols-3 gap-2 text-center pt-1 border-t border-border/50">
-                  <div className="space-y-0.5">
-                    <span className="text-[9px] uppercase text-muted-foreground font-semibold block">Throughput</span>
-                    <span className="text-xs font-bold font-mono">{svc.request_rate}/s</span>
+                  <div className="grid grid-cols-3 gap-2 text-center pt-1 border-t border-border/50">
+                    <div className="space-y-0.5">
+                      <span className="text-[9px] uppercase text-muted-foreground font-semibold block">Throughput</span>
+                      <span className="text-xs font-bold font-mono">{svc.request_rate}/s</span>
+                    </div>
+                    <div className="space-y-0.5">
+                      <span className="text-[9px] uppercase text-muted-foreground font-semibold block">P95 Latency</span>
+                      <span className="text-xs font-bold font-mono">{svc.p95_latency_ms}ms</span>
+                    </div>
+                    <div className="space-y-0.5">
+                      <span className="text-[9px] uppercase text-muted-foreground font-semibold block">Error Rate</span>
+                      <span className={`text-xs font-bold font-mono ${svc.error_rate > 5 ? "text-red-400" : ""}`}>
+                        {svc.error_rate}%
+                      </span>
+                    </div>
                   </div>
-                  <div className="space-y-0.5">
-                    <span className="text-[9px] uppercase text-muted-foreground font-semibold block">P95 Latency</span>
-                    <span className="text-xs font-bold font-mono">{svc.p95_latency_ms}ms</span>
-                  </div>
-                  <div className="space-y-0.5">
-                    <span className="text-[9px] uppercase text-muted-foreground font-semibold block">Error Rate</span>
-                    <span className={`text-xs font-bold font-mono ${svc.error_rate > 5 ? "text-red-400" : ""}`}>
-                      {svc.error_rate}%
-                    </span>
-                  </div>
-                </div>
 
-                <div className="flex items-center justify-between pt-2 text-xs text-primary font-medium group-hover:underline">
-                  <span>Explore Wide Events</span>
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </div>
-              </CardContent>
-            </Card>
+                  <div className="flex items-center justify-between pt-2 text-xs text-primary font-medium group-hover:underline">
+                    <span>Explore Wide Events</span>
+                    <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  </div>
+                </CardContent>
+              </Card>
+            </Link>
           ))}
           {filteredServices.length === 0 && (
             <Card className="col-span-full bg-card border-border">

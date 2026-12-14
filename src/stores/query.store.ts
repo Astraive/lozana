@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { createJSONStorage, persist, type StateStorage } from "zustand/middleware";
 import { LqlQueryError, queryLqlEvents } from "@/lib/api/events";
 import { getStableRowKey } from "@/components/explorer/EventDataGrid";
-import { applyTimeRangeToLql } from "@/lib/lql/query-contract";
+import { applyTimeRangeToLql, isLqlIdentifier } from "@/lib/lql/query-contract";
 import { errorMessage, isLatestRequest } from "@/lib/page-logic";
 import type { TimeRange } from "@/lib/time-range";
 import type { LozaEvent } from "@/types/event";
@@ -281,6 +281,7 @@ interface QueryStoreState {
   activeTabId: string;
   history: QueryHistoryEntry[];
   tabRuntimes: Record<string, QueryTabRuntime>;
+  cachedAttributes: string[];
   pinnedFacets: string[];
   savedQueries: SavedQuery[];
 
@@ -312,6 +313,9 @@ interface QueryStoreState {
   addHistoryEntry: (entry: Omit<QueryHistoryEntry, "id" | "executedAt">) => void;
   clearHistory: () => void;
 
+  // Session attribute cache for Monaco autocomplete
+  cacheAttributesFromRows: (rows: Record<string, unknown>[]) => void;
+
   // Saved query actions
   saveQuery: (entry: { title: string; query: string }) => SavedQuery | null;
   updateSavedQuery: (id: string, updates: { title?: string; query?: string }) => boolean;
@@ -320,6 +324,8 @@ interface QueryStoreState {
   // Quick getter
   getActiveQuery: () => string;
 }
+
+const MAX_CACHED_ATTRIBUTES = 500;
 
 export const DEFAULT_PINNED_FACETS = [
   "service",
@@ -355,6 +361,7 @@ export const useQueryStore = create<QueryStoreState>()(
       activeTabId: "tab-1",
       history: [],
       tabRuntimes: {},
+      cachedAttributes: [],
       pinnedFacets: DEFAULT_PINNED_FACETS,
       savedQueries: [],
 
@@ -550,6 +557,9 @@ export const useQueryStore = create<QueryStoreState>()(
             durationMs,
             rowCount: cappedRows.length,
           });
+          if (cappedRows.length > 0) {
+            get().cacheAttributesFromRows(cappedRows);
+          }
         } catch (err) {
           const elapsedMs = Math.max(1, Math.round(performance.now() - startedAt));
 
@@ -655,6 +665,42 @@ export const useQueryStore = create<QueryStoreState>()(
       },
 
       clearHistory: () => set({ history: [] }),
+
+      cacheAttributesFromRows: (rows) => {
+        if (!Array.isArray(rows) || rows.length === 0) return;
+        const existing = get().cachedAttributes;
+        const discovered = new Set(existing);
+
+        for (const row of rows) {
+          if (!row || typeof row !== "object") continue;
+          const record = row as Record<string, unknown>;
+
+          if (record.attrs && typeof record.attrs === "object" && !Array.isArray(record.attrs)) {
+            for (const attrKey of Object.keys(record.attrs as Record<string, unknown>)) {
+              const fullKey = `attrs.${attrKey}`;
+              if (isLqlIdentifier(fullKey)) {
+                discovered.add(fullKey);
+              }
+            }
+          }
+
+          for (const key of Object.keys(record)) {
+            if (key.startsWith("attrs.") && isLqlIdentifier(key)) {
+              discovered.add(key);
+            }
+          }
+
+          if (discovered.size >= MAX_CACHED_ATTRIBUTES) break;
+        }
+
+        if (discovered.size > existing.length) {
+          set({
+            cachedAttributes: Array.from(discovered)
+              .sort()
+              .slice(0, MAX_CACHED_ATTRIBUTES),
+          });
+        }
+      },
 
       saveQuery: ({ title, query }) => {
         const trimmedTitle = title.trim();
