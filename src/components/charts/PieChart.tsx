@@ -1,4 +1,4 @@
-import { useId, useState } from "react"
+import { memo, useCallback, useId, useState } from "react"
 import {
   ResponsiveContainer,
   PieChart as RechartsPieChart,
@@ -48,6 +48,21 @@ const DEFAULT_COLORS = [
   "#ef4444",
   "#6366f1",
 ]
+
+const TOOLTIP_CONTENT_STYLE = {
+  backgroundColor: "var(--card)",
+  border: "1px solid var(--border)",
+  borderRadius: "var(--radius)",
+  fontSize: "0.75rem",
+  fontFamily: "var(--font-mono)",
+  boxShadow: "0 4px 12px rgba(50, 224, 196, 0.05)",
+} as const
+
+const LEGEND_LABEL_STYLE = {
+  color: "var(--muted-foreground)",
+  fontSize: "0.75rem",
+  fontFamily: "var(--font-mono)",
+} as const
 
 const CHART_TABLE_OPTIONS = [
   { value: "chart", label: "Chart" },
@@ -131,7 +146,7 @@ function renderSlicePattern(patternId: string, baseColor: string, index: number)
   }
 }
 
-export function PieChart({
+export const PieChart = memo(function PieChart({
   data,
   height = 300,
   innerRadius = 0,
@@ -167,6 +182,20 @@ export function PieChart({
       share: total > 0 ? `${Math.round((entry.value / total) * 100)}%` : "0%",
     })),
   }
+
+  const formatLegendLabel = useCallback(
+    (value: string) => {
+      const item = slices.find((s) => s.name === value)
+      const pct = item && total > 0 ? ` (${Math.round((item.value / total) * 100)}%)` : ""
+      return (
+        <span style={LEGEND_LABEL_STYLE}>
+          {value}
+          {pct}
+        </span>
+      )
+    },
+    [slices, total],
+  )
 
   return (
     <div className={cn("w-full flex flex-col gap-2", className)}>
@@ -215,6 +244,7 @@ export function PieChart({
                 paddingAngle={2}
                 dataKey="value"
                 nameKey="name"
+                isAnimationActive={false}
                 label={({ percent }) =>
                   typeof percent === "number" && percent >= 0.04
                     ? `${Math.round(percent * 100)}%`
@@ -231,36 +261,11 @@ export function PieChart({
                   />
                 ))}
               </Pie>
-              <Tooltip
-                contentStyle={{
-                  backgroundColor: "var(--card)",
-                  border: "1px solid var(--border)",
-                  borderRadius: "var(--radius)",
-                  fontSize: "0.75rem",
-                  fontFamily: "var(--font-mono)",
-                  boxShadow: "0 4px 12px rgba(50, 224, 196, 0.05)",
-                }}
-              />
+              <Tooltip contentStyle={TOOLTIP_CONTENT_STYLE} />
               <Legend
                 verticalAlign="bottom"
                 height={36}
-                formatter={(value: string) => {
-                  const item = slices.find((s) => s.name === value)
-                  const pct =
-                    item && total > 0 ? ` (${Math.round((item.value / total) * 100)}%)` : ""
-                  return (
-                    <span
-                      style={{
-                        color: "var(--muted-foreground)",
-                        fontSize: "0.75rem",
-                        fontFamily: "var(--font-mono)",
-                      }}
-                    >
-                      {value}
-                      {pct}
-                    </span>
-                  )
-                }}
+                formatter={formatLegendLabel}
               />
             </RechartsPieChart>
           </ResponsiveContainer>
@@ -268,4 +273,4 @@ export function PieChart({
       )}
     </div>
   )
-}
+})
