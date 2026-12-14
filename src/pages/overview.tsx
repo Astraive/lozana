@@ -562,7 +562,7 @@ export default function OverviewPage() {
                       </span>
                       {(sink.errors ?? 0) > 0 && (
                         <span className="ml-2 text-destructive font-medium">
-                          {formatMetricValue(sink.errors)} errors
+                          {formatMetricValue(sink.errors, "0")} errors
                         </span>
                       )}
                     </div>

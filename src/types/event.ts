@@ -224,7 +224,28 @@ export interface CollectorHealth {
   dlq_size: number | null;
   queue_depth?: number | null;
   queue_mode?: string;
+  ingest?: {
+    accepted: number;
+    rejected: number;
+    invalid: number;
+    duplicates: number;
+  };
+  queue?: {
+    mode?: string;
+    depth: number;
+    spool_bytes?: number;
+    queue_bytes?: number;
+  };
   sinks: SinkHealth[];
+}
+
+export interface SinkHealth {
+  name: string;
+  status: string;
+  events_written?: number;
+  errors?: number;
+  circuit_state?: string;
+  last_error?: string;
 }
 
 export interface CollectorVersion {
@@ -238,15 +259,6 @@ export interface CollectorVersion {
 export interface CollectorReady {
   ready: boolean;
   status?: string;
-}
-
-export interface SinkHealth {
-  name: string;
-  status: string;
-  events_written?: number;
-  errors?: number;
-  circuit_state?: string;
-  last_error?: string;
 }
 
 export interface TimeRange {

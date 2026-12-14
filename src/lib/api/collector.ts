@@ -6,7 +6,11 @@ import type {
   CollectorVersion,
   SinkHealth,
 } from "@/types/event";
-import type { CollectorSchema } from "@/types/cortex";
+import type {
+  CollectorSchema,
+  SchemaField,
+  SchemaRegistryEntry,
+} from "@/types/cortex";
 
 export interface RawCollectorIngest {
   accepted?: unknown;
@@ -46,12 +50,12 @@ export interface RawCollectorStatus {
   events_quarantined?: unknown;
   dlq_size?: unknown;
   queue_depth?: unknown;
-  sinks?: RawCollectorSink[] | null;
+  sinks?: RawCollectorSink[] | unknown;
 }
 
 interface RawDlqResponse {
   count?: unknown;
-  events?: unknown[];
+  events?: unknown;
 }
 
 export interface RawCollectorVersion {
@@ -67,6 +71,25 @@ export interface RawCollectorReady {
   status?: unknown;
 }
 
+interface RawSchemaRegistryEntry {
+  schema_version?: unknown;
+  event_version?: unknown;
+  required_fields?: unknown;
+  SchemaVersion?: unknown;
+  EventVersion?: unknown;
+  RequiredFields?: unknown;
+}
+
+interface RawCollectorSchema {
+  mode?: unknown;
+  schema_version?: unknown;
+  event_version?: unknown;
+  registry?: unknown;
+  quarantine_path?: unknown;
+  fields?: unknown;
+  custom_attributes?: unknown;
+}
+
 export type CollectorReadyStatus = CollectorReady;
 
 function asFiniteNumber(value: unknown): number | null {
@@ -75,6 +98,10 @@ function asFiniteNumber(value: unknown): number | null {
 
 function asNonEmptyString(value: unknown): string | undefined {
   return typeof value === "string" && value.trim().length > 0 ? value : undefined;
+}
+
+function asString(value: unknown, fallback = ""): string {
+  return typeof value === "string" ? value : fallback;
 }
 
 export function formatUptime(seconds: number): string {
@@ -92,14 +119,14 @@ export function formatUptime(seconds: number): string {
   return parts.join(" ");
 }
 
-function normalizeSink(sink: RawCollectorSink | null | undefined): SinkHealth {
+export function normalizeSinkHealth(sink: RawCollectorSink | null | undefined): SinkHealth {
   const eventsWritten = asFiniteNumber(sink?.events_written);
   const errors = asFiniteNumber(sink?.errors);
   const circuitState = asNonEmptyString(sink?.circuit_state);
   const lastError = asNonEmptyString(sink?.last_error);
 
   return {
-    name: typeof sink?.name === "string" ? sink.name : "",
+    name: asString(sink?.name, "unknown"),
     status: asNonEmptyString(sink?.status) ?? "unknown",
     ...(eventsWritten != null ? { events_written: eventsWritten } : {}),
     ...(errors != null ? { errors } : {}),
@@ -110,7 +137,7 @@ function normalizeSink(sink: RawCollectorSink | null | undefined): SinkHealth {
 
 export function normalizeCollectorHealth(
   raw: RawCollectorStatus | null | undefined,
-  options?: { sinks?: RawCollectorSink[] | null; dlqSize?: number | null },
+  options?: { sinks?: RawCollectorSink[] | unknown; dlqSize?: number | null },
 ): CollectorHealth {
   const data = raw && typeof raw === "object" ? raw : {};
   const ingest = data.ingest && typeof data.ingest === "object" ? data.ingest : null;
@@ -151,7 +178,9 @@ export function normalizeCollectorHealth(
     : Array.isArray(data.sinks)
       ? data.sinks
       : [];
-  const sinks: SinkHealth[] = rawSinks.map(normalizeSink);
+  const sinks: SinkHealth[] = rawSinks.map((entry) =>
+    normalizeSinkHealth(entry as RawCollectorSink),
+  );
 
   const dlqSize =
     options?.dlqSize !== undefined
@@ -206,11 +235,67 @@ export function normalizeCollectorReady(
   };
 }
 
+function normalizeSchemaRegistryEntry(
+  raw: RawSchemaRegistryEntry | null | undefined,
+): SchemaRegistryEntry {
+  const rawFields = Array.isArray(raw?.required_fields)
+    ? raw.required_fields
+    : Array.isArray(raw?.RequiredFields)
+      ? raw.RequiredFields
+      : [];
+  return {
+    schema_version: asString(raw?.schema_version ?? raw?.SchemaVersion, ""),
+    event_version: asString(raw?.event_version ?? raw?.EventVersion, ""),
+    required_fields: rawFields.filter((item): item is string => typeof item === "string"),
+  };
+}
+
+export function normalizeCollectorSchema(
+  raw: RawCollectorSchema | null | undefined,
+): CollectorSchema {
+  const registry = Array.isArray(raw?.registry)
+    ? raw.registry.map((entry) =>
+        normalizeSchemaRegistryEntry(entry as RawSchemaRegistryEntry),
+      )
+    : [];
+
+  let fields: SchemaField[];
+  if (Array.isArray(raw?.fields)) {
+    fields = raw.fields as SchemaField[];
+  } else {
+    const seen = new Set<string>();
+    fields = [];
+    for (const entry of registry) {
+      for (const name of entry.required_fields) {
+        if (!seen.has(name)) {
+          seen.add(name);
+          fields.push({ name, type: "string" });
+        }
+      }
+    }
+  }
+
+  const customAttributes = Array.isArray(raw?.custom_attributes)
+    ? raw.custom_attributes.filter((item): item is string => typeof item === "string")
+    : [];
+
+  return {
+    mode: asString(raw?.mode, "off"),
+    schema_version: asString(raw?.schema_version, ""),
+    event_version: asString(raw?.event_version, ""),
+    registry,
+    quarantine_path:
+      typeof raw?.quarantine_path === "string" ? raw.quarantine_path : undefined,
+    fields,
+    custom_attributes: customAttributes,
+  };
+}
+
 export async function getCollectorHealth(signal?: AbortSignal): Promise<CollectorHealth> {
   const init = signal ? { signal } : undefined;
   const [statusRaw, sinksRes, dlqRes] = await Promise.all([
     fetchJSON<RawCollectorStatus>("/status", init),
-    fetchJSON<{ sinks?: RawCollectorSink[] }>("/sinks", init).catch(() => null),
+    fetchJSON<{ sinks?: unknown }>("/sinks", init).catch(() => null),
     fetchJSON<RawDlqResponse>("/dlq", init).catch(() => null),
   ]);
 
@@ -242,7 +327,7 @@ export async function getCollectorReady(signal?: AbortSignal): Promise<Collector
     if (error instanceof ApiError && error.status === 503 && error.body) {
       try {
         const parsed = JSON.parse(error.body) as RawCollectorReady;
-        if (typeof parsed.status === "string" || typeof parsed.ready === "boolean") {
+        if (typeof parsed === "object" && parsed !== null) {
           return normalizeCollectorReady(parsed);
         }
       } catch {
@@ -254,9 +339,14 @@ export async function getCollectorReady(signal?: AbortSignal): Promise<Collector
 }
 
 export async function getCollectorSchema(signal?: AbortSignal): Promise<CollectorSchema> {
-  return fetchJSON<CollectorSchema>("/schema", signal ? { signal } : undefined);
+  const raw = await fetchJSON<RawCollectorSchema>("/schema", signal ? { signal } : undefined);
+  return normalizeCollectorSchema(raw);
 }
 
 export async function getCollectorSinks(signal?: AbortSignal): Promise<{ sinks: SinkHealth[] }> {
-  return fetchJSON<{ sinks: SinkHealth[] }>("/sinks", signal ? { signal } : undefined);
+  const raw = await fetchJSON<{ sinks?: unknown }>("/sinks", signal ? { signal } : undefined);
+  const sinks = Array.isArray(raw?.sinks)
+    ? raw.sinks.map((entry) => normalizeSinkHealth(entry as RawCollectorSink))
+    : [];
+  return { sinks };
 }
