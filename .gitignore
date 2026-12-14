@@ -106,6 +106,10 @@ vite.config.js.timestamp-*
 # Vitest JSON report consumed by scripts/check-test-count.cjs
 .vitest-results.json
 
+# Playwright E2E reports and traces
+playwright-report/
+test-results/
+
 *.tsbuildinfo
 
 # =============================================================================

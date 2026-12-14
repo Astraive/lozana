@@ -1,5 +1,6 @@
 import type * as MonacoType from "monaco-editor";
 import { LQL_LANGUAGE_ID } from "./monaco-lql";
+import { isLqlIdentifier } from "./query-contract";
 import {
   LQL_MANIFEST,
   type LqlAliasEntry,
@@ -749,6 +750,7 @@ export function registerLqlCompletionProvider(
   if (getCustomAttributes) {
     defaultCustomAttributesGetter = getCustomAttributes;
   }
+
   if (isCompletionProviderRegistered && isHoverProviderRegistered) return;
 
   if (!isCompletionProviderRegistered) {
@@ -762,6 +764,24 @@ export function registerLqlCompletionProvider(
           startColumn: word.startColumn,
           endColumn: word.endColumn,
         };
+        const linePrefix =
+          typeof model.getValueInRange === "function"
+            ? model.getValueInRange({
+                startLineNumber: position.lineNumber,
+                startColumn: 1,
+                endLineNumber: position.lineNumber,
+                endColumn: word.startColumn,
+              })
+            : "";
+        const hasAttrsPrefix = /(?:^|[\s(|,=<>!+-])attrs\.$/.test(linePrefix);
+        const attrRange = hasAttrsPrefix
+          ? {
+              startLineNumber: position.lineNumber,
+              endLineNumber: position.lineNumber,
+              startColumn: Math.max(1, word.startColumn - "attrs.".length),
+              endColumn: word.endColumn,
+            }
+          : range;
 
         let context: LqlCompletionContext = "all";
         if (typeof model.getValueInRange === "function") {
@@ -1037,6 +1057,7 @@ export function registerLqlCompletionProvider(
             const seen = new Set<string>();
             for (const attr of activeGetter()) {
               const fullName = attr.startsWith("attrs.") ? attr : `attrs.${attr}`;
+              if (!isLqlIdentifier(fullName)) continue;
               if (seen.has(fullName)) continue;
               seen.add(fullName);
               suggestions.push({
@@ -1044,7 +1065,7 @@ export function registerLqlCompletionProvider(
                 kind: monaco.languages.CompletionItemKind.Property,
                 insertText: fullName,
                 detail: "Dynamic Event Attribute",
-                range,
+                range: attrRange,
               });
             }
           }

@@ -617,4 +617,205 @@ describe("pipeline-aware LQL rewriters", () => {
     );
     expect(clearLqlFilterAndGroupStages(query)).toBe("from events | limit 100");
   });
+
+  it("preserves || logical OR operators without splitting them as pipes", () => {
+    const query = 'from events | where level = "error" || level = "fatal" | limit 100';
+
+    expect(insertLqlWhereStage(query, buildLqlWhere("service", "=", "api"))).toBe(
+      'from events | where level = "error" || level = "fatal" | where service = "api" | limit 100',
+    );
+
+    expect(applyLqlGroupByStage(query, "service")).toEqual({
+      query: 'from events | where level = "error" || level = "fatal" | summarize count() by service | limit 100',
+      replacedSummarize: false,
+    });
+
+    const chips = extractLqlQueryChips(query);
+    expect(chips).toEqual([
+      {
+        stageIndex: 1,
+        kind: "filter",
+        label: 'level = "error" || level = "fatal"',
+        rawStage: 'where level = "error" || level = "fatal"',
+      },
+    ]);
+
+    expect(removeLqlStageAt(query, 1)).toBe("from events | limit 100");
+
+    // parseVisualLql should not split on || or corrupt the quoted compound expression
+    const parsed = parseVisualLql(query);
+    expect(parsed.source).toBe("events");
+    expect(parsed.filters).toEqual([]);
+    expect(parsed.limit).toBe(100);
+  });
+
+  it("ignores | inside # line comments and preserves # comments with newlines on rewrites", () => {
+    const withPipeInComment = [
+      "from events # source | not a pipe",
+      '| where level = "error" # errors | still a comment',
+      "| limit 50",
+    ].join("\n");
+
+    expect(insertLqlWhereStage(withPipeInComment, buildLqlWhere("service", "=", "api"))).toBe(
+      [
+        "from events # source | not a pipe",
+        '| where level = "error" # errors | still a comment',
+        '| where service = "api" | limit 50',
+      ].join("\n"),
+    );
+
+    expect(applyLqlGroupByStage(withPipeInComment, "service")).toEqual({
+      query: [
+        "from events # source | not a pipe",
+        '| where level = "error" # errors | still a comment',
+        "| summarize count() by service | limit 50",
+      ].join("\n"),
+      replacedSummarize: false,
+    });
+
+    // Removing the middle stage must keep a newline after the unclosed # comment
+    expect(removeLqlStageAt(withPipeInComment, 1)).toBe(
+      "from events # source | not a pipe\n| limit 50",
+    );
+
+    // Clearing filter/group stages must keep a newline after the unclosed # comment
+    expect(clearLqlFilterAndGroupStages(withPipeInComment)).toBe(
+      "from events # source | not a pipe\n| limit 50",
+    );
+  });
+
+  it("recognizes and extracts chips on stages preceded by # comments", () => {
+    const commentedStages = [
+      "# leading comment",
+      "from events",
+      "| # filter only errors",
+      'where level = "error"',
+      "| # group by service",
+      "summarize count() by service",
+      "| # cap results",
+      "limit 25",
+    ].join("\n");
+
+    const chips = extractLqlQueryChips(commentedStages);
+    expect(chips.map(({ stageIndex, kind, label }) => ({ stageIndex, kind, label }))).toEqual([
+      { stageIndex: 1, kind: "filter", label: "level = error" },
+      { stageIndex: 2, kind: "group", label: "group by service" },
+    ]);
+
+    // Inserting a where stage places it before the commented summarize stage
+    const withFilter = insertLqlWhereStage(commentedStages, buildLqlWhere("service", "=", "checkout"));
+    expect(withFilter).toBe(
+      [
+        "# leading comment",
+        'from events | # filter only errors',
+        'where level = "error" | where service = "checkout" | # group by service',
+        "summarize count() by service | # cap results",
+        "limit 25",
+      ].join("\n"),
+    );
+
+    // Removing chip 1 deletes only that where stage
+    expect(removeLqlStageAt(commentedStages, 1)).toBe(
+      [
+        "# leading comment",
+        "from events | # group by service",
+        "summarize count() by service | # cap results",
+        "limit 25",
+      ].join("\n"),
+    );
+
+    // Comment directly before a pipe in the preceding stage is preserved with a newline
+    const commentBeforePipe = [
+      "from events",
+      "# filter section",
+      '| where level = "error"',
+      "| limit 10",
+    ].join("\n");
+    expect(removeLqlStageAt(commentBeforePipe, 1)).toBe(
+      "from events\n# filter section\n| limit 10",
+    );
+  });
+
+  it("canonicalizes select, order, skip, and time_series stage aliases", () => {
+    // select -> project boundary
+    expect(
+      insertLqlWhereStage("from events | select service, level | limit 10", buildLqlWhere("level", "=", "error")),
+    ).toBe('from events | where level = "error" | select service, level | limit 10');
+
+    // order -> sort boundary
+    expect(
+      insertLqlWhereStage("from events | order timestamp desc | limit 10", buildLqlWhere("level", "=", "error")),
+    ).toBe('from events | where level = "error" | order timestamp desc | limit 10');
+
+    // skip -> offset boundary
+    expect(
+      insertLqlWhereStage("from events | skip 20 | limit 10", buildLqlWhere("level", "=", "error")),
+    ).toBe('from events | where level = "error" | skip 20 | limit 10');
+
+    // time_series -> timeseries boundary
+    expect(
+      insertLqlWhereStage("from events | time_series 5m", buildLqlWhere("level", "=", "error")),
+    ).toBe('from events | where level = "error" | time_series 5m');
+
+    // applyLqlGroupByStage recognizes order, skip, and replaces time_series
+    expect(
+      applyLqlGroupByStage("from events | order timestamp desc | skip 10 | limit 20", "service"),
+    ).toEqual({
+      query: "from events | summarize count() by service | skip 10 | limit 20",
+      replacedSummarize: false,
+    });
+
+    expect(
+      applyLqlGroupByStage("from events | summarize count() by level | order level asc, count desc | limit 20", "service"),
+    ).toEqual({
+      query: "from events | summarize count() by service | sort count desc | limit 20",
+      replacedSummarize: true,
+    });
+
+    expect(
+      applyLqlGroupByStage("from events | time_series 5m | order timestamp asc", "service"),
+    ).toEqual({
+      query: "from events | summarize count() by service",
+      replacedSummarize: true,
+    });
+
+    // extractLqlQueryChips and clearLqlFilterAndGroupStages recognize time_series
+    const tsQuery = 'from events | where level = "error" | time_series 5m | limit 10';
+    expect(extractLqlQueryChips(tsQuery).map(({ kind, label, stageIndex }) => ({ kind, label, stageIndex }))).toEqual([
+      { kind: "filter", label: "level = error", stageIndex: 1 },
+      { kind: "group", label: "time_series 5m", stageIndex: 2 },
+    ]);
+    expect(clearLqlFilterAndGroupStages(tsQuery)).toBe("from events | limit 10");
+
+    // parseVisualLql recognizes order as sort alias
+    const parsedOrder = parseVisualLql('from events | order duration_ms asc | limit 15');
+    expect(parsedOrder.sortField).toBe("duration_ms");
+    expect(parsedOrder.sortDir).toBe("asc");
+    expect(parsedOrder.limit).toBe(15);
+  });
+
+  it("enforces word boundaries so identifiers like standby and command never match by or and", () => {
+    // `standby` contains `by` as a suffix — must not match keyword `by`
+    const standbyQuery = "from events | summarize standby = count()";
+    expect(extractLqlQueryChips(standbyQuery)).toEqual([
+      {
+        stageIndex: 1,
+        kind: "group",
+        label: "summarize standby = count()",
+        rawStage: "summarize standby = count()",
+      },
+    ]);
+
+    const parsedStandby = parseVisualLql("from events | summarize standby = count() by service");
+    expect(parsedStandby.isAggregate).toBe(true);
+    expect(parsedStandby.aggregates).toEqual([{ id: "1", fn: "count", field: "", alias: "standby" }]);
+    expect(parsedStandby.groupByField).toBe("service");
+
+    // `command` contains `and` as a suffix — must not split on `and`
+    const parsedCommand = parseVisualLql('from events | where command = "restart" and level = "error"');
+    expect(parsedCommand.filters).toEqual([
+      { id: "1", field: "command", operator: "=", value: "restart" },
+      { id: "2", field: "level", operator: "=", value: "error" },
+    ]);
+  });
 });
