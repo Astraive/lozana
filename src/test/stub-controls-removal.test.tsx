@@ -107,13 +107,17 @@ describe("stub controls removal", () => {
     });
   });
 
-  it("omits Edit Layout from the Dashboards header and removes isEditingLayout from store", () => {
+  it("wires Edit Layout in the Dashboards header to real layout editing state", () => {
     render(<DashboardsPage />);
 
-    expect(screen.queryByRole("button", { name: /edit layout|finish editing/i })).toBeNull();
+    const editLayoutButton = screen.getByRole("button", { name: /edit layout/i });
+    expect(editLayoutButton).toBeTruthy();
     expect(screen.getByRole("button", { name: /actions/i })).toBeTruthy();
     expect(screen.getByRole("button", { name: /add panel/i })).toBeTruthy();
-    expect("isEditingLayout" in useDashboardStore.getState()).toBe(false);
-    expect("setIsEditingLayout" in useDashboardStore.getState()).toBe(false);
+    expect(useDashboardStore.getState().isEditingLayout).toBe(false);
+
+    fireEvent.click(editLayoutButton);
+    expect(useDashboardStore.getState().isEditingLayout).toBe(true);
+    expect(screen.getByRole("button", { name: /finish editing/i })).toBeTruthy();
   });
 });

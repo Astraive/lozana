@@ -223,12 +223,13 @@ export function LiveTailView() {
         getEventLowerSearchText(evt).includes(normalizedHighlight);
 
       return (
-        <div
+        <button
+          type="button"
           onClick={() => {
             setSelectedEvent(evt);
             setDrawerOpen(true);
           }}
-          className={`flex items-center gap-2 py-1 px-2 h-full rounded cursor-pointer transition-colors hover:bg-log-row-hover overflow-hidden ${
+          className={`w-full text-left flex items-center gap-2 py-1 px-2 h-full rounded cursor-pointer transition-colors hover:bg-log-row-hover overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
             isHighlighted
               ? "bg-log-highlight-bg text-log-highlight border-l-2 border-warning"
               : level === "error" || level === "fatal"
@@ -272,7 +273,7 @@ export function LiveTailView() {
               {dur.toFixed(0)}ms
             </Badge>
           )}
-        </div>
+        </button>
       );
     },
     [normalizedHighlight]

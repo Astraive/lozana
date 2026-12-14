@@ -80,6 +80,7 @@ interface DashboardStoreState {
   dashboards: Dashboard[];
   activeDashboardId: string;
   variableValues: Record<string, string>;
+  isEditingLayout: boolean;
 
   // Dashboard actions
   addDashboard: (d: Partial<Dashboard>) => string;
@@ -88,12 +89,15 @@ interface DashboardStoreState {
   duplicateDashboard: (id: string) => string;
   setActiveDashboardId: (id: string) => void;
   resetToPresets: () => void;
+  restoreStarterPresets: () => void;
+  setIsEditingLayout: (editing: boolean) => void;
 
   // Panel actions
   addPanelToActiveDashboard: (panel: Omit<Panel, "id">) => string;
   updatePanelInActiveDashboard: (panelId: string, updates: Partial<Panel>) => void;
   removePanelFromActiveDashboard: (panelId: string) => void;
   duplicatePanelInActiveDashboard: (panelId: string) => void;
+  reorderPanelsInActiveDashboard: (fromIndex: number, toIndex: number) => void;
 
   // Variable actions
   setVariableValue: (name: string, value: string) => void;
@@ -110,6 +114,7 @@ export const useDashboardStore = create<DashboardStoreState>()(
         service: "all",
         environment: "all",
       },
+      isEditingLayout: false,
 
       addDashboard: (d) => {
         const id = "dash-" + Math.random().toString(36).substring(2, 9);
@@ -189,6 +194,20 @@ export const useDashboardStore = create<DashboardStoreState>()(
         }));
       },
 
+      restoreStarterPresets: () => {
+        set((s) => {
+          const presetIds = new Set(STARTER_PRESETS.map((p) => p.id));
+          const customDashboards = s.dashboards.filter((d) => !d.isPreset && !presetIds.has(d.id));
+          const nextDashboards = [...STARTER_PRESETS, ...customDashboards];
+          const activeStillExists = nextDashboards.some((d) => d.id === s.activeDashboardId);
+          return {
+            dashboards: nextDashboards,
+            activeDashboardId: activeStillExists ? s.activeDashboardId : STARTER_PRESETS[0].id,
+          };
+        });
+      },
+
+      setIsEditingLayout: (isEditingLayout) => set({ isEditingLayout }),
       addPanelToActiveDashboard: (panel) => {
         const activeDash = get().getActiveDashboard();
         if (!activeDash) return "";
@@ -269,6 +288,33 @@ export const useDashboardStore = create<DashboardStoreState>()(
           dashboards: s.dashboards.map((d) =>
             d.id === activeDash.id
               ? { ...d, panels: [...d.panels, copy], updatedAt: new Date().toISOString() }
+              : d
+          ),
+        }));
+      },
+
+      reorderPanelsInActiveDashboard: (fromIndex, toIndex) => {
+        const activeDash = get().getActiveDashboard();
+        if (!activeDash) return;
+        const count = activeDash.panels.length;
+        if (
+          fromIndex === toIndex ||
+          fromIndex < 0 ||
+          toIndex < 0 ||
+          fromIndex >= count ||
+          toIndex >= count
+        ) {
+          return;
+        }
+
+        const nextPanels = [...activeDash.panels];
+        const [moved] = nextPanels.splice(fromIndex, 1);
+        nextPanels.splice(toIndex, 0, moved);
+
+        set((s) => ({
+          dashboards: s.dashboards.map((d) =>
+            d.id === activeDash.id
+              ? { ...d, panels: nextPanels, updatedAt: new Date().toISOString() }
               : d
           ),
         }));
