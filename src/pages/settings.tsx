@@ -806,7 +806,9 @@ export default function SettingsPage() {
                     >
                       {test?.testing && <span className="sr-only">Testing {connection.name}...</span>}
                       {test?.tested && (
-                        test.ok ? `${test.latencyMs}ms` : test.error || `HTTP ${test.status}`
+                        test.ok
+                          ? `${test.latencyMs}ms`
+                          : `${test.error || `HTTP ${test.status}`} (${test.latencyMs}ms)`
                       )}
                     </LiveStatus>
                     <Button size="sm" variant="secondary" onClick={() => handleTestDatabase(connection.name)} disabled={test?.testing}>
