@@ -4,7 +4,7 @@ import { getCollectorHealth, getCollectorVersion } from "@/lib/api/collector";
 import { getIncidentsList, getServiceGraph } from "@/lib/api/cortex";
 import { isAbortError } from "@/lib/api/errors";
 import type { CortexReconstruction, ServiceGraph } from "@/types/cortex";
-import type { QueryResult, CollectorHealth } from "@/types/event";
+import type { QueryResult, CollectorHealth, CollectorVersion } from "@/types/event";
 import { scopedQueryKey } from "@/lib/query-client";
 import { resolveAutoRefreshInterval, toRefetchInterval, type TimeRange } from "@/lib/time-range";
 import { useAppStore } from "@/stores/app.store";
@@ -196,7 +196,7 @@ export function useCollectorHealth() {
 
 export function useCollectorVersion() {
   const queryKey = useScopedQueryKey("collector", "version");
-  return useQuery<{ version: string; build: string }>({
+  return useQuery<CollectorVersion>({
     queryKey,
     queryFn: ({ signal }) => getCollectorVersion(signal),
     staleTime: 300_000,

@@ -1,8 +1,9 @@
 import * as React from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
-import { useQueryClient, useIsFetching } from "@tanstack/react-query";
+import { QueryClientContext, useIsFetching } from "@tanstack/react-query";
 import { ChevronDown, RefreshCw, RotateCw } from "lucide-react";
 import { TimeRangePicker } from "@/components/common/TimeRangePicker";
+import { queryClient as defaultQueryClient } from "@/lib/query-client";
 import { useAppStore } from "@/stores/app.store";
 import {
   AUTO_REFRESH_OPTIONS,
@@ -143,7 +144,7 @@ function AutoRefreshPicker({
 export function AnalyticalControlBar() {
   const { pathname } = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
-  const queryClient = useQueryClient();
+  const queryClient = React.useContext(QueryClientContext) ?? defaultQueryClient;
 
   const timeRange = useAppStore((s) => s.timeRange);
   const setTimeRange = useAppStore((s) => s.setTimeRange);
@@ -154,9 +155,12 @@ export function AnalyticalControlBar() {
   const [isManualRefreshing, setIsManualRefreshing] = React.useState(false);
   const spinTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const activeFetching = useIsFetching({
-    queryKey: ["scope", scopeRevision, "events"],
-  });
+  const activeFetching = useIsFetching(
+    {
+      queryKey: ["scope", scopeRevision, "events"],
+    },
+    queryClient,
+  );
 
   // Sync `?range=<preset>` or `?from=...&to=...` from URL into store when present (bookmarkable links).
   const lastSyncedUrlKeyRef = React.useRef<string | null>(null);
