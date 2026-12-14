@@ -44,3 +44,42 @@ export function shouldResetErrorBoundary(
 ): boolean {
   return prevChildren !== children || prevResetKey !== resetKey
 }
+
+const INTERACTIVE_DESCENDANT_SELECTOR =
+  "button, a, input, select, textarea, [role='button'], [role='link'], [contenteditable='true']"
+
+export interface RowActivationKeyEvent {
+  key: string
+  target: EventTarget | null
+  currentTarget: EventTarget | null
+  defaultPrevented?: boolean
+  preventDefault: () => void
+}
+
+/** Return true when a key event originated inside a nested interactive control. */
+export function isInteractiveDescendantTarget(
+  target: EventTarget | null,
+  currentTarget: EventTarget | null
+): boolean {
+  if (!target || target === currentTarget) return false
+  if (typeof (target as { closest?: unknown }).closest === "function") {
+    const match = (target as Element).closest(INTERACTIVE_DESCENDANT_SELECTOR)
+    if (match && match !== currentTarget) return true
+  }
+  return false
+}
+
+/** Activate a focusable table row on Enter or Space unless a nested control owns the event. */
+export function handleRowActivationKeyDown(
+  event: RowActivationKeyEvent,
+  onActivate: () => void
+): boolean {
+  if (event.defaultPrevented) return false
+  if (event.key !== "Enter" && event.key !== " ") return false
+  if (isInteractiveDescendantTarget(event.target, event.currentTarget)) {
+    return false
+  }
+  event.preventDefault()
+  onActivate()
+  return true
+}
