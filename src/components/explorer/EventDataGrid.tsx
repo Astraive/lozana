@@ -2,6 +2,7 @@ import { useState, useMemo, useRef, useEffect, useCallback, type ReactNode } fro
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
+  SortableTableHead,
   TableBody,
   TableCell,
   TableHead,
@@ -766,8 +767,9 @@ export function EventDataGrid({
       {/* Virtualized Table Container */}
       <div
         ref={scrollContainerRef}
+        tabIndex={0}
         onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
-        className="flex-1 overflow-auto"
+        className="flex-1 overflow-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
         <table className="w-full caption-bottom text-sm font-mono">
           <TableHeader
@@ -780,39 +782,30 @@ export function EventDataGrid({
               )}
               {visibleColumns.map((col) => {
                 const isSorted = effectiveSortColumn === col;
-                const ariaSort: "ascending" | "descending" | "none" = isSorted
-                  ? sortDirection === "asc"
-                    ? "ascending"
-                    : "descending"
-                  : "none";
 
                 return (
-                  <TableHead
+                  <SortableTableHead
                     key={col}
-                    aria-sort={ariaSort}
+                    sortDirection={isSorted ? sortDirection : false}
+                    onSort={() => handleSort(col)}
                     className="p-0 text-xs font-semibold select-none"
+                    buttonClassName={`gap-1 h-10 px-2 rounded-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary focus-visible:ring-offset-0 ${
+                      isSorted
+                        ? "text-foreground"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
                   >
-                    <button
-                      type="button"
-                      onClick={() => handleSort(col)}
-                      className={`flex items-center gap-1 w-full h-10 px-2 text-left uppercase tracking-wider cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary ${
-                        isSorted
-                          ? "text-foreground"
-                          : "text-muted-foreground hover:text-foreground"
-                      }`}
-                    >
-                      <span>{col}</span>
-                      {isSorted ? (
-                        sortDirection === "asc" ? (
-                          <ArrowUp className="h-3 w-3 text-primary shrink-0" aria-hidden="true" />
-                        ) : (
-                          <ArrowDown className="h-3 w-3 text-primary shrink-0" aria-hidden="true" />
-                        )
+                    <span>{col}</span>
+                    {isSorted ? (
+                      sortDirection === "asc" ? (
+                        <ArrowUp className="h-3 w-3 text-primary shrink-0" aria-hidden="true" />
                       ) : (
-                        <ArrowUpDown className="h-3 w-3 opacity-40 shrink-0" aria-hidden="true" />
-                      )}
-                    </button>
-                  </TableHead>
+                        <ArrowDown className="h-3 w-3 text-primary shrink-0" aria-hidden="true" />
+                      )
+                    ) : (
+                      <ArrowUpDown className="h-3 w-3 opacity-40 shrink-0" aria-hidden="true" />
+                    )}
+                  </SortableTableHead>
                 );
               })}
               <TableHead className="w-16 text-right text-xs">Actions</TableHead>
@@ -880,6 +873,7 @@ export function EventDataGrid({
                         <TableCell className="px-2 py-1 text-center" onClick={(e) => e.stopPropagation()}>
                           <input
                             type="checkbox"
+                            aria-label="Select event for diff"
                             checked={isDiffSelected}
                             onChange={() => onToggleDiffSelect(evt)}
                             className="rounded text-primary h-3.5 w-3.5 cursor-pointer"
@@ -900,6 +894,7 @@ export function EventDataGrid({
                             size="sm"
                             onClick={(e) => copyEventJson(evt, e, idx)}
                             title="Copy JSON"
+                            aria-label="Copy JSON"
                             className="h-6 w-6 p-0 text-muted-foreground hover:text-foreground"
                           >
                             {copiedId === eventId ? (
@@ -913,6 +908,7 @@ export function EventDataGrid({
                             size="sm"
                             onClick={() => onSelectEvent(evt)}
                             title="Inspect Event"
+                            aria-label="Inspect Event"
                             className="h-6 w-6 p-0 text-muted-foreground hover:text-primary"
                           >
                             <Eye className="h-3 w-3" />

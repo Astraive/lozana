@@ -165,8 +165,8 @@ function TablePanelContent({
             {pageRows.map((r, idx) => (
               <TableRow
                 key={pageStart + idx}
-                onClick={() => onRowClick && onRowClick(r)}
-                className="border-b border-border/40 hover:bg-accent/40 cursor-pointer text-xs"
+                onActivate={onRowClick ? () => onRowClick(r) : undefined}
+                className="border-b border-border/40 hover:bg-accent/40 text-xs"
               >
                 {visibleCols.map((col) => {
                   const val = r[col];

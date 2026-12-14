@@ -13,6 +13,9 @@ export default defineConfig(({ mode }) => {
 
   return {
     plugins: [react(), tailwindcss()],
+    test: {
+      exclude: ["e2e/**", "node_modules/**", "dist/**"],
+    },
     resolve: {
       alias: {
         "@": `${import.meta.dirname}/src`,
@@ -32,6 +35,7 @@ export default defineConfig(({ mode }) => {
         "/ws/tail": collectorProxy({ ws: true }),
         "/events": collectorProxy(),
         "/sinks": collectorProxy(),
+        "/dlq": collectorProxy(),
         "/schema": collectorProxy(),
         "/collectors": collectorProxy({ ws: true }),
       },
