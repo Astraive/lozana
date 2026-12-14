@@ -125,7 +125,18 @@ export interface SchemaField {
   source?: "canonical" | "physical";
 }
 
+export interface SchemaRegistryEntry {
+  schema_version: string;
+  event_version: string;
+  required_fields: string[];
+}
+
 export interface CollectorSchema {
+  mode: string;
+  schema_version: string;
+  event_version: string;
+  registry: SchemaRegistryEntry[];
+  quarantine_path?: string;
   fields: SchemaField[];
   custom_attributes: string[];
 }

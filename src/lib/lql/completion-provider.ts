@@ -1,5 +1,6 @@
 import type * as MonacoType from "monaco-editor";
 import { LQL_LANGUAGE_ID } from "./monaco-lql";
+import { isLqlIdentifier } from "./query-contract";
 import {
   LQL_MANIFEST,
   type LqlAliasEntry,
@@ -594,7 +595,7 @@ export function registerLqlCompletionProvider(
           const seen = new Set<string>();
           for (const attr of customAttrs) {
             const label = attr.startsWith("attrs.") ? attr : `attrs.${attr}`;
-            if (seen.has(label)) continue;
+            if (!isLqlIdentifier(label) || seen.has(label)) continue;
             seen.add(label);
             suggestions.push({
               label,

@@ -1,7 +1,8 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect, useRef, useId } from "react";
 import { useNavigate } from "react-router-dom";
 import { useErrorEvents } from "@/lib/hooks";
-import { errorMessage } from "@/lib/page-logic";
+import { errorMessage, formatHealthMetric } from "@/lib/page-logic";
+import { writeTextWithFeedback } from "@/lib/clipboard";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -15,9 +16,11 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  GitBranch,
 } from "lucide-react";
 import { toast } from "sonner";
 import type { LozaEvent } from "@/types/event";
+import { getServiceName, normalizeLozaEvent } from "@/lib/events/normalize";
 import { buildErrorExploreQuery } from "@/lib/lql/explore-query";
 
 interface ErrorGroup {
@@ -37,22 +40,37 @@ const EMPTY_ROWS: Record<string, unknown>[] = [];
 
 export default function ErrorsPage() {
   const navigate = useNavigate();
+  const accordionId = useId();
   const [search, setSearch] = useState("");
   const [expandedFingerprint, setExpandedFingerprint] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const isMounted = useRef(true);
+  const copyRequest = useRef(0);
+  const resetTimeout = useRef<number | undefined>(undefined);
+
+  useEffect(() => {
+    isMounted.current = true;
+    return () => {
+      isMounted.current = false;
+      copyRequest.current += 1;
+      window.clearTimeout(resetTimeout.current);
+    };
+  }, []);
 
   const errorQuery = useErrorEvents(100);
   const rows = errorQuery.data?.rows ?? EMPTY_ROWS;
+  const metricsUnavailable = errorQuery.isLoading || errorQuery.isError;
 
   // Group errors by fingerprint: error_type + error_code + service
   const errorGroups: ErrorGroup[] = useMemo(() => {
     const map = new Map<string, ErrorGroup>();
 
-    for (const evt of rows) {
-      const type = String(evt.error_type || "UnhandledException");
-      const code = String(evt.error_code || "ERR_500");
-      const service = String(evt.service || "unknown");
-      const msg = String(evt.error_message || evt.message || "An unexpected error occurred");
+    for (const rawEvt of rows) {
+      const evt = normalizeLozaEvent(rawEvt);
+      const type = String(evt.error?.type || "UnhandledException");
+      const code = String(evt.error?.code || "ERR_500");
+      const service = getServiceName(evt.service, "unknown");
+      const msg = String(evt.error?.message || evt.message || "An unexpected error occurred");
       const timestamp = String(evt.timestamp || new Date().toISOString());
 
       const fingerprint = `${service}::${type}::${code}`;
@@ -96,12 +114,25 @@ export default function ErrorsPage() {
     );
   });
 
-  const handleCopy = (text: string, key: string, e: React.MouseEvent) => {
+  const handleCopy = async (text: string, key: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    navigator.clipboard.writeText(text);
-    setCopiedKey(key);
-    toast.success("Copied to clipboard");
-    setTimeout(() => setCopiedKey(null), 1500);
+    const request = ++copyRequest.current;
+    await writeTextWithFeedback(text, key, navigator.clipboard, {
+      onSuccess: (resolvedKey) => {
+        if (!isMounted.current || request !== copyRequest.current) return;
+        setCopiedKey(resolvedKey);
+        toast.success("Copied to clipboard");
+        window.clearTimeout(resetTimeout.current);
+        resetTimeout.current = window.setTimeout(() => {
+          setCopiedKey(null);
+          resetTimeout.current = undefined;
+        }, 1500);
+      },
+      onError: () => {
+        if (!isMounted.current || request !== copyRequest.current) return;
+        toast.error("Failed to copy stack trace");
+      },
+    });
   };
 
   const toggleExpand = (fp: string) => {
@@ -203,7 +234,7 @@ export default function ErrorsPage() {
       <div className="space-y-3">
         <div className="flex items-center justify-between">
           <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-            Error Groups ({filteredGroups.length})
+            Error Groups ({formatHealthMetric(metricsUnavailable ? null : filteredGroups.length)})
           </h2>
         </div>
 
@@ -218,13 +249,20 @@ export default function ErrorsPage() {
           </div>
         ) : filteredGroups.length === 0 ? (
           <div className="p-12 text-center text-xs text-muted-foreground border border-dashed border-border rounded-xl bg-card/40">
-            No error groups matching search query.
+            {search.trim().length > 0
+              ? "No error groups matching search query."
+              : "No error events recorded in the active scope."}
           </div>
         ) : (
           <div className="space-y-3">
-            {filteredGroups.map((group) => {
+            {filteredGroups.map((group, idx) => {
               const isExpanded = expandedFingerprint === group.fingerprint;
               const sample = group.sample_event;
+              const panelId = `${accordionId}-panel-${idx}`;
+              const incidentId =
+                typeof sample.incident_id === "string" ? sample.incident_id.trim() : "";
+              const traceId =
+                typeof sample.trace_id === "string" ? sample.trace_id.trim() : "";
 
               return (
                 <Card
@@ -232,18 +270,21 @@ export default function ErrorsPage() {
                   className="bg-card border-border/80 hover:border-border transition-all overflow-hidden shadow-sm"
                 >
                   {/* Group Header Row */}
-                  <div
-                    onClick={() => toggleExpand(group.fingerprint)}
-                    className="p-4 flex items-center justify-between gap-4 cursor-pointer hover:bg-accent/30 transition-colors"
-                  >
-                    <div className="flex items-center gap-3 overflow-hidden">
-                      <button className="text-muted-foreground p-0.5">
+                  <div className="p-4 flex items-center justify-between gap-4 hover:bg-accent/30 transition-colors">
+                    <button
+                      type="button"
+                      aria-expanded={isExpanded}
+                      aria-controls={isExpanded ? panelId : undefined}
+                      onClick={() => toggleExpand(group.fingerprint)}
+                      className="flex flex-1 min-w-0 items-center gap-3 overflow-hidden text-left cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                    >
+                      <span className="text-muted-foreground p-0.5 flex-shrink-0" aria-hidden="true">
                         {isExpanded ? (
                           <ChevronDown className="h-4 w-4" />
                         ) : (
                           <ChevronRight className="h-4 w-4" />
                         )}
-                      </button>
+                      </span>
 
                       <div className="space-y-1 overflow-hidden">
                         <div className="flex items-center gap-2 flex-wrap">
@@ -262,7 +303,7 @@ export default function ErrorsPage() {
                           {group.message_pattern}
                         </p>
                       </div>
-                    </div>
+                    </button>
 
                     <div className="flex items-center gap-3 flex-shrink-0">
                       <div className="text-right">
@@ -274,26 +315,78 @@ export default function ErrorsPage() {
                         </div>
                       </div>
 
-                      <Button
-                        size="sm"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          navigate(
-                            `/incidents?incident_id=${encodeURIComponent(String(sample.incident_id || sample.trace_id || group.fingerprint))}`
-                          );
-                        }}
-                        className="h-8 text-xs gap-1.5 bg-purple-600 hover:bg-purple-700 text-white"
-                      >
-                        <BrainCircuit className="h-3.5 w-3.5" />
-                        Cortex RCA
-                      </Button>
+                      {incidentId ? (
+                        <Button
+                          size="sm"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            navigate(
+                              `/incidents?incident_id=${encodeURIComponent(incidentId)}`
+                            );
+                          }}
+                          className="h-8 text-xs gap-1.5 bg-purple-600 hover:bg-purple-700 text-white"
+                        >
+                          <BrainCircuit className="h-3.5 w-3.5" />
+                          Cortex RCA
+                        </Button>
+                      ) : (
+                        <div className="flex items-center gap-2">
+                          <div className="flex flex-col items-end">
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled
+                              title="Cortex RCA requires an incident_id on the error event"
+                              onClick={(e) => e.stopPropagation()}
+                              className="h-8 text-xs gap-1.5"
+                            >
+                              <BrainCircuit className="h-3.5 w-3.5" />
+                              Cortex RCA
+                            </Button>
+                            <span className="text-[10px] text-muted-foreground mt-0.5">
+                              No incident ID
+                            </span>
+                          </div>
+                          {traceId ? (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                navigate(`/traces?trace_id=${encodeURIComponent(traceId)}`);
+                              }}
+                              className="h-8 text-xs gap-1.5"
+                            >
+                              <GitBranch className="h-3.5 w-3.5" />
+                              View Trace
+                            </Button>
+                          ) : (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                navigate(
+                                  `/explore?q=${encodeURIComponent(buildErrorExploreQuery(group.service))}`
+                                );
+                              }}
+                              className="h-8 text-xs gap-1.5"
+                            >
+                              Open in Explore
+                              <ArrowRight className="h-3 w-3" />
+                            </Button>
+                          )}
+                        </div>
+                      )}
                     </div>
                   </div>
 
                   {/* Expanded Details: Stack Trace & Sample Events */}
-                  {isExpanded && (
-                    <div className="p-4 pt-0 border-t border-border/50 bg-muted/15 space-y-3">
-                      {Boolean(sample.error_stack) && (
+                  {isExpanded && (() => {
+                    const sampleError = normalizeLozaEvent(sample).error;
+                    return (
+                    <div id={panelId} className="p-4 pt-0 border-t border-border/50 bg-muted/15 space-y-3">
+                      {Boolean(sampleError?.stack) && (
                         <div className="space-y-1.5 pt-3">
                           <div className="flex items-center justify-between">
                             <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
@@ -302,7 +395,7 @@ export default function ErrorsPage() {
                             <Button
                               variant="ghost"
                               size="sm"
-                              onClick={(e) => handleCopy(String(sample.error_stack), group.fingerprint, e)}
+                              onClick={(e) => handleCopy(String(sampleError?.stack), group.fingerprint, e)}
                               className="h-6 text-xs gap-1"
                             >
                               {copiedKey === group.fingerprint ? (
@@ -314,7 +407,7 @@ export default function ErrorsPage() {
                             </Button>
                           </div>
                           <pre className="p-3 rounded-lg bg-black/40 text-[11px] font-mono text-red-300 overflow-x-auto border border-border/70 leading-relaxed">
-                            {String(sample.error_stack)}
+                            {String(sampleError?.stack)}
                           </pre>
                         </div>
                       )}
@@ -338,7 +431,8 @@ export default function ErrorsPage() {
                         </Button>
                       </div>
                     </div>
-                  )}
+                    );
+                  })()}
                 </Card>
               );
             })}
