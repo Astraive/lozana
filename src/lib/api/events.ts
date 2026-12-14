@@ -21,12 +21,22 @@ export interface LqlQueryValue {
   value: unknown;
 }
 
+export interface LqlSpan {
+  start: number;
+  end: number;
+}
+
+export interface LqlDiagnosticLabel {
+  span: LqlSpan;
+  message: string;
+}
+
 export interface LqlDiagnostic {
   code?: string;
   severity?: string;
   message: string;
-  primary_span?: unknown;
-  labels?: unknown[];
+  primary_span?: LqlSpan | null;
+  labels?: LqlDiagnosticLabel[];
 }
 
 export class LqlQueryError extends Error {
@@ -103,11 +113,31 @@ export async function testDatabaseConnection(
   name: string,
   signal?: AbortSignal
 ): Promise<DatabaseConnectionTestResult> {
-  return postJSON<DatabaseConnectionTestResult>(
-    `/database/connections/${encodeURIComponent(name)}/test`,
-    {},
-    signal ? { signal } : undefined
-  );
+  try {
+    return await postJSON<DatabaseConnectionTestResult>(
+      `/database/connections/${encodeURIComponent(name)}/test`,
+      {},
+      signal ? { signal } : undefined
+    );
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 503) {
+      try {
+        const parsed = JSON.parse(error.body) as Partial<DatabaseConnectionTestResult>;
+        if (typeof parsed === "object" && parsed !== null && typeof parsed.healthy === "boolean") {
+          return {
+            connection: typeof parsed.connection === "string" ? parsed.connection : name,
+            backend: typeof parsed.backend === "string" ? parsed.backend : "unknown",
+            healthy: parsed.healthy,
+            duration_ms: typeof parsed.duration_ms === "number" ? parsed.duration_ms : 0,
+            error: typeof parsed.error === "string" ? parsed.error : undefined,
+          };
+        }
+      } catch {
+        // Fall through to rethrow original ApiError when body is not structured JSON
+      }
+    }
+    throw error;
+  }
 }
 
 export async function queryDatabase(
