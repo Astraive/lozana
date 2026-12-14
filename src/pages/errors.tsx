@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useRef } from "react";
+import { useState, useMemo, useEffect, useRef, useId } from "react";
 import { useNavigate } from "react-router-dom";
 import { useErrorEvents } from "@/lib/hooks";
 import { errorMessage, formatHealthMetric } from "@/lib/page-logic";
@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import type { LozaEvent } from "@/types/event";
+import { getServiceName, normalizeLozaEvent } from "@/lib/events/normalize";
 import { buildErrorExploreQuery } from "@/lib/lql/explore-query";
 
 interface ErrorGroup {
@@ -39,6 +40,7 @@ const EMPTY_ROWS: Record<string, unknown>[] = [];
 
 export default function ErrorsPage() {
   const navigate = useNavigate();
+  const accordionId = useId();
   const [search, setSearch] = useState("");
   const [expandedFingerprint, setExpandedFingerprint] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -63,11 +65,12 @@ export default function ErrorsPage() {
   const errorGroups: ErrorGroup[] = useMemo(() => {
     const map = new Map<string, ErrorGroup>();
 
-    for (const evt of rows) {
-      const type = String(evt.error_type || "UnhandledException");
-      const code = String(evt.error_code || "ERR_500");
-      const service = String(evt.service || "unknown");
-      const msg = String(evt.error_message || evt.message || "An unexpected error occurred");
+    for (const rawEvt of rows) {
+      const evt = normalizeLozaEvent(rawEvt);
+      const type = String(evt.error?.type || "UnhandledException");
+      const code = String(evt.error?.code || "ERR_500");
+      const service = getServiceName(evt.service, "unknown");
+      const msg = String(evt.error?.message || evt.message || "An unexpected error occurred");
       const timestamp = String(evt.timestamp || new Date().toISOString());
 
       const fingerprint = `${service}::${type}::${code}`;
@@ -252,9 +255,10 @@ export default function ErrorsPage() {
           </div>
         ) : (
           <div className="space-y-3">
-            {filteredGroups.map((group) => {
+            {filteredGroups.map((group, idx) => {
               const isExpanded = expandedFingerprint === group.fingerprint;
               const sample = group.sample_event;
+              const panelId = `${accordionId}-panel-${idx}`;
               const incidentId =
                 typeof sample.incident_id === "string" ? sample.incident_id.trim() : "";
               const traceId =
@@ -266,18 +270,21 @@ export default function ErrorsPage() {
                   className="bg-card border-border/80 hover:border-border transition-all overflow-hidden shadow-sm"
                 >
                   {/* Group Header Row */}
-                  <div
-                    onClick={() => toggleExpand(group.fingerprint)}
-                    className="p-4 flex items-center justify-between gap-4 cursor-pointer hover:bg-accent/30 transition-colors"
-                  >
-                    <div className="flex items-center gap-3 overflow-hidden">
-                      <button className="text-muted-foreground p-0.5">
+                  <div className="p-4 flex items-center justify-between gap-4 hover:bg-accent/30 transition-colors">
+                    <button
+                      type="button"
+                      aria-expanded={isExpanded}
+                      aria-controls={isExpanded ? panelId : undefined}
+                      onClick={() => toggleExpand(group.fingerprint)}
+                      className="flex flex-1 min-w-0 items-center gap-3 overflow-hidden text-left cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                    >
+                      <span className="text-muted-foreground p-0.5 flex-shrink-0" aria-hidden="true">
                         {isExpanded ? (
                           <ChevronDown className="h-4 w-4" />
                         ) : (
                           <ChevronRight className="h-4 w-4" />
                         )}
-                      </button>
+                      </span>
 
                       <div className="space-y-1 overflow-hidden">
                         <div className="flex items-center gap-2 flex-wrap">
@@ -296,7 +303,7 @@ export default function ErrorsPage() {
                           {group.message_pattern}
                         </p>
                       </div>
-                    </div>
+                    </button>
 
                     <div className="flex items-center gap-3 flex-shrink-0">
                       <div className="text-right">
@@ -375,9 +382,11 @@ export default function ErrorsPage() {
                   </div>
 
                   {/* Expanded Details: Stack Trace & Sample Events */}
-                  {isExpanded && (
-                    <div className="p-4 pt-0 border-t border-border/50 bg-muted/15 space-y-3">
-                      {Boolean(sample.error_stack) && (
+                  {isExpanded && (() => {
+                    const sampleError = normalizeLozaEvent(sample).error;
+                    return (
+                    <div id={panelId} className="p-4 pt-0 border-t border-border/50 bg-muted/15 space-y-3">
+                      {Boolean(sampleError?.stack) && (
                         <div className="space-y-1.5 pt-3">
                           <div className="flex items-center justify-between">
                             <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
@@ -386,7 +395,7 @@ export default function ErrorsPage() {
                             <Button
                               variant="ghost"
                               size="sm"
-                              onClick={(e) => handleCopy(String(sample.error_stack), group.fingerprint, e)}
+                              onClick={(e) => handleCopy(String(sampleError?.stack), group.fingerprint, e)}
                               className="h-6 text-xs gap-1"
                             >
                               {copiedKey === group.fingerprint ? (
@@ -398,7 +407,7 @@ export default function ErrorsPage() {
                             </Button>
                           </div>
                           <pre className="p-3 rounded-lg bg-black/40 text-[11px] font-mono text-red-300 overflow-x-auto border border-border/70 leading-relaxed">
-                            {String(sample.error_stack)}
+                            {String(sampleError?.stack)}
                           </pre>
                         </div>
                       )}
@@ -422,7 +431,8 @@ export default function ErrorsPage() {
                         </Button>
                       </div>
                     </div>
-                  )}
+                    );
+                  })()}
                 </Card>
               );
             })}

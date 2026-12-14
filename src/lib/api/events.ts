@@ -7,18 +7,31 @@ import type {
   DatabaseQueryResult,
 } from "@/types/api";
 import { lqlStringLiteral } from "@/lib/lql/query-contract";
+import { normalizeLozaEvent, normalizeQueryRow } from "@/lib/events/normalize";
+
+export { normalizeLozaEvent, normalizeQueryRow };
 
 export interface LqlQueryValue {
   type?: string;
   value: unknown;
 }
 
+export interface LqlSpan {
+  start: number;
+  end: number;
+}
+
+export interface LqlDiagnosticLabel {
+  span: LqlSpan;
+  message: string;
+}
+
 export interface LqlDiagnostic {
   code?: string;
   severity?: string;
   message: string;
-  primary_span?: unknown;
-  labels?: unknown[];
+  primary_span?: LqlSpan | null;
+  labels?: LqlDiagnosticLabel[];
 }
 
 export class LqlQueryError extends Error {
@@ -67,7 +80,7 @@ export async function queryLqlEvents(
         ));
     return {
       columns: result.columns || [],
-      rows: result.rows || [],
+      rows: (result.rows || []).map(normalizeQueryRow),
       duration_ms: result.duration_ms,
     };
   } catch (error) {
@@ -105,17 +118,17 @@ export async function testDatabaseConnection(
     if (error instanceof ApiError && error.status === 503) {
       try {
         const parsed = JSON.parse(error.body) as Partial<DatabaseConnectionTestResult>;
-        if (parsed && typeof parsed === "object" && typeof parsed.healthy === "boolean") {
+        if (typeof parsed === "object" && parsed !== null && typeof parsed.healthy === "boolean") {
           return {
             connection: typeof parsed.connection === "string" ? parsed.connection : name,
             backend: typeof parsed.backend === "string" ? parsed.backend : "unknown",
             healthy: parsed.healthy,
             duration_ms: typeof parsed.duration_ms === "number" ? parsed.duration_ms : 0,
-            error: typeof parsed.error === "string" ? parsed.error : "connection_test_failed",
+            error: typeof parsed.error === "string" ? parsed.error : undefined,
           };
         }
       } catch {
-        // Fall through and rethrow original ApiError if 503 body is not structured JSON.
+        // Fall through to rethrow original ApiError when body is not structured JSON
       }
     }
     throw error;

@@ -1,6 +1,7 @@
-import { useState, useCallback, useRef, type ReactNode } from "react"
+import { useState, useCallback, useEffect, useRef, type ReactNode } from "react"
 import { useLocation } from "react-router-dom"
 import { Sidebar, SidebarNavContent } from "@/components/layout/sidebar"
+import { DesktopContextBar } from "@/components/layout/desktop-context-bar"
 import { CommandMenu } from "@/components/layout/command-menu"
 import { CommandMenuProvider } from "@/components/layout/command-menu-context"
 import {
@@ -10,6 +11,9 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet"
+import { cn } from "@/lib/cn"
+import { isSidebarToggleShortcut } from "@/lib/ui-utils"
+import { useAppStore } from "@/stores/app.store"
 import { Menu } from "lucide-react"
 
 const MOBILE_DRAWER_ID = "mobile-navigation-drawer"
@@ -19,8 +23,10 @@ export function AppShell({ children }: { children: ReactNode }) {
   const mobileMenuTriggerRef = useRef<HTMLButtonElement>(null)
   const { pathname } = useLocation()
   const sidebarOpen = openPathname === pathname
+  const sidebarCollapsed = useAppStore((s) => s.sidebarCollapsed)
+  const toggleDesktopSidebar = useAppStore((s) => s.toggleSidebar)
 
-  const toggleSidebar = useCallback(
+  const toggleMobileSidebar = useCallback(
     () => setOpenPathname((prev) => (prev === pathname ? null : pathname)),
     [pathname],
   )
@@ -29,6 +35,18 @@ export function AppShell({ children }: { children: ReactNode }) {
     (open: boolean) => setOpenPathname(open ? pathname : null),
     [pathname],
   )
+
+  // Toggle desktop sidebar on Cmd/Ctrl+B (outside inputs and editors)
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if (isSidebarToggleShortcut(e)) {
+        e.preventDefault()
+        toggleDesktopSidebar()
+      }
+    }
+    window.addEventListener("keydown", handler)
+    return () => window.removeEventListener("keydown", handler)
+  }, [toggleDesktopSidebar])
 
   return (
     <CommandMenuProvider>
@@ -65,7 +83,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <button
             ref={mobileMenuTriggerRef}
             type="button"
-            onClick={toggleSidebar}
+            onClick={toggleMobileSidebar}
             className="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background"
             aria-label="Toggle sidebar"
             aria-expanded={sidebarOpen}
@@ -79,7 +97,16 @@ export function AppShell({ children }: { children: ReactNode }) {
         </header>
 
         {/* Main content area -- offset by sidebar width on desktop, by mobile topbar height on mobile */}
-        <div className="flex h-full flex-col pt-12 lg:ml-56 lg:pt-0">
+        <div
+          data-testid="app-shell-content"
+          className={cn(
+            "flex h-full flex-col pt-12 transition-[margin] duration-200 ease-in-out lg:pt-0",
+            sidebarCollapsed ? "lg:ml-14" : "lg:ml-56"
+          )}
+        >
+          {/* Persistent 44px desktop context bar */}
+          <DesktopContextBar />
+
           {/* Scrollable content area */}
           <main id="main-content" className="flex-1 overflow-y-auto" tabIndex={-1}>
             <div className="mx-auto w-full max-w-[1600px] p-4 lg:p-6">

@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { useCollectorHealth, useTopServices, useTopErrors, useErrorSummary, useEventsOverTime } from "@/lib/hooks";
 import { errorMessage, isSinkHealthy, sinkStatus } from "@/lib/page-logic";
 import { formatMetricValue } from "@/lib/format";
@@ -37,6 +38,21 @@ const BRAND = {
   destructive: "var(--destructive)",
   muted: "var(--warning)",
 } as const;
+
+const AXIS_TICK = { fontSize: 10, fill: "var(--muted-foreground)" } as const;
+const TIMELINE_TOOLTIP_CURSOR = {
+  stroke: BRAND.primary,
+  strokeWidth: 1,
+  strokeDasharray: "4 4",
+} as const;
+const TIMELINE_ACTIVE_DOT = {
+  r: 4,
+  fill: BRAND.primary,
+  stroke: "var(--background)",
+  strokeWidth: 2,
+} as const;
+const BAR_TOOLTIP_CURSOR = { fill: "hsl(var(--muted))", opacity: 0.3 } as const;
+const BAR_RADIUS: [number, number, number, number] = [4, 4, 0, 0];
 
 /* -- Skeletons ------------------------------------------------------------- */
 
@@ -177,27 +193,39 @@ export default function OverviewPage() {
       ? `${errorCount.toLocaleString()} error event${errorCount === 1 ? "" : "s"}`
       : undefined;
 
-  const errorChartData = (errors.data?.rows ?? []).map((r) => {
-    // `error.type` is canonical; `error_type` supports older grouped LQL responses.
-    const nestedError = r.error && typeof r.error === "object"
-      ? (r.error as Record<string, unknown>).type
-      : undefined;
-    const errorType = r["error.type"] ?? nestedError ?? r.error_type;
-    return {
-      name: String(errorType || r.event_name || r.error_code || "unknown"),
-      count: Number(r.event_count ?? r.count ?? 0),
-    };
-  });
+  const errorChartData = useMemo(
+    () =>
+      (errors.data?.rows ?? []).map((r) => {
+        // `error.type` is canonical; `error_type` supports older grouped LQL responses.
+        const nestedError = r.error && typeof r.error === "object"
+          ? (r.error as Record<string, unknown>).type
+          : undefined;
+        const errorType = r["error.type"] ?? nestedError ?? r.error_type;
+        return {
+          name: String(errorType || r.event_name || r.error_code || "unknown"),
+          count: Number(r.event_count ?? r.count ?? 0),
+        };
+      }),
+    [errors.data?.rows],
+  );
 
-  const serviceChartData = (services.data?.rows ?? []).map((r) => ({
-    name: String(r.service || "unknown"),
-    count: Number(r.event_count || r.count || 0),
-  }));
+  const serviceChartData = useMemo(
+    () =>
+      (services.data?.rows ?? []).map((r) => ({
+        name: String(r.service || "unknown"),
+        count: Number(r.event_count || r.count || 0),
+      })),
+    [services.data?.rows],
+  );
 
-  const timelineData = (eventsOverTime.data?.rows ?? []).map((r) => ({
-    time: String(r.bin || r.bucket || r.time || ""),
-    count: Number(r.event_count || r.count || 0),
-  }));
+  const timelineData = useMemo(
+    () =>
+      (eventsOverTime.data?.rows ?? []).map((r) => ({
+        time: String(r.bin || r.bucket || r.time || ""),
+        count: Number(r.event_count || r.count || 0),
+      })),
+    [eventsOverTime.data?.rows],
+  );
 
   return (
     <div className="space-y-6">
@@ -307,24 +335,25 @@ export default function OverviewPage() {
                 />
                 <XAxis
                   dataKey="time"
-                  tick={{ fontSize: 10, fill: "var(--muted-foreground)" }}
+                  tick={AXIS_TICK}
                   axisLine={false}
                   tickLine={false}
                   interval="preserveStartEnd"
                 />
                 <YAxis
-                  tick={{ fontSize: 10, fill: "var(--muted-foreground)" }}
+                  tick={AXIS_TICK}
                   axisLine={false}
                   tickLine={false}
                 />
-                <Tooltip content={<ChartTooltip />} cursor={{ stroke: BRAND.primary, strokeWidth: 1, strokeDasharray: "4 4" }} />
+                <Tooltip content={<ChartTooltip />} cursor={TIMELINE_TOOLTIP_CURSOR} />
                 <Line
                   type="monotone"
                   dataKey="count"
                   stroke={BRAND.primary}
                   strokeWidth={2}
                   dot={false}
-                  activeDot={{ r: 4, fill: BRAND.primary, stroke: "var(--background)", strokeWidth: 2 }}
+                  activeDot={TIMELINE_ACTIVE_DOT}
+                  isAnimationActive={false}
                 />
               </LineChart>
             </ResponsiveContainer>
@@ -366,17 +395,17 @@ export default function OverviewPage() {
                     />
                     <XAxis
                       dataKey="name"
-                      tick={{ fontSize: 10, fill: "var(--muted-foreground)" }}
+                      tick={AXIS_TICK}
                       axisLine={false}
                       tickLine={false}
                     />
                     <YAxis
-                      tick={{ fontSize: 10, fill: "var(--muted-foreground)" }}
+                      tick={AXIS_TICK}
                       axisLine={false}
                       tickLine={false}
                     />
-                    <Tooltip content={<ChartTooltip />} cursor={{ fill: "hsl(var(--muted))", opacity: 0.3 }} />
-                    <Bar dataKey="count" fill={BRAND.destructive} radius={[4, 4, 0, 0]} />
+                    <Tooltip content={<ChartTooltip />} cursor={BAR_TOOLTIP_CURSOR} />
+                    <Bar dataKey="count" fill={BRAND.destructive} radius={BAR_RADIUS} isAnimationActive={false} />
                   </BarChart>
                 </ResponsiveContainer>
               ) : (
@@ -422,17 +451,17 @@ export default function OverviewPage() {
                     />
                     <XAxis
                       dataKey="name"
-                      tick={{ fontSize: 10, fill: "var(--muted-foreground)" }}
+                      tick={AXIS_TICK}
                       axisLine={false}
                       tickLine={false}
                     />
                     <YAxis
-                      tick={{ fontSize: 10, fill: "var(--muted-foreground)" }}
+                      tick={AXIS_TICK}
                       axisLine={false}
                       tickLine={false}
                     />
-                    <Tooltip content={<ChartTooltip />} cursor={{ fill: "hsl(var(--muted))", opacity: 0.3 }} />
-                    <Bar dataKey="count" fill={BRAND.primary} radius={[4, 4, 0, 0]} />
+                    <Tooltip content={<ChartTooltip />} cursor={BAR_TOOLTIP_CURSOR} />
+                    <Bar dataKey="count" fill={BRAND.primary} radius={BAR_RADIUS} isAnimationActive={false} />
                   </BarChart>
                 </ResponsiveContainer>
               ) : (

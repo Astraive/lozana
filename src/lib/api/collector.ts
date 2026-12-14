@@ -12,34 +12,96 @@ import type {
   SchemaRegistryEntry,
 } from "@/types/cortex";
 
-export interface CollectorReadyStatus {
-  status: string;
-  ready: boolean;
+interface RawSinkStatus {
+  name?: unknown;
+  status?: unknown;
+  events_written?: unknown;
+  errors?: unknown;
+  circuit_state?: unknown;
+  last_error?: unknown;
 }
 
-function asRecord(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
+interface RawCollectorStatus {
+  status?: unknown;
+  version?: unknown;
+  uptime?: unknown;
+  uptime_seconds?: unknown;
+  reliability_mode?: unknown;
+  events_ingested?: unknown;
+  events_accepted?: unknown;
+  events_rejected?: unknown;
+  events_dropped?: unknown;
+  events_quarantined?: unknown;
+  dlq_size?: unknown;
+  ingest?: {
+    accepted?: unknown;
+    rejected?: unknown;
+    invalid?: unknown;
+    duplicates?: unknown;
+  };
+  queue?: {
+    mode?: unknown;
+    depth?: unknown;
+    spool_bytes?: unknown;
+    queue_bytes?: unknown;
+  };
+  sinks?: unknown;
 }
 
-function toFiniteNumber(value: unknown): number | undefined {
-  if (typeof value === "number" && Number.isFinite(value)) {
-    return value;
-  }
-  return undefined;
+interface RawDlqResponse {
+  count?: unknown;
+  events?: unknown;
 }
 
-function toOptionalString(value: unknown): string | undefined {
-  return typeof value === "string" ? value : undefined;
+interface RawCollectorVersion {
+  version?: unknown;
+  build?: unknown;
+  ingest_api_version?: unknown;
+  schema_version?: unknown;
+  event_version?: unknown;
 }
 
-export function formatUptimeSeconds(seconds: number): string {
-  const whole = Math.max(0, Math.floor(seconds));
-  const days = Math.floor(whole / 86_400);
-  const hours = Math.floor((whole % 86_400) / 3_600);
-  const minutes = Math.floor((whole % 3_600) / 60);
-  const secs = whole % 60;
+interface RawCollectorReady {
+  ready?: unknown;
+  status?: unknown;
+}
+
+interface RawSchemaRegistryEntry {
+  schema_version?: unknown;
+  event_version?: unknown;
+  required_fields?: unknown;
+  SchemaVersion?: unknown;
+  EventVersion?: unknown;
+  RequiredFields?: unknown;
+}
+
+interface RawCollectorSchema {
+  mode?: unknown;
+  schema_version?: unknown;
+  event_version?: unknown;
+  registry?: unknown;
+  quarantine_path?: unknown;
+  fields?: unknown;
+  custom_attributes?: unknown;
+}
+
+export type CollectorReadyStatus = CollectorReady;
+
+function asFiniteNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+function asString(value: unknown, fallback = ""): string {
+  return typeof value === "string" ? value : fallback;
+}
+
+function formatUptimeSeconds(seconds: number): string {
+  const total = Math.max(0, Math.floor(seconds));
+  const days = Math.floor(total / 86_400);
+  const hours = Math.floor((total % 86_400) / 3_600);
+  const minutes = Math.floor((total % 3_600) / 60);
+  const secs = total % 60;
+
   const parts: string[] = [];
   if (days > 0) parts.push(`${days}d`);
   if (hours > 0) parts.push(`${hours}h`);
@@ -48,254 +110,198 @@ export function formatUptimeSeconds(seconds: number): string {
   return parts.join(" ");
 }
 
-export function normalizeSinkHealth(raw: unknown): SinkHealth {
-  const sink = asRecord(raw);
-  const name = toOptionalString(sink.name)?.trim() || "unknown";
-  const status = toOptionalString(sink.status)?.trim() || "unknown";
-  const result: SinkHealth = {
-    name,
-    status,
+export function normalizeSinkHealth(raw: RawSinkStatus | null | undefined): SinkHealth {
+  const sink: SinkHealth = {
+    name: asString(raw?.name, "unknown"),
+    status: asString(raw?.status, "unknown"),
   };
-  const eventsWritten = toFiniteNumber(sink.events_written);
+  const eventsWritten = asFiniteNumber(raw?.events_written);
   if (eventsWritten !== undefined) {
-    result.events_written = eventsWritten;
+    sink.events_written = eventsWritten;
   }
-  const errors = toFiniteNumber(sink.errors);
+  const errors = asFiniteNumber(raw?.errors);
   if (errors !== undefined) {
-    result.errors = errors;
+    sink.errors = errors;
   }
-  const circuitState = toOptionalString(sink.circuit_state);
-  if (circuitState !== undefined) {
-    result.circuit_state = circuitState;
+  if (typeof raw?.circuit_state === "string") {
+    sink.circuit_state = raw.circuit_state;
   }
-  const lastError = toOptionalString(sink.last_error);
-  if (lastError !== undefined) {
-    result.last_error = lastError;
+  if (typeof raw?.last_error === "string") {
+    sink.last_error = raw.last_error;
   }
-  return result;
+  return sink;
 }
 
 export function normalizeCollectorHealth(
-  raw: unknown,
-  sinksRaw?: unknown,
-  dlqRaw?: unknown,
+  statusRaw: RawCollectorStatus | null | undefined,
+  sinksRes?: { sinks?: unknown } | null,
+  dlqRes?: RawDlqResponse | null,
 ): CollectorHealth {
-  const payload = asRecord(raw);
-  const ingest = asRecord(payload.ingest);
-  const sinksPayload = asRecord(sinksRaw);
-  const dlqPayload = asRecord(dlqRaw);
+  const accepted =
+    asFiniteNumber(statusRaw?.ingest?.accepted) ??
+    asFiniteNumber(statusRaw?.events_accepted) ??
+    0;
+  const rejected =
+    asFiniteNumber(statusRaw?.ingest?.rejected) ??
+    asFiniteNumber(statusRaw?.events_rejected) ??
+    0;
+  const invalid =
+    asFiniteNumber(statusRaw?.ingest?.invalid) ??
+    asFiniteNumber(statusRaw?.events_quarantined) ??
+    0;
+  const ingested =
+    asFiniteNumber(statusRaw?.events_ingested) ?? accepted + rejected + invalid;
+  const dropped = asFiniteNumber(statusRaw?.events_dropped) ?? 0;
 
-  const uptimeSeconds = toFiniteNumber(payload.uptime_seconds);
-  const rawUptime = toOptionalString(payload.uptime);
+  const uptimeSeconds = asFiniteNumber(statusRaw?.uptime_seconds);
   const uptime =
-    rawUptime !== undefined
-      ? rawUptime
-      : uptimeSeconds !== undefined
+    typeof statusRaw?.uptime === "string"
+      ? statusRaw.uptime
+      : uptimeSeconds != null
         ? formatUptimeSeconds(uptimeSeconds)
         : "";
 
-  const eventsAccepted =
-    toFiniteNumber(ingest.accepted) ??
-    toFiniteNumber(payload.events_accepted) ??
-    0;
-  const eventsRejected =
-    toFiniteNumber(ingest.rejected) ??
-    toFiniteNumber(payload.events_rejected) ??
-    0;
-  const eventsQuarantined =
-    toFiniteNumber(ingest.invalid) ??
-    toFiniteNumber(payload.events_quarantined) ??
-    0;
-  const eventsIngested =
-    toFiniteNumber(payload.events_ingested) ??
-    eventsAccepted + eventsRejected + eventsQuarantined;
-  const eventsDropped = toFiniteNumber(payload.events_dropped) ?? 0;
+  const rawSinks = Array.isArray(sinksRes?.sinks)
+    ? sinksRes.sinks
+    : Array.isArray(statusRaw?.sinks)
+      ? statusRaw.sinks
+      : [];
+  const sinks = rawSinks.map((entry) => normalizeSinkHealth(entry as RawSinkStatus));
 
   const dlqSize =
-    toFiniteNumber(dlqPayload.count) ??
-    (Array.isArray(dlqPayload.events) ? dlqPayload.events.length : undefined) ??
-    toFiniteNumber(payload.dlq_size) ??
+    asFiniteNumber(dlqRes?.count) ??
+    (Array.isArray(dlqRes?.events) ? dlqRes.events.length : undefined) ??
+    asFiniteNumber(statusRaw?.dlq_size) ??
     0;
 
-  const sinks = Array.isArray(sinksPayload.sinks)
-    ? sinksPayload.sinks.map(normalizeSinkHealth)
-    : Array.isArray(payload.sinks)
-      ? payload.sinks.map(normalizeSinkHealth)
-      : [];
-
   return {
-    status: toOptionalString(payload.status) ?? "unknown",
-    version: toOptionalString(payload.version) ?? "",
+    status: asString(statusRaw?.status, "unknown"),
+    version: asString(statusRaw?.version, ""),
     uptime,
-    events_ingested: eventsIngested,
-    events_accepted: eventsAccepted,
-    events_rejected: eventsRejected,
-    events_dropped: eventsDropped,
-    events_quarantined: eventsQuarantined,
+    events_ingested: ingested,
+    events_accepted: accepted,
+    events_rejected: rejected,
+    events_dropped: dropped,
+    events_quarantined: invalid,
     dlq_size: dlqSize,
     sinks,
   };
 }
 
-export function normalizeCollectorVersion(raw: unknown): CollectorVersion {
-  const payload = asRecord(raw);
-  const result: CollectorVersion = {
-    version: toOptionalString(payload.version) || "",
+export function normalizeCollectorVersion(
+  raw: RawCollectorVersion | null | undefined
+): CollectorVersion {
+  return {
+    version: asString(raw?.version, ""),
+    build: typeof raw?.build === "string" ? raw.build : undefined,
+    ingest_api_version:
+      typeof raw?.ingest_api_version === "string" ? raw.ingest_api_version : undefined,
+    schema_version:
+      typeof raw?.schema_version === "string" ? raw.schema_version : undefined,
+    event_version:
+      typeof raw?.event_version === "string" ? raw.event_version : undefined,
   };
-  const build = toOptionalString(payload.build);
-  if (build !== undefined) result.build = build;
-  const ingestApiVersion = toOptionalString(payload.ingest_api_version);
-  if (ingestApiVersion !== undefined) result.ingest_api_version = ingestApiVersion;
-  const schemaVersion = toOptionalString(payload.schema_version);
-  if (schemaVersion !== undefined) result.schema_version = schemaVersion;
-  const eventVersion = toOptionalString(payload.event_version);
-  if (eventVersion !== undefined) result.event_version = eventVersion;
-  return result;
 }
 
-export function normalizeCollectorReady(raw: unknown): CollectorReadyStatus {
-  const payload = asRecord(raw);
-  const status = toOptionalString(payload.status);
-  if (status !== undefined) {
+export function normalizeCollectorReady(
+  raw: RawCollectorReady | null | undefined
+): CollectorReady {
+  const status = asString(raw?.status, "");
+  if (typeof raw?.ready === "boolean") {
     return {
-      status,
-      ready: status.trim().toLowerCase() === "ready",
+      ready: raw.ready,
+      status: status || (raw.ready ? "ready" : "not_ready"),
     };
   }
-  const ready = Boolean(payload.ready);
+  const ready = status.trim().toLowerCase() === "ready";
   return {
-    status: ready ? "ready" : "not_ready",
     ready,
+    status: status || (ready ? "ready" : "not_ready"),
   };
 }
 
-function normalizeSchemaRegistryEntry(raw: unknown): SchemaRegistryEntry | null {
-  const entry = asRecord(raw);
-  const schemaVersion =
-    toOptionalString(entry.schema_version) ??
-    toOptionalString(entry.SchemaVersion) ??
-    "";
-  const eventVersion =
-    toOptionalString(entry.event_version) ??
-    toOptionalString(entry.EventVersion) ??
-    "";
-  const rawFields = Array.isArray(entry.required_fields)
-    ? entry.required_fields
-    : Array.isArray(entry.RequiredFields)
-      ? entry.RequiredFields
+function normalizeSchemaRegistryEntry(
+  raw: RawSchemaRegistryEntry | null | undefined
+): SchemaRegistryEntry {
+  const rawFields = Array.isArray(raw?.required_fields)
+    ? raw.required_fields
+    : Array.isArray(raw?.RequiredFields)
+      ? raw.RequiredFields
       : [];
-  const requiredFields = rawFields.filter(
-    (field): field is string => typeof field === "string" && field.length > 0,
-  );
-  if (!schemaVersion && !eventVersion && requiredFields.length === 0) {
-    return null;
-  }
   return {
-    schema_version: schemaVersion,
-    event_version: eventVersion,
-    required_fields: requiredFields,
+    schema_version: asString(raw?.schema_version ?? raw?.SchemaVersion, ""),
+    event_version: asString(raw?.event_version ?? raw?.EventVersion, ""),
+    required_fields: rawFields.filter((item): item is string => typeof item === "string"),
   };
 }
 
-export function normalizeCollectorSchema(raw: unknown): CollectorSchema {
-  const payload = asRecord(raw);
-  const registry = Array.isArray(payload.registry)
-    ? payload.registry
-        .map(normalizeSchemaRegistryEntry)
-        .filter((entry): entry is SchemaRegistryEntry => entry !== null)
+export function normalizeCollectorSchema(
+  raw: RawCollectorSchema | null | undefined
+): CollectorSchema {
+  const registry = Array.isArray(raw?.registry)
+    ? raw.registry.map((entry) =>
+        normalizeSchemaRegistryEntry(entry as RawSchemaRegistryEntry)
+      )
     : [];
 
   let fields: SchemaField[];
-  if (Array.isArray(payload.fields)) {
-    fields = payload.fields
-      .map((item): SchemaField | null => {
-        const f = asRecord(item);
-        const name = toOptionalString(f.name);
-        if (!name) return null;
-        const rawType = toOptionalString(f.type);
-        const type: SchemaField["type"] =
-          rawType === "number" ||
-          rawType === "boolean" ||
-          rawType === "timestamp" ||
-          rawType === "object" ||
-          rawType === "array"
-            ? rawType
-            : "string";
-        return {
-          name,
-          type,
-          description: toOptionalString(f.description),
-          is_indexed: typeof f.is_indexed === "boolean" ? f.is_indexed : undefined,
-          cardinality_hint:
-            f.cardinality_hint === "low" ||
-            f.cardinality_hint === "medium" ||
-            f.cardinality_hint === "high"
-              ? f.cardinality_hint
-              : undefined,
-        };
-      })
-      .filter((field): field is SchemaField => field !== null);
+  if (Array.isArray(raw?.fields)) {
+    fields = raw.fields as SchemaField[];
   } else {
     const seen = new Set<string>();
     fields = [];
     for (const entry of registry) {
-      for (const fieldName of entry.required_fields) {
-        if (!seen.has(fieldName)) {
-          seen.add(fieldName);
-          fields.push({ name: fieldName, type: "string" });
+      for (const name of entry.required_fields) {
+        if (!seen.has(name)) {
+          seen.add(name);
+          fields.push({ name, type: "string" });
         }
       }
     }
   }
 
-  const customAttributes = Array.isArray(payload.custom_attributes)
-    ? payload.custom_attributes.filter((v): v is string => typeof v === "string")
+  const customAttributes = Array.isArray(raw?.custom_attributes)
+    ? raw.custom_attributes.filter((item): item is string => typeof item === "string")
     : [];
 
-  const result: CollectorSchema = {
+  return {
+    mode: asString(raw?.mode, "off"),
+    schema_version: asString(raw?.schema_version, ""),
+    event_version: asString(raw?.event_version, ""),
+    registry,
+    quarantine_path:
+      typeof raw?.quarantine_path === "string" ? raw.quarantine_path : undefined,
     fields,
     custom_attributes: customAttributes,
   };
-
-  const mode = toOptionalString(payload.mode);
-  if (mode !== undefined) result.mode = mode;
-  const schemaVersion = toOptionalString(payload.schema_version);
-  if (schemaVersion !== undefined) result.schema_version = schemaVersion;
-  const eventVersion = toOptionalString(payload.event_version);
-  if (eventVersion !== undefined) result.event_version = eventVersion;
-  if (Array.isArray(payload.registry)) result.registry = registry;
-  const quarantinePath = toOptionalString(payload.quarantine_path);
-  if (quarantinePath !== undefined) result.quarantine_path = quarantinePath;
-
-  return result;
 }
 
 export async function getCollectorHealth(signal?: AbortSignal): Promise<CollectorHealth> {
   const init = signal ? { signal } : undefined;
   const [statusRaw, sinksRes, dlqRes] = await Promise.all([
-    fetchJSON<unknown>("/status", init),
-    fetchJSON<unknown>("/sinks", init).catch(() => null),
-    fetchJSON<unknown>("/dlq", init).catch(() => null),
+    fetchJSON<RawCollectorStatus>("/status", init),
+    fetchJSON<{ sinks?: unknown }>("/sinks", init).catch(() => null),
+    fetchJSON<RawDlqResponse>("/dlq", init).catch(() => null),
   ]);
+
   return normalizeCollectorHealth(statusRaw, sinksRes, dlqRes);
 }
 
 export async function getCollectorVersion(signal?: AbortSignal): Promise<CollectorVersion> {
-  const raw = await fetchJSON<unknown>("/version", signal ? { signal } : undefined);
+  const raw = await fetchJSON<RawCollectorVersion>("/version", signal ? { signal } : undefined);
   return normalizeCollectorVersion(raw);
 }
 
-export async function getCollectorReady(signal?: AbortSignal): Promise<CollectorReady & CollectorReadyStatus> {
+export async function getCollectorReady(signal?: AbortSignal): Promise<CollectorReady> {
   try {
-    const raw = await fetchJSON<unknown>("/ready", signal ? { signal } : undefined);
+    const raw = await fetchJSON<RawCollectorReady>("/ready", signal ? { signal } : undefined);
     return normalizeCollectorReady(raw);
   } catch (error) {
     if (error instanceof ApiError && error.status === 503 && error.body) {
       try {
-        const parsed = JSON.parse(error.body) as unknown;
-        const record = asRecord(parsed);
-        if (typeof record.status === "string" || typeof record.ready === "boolean") {
-          return normalizeCollectorReady(record);
+        const parsed = JSON.parse(error.body) as RawCollectorReady;
+        if (typeof parsed === "object" && parsed !== null) {
+          return normalizeCollectorReady(parsed);
         }
       } catch {
         // Fall through and rethrow original ApiError.
@@ -306,15 +312,14 @@ export async function getCollectorReady(signal?: AbortSignal): Promise<Collector
 }
 
 export async function getCollectorSchema(signal?: AbortSignal): Promise<CollectorSchema> {
-  const raw = await fetchJSON<unknown>("/schema", signal ? { signal } : undefined);
+  const raw = await fetchJSON<RawCollectorSchema>("/schema", signal ? { signal } : undefined);
   return normalizeCollectorSchema(raw);
 }
 
 export async function getCollectorSinks(signal?: AbortSignal): Promise<{ sinks: SinkHealth[] }> {
-  const raw = await fetchJSON<unknown>("/sinks", signal ? { signal } : undefined);
-  const payload = asRecord(raw);
-  const sinks = Array.isArray(payload.sinks)
-    ? payload.sinks.map(normalizeSinkHealth)
+  const raw = await fetchJSON<{ sinks?: unknown }>("/sinks", signal ? { signal } : undefined);
+  const sinks = Array.isArray(raw?.sinks)
+    ? raw.sinks.map((entry) => normalizeSinkHealth(entry as RawSinkStatus))
     : [];
   return { sinks };
 }

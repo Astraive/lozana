@@ -131,13 +131,13 @@ export interface SchemaRegistryEntry {
 }
 
 export interface CollectorSchema {
+  mode: string;
+  schema_version: string;
+  event_version: string;
+  registry: SchemaRegistryEntry[];
+  quarantine_path?: string;
   fields: SchemaField[];
   custom_attributes: string[];
-  mode?: string;
-  schema_version?: string;
-  event_version?: string;
-  registry?: SchemaRegistryEntry[];
-  quarantine_path?: string;
 }
 
 /** JSON response DTOs emitted by Astraive/loza/cortex. */
