@@ -19,10 +19,6 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function clampGridDimension(value: number): number {
-  return Math.max(1, Math.min(12, Math.round(value)));
-}
-
 function getVariableRegexSet(key: string): VariableRegexSet {
   const cached = variableRegexCache.get(key);
   if (cached) {
@@ -124,18 +120,18 @@ interface DashboardStoreState {
   duplicateDashboard: (id: string) => string;
   setActiveDashboardId: (id: string) => void;
   resetToPresets: () => void;
+  restoreStarterPresets: () => void;
+  setIsEditingLayout: (editing: boolean) => void;
 
   // Panel actions
   addPanelToActiveDashboard: (panel: Omit<Panel, "id">) => string;
   updatePanelInActiveDashboard: (panelId: string, updates: Partial<Panel>) => void;
   removePanelFromActiveDashboard: (panelId: string) => void;
   duplicatePanelInActiveDashboard: (panelId: string) => void;
-  movePanelInActiveDashboard: (panelId: string, direction: "earlier" | "later") => void;
-  resizePanelInActiveDashboard: (panelId: string, size: { w?: number; h?: number }) => void;
+  reorderPanelsInActiveDashboard: (fromIndex: number, toIndex: number) => void;
 
   // Variable actions
   setVariableValue: (name: string, value: string) => void;
-  setIsEditingLayout: (editing: boolean) => void;
   getActiveDashboard: () => Dashboard | undefined;
   interpolateQuery: (query: string) => string;
 }
@@ -229,6 +225,20 @@ export const useDashboardStore = create<DashboardStoreState>()(
         }));
       },
 
+      restoreStarterPresets: () => {
+        set((s) => {
+          const presetIds = new Set(STARTER_PRESETS.map((p) => p.id));
+          const customDashboards = s.dashboards.filter((d) => !d.isPreset && !presetIds.has(d.id));
+          const nextDashboards = [...STARTER_PRESETS, ...customDashboards];
+          const activeStillExists = nextDashboards.some((d) => d.id === s.activeDashboardId);
+          return {
+            dashboards: nextDashboards,
+            activeDashboardId: activeStillExists ? s.activeDashboardId : STARTER_PRESETS[0].id,
+          };
+        });
+      },
+
+      setIsEditingLayout: (isEditingLayout) => set({ isEditingLayout }),
       addPanelToActiveDashboard: (panel) => {
         const activeDash = get().getActiveDashboard();
         if (!activeDash) return "";
@@ -314,52 +324,28 @@ export const useDashboardStore = create<DashboardStoreState>()(
         }));
       },
 
-      movePanelInActiveDashboard: (panelId, direction) => {
+      reorderPanelsInActiveDashboard: (fromIndex, toIndex) => {
         const activeDash = get().getActiveDashboard();
         if (!activeDash) return;
+        const count = activeDash.panels.length;
+        if (
+          fromIndex === toIndex ||
+          fromIndex < 0 ||
+          toIndex < 0 ||
+          fromIndex >= count ||
+          toIndex >= count
+        ) {
+          return;
+        }
 
-        const index = activeDash.panels.findIndex((p) => p.id === panelId);
-        if (index === -1) return;
-
-        const targetIndex = direction === "earlier" ? index - 1 : index + 1;
-        if (targetIndex < 0 || targetIndex >= activeDash.panels.length) return;
-
-        const reordered = [...activeDash.panels];
-        const [moved] = reordered.splice(index, 1);
-        reordered.splice(targetIndex, 0, moved);
+        const nextPanels = [...activeDash.panels];
+        const [moved] = nextPanels.splice(fromIndex, 1);
+        nextPanels.splice(toIndex, 0, moved);
 
         set((s) => ({
           dashboards: s.dashboards.map((d) =>
             d.id === activeDash.id
-              ? { ...d, panels: reordered, updatedAt: new Date().toISOString() }
-              : d
-          ),
-        }));
-      },
-
-      resizePanelInActiveDashboard: (panelId, size) => {
-        const activeDash = get().getActiveDashboard();
-        if (!activeDash) return;
-
-        set((s) => ({
-          dashboards: s.dashboards.map((d) =>
-            d.id === activeDash.id
-              ? {
-                  ...d,
-                  panels: d.panels.map((p) =>
-                    p.id === panelId
-                      ? {
-                          ...p,
-                          position: {
-                            ...p.position,
-                            ...(size.w !== undefined ? { w: clampGridDimension(size.w) } : {}),
-                            ...(size.h !== undefined ? { h: clampGridDimension(size.h) } : {}),
-                          },
-                        }
-                      : p
-                  ),
-                  updatedAt: new Date().toISOString(),
-                }
+              ? { ...d, panels: nextPanels, updatedAt: new Date().toISOString() }
               : d
           ),
         }));
@@ -373,8 +359,6 @@ export const useDashboardStore = create<DashboardStoreState>()(
           }),
         }));
       },
-
-      setIsEditingLayout: (isEditingLayout) => set({ isEditingLayout }),
 
       getActiveDashboard: () => {
         const activeId = get().activeDashboardId;

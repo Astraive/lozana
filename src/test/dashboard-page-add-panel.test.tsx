@@ -60,7 +60,7 @@ beforeEach(() => {
   });
 });
 
-it("defers saving a new panel until Apply Changes is clicked", () => {
+it("saves edits from the page Add Panel editor to the active dashboard store only on Apply Changes", () => {
   render(<DashboardsPage />);
   fireEvent.click(screen.getByRole("button", { name: "Add Panel" }));
   expect(useDashboardStore.getState().getActiveDashboard()?.panels).toHaveLength(0);
@@ -83,7 +83,7 @@ it("defers saving a new panel until Apply Changes is clicked", () => {
   });
 });
 
-it("leaves zero orphan panels when canceling Add Panel or Add First Panel", () => {
+it("leaves active dashboard unchanged when Add Panel or Add First Panel is canceled", () => {
   render(<DashboardsPage />);
 
   fireEvent.click(screen.getByRole("button", { name: "Add Panel" }));
@@ -93,60 +93,4 @@ it("leaves zero orphan panels when canceling Add Panel or Add First Panel", () =
   fireEvent.click(screen.getByRole("button", { name: "Add First Panel" }));
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   expect(useDashboardStore.getState().getActiveDashboard()?.panels).toHaveLength(0);
-});
-
-it("reorders and resizes panels using inline controls in layout edit mode", () => {
-  const dashboard = useDashboardStore.getState().getActiveDashboard()!;
-  useDashboardStore.setState({
-    dashboards: [
-      {
-        ...dashboard,
-        panels: [
-          {
-            id: "panel-a",
-            title: "Panel A",
-            type: "stat",
-            query: "from events | summarize count()",
-            position: { x: 0, y: 0, w: 3, h: 3 },
-          },
-          {
-            id: "panel-b",
-            title: "Panel B",
-            type: "stat",
-            query: "from events | summarize count()",
-            position: { x: 3, y: 0, w: 6, h: 4 },
-          },
-        ],
-      },
-    ],
-    activeDashboardId: dashboard.id,
-  });
-
-  render(<DashboardsPage />);
-
-  expect(screen.queryByLabelText("Move Panel A later")).toBeNull();
-
-  fireEvent.click(screen.getByRole("button", { name: "Edit Layout" }));
-  expect(screen.getByRole("button", { name: "Finish Editing" })).toBeTruthy();
-
-  const moveAEarlier = screen.getByLabelText("Move Panel A earlier") as HTMLButtonElement;
-  const moveALater = screen.getByLabelText("Move Panel A later") as HTMLButtonElement;
-  expect(moveAEarlier.disabled).toBe(true);
-  expect(moveALater.disabled).toBe(false);
-
-  fireEvent.click(moveALater);
-  expect(useDashboardStore.getState().getActiveDashboard()!.panels.map((p) => p.id)).toEqual([
-    "panel-b",
-    "panel-a",
-  ]);
-
-  fireEvent.change(screen.getByLabelText("Width for Panel A"), { target: { value: "8" } });
-  fireEvent.change(screen.getByLabelText("Height for Panel A"), { target: { value: "6" } });
-
-  const updatedPanelA = useDashboardStore
-    .getState()
-    .getActiveDashboard()!
-    .panels.find((p) => p.id === "panel-a")!;
-  expect(updatedPanelA.position.w).toBe(8);
-  expect(updatedPanelA.position.h).toBe(6);
 });

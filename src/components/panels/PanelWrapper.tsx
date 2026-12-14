@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { useInRouterContext, useNavigate } from "react-router-dom";
 import { useQueryEvents } from "@/lib/hooks";
 import { useAppStore } from "@/stores/app.store";
 import { interpolateDashboardQuery, useDashboardStore } from "@/stores/dashboard.store";
@@ -15,8 +16,10 @@ import {
   RefreshCw,
   AlertCircle,
   Zap,
+  GripVertical,
   ChevronLeft,
   ChevronRight,
+  ExternalLink,
 } from "lucide-react";
 import {
   DropdownMenu,
@@ -28,6 +31,7 @@ import {
 import type { Panel } from "@/types/dashboard";
 import type { QueryResult } from "@/types/event";
 import { isPanelQueryEnabled } from "./panel-query-enabled";
+import { usePanelLayout } from "./PanelLayoutContext";
 import {
   ChartDataTable,
   ViewModeToggle,
@@ -40,6 +44,48 @@ const CHART_TABLE_OPTIONS = [
   { value: "chart", label: "Chart" },
   { value: "table", label: "Table" },
 ] as const;
+
+const WIDTH_PRESETS = [3, 4, 6, 8, 12] as const;
+const HEIGHT_PRESETS = [
+  { label: "S", h: 3 },
+  { label: "M", h: 4 },
+  { label: "L", h: 6 },
+] as const;
+
+function isHeightPresetActive(currentH: number, presetH: number): boolean {
+  if (presetH === 3) return currentH <= 3;
+  if (presetH === 4) return currentH > 3 && currentH <= 5;
+  return currentH >= 6;
+}
+
+function RouterOpenInExploreMenuItem({ query }: { query: string }) {
+  const navigate = useNavigate();
+  return (
+    <DropdownMenuItem
+      onClick={() => navigate(`/explore?q=${encodeURIComponent(query)}`)}
+      className="gap-2"
+    >
+      <ExternalLink className="h-3 w-3" aria-hidden="true" /> Open in Explore
+    </DropdownMenuItem>
+  );
+}
+
+function OpenInExploreMenuItem({ query }: { query: string }) {
+  const inRouter = useInRouterContext();
+  if (inRouter) {
+    return <RouterOpenInExploreMenuItem query={query} />;
+  }
+  return (
+    <DropdownMenuItem
+      onClick={() => {
+        window.location.assign(`/explore?q=${encodeURIComponent(query)}`);
+      }}
+      className="gap-2"
+    >
+      <ExternalLink className="h-3 w-3" aria-hidden="true" /> Open in Explore
+    </DropdownMenuItem>
+  );
+}
 
 interface PanelWrapperProps {
   panel: Panel;
@@ -55,9 +101,6 @@ interface PanelWrapperProps {
   tableData?: (data: QueryResult | undefined) => PanelTableData | null;
   children: (data: QueryResult | undefined, isLoading: boolean, error: Error | null) => React.ReactNode;
 }
-
-const WIDTH_PRESETS = [3, 4, 6, 8, 12];
-const HEIGHT_PRESETS = [3, 4, 5, 6, 8];
 
 export function PanelWrapper({
   panel,
@@ -80,11 +123,7 @@ export function PanelWrapper({
         : panel.query
   );
   const isEditingLayout = useDashboardStore((s) => s.isEditingLayout);
-  const activePanels = useDashboardStore(
-    (s) => s.dashboards?.find((d) => d.id === s.activeDashboardId)?.panels ?? s.dashboards?.[0]?.panels
-  );
-  const movePanelInActiveDashboard = useDashboardStore((s) => s.movePanelInActiveDashboard);
-  const resizePanelInActiveDashboard = useDashboardStore((s) => s.resizePanelInActiveDashboard);
+  const layout = usePanelLayout();
   const timeRange = useAppStore((s) => s.timeRange);
   const scopedQuery = useMemo(
     () => applyTimeRangeToLql(finalQuery, timeRange),
@@ -99,21 +138,12 @@ export function PanelWrapper({
     refetchInterval,
   );
 
-  const panelIndex = activePanels ? activePanels.findIndex((p) => p.id === panel.id) : -1;
-  const panelCount = activePanels?.length ?? 0;
-  const showLayoutControls =
-    isEditingLayout && panelIndex !== -1 && Boolean(onEdit || onDelete || onDuplicate);
-
-  const widthOptions = WIDTH_PRESETS.includes(panel.position.w)
-    ? WIDTH_PRESETS
-    : [...WIDTH_PRESETS, panel.position.w].sort((a, b) => a - b);
-  const heightOptions = HEIGHT_PRESETS.includes(panel.position.h)
-    ? HEIGHT_PRESETS
-    : [...HEIGHT_PRESETS, panel.position.h].sort((a, b) => a - b);
-
   const toggleFullscreen = () => {
     setIsFullscreen((prev) => !prev);
   };
+
+  const showLayoutControls = isEditingLayout && layout !== null;
+  const canOpenInExplore = panel.type !== "markdown";
 
   const resolvedSummary =
     typeof summary === "function"
@@ -136,100 +166,66 @@ export function PanelWrapper({
         isFullscreen
           ? "fixed inset-4 z-50 shadow-2xl ring-2 ring-primary bg-card/95 backdrop-blur border-border"
           : "h-full w-full"
-      } ${showLayoutControls ? "border-primary/40 ring-1 ring-primary/30" : "border-border"}`}
+      } ${
+        showLayoutControls
+          ? layout.isDragOver
+            ? "ring-2 ring-primary border-primary/60"
+            : "ring-1 ring-primary/40"
+          : isEditingLayout
+          ? "ring-1 ring-primary/40"
+          : ""
+      }`}
     >
-      <CardHeader className="p-3 pb-2 flex-shrink-0 flex flex-row items-center justify-between gap-2 border-b border-border/50 bg-card/50">
-        <div className="flex flex-col min-w-0 flex-1">
-          <div className="flex items-center gap-2 overflow-hidden">
-            <CardTitle as="h2" className="text-xs font-semibold tracking-tight text-foreground truncate" title={panel.title}>
-              {panel.title}
-            </CardTitle>
-            {panel.description && (
-              <span className="text-[10px] text-muted-foreground truncate hidden sm:inline" title={panel.description}>
-                — {panel.description}
-              </span>
+      <CardHeader className="p-3 pb-2 flex-shrink-0 flex flex-col gap-2 border-b border-border/50 bg-card/50">
+        <div className="flex flex-row items-center justify-between gap-2 min-w-0">
+          <div className="flex flex-col min-w-0">
+            <div className="flex items-center gap-1.5 overflow-hidden min-w-0">
+              {showLayoutControls && (
+                <span
+                  className="text-muted-foreground/70 hover:text-foreground cursor-grab active:cursor-grabbing flex-shrink-0"
+                  title="Drag to reorder"
+                  aria-label={`Drag ${panel.title} to reorder`}
+                >
+                  <GripVertical className="h-3.5 w-3.5" aria-hidden="true" />
+                </span>
+              )}
+              <CardTitle as="h2" className="text-xs font-semibold tracking-tight text-foreground truncate" title={panel.title}>
+                {panel.title}
+              </CardTitle>
+              {panel.description && (
+                <span className="text-[10px] text-muted-foreground truncate hidden sm:inline" title={panel.description}>
+                  — {panel.description}
+                </span>
+              )}
+            </div>
+            {resolvedSummary && (
+              <p className="text-[10px] font-mono text-muted-foreground truncate mt-0.5">
+                {resolvedSummary}
+              </p>
             )}
           </div>
-          {resolvedSummary && (
-            <p className="text-[10px] font-mono text-muted-foreground truncate mt-0.5">
-              {resolvedSummary}
-            </p>
-          )}
-        </div>
 
-        <div className="flex items-center gap-1 shrink-0">
-          {showLayoutControls && (
-            <div className="flex items-center gap-1 mr-0.5" role="group" aria-label={`Layout controls for ${panel.title}`}>
-              <button
-                type="button"
-                aria-label={`Move ${panel.title} earlier`}
-                title="Move earlier"
-                disabled={panelIndex <= 0}
-                onClick={() => movePanelInActiveDashboard(panel.id, "earlier")}
-                className="inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-35 disabled:pointer-events-none transition-colors"
-              >
-                <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                aria-label={`Move ${panel.title} later`}
-                title="Move later"
-                disabled={panelIndex >= panelCount - 1}
-                onClick={() => movePanelInActiveDashboard(panel.id, "later")}
-                className="inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-35 disabled:pointer-events-none transition-colors"
-              >
-                <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
-              <select
-                aria-label={`Width for ${panel.title}`}
-                title="Panel width"
-                value={panel.position.w}
-                onChange={(e) => resizePanelInActiveDashboard(panel.id, { w: Number(e.target.value) })}
-                className="h-5 rounded bg-primary/15 px-1 font-mono text-[10px] font-medium text-primary ring-1 ring-primary/30 focus:outline-none focus:ring-primary cursor-pointer"
-              >
-                {widthOptions.map((w) => (
-                  <option key={w} value={w} className="bg-background text-foreground">
-                    {w} col
-                  </option>
-                ))}
-              </select>
-              <select
-                aria-label={`Height for ${panel.title}`}
-                title="Panel height"
-                value={panel.position.h}
-                onChange={(e) => resizePanelInActiveDashboard(panel.id, { h: Number(e.target.value) })}
-                className="h-5 rounded bg-muted/60 px-1 font-mono text-[10px] font-medium text-muted-foreground ring-1 ring-border focus:outline-none focus:ring-primary cursor-pointer"
-              >
-                {heightOptions.map((h) => (
-                  <option key={h} value={h} className="bg-background text-foreground">
-                    {h}h
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
+          <div className="flex items-center gap-1.5 shrink-0">
+            {queryResult.data?.duration_ms !== undefined && (
+              <span className="text-[10px] font-mono text-muted-foreground/80 flex items-center gap-0.5 mr-0.5">
+                <Zap className="h-2.5 w-2.5 text-amber-400" aria-hidden="true" />
+                {queryResult.data.duration_ms}ms
+              </span>
+            )}
 
-          {!showLayoutControls && queryResult.data?.duration_ms !== undefined && (
-            <span className="text-[10px] font-mono text-muted-foreground/80 flex items-center gap-0.5 mr-0.5">
-              <Zap className="h-2.5 w-2.5 text-amber-400" aria-hidden="true" />
-              {queryResult.data.duration_ms}ms
-            </span>
-          )}
+            {queryResult.isFetching && (
+              <RefreshCw className="h-3 w-3 animate-spin text-muted-foreground mr-0.5" aria-hidden="true" />
+            )}
 
-          {queryResult.isFetching && (
-            <RefreshCw className="h-3 w-3 animate-spin text-muted-foreground mr-0.5" aria-hidden="true" />
-          )}
+            {hasTableToggle && (
+              <ViewModeToggle
+                value={activeView}
+                onChange={setViewMode}
+                options={CHART_TABLE_OPTIONS}
+                ariaLabel={`${panel.title} view mode`}
+              />
+            )}
 
-          {!showLayoutControls && hasTableToggle && (
-            <ViewModeToggle
-              value={activeView}
-              onChange={setViewMode}
-              options={CHART_TABLE_OPTIONS}
-              ariaLabel={`${panel.title} view mode`}
-            />
-          )}
-
-          {!showLayoutControls && (
             <Button
               variant="ghost"
               size="sm"
@@ -243,48 +239,133 @@ export function PanelWrapper({
                 <Maximize2 className="h-3 w-3" aria-hidden="true" />
               )}
             </Button>
-          )}
 
-          {(onEdit || onDelete || onDuplicate) && (
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                render={
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    aria-label={`${panel.title} actions`}
-                    className="h-6 w-6 p-0 text-muted-foreground"
-                  />
-                }
-              >
-                <MoreVertical className="h-3.5 w-3.5" aria-hidden="true" />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-36 text-xs">
-                {onEdit && (
-                  <DropdownMenuItem onClick={() => onEdit(panel)} className="gap-2">
-                    <Edit2 className="h-3 w-3" /> Edit Panel
-                  </DropdownMenuItem>
-                )}
-                {onDuplicate && (
-                  <DropdownMenuItem onClick={() => onDuplicate(panel.id)} className="gap-2">
-                    <Copy className="h-3 w-3" /> Duplicate
-                  </DropdownMenuItem>
-                )}
-                {onDelete && (
-                  <>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
-                      onClick={() => onDelete(panel.id)}
-                      className="gap-2 text-destructive focus:text-destructive"
-                    >
-                      <Trash2 className="h-3 w-3" /> Delete
+            {(onEdit || onDelete || onDuplicate) && (
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      aria-label={`${panel.title} actions`}
+                      className="h-6 w-6 p-0 text-muted-foreground"
+                    />
+                  }
+                >
+                  <MoreVertical className="h-3.5 w-3.5" aria-hidden="true" />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-44 text-xs">
+                  {canOpenInExplore && <OpenInExploreMenuItem query={finalQuery} />}
+                  {onEdit && (
+                    <DropdownMenuItem onClick={() => onEdit(panel)} className="gap-2">
+                      <Edit2 className="h-3 w-3" aria-hidden="true" /> Edit Panel
                     </DropdownMenuItem>
-                  </>
-                )}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
+                  )}
+                  {onDuplicate && (
+                    <DropdownMenuItem onClick={() => onDuplicate(panel.id)} className="gap-2">
+                      <Copy className="h-3 w-3" aria-hidden="true" /> Duplicate
+                    </DropdownMenuItem>
+                  )}
+                  {onDelete && (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem
+                        onClick={() => onDelete(panel.id)}
+                        className="gap-2 text-destructive focus:text-destructive"
+                      >
+                        <Trash2 className="h-3 w-3" aria-hidden="true" /> Delete
+                      </DropdownMenuItem>
+                    </>
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
+          </div>
         </div>
+
+        {showLayoutControls && (
+          <div
+            className="flex flex-wrap items-center justify-between gap-1.5 pt-1.5 border-t border-border/40"
+            data-testid="panel-layout-controls"
+          >
+            <div className="flex items-center gap-1" role="group" aria-label={`Reorder ${panel.title}`}>
+              <button
+                type="button"
+                onClick={layout.onMoveBackward}
+                disabled={layout.index === 0}
+                aria-label={`Move ${panel.title} backward`}
+                title="Move backward"
+                className="h-5 w-5 inline-flex items-center justify-center rounded bg-background border border-border text-muted-foreground hover:text-foreground disabled:opacity-40 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
+              >
+                <ChevronLeft className="h-3 w-3" />
+              </button>
+              <button
+                type="button"
+                onClick={layout.onMoveForward}
+                disabled={layout.index >= layout.totalPanels - 1}
+                aria-label={`Move ${panel.title} forward`}
+                title="Move forward"
+                className="h-5 w-5 inline-flex items-center justify-center rounded bg-background border border-border text-muted-foreground hover:text-foreground disabled:opacity-40 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
+              >
+                <ChevronRight className="h-3 w-3" />
+              </button>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <div
+                className="inline-flex items-center rounded bg-background border border-border overflow-hidden text-[10px] font-mono"
+                role="group"
+                aria-label={`Width presets for ${panel.title}`}
+              >
+                {WIDTH_PRESETS.map((w) => {
+                  const active = panel.position.w === w;
+                  return (
+                    <button
+                      key={w}
+                      type="button"
+                      onClick={() => layout.onResizeWidth(w)}
+                      aria-label={`Set ${panel.title} width to ${w} columns`}
+                      aria-pressed={active}
+                      className={`px-1.5 py-0.5 transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary ${
+                        active
+                          ? "bg-primary text-primary-foreground font-semibold"
+                          : "text-muted-foreground hover:text-foreground hover:bg-muted/50"
+                      }`}
+                    >
+                      {w}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div
+                className="inline-flex items-center rounded bg-background border border-border overflow-hidden text-[10px] font-mono"
+                role="group"
+                aria-label={`Height presets for ${panel.title}`}
+              >
+                {HEIGHT_PRESETS.map(({ label, h }) => {
+                  const active = isHeightPresetActive(panel.position.h, h);
+                  return (
+                    <button
+                      key={label}
+                      type="button"
+                      onClick={() => layout.onResizeHeight(h)}
+                      aria-label={`Set ${panel.title} height to ${label}`}
+                      aria-pressed={active}
+                      className={`px-1.5 py-0.5 transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary ${
+                        active
+                          ? "bg-muted text-foreground font-semibold"
+                          : "text-muted-foreground hover:text-foreground hover:bg-muted/50"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
       </CardHeader>
 
       <CardContent className="p-3 flex-1 overflow-auto flex flex-col">

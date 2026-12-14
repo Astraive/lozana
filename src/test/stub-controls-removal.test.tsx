@@ -107,7 +107,7 @@ describe("stub controls removal", () => {
     });
   });
 
-  it("wires Edit Layout in the Dashboards header to isEditingLayout state", () => {
+  it("wires Edit Layout in the Dashboards header to real layout editing state", () => {
     render(<DashboardsPage />);
 
     const editLayoutButton = screen.getByRole("button", { name: /edit layout/i });
