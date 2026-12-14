@@ -28,6 +28,7 @@ export interface AppState {
   apiKey: string;
   cortexApiKey: string;
   activeCollector: string;
+  recentCollectors: string[];
   activeEnvironment: Environment;
   activeDatabaseConnection: string;
   queryScopeRevision: number;
@@ -138,6 +139,7 @@ type PersistedAppState = Pick<
   | "cortexUrl"
   | "wsUrl"
   | "activeCollector"
+  | "recentCollectors"
   | "activeEnvironment"
   | "activeDatabaseConnection"
   | "theme"
@@ -145,12 +147,30 @@ type PersistedAppState = Pick<
   | "sidebarCollapsed"
   | "timeRange"
 >;
+const MAX_RECENT_COLLECTORS = 6;
+
+function sanitizeRecentCollectors(candidate: unknown): string[] {
+  if (!Array.isArray(candidate)) return [];
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const item of candidate) {
+    if (typeof item !== "string") continue;
+    const trimmed = item.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    result.push(trimmed);
+    if (result.length >= MAX_RECENT_COLLECTORS) break;
+  }
+  return result;
+}
+
 export function selectPersistedAppState(state: AppState): PersistedAppState {
   return {
     collectorUrl: state.collectorUrl,
     cortexUrl: state.cortexUrl,
     wsUrl: state.wsUrl,
     activeCollector: state.activeCollector,
+    recentCollectors: state.recentCollectors,
     activeEnvironment: state.activeEnvironment,
     activeDatabaseConnection: state.activeDatabaseConnection,
     theme: state.theme,
@@ -174,6 +194,7 @@ export function migratePersistedAppState(persistedState: unknown): PersistedAppS
     cortexUrl: safeEndpoint(state.cortexUrl, DEFAULT_CORTEX_URL, "http"),
     wsUrl: safeEndpoint(state.wsUrl, DEFAULT_WS_URL, "websocket"),
     activeCollector: typeof state.activeCollector === "string" ? state.activeCollector : "",
+    recentCollectors: sanitizeRecentCollectors(state.recentCollectors),
     activeEnvironment: (state.activeEnvironment as Environment | undefined) ?? "production",
     activeDatabaseConnection:
       typeof state.activeDatabaseConnection === "string" ? state.activeDatabaseConnection : "",
@@ -193,6 +214,7 @@ export const useAppStore = create<AppState>()(
       apiKey: DEFAULT_API_KEY,
       cortexApiKey: DEFAULT_CORTEX_API_KEY,
       activeCollector: "",
+      recentCollectors: [],
       activeEnvironment: "production",
       activeDatabaseConnection: "",
       queryScopeRevision: 0,
@@ -252,9 +274,19 @@ export const useAppStore = create<AppState>()(
         set({ cortexApiKey: cleanKey });
       },
       setActiveCollector: (activeCollector) => {
-        if (get().activeCollector === activeCollector) return;
+        const cleanCollector = activeCollector.trim();
+        if (get().activeCollector === cleanCollector) return;
         removeScopeQueries();
-        set((state) => ({ activeCollector, queryScopeRevision: state.queryScopeRevision + 1 }));
+        set((state) => ({
+          activeCollector: cleanCollector,
+          recentCollectors: cleanCollector
+            ? [cleanCollector, ...state.recentCollectors.filter((id) => id !== cleanCollector)].slice(
+                0,
+                MAX_RECENT_COLLECTORS
+              )
+            : state.recentCollectors,
+          queryScopeRevision: state.queryScopeRevision + 1,
+        }));
       },
       setActiveEnvironment: (activeEnvironment) => {
         if (get().activeEnvironment === activeEnvironment) return;
