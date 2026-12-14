@@ -87,7 +87,7 @@ describe("TraceWaterfall filtering and timeline zoom", () => {
     const traceTree = createSampleTraceTree();
     render(<TraceWaterfall traceTree={traceTree} onSelectSpan={vi.fn()} />);
 
-    const authPill = screen.getByRole("button", { name: /auth-svc/i });
+    const authPill = screen.getByRole("button", { name: /auth-svc/i, pressed: false });
     fireEvent.click(authPill);
 
     expect(screen.getByTestId("span-match-count").textContent).toBe("1 / 3 matches");
