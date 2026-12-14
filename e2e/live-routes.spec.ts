@@ -200,6 +200,7 @@ test.describe(`Lozana live E2E suite (${MODE} mode)`, () => {
         headers: {
           Authorization: `Bearer ${ADMIN_KEY}`,
           "Content-Type": "application/json",
+          "X-Loza-Env": "production",
         },
         data: { query: q.query, parameters: {}, limit: q.limit },
       });
@@ -271,6 +272,7 @@ test.describe(`Lozana live E2E suite (${MODE} mode)`, () => {
             headers: {
               Authorization: `Bearer ${INGEST_KEY}`,
               "Content-Type": "application/x-ndjson",
+              "X-Loza-Env": "production",
             },
             body: JSON.stringify(liveEvent) + "\n",
           });
@@ -324,6 +326,7 @@ test.describe(`Lozana live E2E suite (${MODE} mode)`, () => {
     await collectorInput.fill(UI_COLLECTOR_URL);
     await wsInput.fill(WS_URL);
     await apiKeyInput.fill(ADMIN_KEY);
+    await page.getByRole("button", { name: /^production$/i }).click();
 
     const statusPingPromise = page.waitForResponse(
       (res) => new URL(res.url()).pathname.endsWith("/status") && res.status() === 200
