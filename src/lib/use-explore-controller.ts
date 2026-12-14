@@ -60,7 +60,8 @@ export function useExploreController({
   timeRange,
   onSyncUrlQuery,
 }: UseExploreControllerOptions): ExploreController {
-  const { updateActiveTabQuery, addHistoryEntry, getActiveQuery } = useQueryStore();
+  const { updateActiveTabQuery, addHistoryEntry, cacheAttributesFromRows, getActiveQuery } =
+    useQueryStore();
   const activeQuery = getActiveQuery();
 
   const initialQuery = urlQuery || activeQuery;
@@ -159,6 +160,9 @@ export function useExploreController({
         durationMs: queryResult.data.duration_ms || 0,
         rowCount: queryResult.data.rows?.length || 0,
       });
+      if (queryResult.data.rows?.length) {
+        cacheAttributesFromRows(queryResult.data.rows);
+      }
     } else if (queryResult.isError && queryResult.errorUpdatedAt > 0) {
       const stamp = `err:${submittedQuery}:${queryResult.errorUpdatedAt}`;
       if (lastRecordedTimestampRef.current === stamp) return;
@@ -172,6 +176,7 @@ export function useExploreController({
     }
   }, [
     addHistoryEntry,
+    cacheAttributesFromRows,
     queryEnabled,
     queryResult.data,
     queryResult.dataUpdatedAt,
@@ -207,7 +212,10 @@ export function useExploreController({
   const isError = queryResult.isError;
   const rows: Record<string, unknown>[] = isError ? [] : (queryResult.data?.rows ?? []);
   const columns: string[] = isError ? [] : (queryResult.data?.columns ?? []);
-  const queryErrorDisplay = resolveQueryError(queryResult.error);
+  const queryErrorDisplay = useMemo(
+    () => resolveQueryError(queryResult.error),
+    [queryResult.error],
+  );
   const errorMessage = queryErrorDisplay?.messages[0];
   const status = getExploreResultStatus({
     enabled: queryEnabled,

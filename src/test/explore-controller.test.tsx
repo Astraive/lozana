@@ -233,8 +233,8 @@ describe("Explore unified query controller & UI regressions", () => {
 
     renderExplore();
 
-    const row1Checkbox = await screen.findByLabelText("Select row 1 for diff");
-    const row2Checkbox = await screen.findByLabelText("Select row 2 for diff");
+    const checkboxes = await screen.findAllByRole("checkbox", { name: "Select event for diff" });
+    const [row1Checkbox, row2Checkbox] = checkboxes;
 
     fireEvent.click(row1Checkbox);
 
