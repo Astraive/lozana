@@ -3,8 +3,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, fireEvent } from "@testing-library/react";
 import {
   FacetSidebar,
+  STANDARD_FACET_FIELDS,
   flattenEventAttrs,
 } from "@/components/explorer/FacetSidebar";
+import { LQL_CANONICAL_FIELDS } from "@/lib/lql/monaco-lql";
 
 afterEach(() => {
   cleanup();
@@ -134,5 +136,84 @@ describe("FacetSidebar", () => {
       <FacetSidebar events={events} onAddFilter={onAddFilter} className="w-72" />,
     );
     expect(attrsReads).toBe(readsAfterMount);
+  });
+
+  it("discovers host/http.host and error_type/error.type rows and emits canonical LQL fields", () => {
+    const onAddFilter = vi.fn();
+    const onGroupBy = vi.fn();
+    const events = [
+      // Legacy top-level projection fields
+      {
+        service: "checkout",
+        host: "edge-1.loza.dev",
+        error_type: "TimeoutError",
+      },
+      // Nested object fields
+      {
+        service: "checkout",
+        http: { host: "edge-2.loza.dev" },
+        error: { type: "ConnectionResetError" },
+      },
+      // Flat dotted canonical keys (and duplicate legacy keys must not double-count)
+      {
+        service: "checkout",
+        "http.host": "edge-1.loza.dev",
+        host: "edge-1.loza.dev",
+        "error.type": "TimeoutError",
+        error_type: "TimeoutError",
+      },
+    ];
+
+    render(
+      <FacetSidebar
+        events={events}
+        onAddFilter={onAddFilter}
+        onGroupBy={onGroupBy}
+      />,
+    );
+
+    // Canonical group headers appear instead of unmapped host / error_type
+    expect(screen.getByText("http.host")).toBeTruthy();
+    expect(screen.getByText("error.type")).toBeTruthy();
+    expect(screen.queryByText("host")).toBeNull();
+    expect(screen.queryByText("error_type")).toBeNull();
+
+    // Values from legacy, nested, and dotted rows are all discovered without double counting
+    const edge1Row = screen.getByText("edge-1.loza.dev").closest("div");
+    expect(edge1Row?.textContent).toContain("2");
+    expect(screen.getByText("edge-2.loza.dev")).toBeTruthy();
+
+    const timeoutRow = screen.getByText("TimeoutError").closest("div");
+    expect(timeoutRow?.textContent).toContain("2");
+    expect(screen.getByText("ConnectionResetError")).toBeTruthy();
+
+    // Clicking include (+) and exclude (-) emits canonical http.host and error.type
+    fireEvent.click(edge1Row!.querySelector('button[title="Filter include"]')!);
+    expect(onAddFilter).toHaveBeenCalledWith("http.host", "=", "edge-1.loza.dev");
+
+    fireEvent.click(timeoutRow!.querySelector('button[title="Filter exclude"]')!);
+    expect(onAddFilter).toHaveBeenCalledWith("error.type", "!=", "TimeoutError");
+
+    // Clicking Group by emits canonical http.host and error.type
+    fireEvent.click(screen.getByTitle("Group by http.host"));
+    expect(onGroupBy).toHaveBeenCalledWith("http.host");
+
+    fireEvent.click(screen.getByTitle("Group by error.type"));
+    expect(onGroupBy).toHaveBeenCalledWith("error.type");
+  });
+
+  it("validates every standard facet key against LQL_CANONICAL_FIELDS", () => {
+    const canonicalSet = new Set(LQL_CANONICAL_FIELDS);
+    expect(STANDARD_FACET_FIELDS.length).toBeGreaterThan(0);
+
+    const keys = STANDARD_FACET_FIELDS.map((field) => field.canonicalKey);
+    for (const key of keys) {
+      expect(canonicalSet.has(key)).toBe(true);
+    }
+
+    expect(keys).toContain("http.host");
+    expect(keys).toContain("error.type");
+    expect(keys).not.toContain("host");
+    expect(keys).not.toContain("error_type");
   });
 });
