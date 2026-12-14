@@ -15,7 +15,9 @@ export function formatMetricValue(
   value: number | null | undefined,
   missingFallback = "—",
 ): string {
-  return value != null ? value.toLocaleString() : missingFallback;
+  return typeof value === "number" && Number.isFinite(value)
+    ? value.toLocaleString()
+    : missingFallback;
 }
 
 /**

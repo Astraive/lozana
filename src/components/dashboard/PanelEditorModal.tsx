@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -17,6 +17,7 @@ import {
   BookOpen,
   FileText,
   Zap,
+  Play,
 } from "lucide-react";
 
 interface PanelEditorModalProps {
@@ -25,6 +26,15 @@ interface PanelEditorModalProps {
   onOpenChange: (open: boolean) => void;
   onSave: (updatedPanel: Panel) => void;
 }
+
+const PREVIEW_DEBOUNCE_MS = 500;
+const GRID_WIDTH_OPTIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] as const;
+const GRID_HEIGHT_PRESETS = [
+  { value: 3, label: "Small (3)" },
+  { value: 4, label: "Medium (4)" },
+  { value: 6, label: "Large (6)" },
+  { value: 8, label: "Extra Large (8)" },
+] as const;
 
 const PANEL_TYPES: { type: PanelType; label: string; icon: typeof LineChart }[] = [
   { type: "timeseries", label: "Time Series", icon: LineChart },
@@ -40,17 +50,52 @@ const PANEL_TYPES: { type: PanelType; label: string; icon: typeof LineChart }[] 
 ];
 
 function PanelEditorForm({ panel, open, onOpenChange, onSave }: PanelEditorModalProps) {
+  const initialQuery = panel?.query || "from events | limit 100";
   const [title, setTitle] = useState(panel?.title || "New Panel");
   const [description, setDescription] = useState(panel?.description || "");
   const [type, setType] = useState<PanelType>(panel?.type || "timeseries");
-  const [query, setQuery] = useState(panel?.query || "from events | limit 100");
+  const [query, setQuery] = useState(initialQuery);
+  const [debouncedQuery, setDebouncedQuery] = useState(initialQuery);
   const [content, setContent] = useState(panel?.content || "");
+  const [gridWidth, setGridWidth] = useState<number>(panel?.position?.w ?? 6);
+  const [gridHeight, setGridHeight] = useState<number>(panel?.position?.h ?? 4);
   const [unit, setUnit] = useState<string>(panel?.visualization?.unit || "none");
   const [color, setColor] = useState<string>(panel?.visualization?.color || "#3b82f6");
   const [chartType, setChartType] = useState<"line" | "area">(
     panel?.visualization?.chartType === "line" ? "line" : "area"
   );
   const [sparkline, setSparkline] = useState<boolean>(Boolean(panel?.visualization?.sparkline));
+
+  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const queryRef = useRef(query);
+
+  useEffect(() => {
+    return () => {
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleQueryChange = (nextQuery: string) => {
+    queryRef.current = nextQuery;
+    setQuery(nextQuery);
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current);
+    }
+    debounceTimerRef.current = setTimeout(() => {
+      debounceTimerRef.current = null;
+      setDebouncedQuery(nextQuery);
+    }, PREVIEW_DEBOUNCE_MS);
+  };
+
+  const handleRunPreview = () => {
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+    setDebouncedQuery(queryRef.current);
+  };
 
   const handleSave = () => {
     if (!panel) return;
@@ -61,6 +106,11 @@ function PanelEditorForm({ panel, open, onOpenChange, onSave }: PanelEditorModal
       type,
       query,
       content,
+      position: {
+        ...panel.position,
+        w: gridWidth,
+        h: gridHeight,
+      },
       visualization: {
         ...panel.visualization,
         unit: unit === "none" ? undefined : (unit as NonNullable<Panel["visualization"]>["unit"]),
@@ -78,7 +128,7 @@ function PanelEditorForm({ panel, open, onOpenChange, onSave }: PanelEditorModal
     title,
     description,
     type,
-    query,
+    query: debouncedQuery,
     content,
     position: { x: 0, y: 0, w: 12, h: 6 },
     visualization: {
@@ -89,6 +139,8 @@ function PanelEditorForm({ panel, open, onOpenChange, onSave }: PanelEditorModal
       sparkline,
     },
   };
+
+  const hasCustomHeight = !GRID_HEIGHT_PRESETS.some((preset) => preset.value === gridHeight);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -162,8 +214,51 @@ function PanelEditorForm({ panel, open, onOpenChange, onSave }: PanelEditorModal
               </div>
             </div>
 
-            {/* Visualization Options */}
+            {/* Layout & Visualization Options */}
             <div className="space-y-3 pt-2 border-t border-border/60">
+              <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-1">
+                  <label htmlFor="panel-grid-width" className="text-xs font-medium text-muted-foreground">
+                    Grid Width
+                  </label>
+                  <select
+                    id="panel-grid-width"
+                    aria-label="Grid Width"
+                    value={gridWidth}
+                    onChange={(e) => setGridWidth(Number(e.target.value))}
+                    className="w-full h-8 rounded bg-background border border-input px-2 text-xs"
+                  >
+                    {GRID_WIDTH_OPTIONS.map((w) => (
+                      <option key={w} value={w}>
+                        {w} {w === 1 ? "column" : "columns"}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-1">
+                  <label htmlFor="panel-grid-height" className="text-xs font-medium text-muted-foreground">
+                    Grid Height
+                  </label>
+                  <select
+                    id="panel-grid-height"
+                    aria-label="Grid Height"
+                    value={gridHeight}
+                    onChange={(e) => setGridHeight(Number(e.target.value))}
+                    className="w-full h-8 rounded bg-background border border-input px-2 text-xs"
+                  >
+                    {hasCustomHeight && (
+                      <option value={gridHeight}>Current ({gridHeight})</option>
+                    )}
+                    {GRID_HEIGHT_PRESETS.map(({ value, label }) => (
+                      <option key={value} value={value}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
               <div className="grid grid-cols-2 gap-2">
                 <div className="space-y-1">
                   <label className="text-xs font-medium text-muted-foreground">Unit</label>
@@ -255,13 +350,42 @@ function PanelEditorForm({ panel, open, onOpenChange, onSave }: PanelEditorModal
               </div>
             ) : (
               <div className="space-y-1">
-                <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                  LQL Query
-                </label>
-                <div className="h-32 rounded border border-border/80 overflow-hidden bg-editor-surface">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+                    LQL Query
+                  </label>
+                  <div className="flex items-center gap-2">
+                    {query !== debouncedQuery && (
+                      <span className="text-[10px] text-muted-foreground">
+                        Preview pending...
+                      </span>
+                    )}
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={handleRunPreview}
+                      title="Run Preview (Ctrl/Cmd+Enter)"
+                      className="h-6 px-2 text-[11px] gap-1"
+                    >
+                      <Play className="h-3 w-3 fill-current" />
+                      Run Preview
+                    </Button>
+                  </div>
+                </div>
+                <div
+                  className="h-32 rounded border border-border/80 overflow-hidden bg-editor-surface"
+                  onKeyDown={(e) => {
+                    if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                      e.preventDefault();
+                      handleRunPreview();
+                    }
+                  }}
+                >
                   <LqlEditor
                     value={query}
-                    onChange={(val) => setQuery(val)}
+                    onChange={handleQueryChange}
+                    onExecute={handleRunPreview}
                     options={{
                       fontSize: 12,
                       padding: { top: 4, bottom: 4 },
