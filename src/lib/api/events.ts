@@ -16,12 +16,22 @@ export interface LqlQueryValue {
   value: unknown;
 }
 
+export interface LqlSpan {
+  start: number;
+  end: number;
+}
+
+export interface LqlDiagnosticLabel {
+  span: LqlSpan;
+  message: string;
+}
+
 export interface LqlDiagnostic {
   code?: string;
   severity?: string;
   message: string;
-  primary_span?: unknown;
-  labels?: unknown[];
+  primary_span?: LqlSpan | null;
+  labels?: LqlDiagnosticLabel[];
 }
 
 export class LqlQueryError extends Error {
