@@ -10,6 +10,7 @@ import Editor, { type OnMount } from "@monaco-editor/react";
 import type * as MonacoType from "monaco-editor";
 import { LQL_LANGUAGE_ID } from "@/lib/lql/monaco-lql";
 import { initializeLqlMonaco } from "@/lib/lql/setup";
+import { useQueryStore } from "@/stores/query.store";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { AlignLeft, Play, RefreshCw, Zap } from "lucide-react";
@@ -29,6 +30,8 @@ interface ExploreQueryEditorProps {
   onDatabaseConnectionChange: (value: string) => void;
   onPersistDraft: (query: string) => void;
   onExecute: (query: string) => void;
+  onEditorMount?: OnMount;
+  onDraftEdit?: () => void;
   isLoading: boolean;
   durationMs?: number;
   rowCount: number;
@@ -48,6 +51,8 @@ export const ExploreQueryEditor = memo(
       onDatabaseConnectionChange,
       onPersistDraft,
       onExecute,
+      onEditorMount,
+      onDraftEdit,
       isLoading,
       durationMs,
       rowCount,
@@ -61,10 +66,14 @@ export const ExploreQueryEditor = memo(
     const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
     const onPersistRef = useRef(onPersistDraft);
     const onExecuteRef = useRef(onExecute);
+    const onEditorMountRef = useRef(onEditorMount);
+    const onDraftEditRef = useRef(onDraftEdit);
     const blurDisposableRef = useRef<MonacoType.IDisposable | null>(null);
 
     onPersistRef.current = onPersistDraft;
     onExecuteRef.current = onExecute;
+    onEditorMountRef.current = onEditorMount;
+    onDraftEditRef.current = onDraftEdit;
 
     const clearDebounce = useCallback(() => {
       if (debounceTimerRef.current !== undefined) {
@@ -137,6 +146,7 @@ export const ExploreQueryEditor = memo(
       (val: string | undefined) => {
         const next = val ?? "";
         draftRef.current = next;
+        onDraftEditRef.current?.();
         clearDebounce();
         if (debounceMs > 0) {
           debounceTimerRef.current = setTimeout(() => {
@@ -163,7 +173,10 @@ export const ExploreQueryEditor = memo(
     const handleEditorDidMount: OnMount = useCallback(
       (editor, monaco) => {
         editorRef.current = editor;
-        initializeLqlMonaco(monaco);
+        initializeLqlMonaco(
+          monaco,
+          () => useQueryStore.getState().cachedAttributes,
+        );
 
         if (editor.getValue() !== draftRef.current) {
           editor.setValue(draftRef.current);
@@ -179,6 +192,8 @@ export const ExploreQueryEditor = memo(
           const current = flushDraft();
           onExecuteRef.current(current);
         });
+
+        onEditorMountRef.current?.(editor, monaco);
       },
       [flushDraft],
     );
@@ -186,7 +201,7 @@ export const ExploreQueryEditor = memo(
     return (
       <Card className="bg-card border-border shadow-sm flex-shrink-0">
         <CardContent className="p-3 space-y-2">
-          <div className="h-28 rounded-md overflow-hidden border border-border/80">
+          <div className="h-28 rounded-md overflow-hidden border border-border/80 bg-editor-surface">
             <Editor
               height="100%"
               language={LQL_LANGUAGE_ID}
@@ -209,26 +224,26 @@ export const ExploreQueryEditor = memo(
             />
           </div>
 
-          <div className="flex items-center justify-between pt-1">
-            <select
-              aria-label="Database connection"
-              value={activeDatabaseConnection}
-              onChange={(event) => onDatabaseConnectionChange(event.target.value)}
-              className="h-8 rounded-md border border-border bg-background px-2 text-xs"
-            >
-              <option value="">Primary connection</option>
-              {databaseConnections.map((connection) => (
-                <option key={connection.name} value={connection.name}>
-                  {connection.name} ({connection.backend})
-                </option>
-              ))}
-            </select>
-            <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
+              <select
+                aria-label="Database connection"
+                value={activeDatabaseConnection}
+                onChange={(event) => onDatabaseConnectionChange(event.target.value)}
+                className="h-8 max-w-full rounded-md border border-border bg-background px-2 text-xs"
+              >
+                <option value="">Primary connection</option>
+                {databaseConnections.map((connection) => (
+                  <option key={connection.name} value={connection.name}>
+                    {connection.name} ({connection.backend})
+                  </option>
+                ))}
+              </select>
               <Button
                 onClick={handleRunClick}
                 disabled={isLoading}
                 size="sm"
-                className="h-8 gap-1.5 bg-primary text-primary-foreground font-semibold"
+                className="h-8 gap-1.5 bg-primary text-primary-foreground font-semibold shrink-0"
               >
                 {isLoading ? (
                   <RefreshCw className="h-3.5 w-3.5 animate-spin" />
@@ -243,13 +258,13 @@ export const ExploreQueryEditor = memo(
                 size="sm"
                 onClick={handleFormat}
                 title="Format LQL (Shift+Alt+F)"
-                className="h-8 gap-1.5 text-xs"
+                className="h-8 gap-1.5 text-xs shrink-0"
               >
                 <AlignLeft className="h-3.5 w-3.5" />
                 Format
               </Button>
 
-              <span className="text-[11px] text-muted-foreground flex items-center gap-1">
+              <span className="hidden sm:flex text-[11px] text-muted-foreground items-center gap-1">
                 <kbd className="px-1.5 py-0.5 rounded border border-border bg-muted/60 text-[10px] font-mono">
                   Ctrl
                 </kbd>
@@ -260,10 +275,10 @@ export const ExploreQueryEditor = memo(
               </span>
             </div>
 
-            <div className="flex items-center gap-3 text-xs text-muted-foreground">
+            <div className="flex items-center gap-3 text-xs text-muted-foreground shrink-0">
               {durationMs !== undefined && (
                 <div className="flex items-center gap-1 font-mono">
-                  <Zap className="h-3.5 w-3.5 text-amber-400" />
+                  <Zap className="h-3.5 w-3.5 text-warning" />
                   <span>{durationMs}ms</span>
                 </div>
               )}
