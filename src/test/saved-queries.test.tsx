@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useEffect } from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import type * as MonacoType from "monaco-editor";
@@ -20,17 +21,21 @@ const {
   },
 }));
 
-vi.mock("@/lib/lql/monaco-lql", () => ({
-  LQL_LANGUAGE_ID: "lql",
-  registerLqlLanguage: registerLqlLanguageMock,
-}));
+vi.mock("@/lib/lql/monaco-lql", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/lql/monaco-lql")>();
+  return {
+    ...actual,
+    LQL_LANGUAGE_ID: "lql",
+    registerLqlLanguage: registerLqlLanguageMock,
+  };
+});
 
 vi.mock("@/lib/lql/completion-provider", () => ({
   registerLqlCompletionProvider: registerLqlCompletionProviderMock,
 }));
 
 vi.mock("@monaco-editor/react", () => ({
-  default: ({
+  default: function MockMonacoEditor({
     value,
     onChange,
     language,
@@ -47,19 +52,29 @@ vi.mock("@monaco-editor/react", () => ({
       editor: MonacoType.editor.IStandaloneCodeEditor,
       monaco: typeof MonacoType
     ) => void;
-  }) => {
+  }) {
     lastMonacoProps.current = { language, theme, value };
-    const fakeMonaco = {
-      KeyMod: { CtrlCmd: 2048 },
-      KeyCode: { Enter: 3 },
-    } as unknown as typeof MonacoType;
-    const fakeEditor = {
-      addCommand: vi.fn(),
-      setValue: vi.fn(),
-    } as unknown as MonacoType.editor.IStandaloneCodeEditor;
 
-    beforeMount?.(fakeMonaco);
-    onMount?.(fakeEditor, fakeMonaco);
+    useEffect(() => {
+      const fakeMonaco = {
+        KeyMod: { CtrlCmd: 2048 },
+        KeyCode: { Enter: 3 },
+        editor: {
+          setModelMarkers: vi.fn(),
+        },
+      } as unknown as typeof MonacoType;
+      const fakeEditor = {
+        addCommand: vi.fn(),
+        setValue: vi.fn(),
+        getModel: vi.fn(() => ({
+          getValue: vi.fn(() => value ?? ""),
+        })),
+      } as unknown as MonacoType.editor.IStandaloneCodeEditor;
+
+      beforeMount?.(fakeMonaco);
+      onMount?.(fakeEditor, fakeMonaco);
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
 
     return (
       <textarea

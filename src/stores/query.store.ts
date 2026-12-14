@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { createJSONStorage, persist, type StateStorage } from "zustand/middleware";
+import { isLqlIdentifier } from "@/lib/lql/query-contract";
 
 export const MAX_QUERY_TABS = 20;
 export const QUERY_STORE_PERSIST_DEBOUNCE_MS = 300;
@@ -207,6 +208,7 @@ interface QueryStoreState {
   tabs: QueryTab[];
   activeTabId: string;
   history: QueryHistoryEntry[];
+  cachedAttributes: string[];
   pinnedFacets: string[];
   savedQueries: SavedQuery[];
 
@@ -225,6 +227,9 @@ interface QueryStoreState {
   addHistoryEntry: (entry: Omit<QueryHistoryEntry, "id" | "executedAt">) => void;
   clearHistory: () => void;
 
+  // Session attribute cache for Monaco autocomplete
+  cacheAttributesFromRows: (rows: Record<string, unknown>[]) => void;
+
   // Saved query actions
   addSavedQuery: (input: SavedQueryInput) => string;
   updateSavedQuery: (id: string, updates: SavedQueryUpdate) => void;
@@ -233,6 +238,8 @@ interface QueryStoreState {
   // Quick getter
   getActiveQuery: () => string;
 }
+
+const MAX_CACHED_ATTRIBUTES = 500;
 
 export const DEFAULT_PINNED_FACETS = [
   "service",
@@ -255,6 +262,7 @@ export const useQueryStore = create<QueryStoreState>()(
       tabs: [DEFAULT_TAB],
       activeTabId: "tab-1",
       history: [],
+      cachedAttributes: [],
       pinnedFacets: DEFAULT_PINNED_FACETS,
       savedQueries: [],
 
@@ -354,6 +362,42 @@ export const useQueryStore = create<QueryStoreState>()(
       },
 
       clearHistory: () => set({ history: [] }),
+
+      cacheAttributesFromRows: (rows) => {
+        if (!Array.isArray(rows) || rows.length === 0) return;
+        const existing = get().cachedAttributes;
+        const discovered = new Set(existing);
+
+        for (const row of rows) {
+          if (!row || typeof row !== "object") continue;
+          const record = row as Record<string, unknown>;
+
+          if (record.attrs && typeof record.attrs === "object" && !Array.isArray(record.attrs)) {
+            for (const attrKey of Object.keys(record.attrs as Record<string, unknown>)) {
+              const fullKey = `attrs.${attrKey}`;
+              if (isLqlIdentifier(fullKey)) {
+                discovered.add(fullKey);
+              }
+            }
+          }
+
+          for (const key of Object.keys(record)) {
+            if (key.startsWith("attrs.") && isLqlIdentifier(key)) {
+              discovered.add(key);
+            }
+          }
+
+          if (discovered.size >= MAX_CACHED_ATTRIBUTES) break;
+        }
+
+        if (discovered.size > existing.length) {
+          set({
+            cachedAttributes: Array.from(discovered)
+              .sort()
+              .slice(0, MAX_CACHED_ATTRIBUTES),
+          });
+        }
+      },
 
       addSavedQuery: (input) => {
         const now = new Date().toISOString();
