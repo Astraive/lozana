@@ -11,7 +11,7 @@ import { LqlQueryError, type LqlDiagnostic } from "@/lib/api/events";
 export interface QueryErrorDisplay {
   title: string;
   messages: string[];
-  diagnostics: LqlDiagnostic[];
+  diagnostics?: LqlDiagnostic[];
 }
 
 /**
