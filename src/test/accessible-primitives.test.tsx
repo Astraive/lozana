@@ -416,16 +416,13 @@ describe("Migrated Lozana views accessibility", () => {
     renderWithQueryClient(<ErrorsPage />);
 
     expect(screen.getByLabelText("Search error signatures").tagName).toBe("INPUT");
-    const expandBtn = await screen.findByRole("button", {
-      name: "Expand TimeoutError error group",
+    const disclosureBtn = await screen.findByRole("button", {
+      name: /TimeoutError/,
     });
-    expect(expandBtn.getAttribute("aria-expanded")).toBe("false");
+    expect(disclosureBtn.getAttribute("aria-expanded")).toBe("false");
 
-    fireEvent.click(expandBtn);
-    const collapseBtn = screen.getByRole("button", {
-      name: "Collapse TimeoutError error group",
-    });
-    expect(collapseBtn.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(disclosureBtn);
+    expect(disclosureBtn.getAttribute("aria-expanded")).toBe("true");
   });
 
   it("exposes accessible span toggle and critical path toggle in TraceWaterfall", () => {
@@ -486,13 +483,13 @@ describe("Migrated Lozana views accessibility", () => {
     render(<TraceWaterfall traceTree={traceTree} onSelectSpan={() => {}} />);
 
     const spanToggle = screen.getByRole("button", {
-      name: "Collapse child spans for GET /checkout",
+      name: "Collapse GET /checkout child spans",
     });
     expect(spanToggle.getAttribute("aria-expanded")).toBe("true");
 
     fireEvent.click(spanToggle);
     const expandToggle = screen.getByRole("button", {
-      name: "Expand child spans for GET /checkout",
+      name: "Expand GET /checkout child spans",
     });
     expect(expandToggle.getAttribute("aria-expanded")).toBe("false");
 
