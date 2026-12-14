@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { useDashboardStore } from "@/stores/dashboard.store";
 import { queryLqlEvents } from "@/lib/api/events";
 import { Input } from "@/components/ui/input";
@@ -87,7 +88,12 @@ interface VariableBarProps {
 }
 
 export function VariableBar({ variables }: VariableBarProps) {
-  const { variableValues, setVariableValue } = useDashboardStore();
+  const { variableValues, setVariableValue } = useDashboardStore(
+    useShallow((s) => ({
+      variableValues: s.variableValues,
+      setVariableValue: s.setVariableValue,
+    }))
+  );
   const [dynamicOptions, setDynamicOptions] = useState<Record<string, string[]>>({});
   const [queryErrors, setQueryErrors] = useState<Record<string, string>>({});
 
