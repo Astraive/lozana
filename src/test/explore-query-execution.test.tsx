@@ -33,10 +33,13 @@ vi.mock("@monaco-editor/react", () => ({
                 capturedEnterCommand = handler;
               },
               setValue: (next: string) => onChange?.(next),
+              getModel: () => null,
             };
             const fakeMonaco = {
               KeyMod: { CtrlCmd: 2048 },
               KeyCode: { Enter: 3 },
+              MarkerSeverity: { Error: 8, Warning: 4, Info: 2, Hint: 1 },
+              editor: { setModelMarkers: vi.fn() },
             };
             onMount(fakeEditor, fakeMonaco);
           }
@@ -46,10 +49,13 @@ vi.mock("@monaco-editor/react", () => ({
   },
 }));
 
-vi.mock("@/lib/lql/monaco-lql", () => ({
-  registerLqlLanguage: vi.fn(),
-  LQL_LANGUAGE_ID: "lql",
-}));
+vi.mock("@/lib/lql/monaco-lql", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/lql/monaco-lql")>();
+  return {
+    ...actual,
+    registerLqlLanguage: vi.fn(),
+  };
+});
 
 vi.mock("@/lib/lql/completion-provider", () => ({
   registerLqlCompletionProvider: vi.fn(),
@@ -299,7 +305,7 @@ describe("Explore LQL query cancellation, rerun, retry, and loading states", () 
     renderExplore();
 
     await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
-    expect(screen.getByText("LQL Diagnostic Errors")).toBeTruthy();
+    expect(screen.getByText(/LQL Diagnostic Errors/)).toBeTruthy();
     expect(screen.getByText(/expected 'from' keyword at column 1/)).toBeTruthy();
     expect(lqlCallCount).toBe(1);
   });

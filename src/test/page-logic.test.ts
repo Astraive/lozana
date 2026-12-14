@@ -35,11 +35,21 @@ describe("Explore URL -> tab sync (LOZ-BUG-003)", () => {
 });
 
 describe("Query failures are user-visible (LOZ-BUG-003)", () => {
-  it("surfaces LQL diagnostics with the LQL title", () => {
-    const error = new LqlQueryError("bad query", 400, [{ message: "unknown column" }]);
+  it("surfaces LQL diagnostics with the LQL title and preserves structured diagnostics", () => {
+    const diagnostics = [
+      {
+        code: "LQL102",
+        severity: "error",
+        message: "unknown column",
+        primary_span: { start: 20, end: 26 },
+        labels: [{ span: { start: 20, end: 26 }, message: "did you mean service?" }],
+      },
+    ];
+    const error = new LqlQueryError("bad query", 400, diagnostics);
     expect(resolveQueryError(error)).toEqual({
       title: "LQL Diagnostic Errors",
       messages: ["unknown column"],
+      diagnostics,
     });
   });
 

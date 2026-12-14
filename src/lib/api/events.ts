@@ -1,5 +1,11 @@
 import { postJSON, fetchJSON } from "./client";
-import { ApiError, LqlQueryError, type LqlDiagnostic } from "./errors";
+import {
+  ApiError,
+  LqlQueryError,
+  type LqlDiagnostic,
+  type LqlDiagnosticLabel,
+  type LqlSpan,
+} from "./errors";
 import type { QueryResult } from "@/types/event";
 import type {
   DatabaseConnectionSummary,
@@ -11,7 +17,12 @@ import { normalizeLozaEvent, normalizeQueryRow } from "@/lib/events/normalize";
 
 export { normalizeLozaEvent, normalizeQueryRow };
 
-export { LqlQueryError, type LqlDiagnostic };
+export {
+  LqlQueryError,
+  type LqlDiagnostic,
+  type LqlDiagnosticLabel,
+  type LqlSpan,
+};
 
 export interface LqlQueryValue {
   type?: string;
@@ -74,11 +85,31 @@ export async function testDatabaseConnection(
   name: string,
   signal?: AbortSignal
 ): Promise<DatabaseConnectionTestResult> {
-  return postJSON<DatabaseConnectionTestResult>(
-    `/database/connections/${encodeURIComponent(name)}/test`,
-    {},
-    signal ? { signal } : undefined
-  );
+  try {
+    return await postJSON<DatabaseConnectionTestResult>(
+      `/database/connections/${encodeURIComponent(name)}/test`,
+      {},
+      signal ? { signal } : undefined
+    );
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 503) {
+      try {
+        const parsed = JSON.parse(error.body) as Partial<DatabaseConnectionTestResult>;
+        if (typeof parsed === "object" && parsed !== null && typeof parsed.healthy === "boolean") {
+          return {
+            connection: typeof parsed.connection === "string" ? parsed.connection : name,
+            backend: typeof parsed.backend === "string" ? parsed.backend : "unknown",
+            healthy: parsed.healthy,
+            duration_ms: typeof parsed.duration_ms === "number" ? parsed.duration_ms : 0,
+            error: typeof parsed.error === "string" ? parsed.error : undefined,
+          };
+        }
+      } catch {
+        // Fall through to rethrow original ApiError when body is not structured JSON
+      }
+    }
+    throw error;
+  }
 }
 
 export async function queryDatabase(

@@ -1,4 +1,4 @@
-import { LqlQueryError, isAbortError } from "@/lib/api/errors";
+import { LqlQueryError, isAbortError, type LqlDiagnostic } from "@/lib/api/errors";
 
 /**
  * Pure, DOM-free helpers shared by the page components.
@@ -11,6 +11,7 @@ import { LqlQueryError, isAbortError } from "@/lib/api/errors";
 export interface QueryErrorDisplay {
   title: string;
   messages: string[];
+  diagnostics?: LqlDiagnostic[];
 }
 
 /**
@@ -41,6 +42,7 @@ export function resolveQueryError(error: unknown): QueryErrorDisplay | null {
       messages: diagnostics.length
         ? diagnostics.map((d) => d.message)
         : [error.message || "LQL compilation failed"],
+      ...(diagnostics.length > 0 ? { diagnostics } : {}),
     };
   }
 

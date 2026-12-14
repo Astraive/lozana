@@ -1,6 +1,6 @@
 import type { Dashboard, Panel } from "@/types/dashboard";
 
-/** Single source of truth for the panel created by "Add First Panel". */
+/** Single source of truth for the panel created by "Add Panel" / "Add First Panel". */
 export const DEFAULT_NEW_PANEL: Omit<Panel, "id"> = {
   title: "New Time Series",
   type: "timeseries",
@@ -8,6 +8,25 @@ export const DEFAULT_NEW_PANEL: Omit<Panel, "id"> = {
   position: { x: 0, y: 100, w: 6, h: 4 },
   visualization: { chartType: "area", color: "#3b82f6" },
 };
+
+export const DRAFT_PANEL_ID = "__draft_panel__";
+
+/** Create an unsaved local draft panel for modal authoring before committing to the store. */
+export function createDraftPanel(overrides?: Partial<Omit<Panel, "id">>): Panel {
+  return {
+    id: DRAFT_PANEL_ID,
+    ...DEFAULT_NEW_PANEL,
+    ...overrides,
+    position: {
+      ...DEFAULT_NEW_PANEL.position,
+      ...overrides?.position,
+    },
+    visualization: {
+      ...DEFAULT_NEW_PANEL.visualization,
+      ...overrides?.visualization,
+    },
+  };
+}
 
 /**
  * Resolve the panel that `addPanelToActiveDashboard` just created.
