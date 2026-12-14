@@ -3,6 +3,7 @@ import { useSearchParams, useNavigate, useLocation } from "react-router-dom";
 import type { OnMount } from "@monaco-editor/react";
 import type * as MonacoType from "monaco-editor";
 import { listDatabaseConnections } from "@/lib/api/events";
+import { isAbortError } from "@/lib/api/errors";
 import { shouldSyncUrlQuery, resolveQueryError } from "@/lib/page-logic";
 import {
   useQueryStore,
@@ -12,6 +13,12 @@ import type { ExploreViewMode } from "@/stores/saved-queries.store";
 import { useAppStore } from "@/stores/app.store";
 import { initializeLqlMonaco } from "@/lib/lql/setup";
 import { extractCustomAttributes } from "@/lib/lql/completion-provider";
+import {
+  LQL_MARKER_OWNER,
+  computeLeadingTrimByteOffset,
+  diagnosticsToMonacoMarkers,
+  type LqlMonacoRange,
+} from "@/lib/lql/diagnostics";
 import { resolveMetricValue } from "@/lib/timeseries-data";
 import {
   buildLqlWhere,
@@ -22,6 +29,7 @@ import {
   clearLqlFilterAndGroupStages,
   applyTimeRangeToLql,
 } from "@/lib/lql/query-contract";
+import { DiagnosticsPanel } from "@/components/lql/DiagnosticsPanel";
 import { LqlEditor } from "@/components/lql/LqlEditor";
 import {
   parseTimeRangeFromSearchParams,
@@ -44,6 +52,7 @@ import { BarChart } from "@/components/charts/BarChart";
 import { PieChart } from "@/components/charts/PieChart";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import {
   Play,
@@ -63,13 +72,14 @@ import {
   X,
   Pin,
   Split,
-  AlertTriangle,
   RefreshCw,
   Bookmark,
   Filter,
+  AlertTriangle,
 } from "lucide-react";
 import { toast } from "sonner";
 import type { LozaEvent } from "@/types/event";
+import { getEventError, getServiceName } from "@/lib/events/normalize";
 
 export default function ExplorePage() {
   const [searchParams] = useSearchParams();
@@ -141,11 +151,25 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   );
 
   const editorRef = useRef<MonacoType.editor.IStandaloneCodeEditor | null>(null);
+  const monacoRef = useRef<typeof MonacoType | null>(null);
   const lastSyncedUrlQueryRef = useRef<string | null>(null);
+  const [editorReady, setEditorReady] = useState(false);
+  const [markersClearedByEdit, setMarkersClearedByEdit] = useState(false);
 
   const [databaseConnections, setDatabaseConnections] = useState<{ name: string; backend: string }[]>([]);
   useEffect(() => {
-    listDatabaseConnections().then(setDatabaseConnections).catch(() => setDatabaseConnections([]));
+    const controller = new AbortController();
+    listDatabaseConnections(controller.signal)
+      .then((connections) => {
+        if (!controller.signal.aborted) setDatabaseConnections(connections);
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted || isAbortError(error)) return;
+        setDatabaseConnections([]);
+      });
+    return () => {
+      controller.abort();
+    };
   }, []);
 
   // Synchronize global time range with URL search params without remounting Monaco.
@@ -216,6 +240,14 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     customAttributesRef.current = customAttributes;
   }, [customAttributes]);
 
+  const clearEditorMarkers = useCallback(() => {
+    const monaco = monacoRef.current;
+    const model = editorRef.current?.getModel?.();
+    if (monaco && model && typeof monaco.editor?.setModelMarkers === "function") {
+      monaco.editor.setModelMarkers(model, LQL_MARKER_OWNER, []);
+    }
+  }, []);
+
   // Execute query handler — always forces a fresh /lql/query request for the active tab
   const handleExecute = useCallback(
     (queryOverride?: string) => {
@@ -224,8 +256,11 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
       const current = (queryOverride ?? store.getActiveQuery()).trim();
       if (!current) {
         void store.executeTabQuery(tabId, "", activeDatabaseConnection || undefined);
+        clearEditorMarkers();
         return;
       }
+      setMarkersClearedByEdit(false);
+      clearEditorMarkers();
       lastSyncedUrlQueryRef.current = current;
       const effectiveRange = useAppStore.getState().timeRange;
       setSearchParams((prev) => {
@@ -235,7 +270,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
       });
       executeScopedTabQuery(tabId, current, effectiveRange);
     },
-    [activeDatabaseConnection, setSearchParams, executeScopedTabQuery]
+    [activeDatabaseConnection, setSearchParams, executeScopedTabQuery, clearEditorMarkers]
   );
 
   const handleExecuteRef = useRef(handleExecute);
@@ -314,7 +349,13 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   // Monaco Editor Mount
   const handleEditorDidMount: OnMount = useCallback((editor, monaco) => {
     editorRef.current = editor;
-    initializeLqlMonaco(monaco, () => customAttributesRef.current);
+    monacoRef.current = monaco;
+    initializeLqlMonaco(monaco, () =>
+      customAttributesRef.current.length > 0
+        ? customAttributesRef.current
+        : useQueryStore.getState().cachedAttributes
+    );
+    setEditorReady(true);
 
     // Keyboard shortcut: Ctrl+S or Cmd+S to save query
     if (typeof editor?.addCommand === "function" && monaco?.KeyMod && monaco?.KeyCode) {
@@ -322,6 +363,72 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
         setSaveDialogOpen(true);
       });
     }
+  }, []);
+
+  const queryErrorDisplay = useMemo(
+    () => resolveQueryError(currentExecution.error),
+    [currentExecution.error]
+  );
+
+  // Sync server LQL diagnostics to Monaco inline markers and clear stale markers
+  useEffect(() => {
+    if (!editorReady) return;
+    const monaco = monacoRef.current;
+    const model = editorRef.current?.getModel?.();
+    if (!monaco || !model || typeof monaco.editor?.setModelMarkers !== "function") return;
+
+    const diagnostics = queryErrorDisplay?.diagnostics;
+    const modelValue = model.getValue();
+    if (
+      markersClearedByEdit ||
+      isRunning ||
+      currentExecution.status !== "error" ||
+      !diagnostics ||
+      diagnostics.length === 0 ||
+      modelValue.trim() !== currentExecution.submittedQuery
+    ) {
+      monaco.editor.setModelMarkers(model, LQL_MARKER_OWNER, []);
+      return;
+    }
+
+    const byteDelta = computeLeadingTrimByteOffset(modelValue, currentExecution.submittedQuery);
+    const markers = diagnosticsToMonacoMarkers(
+      modelValue,
+      diagnostics,
+      monaco.MarkerSeverity,
+      byteDelta
+    );
+    monaco.editor.setModelMarkers(model, LQL_MARKER_OWNER, markers);
+  }, [
+    editorReady,
+    markersClearedByEdit,
+    isRunning,
+    currentExecution.status,
+    currentExecution.submittedQuery,
+    queryErrorDisplay,
+  ]);
+
+  // Clear markers when switching tabs
+  useEffect(() => {
+    clearEditorMarkers();
+  }, [activeTabId, clearEditorMarkers]);
+
+  const handleJumpToDiagnostic = useCallback((range: LqlMonacoRange) => {
+    const editor = editorRef.current;
+    if (!editor) return;
+    editor.focus();
+    editor.setSelection({
+      startLineNumber: range.startLineNumber,
+      startColumn: range.startColumn,
+      endLineNumber: range.endLineNumber,
+      endColumn: range.endColumn,
+    });
+    editor.revealRangeInCenter({
+      startLineNumber: range.startLineNumber,
+      startColumn: range.startColumn,
+      endLineNumber: range.endLineNumber,
+      endColumn: range.endColumn,
+    });
   }, []);
 
   const applyAndExecuteQuery = useCallback(
@@ -453,78 +560,100 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const timeSeriesData = rows.map((r) => ({
     timestamp: String(r.bin || r.bin_timestamp || r.timestamp || ""),
     value: resolveMetricValue(r),
-    service: String(r.service || "events"),
+    service: getServiceName(r.service, "events"),
   }));
 
   const barData = rows.slice(0, 20).map((r) => ({
-    name: String(r.service || r.route || r.status_code || r.error_type || "Item"),
+    name: String(
+      getServiceName(r.service) ||
+        r.route ||
+        r.status_code ||
+        getEventError(r)?.type ||
+        "Item"
+    ),
     value: Number(r.event_count || r.count_ || r.count || r.duration_ms || 0),
   }));
 
   const pieData = rows.slice(0, 10).map((r) => ({
-    name: String(r.service || r.level || r.status_code || r.outcome || "Category"),
+    name: String(getServiceName(r.service) || r.level || r.status_code || r.outcome || "Category"),
     value: Number(r.event_count || r.count_ || r.count || 1),
   }));
 
-  const queryErrorDisplay = resolveQueryError(currentExecution.error);
+  const diagnosticsSourceQuery =
+    activeQuery.trim() === currentExecution.submittedQuery
+      ? activeQuery
+      : currentExecution.submittedQuery;
+  const diagnosticsByteDelta =
+    activeQuery.trim() === currentExecution.submittedQuery
+      ? computeLeadingTrimByteOffset(activeQuery, currentExecution.submittedQuery)
+      : 0;
 
   return (
     <>
       <h1 className="sr-only">Explore</h1>
-      <div className="flex flex-col min-h-[calc(100vh-4rem)] lg:h-[calc(100vh-4rem)] space-y-3 min-w-0">
+      <Tabs
+        value={activeTabId}
+        onValueChange={setActiveTabId}
+        className="flex flex-col min-h-[calc(100vh-4rem)] lg:h-[calc(100vh-4rem)] space-y-3 min-w-0"
+      >
       {/* Top Header & Tab Bar */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-border pb-2 px-1">
-        <div className="flex items-center gap-1.5 overflow-x-auto min-w-0 flex-1" role="tablist">
-          {tabs.map((t) => {
-            const isActive = t.id === resolvedTabId;
-            const exec = tabExecution[t.id];
-            const tabRowCount = exec?.data?.rows.length;
-            return (
-              <div
-                key={t.id}
-                role="tab"
-                aria-selected={isActive}
-                onClick={() => setActiveTabId(t.id)}
-                className={`flex items-center gap-2 px-3 py-1.5 rounded-md text-xs font-medium cursor-pointer border transition-colors shrink-0 ${
-                  isActive
-                    ? "bg-card text-foreground border-primary/50 shadow-sm"
-                    : "bg-muted/40 text-muted-foreground border-border/50 hover:bg-muted/70 hover:text-foreground"
-                }`}
-              >
-                <Terminal className={`h-3 w-3 ${isActive ? "text-primary" : "text-muted-foreground"}`} />
-                <span>{t.title}</span>
-                {exec?.status === "running" ? (
-                  <RefreshCw className="h-3 w-3 animate-spin text-primary" aria-label="Running" />
-                ) : exec?.status === "error" ? (
-                  <AlertTriangle className="h-3 w-3 text-destructive" aria-label="Error" />
-                ) : tabRowCount !== undefined ? (
-                  <span
-                    className={`px-1.5 py-0.5 rounded text-[10px] font-mono ${
-                      isActive
-                        ? "bg-primary/20 text-violet-300"
-                        : "bg-muted text-muted-foreground"
-                    }`}
+        <div className="flex items-center gap-1.5 overflow-x-auto min-w-0 flex-1">
+          <TabsList className="h-auto bg-transparent border-0 p-0 gap-1.5">
+            {tabs.map((t) => {
+              const isActive = t.id === resolvedTabId;
+              const exec = tabExecution[t.id];
+              const tabRowCount = exec?.data?.rows.length;
+              return (
+                <div
+                  key={t.id}
+                  role="presentation"
+                  className={`flex items-center rounded-md border transition-colors shrink-0 ${
+                    isActive
+                      ? "bg-card text-foreground border-primary/50 shadow-sm"
+                      : "bg-muted/40 text-muted-foreground border-border/50 hover:bg-muted/70 hover:text-foreground"
+                  }`}
+                >
+                  <TabsTrigger
+                    value={t.id}
+                    className="gap-2 px-3 py-1.5 text-xs font-medium rounded-none rounded-l-md border-0 shadow-none bg-transparent hover:bg-transparent text-inherit"
                   >
-                    {tabRowCount} rows
-                  </span>
-                ) : null}
-                {t.isPinned && <Pin className="h-2.5 w-2.5 text-primary" />}
-                {tabs.length > 1 && (
-                  <button
-                    type="button"
-                    aria-label={`Close ${t.title}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      closeTab(t.id);
-                    }}
-                    className="text-muted-foreground hover:text-destructive p-0.5 rounded"
-                  >
-                    <X className="h-3 w-3" />
-                  </button>
-                )}
-              </div>
-            );
-          })}
+                    <Terminal
+                      className={`h-3 w-3 ${isActive ? "text-primary" : "text-muted-foreground"}`}
+                      aria-hidden="true"
+                    />
+                    <span>{t.title}</span>
+                    {exec?.status === "running" ? (
+                      <RefreshCw className="h-3 w-3 animate-spin text-primary" aria-label="Running" />
+                    ) : exec?.status === "error" ? (
+                      <AlertTriangle className="h-3 w-3 text-destructive" aria-label="Error" />
+                    ) : tabRowCount !== undefined ? (
+                      <span
+                        className={`px-1.5 py-0.5 rounded text-[10px] font-mono ${
+                          isActive
+                            ? "bg-primary/20 text-violet-300"
+                            : "bg-muted text-muted-foreground"
+                        }`}
+                      >
+                        {tabRowCount} rows
+                      </span>
+                    ) : null}
+                    {t.isPinned && <Pin className="h-2.5 w-2.5 text-primary" aria-hidden="true" />}
+                  </TabsTrigger>
+                  {tabs.length > 1 && (
+                    <button
+                      type="button"
+                      aria-label={`Close ${t.title}`}
+                      onClick={() => closeTab(t.id)}
+                      className="text-muted-foreground hover:text-destructive p-1 mr-1 rounded cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <X className="h-3 w-3" aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </TabsList>
 
           <Button
             variant="ghost"
@@ -541,7 +670,11 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
           <Button
             variant="outline"
             size="sm"
-            onClick={() => setTabVisualMode(resolvedTabId, !isVisualMode)}
+            onClick={() => {
+              const next = !isVisualMode;
+              if (next) setEditorReady(false);
+              setTabVisualMode(resolvedTabId, next);
+            }}
             className={`h-7 text-xs gap-1.5 ${isVisualMode ? "bg-primary/20 text-primary border-primary/40" : ""}`}
           >
             <Sparkles className="h-3.5 w-3.5" />
@@ -604,6 +737,10 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
       </div>
 
       {/* Query Input Section (Monaco or Visual Builder) */}
+      <TabsContent
+        value={activeTabId}
+        className="mt-0 flex-1 flex flex-col space-y-3 overflow-hidden"
+      >
       {isVisualMode ? (
         <VisualQueryBuilder
           key={resolvedTabId}
@@ -623,7 +760,11 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
             <div className="h-28 rounded-md overflow-hidden border border-border/80 bg-editor-surface">
               <LqlEditor
                 value={activeQuery}
-                onChange={(val) => updateActiveTabQuery(val)}
+                onChange={(val) => {
+                  updateActiveTabQuery(val);
+                  setMarkersClearedByEdit(true);
+                  clearEditorMarkers();
+                }}
                 onExecute={handleExecute}
                 onMount={handleEditorDidMount}
               />
@@ -699,19 +840,14 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
         </Card>
       )}
 
-      {/* Diagnostics / Error Banner (LQL diagnostics and generic/network failures) */}
+      {/* Diagnostics / Error Panel (LQL diagnostics and generic/network failures) */}
       {queryErrorDisplay && (
-        <div role="alert" className="p-3 rounded-lg bg-red-500/10 border border-red-500/30 text-xs space-y-1">
-          <div className="flex items-center gap-1.5 text-red-400 font-semibold">
-            <AlertTriangle className="h-4 w-4" />
-            <span>{queryErrorDisplay.title}</span>
-          </div>
-          {queryErrorDisplay.messages.map((message, i) => (
-            <p key={i} className="font-mono text-red-300 pl-5">
-              • {message}
-            </p>
-          ))}
-        </div>
+        <DiagnosticsPanel
+          errorDisplay={queryErrorDisplay}
+          sourceQuery={diagnosticsSourceQuery}
+          byteOffsetDelta={diagnosticsByteDelta}
+          onJumpToRange={isVisualMode ? undefined : handleJumpToDiagnostic}
+        />
       )}
 
       {/* Results Workspace: Facet Sidebar + Visualizations */}
@@ -919,6 +1055,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
       </Sheet>
 
       {/* Drawers and Modals */}
+      </TabsContent>
       <QuerySnippetsDrawer
         open={snippetsOpen}
         onOpenChange={setSnippetsOpen}
@@ -959,7 +1096,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
         initialQuery={activeQuery}
         initialViewMode={activeView}
       />
-      </div>
+      </Tabs>
     </>
   );
 }

@@ -1,4 +1,5 @@
 import { QueryClient } from "@tanstack/react-query";
+import { isAbortError } from "./api/errors";
 
 export const QUERY_CACHE_GC_TIME_MS = 60_000;
 export const MAX_QUERY_CACHE_ENTRIES = 100;
@@ -49,7 +50,7 @@ export const queryClient = new QueryClient({
     queries: {
       staleTime: 30_000,
       gcTime: QUERY_CACHE_GC_TIME_MS,
-      retry: 2,
+      retry: (failureCount, error) => !isAbortError(error) && failureCount < 2,
       refetchOnWindowFocus: false,
     },
   },
@@ -58,6 +59,7 @@ export const queryClient = new QueryClient({
 attachQueryCacheEviction(queryClient, MAX_QUERY_CACHE_ENTRIES);
 
 export function removeScopeQueries(): void {
+  void queryClient.cancelQueries({ queryKey: ["scope"] });
   queryClient.removeQueries({ queryKey: ["scope"] });
 }
 
