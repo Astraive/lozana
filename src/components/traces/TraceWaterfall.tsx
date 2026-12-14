@@ -307,8 +307,7 @@ export const TraceWaterfall = memo(function TraceWaterfall({
     rowEl?.scrollIntoView?.({ block: "nearest" });
   }, [selectedSpanId]);
 
-  const toggleCollapse = useCallback((spanId: string, e: React.MouseEvent) => {
-    e.stopPropagation();
+  const toggleCollapse = useCallback((spanId: string) => {
     setCollapsedSpans((prev) => ({ ...prev, [spanId]: !prev[spanId] }));
   }, []);
 
@@ -585,12 +584,7 @@ export const TraceWaterfall = memo(function TraceWaterfall({
         role="row"
         data-span-id={span.id}
         data-selected={isSelected ? "true" : "false"}
-        data-testid={`span-row-${span.id}`}
-        data-filter-state={
-          hasActiveFilters ? (isDirectMatch ? "match" : "ancestor") : "default"
-        }
-        onClick={() => onSelectSpan(span)}
-        className={`flex items-center h-10 border-b border-border/40 hover:bg-primary/10 cursor-pointer transition-colors text-xs select-none ${
+        className={`relative flex items-center h-10 border-b border-border/40 hover:bg-primary/10 transition-colors text-xs select-none ${
           isSelected
             ? "bg-primary/20 border-l-2 border-l-primary hover:bg-primary/25"
             : isCritical
@@ -598,6 +592,33 @@ export const TraceWaterfall = memo(function TraceWaterfall({
             : ""
         } ${isAncestorContext ? "opacity-60" : ""}`}
       >
+        {hasChildren && (
+          <button
+            type="button"
+            aria-expanded={!isCollapsed}
+            aria-label={isCollapsed ? `Expand ${span.name} child spans` : `Collapse ${span.name} child spans`}
+            onClick={() => toggleCollapse(span.id)}
+            style={{ left: `${getIndentedPaddingPx(span.depth)}px` }}
+            className="absolute z-10 h-5 w-5 rounded flex items-center justify-center text-muted-foreground hover:text-foreground cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            {isCollapsed ? (
+              <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+            ) : (
+              <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+          </button>
+        )}
+
+        <button
+          type="button"
+          data-selected={isSelected ? "true" : "false"}
+          data-testid={`span-row-${span.id}`}
+          data-filter-state={
+            hasActiveFilters ? (isDirectMatch ? "match" : "ancestor") : "default"
+          }
+          onClick={() => onSelectSpan(span)}
+          className="w-full h-full flex items-center text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        >
           {/* Left Column: Span Hierarchy & Info */}
           <div
             className="flex items-center pr-2 overflow-hidden shrink-0 h-full"
@@ -606,22 +627,7 @@ export const TraceWaterfall = memo(function TraceWaterfall({
               paddingLeft: `${getIndentedPaddingPx(span.depth)}px`,
             }}
           >
-            {hasChildren ? (
-              <button
-                type="button"
-                aria-label={isCollapsed ? `Expand ${span.name}` : `Collapse ${span.name}`}
-                onClick={(e) => toggleCollapse(span.id, e)}
-                className="h-5 w-5 rounded flex items-center justify-center text-muted-foreground hover:text-foreground mr-1 shrink-0"
-              >
-                {isCollapsed ? (
-                  <ChevronRight className="h-3.5 w-3.5" />
-                ) : (
-                  <ChevronDown className="h-3.5 w-3.5" />
-                )}
-              </button>
-            ) : (
-              <div className="w-5 mr-1 shrink-0" />
-            )}
+            <div className="w-5 mr-1 shrink-0" aria-hidden="true" />
 
             {/* Service Color Dot */}
             <div
@@ -630,7 +636,7 @@ export const TraceWaterfall = memo(function TraceWaterfall({
             />
 
             {isError && (
-              <AlertTriangle className="h-3.5 w-3.5 text-red-400 shrink-0 mr-1" />
+              <AlertTriangle className="h-3.5 w-3.5 text-red-400 shrink-0 mr-1" aria-hidden="true" />
             )}
 
             <span
@@ -659,7 +665,7 @@ export const TraceWaterfall = memo(function TraceWaterfall({
 
             {isCritical && (
               <span title="Critical Path" className="flex items-center shrink-0">
-                <Flame className="h-3 w-3 text-amber-400 shrink-0" />
+                <Flame className="h-3 w-3 text-amber-400 shrink-0" aria-hidden="true" />
               </span>
             )}
           </div>
@@ -760,6 +766,7 @@ export const TraceWaterfall = memo(function TraceWaterfall({
               </div>
             )}
           </div>
+        </button>
       </div>
     );
   };

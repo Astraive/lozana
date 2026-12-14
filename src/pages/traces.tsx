@@ -789,10 +789,11 @@ export default function TracesPage() {
                     const count = Number(r.event_count || 0);
 
                     return (
-                      <div
+                      <button
                         key={`${tid}-${svc}-${i}`}
+                        type="button"
                         onClick={() => handleSelectTraceSuggestion(tid)}
-                        className="p-3 rounded-lg border border-border bg-card hover:bg-accent/40 cursor-pointer transition-colors space-y-1.5 group"
+                        className="w-full text-left p-3 rounded-lg border border-border bg-card hover:bg-accent/40 cursor-pointer transition-colors space-y-1.5 group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
                       >
                         <div className="flex items-center justify-between gap-2 text-xs font-mono">
                           <span
@@ -821,9 +822,9 @@ export default function TracesPage() {
                               </span>
                             )}
                           </div>
-                          <ArrowRight className="h-3 w-3 opacity-0 group-hover:opacity-100 transition-opacity flex-shrink-0" />
+                          <ArrowRight className="h-3 w-3 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity flex-shrink-0" aria-hidden="true" />
                         </div>
-                      </div>
+                      </button>
                     );
                   })}
                 </div>
