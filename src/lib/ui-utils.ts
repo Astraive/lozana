@@ -29,6 +29,35 @@ export function isCommandPaletteShortcut(
   return (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k"
 }
 
+/** Whether a keyboard event target is a text input, textarea, select, or rich/code editor. */
+export function isEditableEventTarget(target: EventTarget | null): boolean {
+  if (!target || typeof target !== "object") return false
+  const el = target as {
+    tagName?: string
+    isContentEditable?: boolean
+    getAttribute?: (name: string) => string | null
+    closest?: (selector: string) => unknown
+  }
+  const tag = el.tagName?.toUpperCase()
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true
+  if (el.isContentEditable) return true
+  const role = el.getAttribute?.("role")
+  if (role === "textbox" || role === "combobox" || role === "searchbox") return true
+  if (typeof el.closest === "function" && el.closest(".monaco-editor, [contenteditable='true']")) {
+    return true
+  }
+  return false
+}
+
+/** Recognise the Cmd/Ctrl+B sidebar toggle shortcut outside editable inputs/editors. */
+export function isSidebarToggleShortcut(
+  event: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey" | "target">
+): boolean {
+  if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return false
+  if (event.key.toLowerCase() !== "b") return false
+  return !isEditableEventTarget(event.target)
+}
+
 /** Generic, non-sensitive message for the error boundary fallback. */
 export function getPublicErrorMessage(_error?: unknown): string {
   void _error
@@ -43,4 +72,43 @@ export function shouldResetErrorBoundary(
   resetKey: unknown
 ): boolean {
   return prevChildren !== children || prevResetKey !== resetKey
+}
+
+const INTERACTIVE_DESCENDANT_SELECTOR =
+  "button, a, input, select, textarea, [role='button'], [role='link'], [contenteditable='true']"
+
+export interface RowActivationKeyEvent {
+  key: string
+  target: EventTarget | null
+  currentTarget: EventTarget | null
+  defaultPrevented?: boolean
+  preventDefault: () => void
+}
+
+/** Return true when a key event originated inside a nested interactive control. */
+export function isInteractiveDescendantTarget(
+  target: EventTarget | null,
+  currentTarget: EventTarget | null
+): boolean {
+  if (!target || target === currentTarget) return false
+  if (typeof (target as { closest?: unknown }).closest === "function") {
+    const match = (target as Element).closest(INTERACTIVE_DESCENDANT_SELECTOR)
+    if (match && match !== currentTarget) return true
+  }
+  return false
+}
+
+/** Activate a focusable table row on Enter or Space unless a nested control owns the event. */
+export function handleRowActivationKeyDown(
+  event: RowActivationKeyEvent,
+  onActivate: () => void
+): boolean {
+  if (event.defaultPrevented) return false
+  if (event.key !== "Enter" && event.key !== " ") return false
+  if (isInteractiveDescendantTarget(event.target, event.currentTarget)) {
+    return false
+  }
+  event.preventDefault()
+  onActivate()
+  return true
 }

@@ -13,6 +13,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
+import { useAppStore, type Environment } from "@/stores/app.store"
 import {
   Search,
   LayoutDashboard,
@@ -25,12 +26,18 @@ import {
   Activity,
   BrainCircuit,
   Settings,
+  PanelLeft,
+  Layers,
+  Check,
 } from "lucide-react"
 interface Command {
   id: string
   label: string
   icon: React.ComponentType<{ className?: string }>
-  href: string
+  href?: string
+  environment?: Environment
+  action?: "toggle-sidebar"
+  keywords?: string[]
   category: string
 }
 
@@ -46,11 +53,54 @@ const COMMANDS: Command[] = [
   { id: "queries", label: "Saved Queries", icon: ListChecks, href: "/queries", category: "Navigation" },
   { id: "collector", label: "Collector Health", icon: Activity, href: "/collector", category: "System" },
   { id: "settings", label: "Settings", icon: Settings, href: "/settings", category: "System" },
+  {
+    id: "toggle-sidebar",
+    label: "Toggle Sidebar",
+    icon: PanelLeft,
+    action: "toggle-sidebar",
+    keywords: ["sidebar", "collapse", "expand", "rail", "layout"],
+    category: "Layout",
+  },
+  {
+    id: "env-all",
+    label: "Environment: All",
+    icon: Layers,
+    environment: "all",
+    keywords: ["environment", "env", "all", "tenancy", "scope"],
+    category: "Environment",
+  },
+  {
+    id: "env-production",
+    label: "Environment: Production",
+    icon: Layers,
+    environment: "production",
+    keywords: ["environment", "env", "production", "prod", "tenancy", "scope"],
+    category: "Environment",
+  },
+  {
+    id: "env-staging",
+    label: "Environment: Staging",
+    icon: Layers,
+    environment: "staging",
+    keywords: ["environment", "env", "staging", "stage", "tenancy", "scope"],
+    category: "Environment",
+  },
+  {
+    id: "env-dev",
+    label: "Environment: Dev",
+    icon: Layers,
+    environment: "dev",
+    keywords: ["environment", "env", "dev", "development", "tenancy", "scope"],
+    category: "Environment",
+  },
 ]
 
 export function CommandMenu() {
   const [state, dispatch] = useReducer(menuReducer, undefined, createInitialMenuState)
   const { open, setOpen } = useCommandMenu()
+  const activeEnvironment = useAppStore((s) => s.activeEnvironment)
+  const setActiveEnvironment = useAppStore((s) => s.setActiveEnvironment)
+  const toggleSidebar = useAppStore((s) => s.toggleSidebar)
   const { filter, activeIndex } = state
   const navigate = useNavigate()
   const listRef = useRef<HTMLDivElement>(null)
@@ -62,9 +112,12 @@ export function CommandMenu() {
 
 
   // Filter commands
-  const filtered = COMMANDS.filter((cmd) =>
-    cmd.label.toLowerCase().includes(filter.toLowerCase())
-  )
+  const normalizedFilter = filter.trim().toLowerCase()
+  const filtered = COMMANDS.filter((cmd) => {
+    if (!normalizedFilter) return true
+    if (cmd.label.toLowerCase().includes(normalizedFilter)) return true
+    return cmd.keywords?.some((kw) => kw.includes(normalizedFilter)) ?? false
+  })
 
 
   // Scroll active item into view
@@ -75,11 +128,17 @@ export function CommandMenu() {
 
   const executeCommand = useCallback(
     (cmd: Command) => {
-      navigate(cmd.href)
+      if (cmd.href) {
+        navigate(cmd.href)
+      } else if (cmd.action === "toggle-sidebar") {
+        toggleSidebar()
+      } else if (cmd.environment) {
+        setActiveEnvironment(cmd.environment)
+      }
       setOpen(false)
       dispatch({ type: "close" })
     },
-    [navigate, setOpen]
+    [navigate, setActiveEnvironment, setOpen, toggleSidebar]
   )
 
   const handleKeyDown = useCallback(
@@ -206,6 +265,14 @@ export function CommandMenu() {
                             )}
                           />
                           <span className="flex-1 truncate">{cmd.label}</span>
+                          {cmd.environment && cmd.environment === activeEnvironment && (
+                            <Check className="h-3.5 w-3.5 shrink-0 text-primary" aria-label="Active" />
+                          )}
+                          {cmd.action === "toggle-sidebar" && index !== activeIndex && (
+                            <kbd className="hidden h-5 select-none items-center rounded border border-border bg-background px-1.5 font-mono text-[10px] text-muted-foreground sm:inline-flex">
+                              &#8984;B
+                            </kbd>
+                          )}
                           {index === activeIndex && (
                             <kbd className="hidden h-5 select-none items-center rounded border border-border bg-background px-1.5 font-mono text-[10px] text-muted-foreground sm:inline-flex">
                               Enter
