@@ -305,19 +305,22 @@ describe("HeatmapPanel keyboard grid navigation", () => {
     expect(cells[1].getAttribute("tabindex")).toBe("-1");
 
     // Focus first cell, move right then down
+    const getReadout = () =>
+      screen.getAllByRole("status").find((el) => el.textContent?.includes("Focused:"))!;
+
     cells[0].focus();
     fireEvent.focus(cells[0]);
-    expect(screen.getByRole("status").textContent).toContain("14:00, 50ms");
+    expect(getReadout().textContent).toContain("14:00, 50ms");
 
     fireEvent.keyDown(cells[0], { key: "ArrowRight" });
     expect(document.activeElement).toBe(cells[1]);
     expect(cells[1].getAttribute("tabindex")).toBe("0");
-    expect(screen.getByRole("status").textContent).toContain("14:05, 50ms");
+    expect(getReadout().textContent).toContain("14:05, 50ms");
 
     fireEvent.keyDown(cells[1], { key: "ArrowDown" });
     expect(document.activeElement).toBe(cells[3]);
-    expect(screen.getByRole("status").textContent).toContain("14:05, 100ms");
-    expect(screen.getByRole("status").textContent).toContain("34");
+    expect(getReadout().textContent).toContain("14:05, 100ms");
+    expect(getReadout().textContent).toContain("34");
   });
 });
 
