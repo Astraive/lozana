@@ -60,19 +60,37 @@ beforeEach(() => {
   });
 });
 
-it("saves edits from the page Add Panel editor to the active dashboard store", () => {
+it("saves edits from the page Add Panel editor to the active dashboard store only on Apply Changes", () => {
   render(<DashboardsPage />);
   fireEvent.click(screen.getByRole("button", { name: "Add Panel" }));
-  expect(useDashboardStore.getState().getActiveDashboard()?.panels).toHaveLength(1);
+  expect(useDashboardStore.getState().getActiveDashboard()?.panels).toHaveLength(0);
 
   fireEvent.change(screen.getByPlaceholderText("e.g. Ingest Rate by Service"), { target: { value: "Edited latency" } });
   fireEvent.change(screen.getByLabelText("Local query editor"), { target: { value: "from events | limit 7" } });
   fireEvent.click(screen.getByRole("button", { name: "Apply Changes" }));
 
   const stored = useDashboardStore.getState().getActiveDashboard()!.panels[0]!;
-  expect({ title: stored.title, query: stored.query, dialogClosed: screen.queryByRole("dialog") === null }).toEqual({
+  expect({
+    count: useDashboardStore.getState().getActiveDashboard()!.panels.length,
+    title: stored.title,
+    query: stored.query,
+    dialogClosed: screen.queryByRole("dialog") === null,
+  }).toEqual({
+    count: 1,
     title: "Edited latency",
     query: "from events | limit 7",
     dialogClosed: true,
   });
+});
+
+it("leaves active dashboard unchanged when Add Panel or Add First Panel is canceled", () => {
+  render(<DashboardsPage />);
+
+  fireEvent.click(screen.getByRole("button", { name: "Add Panel" }));
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(useDashboardStore.getState().getActiveDashboard()?.panels).toHaveLength(0);
+
+  fireEvent.click(screen.getByRole("button", { name: "Add First Panel" }));
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(useDashboardStore.getState().getActiveDashboard()?.panels).toHaveLength(0);
 });

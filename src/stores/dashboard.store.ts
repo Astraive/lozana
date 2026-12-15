@@ -54,6 +54,37 @@ export function clearVariableRegexCache(): void {
   variableRegexCache.clear();
 }
 
+/**
+ * Pure interpolation helper used by both `useDashboardStore.interpolateQuery`
+ * and `PanelWrapper` (which subscribes directly to `variableValues`).
+ */
+export function interpolateDashboardQuery(
+  query: string,
+  variableValues: Record<string, string>
+): string {
+  let result = query;
+
+  for (const [key, val] of Object.entries(variableValues)) {
+    const regexSet = getVariableRegexSet(key);
+    if (!val || val === "all") {
+      // An "all" variable means "no filter": neutralize its condition
+      // wherever it occurs, including as a non-leading term of a compound
+      // predicate (e.g. `where level = "error" and service = "$service"`).
+      // Replacing the condition itself with a tautology keeps the query
+      // valid in any position and under either AND or OR.
+      result = result.replace(regexSet.conditionSimple, "1=1");
+      result = result.replace(regexSet.conditionWrapped, "1=1");
+    }
+
+    // Replace $var and ${var}. Function replacements keep `$` sequences
+    // in values (e.g. `$&`, `$'`, `$1`, `$$`) strictly literal.
+    result = result.replace(regexSet.tokenSimple, () => val);
+    result = result.replace(regexSet.tokenWrapped, () => val);
+  }
+
+  return result;
+}
+
 function pruneVariableValues(
   dashboards: Dashboard[],
   variableValues: Record<string, string>
@@ -80,6 +111,7 @@ interface DashboardStoreState {
   dashboards: Dashboard[];
   activeDashboardId: string;
   variableValues: Record<string, string>;
+  isEditingLayout: boolean;
 
   // Dashboard actions
   addDashboard: (d: Partial<Dashboard>) => string;
@@ -88,12 +120,15 @@ interface DashboardStoreState {
   duplicateDashboard: (id: string) => string;
   setActiveDashboardId: (id: string) => void;
   resetToPresets: () => void;
+  restoreStarterPresets: () => void;
+  setIsEditingLayout: (editing: boolean) => void;
 
   // Panel actions
   addPanelToActiveDashboard: (panel: Omit<Panel, "id">) => string;
   updatePanelInActiveDashboard: (panelId: string, updates: Partial<Panel>) => void;
   removePanelFromActiveDashboard: (panelId: string) => void;
   duplicatePanelInActiveDashboard: (panelId: string) => void;
+  reorderPanelsInActiveDashboard: (fromIndex: number, toIndex: number) => void;
 
   // Variable actions
   setVariableValue: (name: string, value: string) => void;
@@ -110,6 +145,7 @@ export const useDashboardStore = create<DashboardStoreState>()(
         service: "all",
         environment: "all",
       },
+      isEditingLayout: false,
 
       addDashboard: (d) => {
         const id = "dash-" + Math.random().toString(36).substring(2, 9);
@@ -189,6 +225,20 @@ export const useDashboardStore = create<DashboardStoreState>()(
         }));
       },
 
+      restoreStarterPresets: () => {
+        set((s) => {
+          const presetIds = new Set(STARTER_PRESETS.map((p) => p.id));
+          const customDashboards = s.dashboards.filter((d) => !d.isPreset && !presetIds.has(d.id));
+          const nextDashboards = [...STARTER_PRESETS, ...customDashboards];
+          const activeStillExists = nextDashboards.some((d) => d.id === s.activeDashboardId);
+          return {
+            dashboards: nextDashboards,
+            activeDashboardId: activeStillExists ? s.activeDashboardId : STARTER_PRESETS[0].id,
+          };
+        });
+      },
+
+      setIsEditingLayout: (isEditingLayout) => set({ isEditingLayout }),
       addPanelToActiveDashboard: (panel) => {
         const activeDash = get().getActiveDashboard();
         if (!activeDash) return "";
@@ -274,6 +324,33 @@ export const useDashboardStore = create<DashboardStoreState>()(
         }));
       },
 
+      reorderPanelsInActiveDashboard: (fromIndex, toIndex) => {
+        const activeDash = get().getActiveDashboard();
+        if (!activeDash) return;
+        const count = activeDash.panels.length;
+        if (
+          fromIndex === toIndex ||
+          fromIndex < 0 ||
+          toIndex < 0 ||
+          fromIndex >= count ||
+          toIndex >= count
+        ) {
+          return;
+        }
+
+        const nextPanels = [...activeDash.panels];
+        const [moved] = nextPanels.splice(fromIndex, 1);
+        nextPanels.splice(toIndex, 0, moved);
+
+        set((s) => ({
+          dashboards: s.dashboards.map((d) =>
+            d.id === activeDash.id
+              ? { ...d, panels: nextPanels, updatedAt: new Date().toISOString() }
+              : d
+          ),
+        }));
+      },
+
       setVariableValue: (name, value) => {
         set((s) => ({
           variableValues: pruneVariableValues(s.dashboards, {
@@ -289,28 +366,7 @@ export const useDashboardStore = create<DashboardStoreState>()(
       },
 
       interpolateQuery: (query: string) => {
-        let result = query;
-        const vars = get().variableValues;
-
-        for (const [key, val] of Object.entries(vars)) {
-          const regexSet = getVariableRegexSet(key);
-          if (!val || val === "all") {
-            // An "all" variable means "no filter": neutralize its condition
-            // wherever it occurs, including as a non-leading term of a compound
-            // predicate (e.g. `where level = "error" and service = "$service"`).
-            // Replacing the condition itself with a tautology keeps the query
-            // valid in any position and under either AND or OR.
-            result = result.replace(regexSet.conditionSimple, "1=1");
-            result = result.replace(regexSet.conditionWrapped, "1=1");
-          }
-
-          // Replace $var and ${var}. Function replacements keep `$` sequences
-          // in values (e.g. `$&`, `$'`, `$1`, `$$`) strictly literal.
-          result = result.replace(regexSet.tokenSimple, () => val);
-          result = result.replace(regexSet.tokenWrapped, () => val);
-        }
-
-        return result;
+        return interpolateDashboardQuery(query, get().variableValues);
       },
     }),
     {

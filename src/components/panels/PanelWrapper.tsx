@@ -1,10 +1,13 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useInRouterContext, useNavigate } from "react-router-dom";
 import { useQueryEvents } from "@/lib/hooks";
-import { useDashboardStore } from "@/stores/dashboard.store";
 import { useAppStore } from "@/stores/app.store";
+import { interpolateDashboardQuery, useDashboardStore } from "@/stores/dashboard.store";
 import { applyTimeRangeToLql } from "@/lib/lql/query-contract";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { LiveStatus } from "@/components/ui/live-status";
+import { AsyncStateCard } from "@/components/ui/async-state-card";
 import {
   MoreVertical,
   Edit2,
@@ -15,6 +18,10 @@ import {
   RefreshCw,
   AlertCircle,
   Zap,
+  GripVertical,
+  ChevronLeft,
+  ChevronRight,
+  ExternalLink,
 } from "lucide-react";
 import {
   DropdownMenu,
@@ -26,6 +33,7 @@ import {
 import type { Panel } from "@/types/dashboard";
 import type { QueryResult } from "@/types/event";
 import { isPanelQueryEnabled } from "./panel-query-enabled";
+import { usePanelLayout } from "./PanelLayoutContext";
 import {
   ChartDataTable,
   ViewModeToggle,
@@ -38,6 +46,49 @@ const CHART_TABLE_OPTIONS = [
   { value: "chart", label: "Chart" },
   { value: "table", label: "Table" },
 ] as const;
+
+const PANEL_STATUS_THROTTLE_MS = 5000;
+const WIDTH_PRESETS = [3, 4, 6, 8, 12] as const;
+const HEIGHT_PRESETS = [
+  { label: "S", h: 3 },
+  { label: "M", h: 4 },
+  { label: "L", h: 6 },
+] as const;
+
+function isHeightPresetActive(currentH: number, presetH: number): boolean {
+  if (presetH === 3) return currentH <= 3;
+  if (presetH === 4) return currentH > 3 && currentH <= 5;
+  return currentH >= 6;
+}
+
+function RouterOpenInExploreMenuItem({ query }: { query: string }) {
+  const navigate = useNavigate();
+  return (
+    <DropdownMenuItem
+      onClick={() => navigate(`/explore?q=${encodeURIComponent(query)}`)}
+      className="gap-2"
+    >
+      <ExternalLink className="h-3 w-3" aria-hidden="true" /> Open in Explore
+    </DropdownMenuItem>
+  );
+}
+
+function OpenInExploreMenuItem({ query }: { query: string }) {
+  const inRouter = useInRouterContext();
+  if (inRouter) {
+    return <RouterOpenInExploreMenuItem query={query} />;
+  }
+  return (
+    <DropdownMenuItem
+      onClick={() => {
+        window.location.assign(`/explore?q=${encodeURIComponent(query)}`);
+      }}
+      className="gap-2"
+    >
+      <ExternalLink className="h-3 w-3" aria-hidden="true" /> Open in Explore
+    </DropdownMenuItem>
+  );
+}
 
 interface PanelWrapperProps {
   panel: Panel;
@@ -67,10 +118,16 @@ export function PanelWrapper({
 }: PanelWrapperProps) {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [viewMode, setViewMode] = useState<"chart" | "table">("chart");
-  const interpolateQuery = useDashboardStore((s) => s.interpolateQuery);
+  const finalQuery = useDashboardStore((s) =>
+    s.variableValues
+      ? interpolateDashboardQuery(panel.query, s.variableValues)
+      : s.interpolateQuery
+        ? s.interpolateQuery(panel.query)
+        : panel.query
+  );
+  const isEditingLayout = useDashboardStore((s) => s.isEditingLayout);
+  const layout = usePanelLayout();
   const timeRange = useAppStore((s) => s.timeRange);
-
-  const finalQuery = interpolateQuery(panel.query);
   const scopedQuery = useMemo(
     () => applyTimeRangeToLql(finalQuery, timeRange),
     [finalQuery, timeRange],
@@ -87,6 +144,50 @@ export function PanelWrapper({
   const toggleFullscreen = () => {
     setIsFullscreen((prev) => !prev);
   };
+
+  const durationMs = queryResult.data?.duration_ms;
+  const hasError = Boolean(queryResult.error);
+
+  const [statusMessage, setStatusMessage] = useState<string>(() => {
+    if (hasError) return "";
+    if (queryResult.isFetching) return `Loading ${panel.title}...`;
+    if (durationMs !== undefined) return `${panel.title} updated in ${durationMs}ms`;
+    return "";
+  });
+  const lastCompletedAtRef = useRef<number>(0);
+
+  useEffect(() => {
+    let nextMessage: string | null = null;
+    const now = Date.now();
+    const withinThrottle =
+      lastCompletedAtRef.current > 0 &&
+      now - lastCompletedAtRef.current < PANEL_STATUS_THROTTLE_MS;
+
+    if (hasError) {
+      nextMessage = "";
+    } else if (queryResult.isFetching) {
+      if (!withinThrottle) {
+        nextMessage =
+          lastCompletedAtRef.current > 0
+            ? `Refreshing ${panel.title}...`
+            : `Loading ${panel.title}...`;
+      }
+    } else if (durationMs !== undefined) {
+      if (!withinThrottle) {
+        lastCompletedAtRef.current = now;
+        nextMessage = `${panel.title} updated in ${durationMs}ms`;
+      }
+    }
+
+    if (nextMessage === null) return;
+    const timer = setTimeout(() => {
+      setStatusMessage(nextMessage);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [panel.title, queryResult.isFetching, durationMs, hasError]);
+
+  const showLayoutControls = isEditingLayout && layout !== null;
+  const canOpenInExplore = panel.type !== "markdown";
 
   const resolvedSummary =
     typeof summary === "function"
@@ -105,114 +206,226 @@ export function PanelWrapper({
 
   return (
     <Card
-      className={`bg-card border-border flex flex-col overflow-hidden transition-all shadow-sm ${
+      className={`bg-card flex flex-col overflow-hidden transition-all shadow-sm ${
         isFullscreen
-          ? "fixed inset-4 z-50 shadow-2xl ring-2 ring-primary bg-card/95 backdrop-blur"
+          ? "fixed inset-4 z-50 shadow-2xl ring-2 ring-primary bg-card/95 backdrop-blur border-border"
           : "h-full w-full"
+      } ${
+        showLayoutControls
+          ? layout.isDragOver
+            ? "ring-2 ring-primary border-primary/60"
+            : "ring-1 ring-primary/40"
+          : isEditingLayout
+          ? "ring-1 ring-primary/40"
+          : ""
       }`}
     >
-      <CardHeader className="p-3 pb-2 flex-shrink-0 flex flex-row items-center justify-between border-b border-border/50 bg-card/50">
-        <div className="flex flex-col min-w-0 mr-2">
-          <div className="flex items-center gap-2 overflow-hidden">
-            <CardTitle as="h2" className="text-xs font-semibold tracking-tight text-foreground truncate" title={panel.title}>
-              {panel.title}
-            </CardTitle>
-            {panel.description && (
-              <span className="text-[10px] text-muted-foreground truncate hidden sm:inline" title={panel.description}>
-                — {panel.description}
-              </span>
+      <CardHeader className="p-3 pb-2 flex-shrink-0 flex flex-col gap-2 border-b border-border/50 bg-card/50">
+        <div className="flex flex-row items-center justify-between gap-2 min-w-0">
+          <div className="flex flex-col min-w-0">
+            <div className="flex items-center gap-1.5 overflow-hidden min-w-0">
+              {showLayoutControls && (
+                <span
+                  className="text-muted-foreground/70 hover:text-foreground cursor-grab active:cursor-grabbing flex-shrink-0"
+                  title="Drag to reorder"
+                  aria-label={`Drag ${panel.title} to reorder`}
+                >
+                  <GripVertical className="h-3.5 w-3.5" aria-hidden="true" />
+                </span>
+              )}
+              <CardTitle as="h2" className="text-xs font-semibold tracking-tight text-foreground truncate" title={panel.title}>
+                {panel.title}
+              </CardTitle>
+              {panel.description && (
+                <span className="text-[10px] text-muted-foreground truncate hidden sm:inline" title={panel.description}>
+                  — {panel.description}
+                </span>
+              )}
+            </div>
+            {resolvedSummary && (
+              <p className="text-[10px] font-mono text-muted-foreground truncate mt-0.5">
+                {resolvedSummary}
+              </p>
             )}
           </div>
-          {resolvedSummary && (
-            <p className="text-[10px] font-mono text-muted-foreground truncate mt-0.5">
-              {resolvedSummary}
-            </p>
-          )}
-        </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
-          {queryResult.data?.duration_ms !== undefined && (
-            <span className="text-[10px] font-mono text-muted-foreground/80 flex items-center gap-0.5 mr-0.5">
-              <Zap className="h-2.5 w-2.5 text-amber-400" aria-hidden="true" />
-              {queryResult.data.duration_ms}ms
-            </span>
-          )}
-
-          {queryResult.isFetching && (
-            <RefreshCw className="h-3 w-3 animate-spin text-muted-foreground mr-0.5" aria-hidden="true" />
-          )}
-
-          {hasTableToggle && (
-            <ViewModeToggle
-              value={activeView}
-              onChange={setViewMode}
-              options={CHART_TABLE_OPTIONS}
-              ariaLabel={`${panel.title} view mode`}
-            />
-          )}
-
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={toggleFullscreen}
-            aria-label={isFullscreen ? `Exit fullscreen ${panel.title}` : `Fullscreen ${panel.title}`}
-            className="h-6 w-6 p-0 text-muted-foreground hover:text-foreground"
-          >
-            {isFullscreen ? (
-              <Minimize2 className="h-3 w-3" aria-hidden="true" />
-            ) : (
-              <Maximize2 className="h-3 w-3" aria-hidden="true" />
+          <div className="flex items-center gap-1.5 shrink-0">
+            {durationMs !== undefined && (
+              <span className="text-[10px] font-mono text-muted-foreground/80 flex items-center gap-0.5 mr-0.5">
+                <Zap className="h-2.5 w-2.5 text-amber-400" aria-hidden="true" />
+                {durationMs}ms
+              </span>
             )}
-          </Button>
 
-          {(onEdit || onDelete || onDuplicate) && (
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                render={
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    aria-label={`${panel.title} actions`}
-                    className="h-6 w-6 p-0 text-muted-foreground"
-                  />
-                }
-              >
-                <MoreVertical className="h-3.5 w-3.5" aria-hidden="true" />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-36 text-xs">
-                {onEdit && (
-                  <DropdownMenuItem onClick={() => onEdit(panel)} className="gap-2">
-                    <Edit2 className="h-3 w-3" /> Edit Panel
-                  </DropdownMenuItem>
-                )}
-                {onDuplicate && (
-                  <DropdownMenuItem onClick={() => onDuplicate(panel.id)} className="gap-2">
-                    <Copy className="h-3 w-3" /> Duplicate
-                  </DropdownMenuItem>
-                )}
-                {onDelete && (
-                  <>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
-                      onClick={() => onDelete(panel.id)}
-                      className="gap-2 text-destructive focus:text-destructive"
-                    >
-                      <Trash2 className="h-3 w-3" /> Delete
+            {queryResult.isFetching && (
+              <RefreshCw className="h-3 w-3 animate-spin text-muted-foreground mr-0.5" aria-hidden="true" />
+            )}
+
+            {hasTableToggle && (
+              <ViewModeToggle
+                value={activeView}
+                onChange={setViewMode}
+                options={CHART_TABLE_OPTIONS}
+                ariaLabel={`${panel.title} view mode`}
+              />
+            )}
+
+            <LiveStatus as="span" srOnly busy={queryResult.isFetching}>
+              {statusMessage}
+            </LiveStatus>
+
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={toggleFullscreen}
+              aria-label={isFullscreen ? `Exit fullscreen ${panel.title}` : `Fullscreen ${panel.title}`}
+              className="h-6 w-6 p-0 text-muted-foreground hover:text-foreground"
+            >
+              {isFullscreen ? (
+                <Minimize2 className="h-3 w-3" aria-hidden="true" />
+              ) : (
+                <Maximize2 className="h-3 w-3" aria-hidden="true" />
+              )}
+            </Button>
+
+            {(onEdit || onDelete || onDuplicate) && (
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      aria-label={`${panel.title} actions`}
+                      className="h-6 w-6 p-0 text-muted-foreground"
+                    />
+                  }
+                >
+                  <MoreVertical className="h-3.5 w-3.5" aria-hidden="true" />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-44 text-xs">
+                  {canOpenInExplore && <OpenInExploreMenuItem query={finalQuery} />}
+                  {onEdit && (
+                    <DropdownMenuItem onClick={() => onEdit(panel)} className="gap-2">
+                      <Edit2 className="h-3 w-3" aria-hidden="true" /> Edit Panel
                     </DropdownMenuItem>
-                  </>
-                )}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
+                  )}
+                  {onDuplicate && (
+                    <DropdownMenuItem onClick={() => onDuplicate(panel.id)} className="gap-2">
+                      <Copy className="h-3 w-3" aria-hidden="true" /> Duplicate
+                    </DropdownMenuItem>
+                  )}
+                  {onDelete && (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem
+                        onClick={() => onDelete(panel.id)}
+                        className="gap-2 text-destructive focus:text-destructive"
+                      >
+                        <Trash2 className="h-3 w-3" aria-hidden="true" /> Delete
+                      </DropdownMenuItem>
+                    </>
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
+          </div>
         </div>
+
+        {showLayoutControls && (
+          <div
+            className="flex flex-wrap items-center justify-between gap-1.5 pt-1.5 border-t border-border/40"
+            data-testid="panel-layout-controls"
+          >
+            <div className="flex items-center gap-1" role="group" aria-label={`Reorder ${panel.title}`}>
+              <button
+                type="button"
+                onClick={layout.onMoveBackward}
+                disabled={layout.index === 0}
+                aria-label={`Move ${panel.title} backward`}
+                title="Move backward"
+                className="h-5 w-5 inline-flex items-center justify-center rounded bg-background border border-border text-muted-foreground hover:text-foreground disabled:opacity-40 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
+              >
+                <ChevronLeft className="h-3 w-3" />
+              </button>
+              <button
+                type="button"
+                onClick={layout.onMoveForward}
+                disabled={layout.index >= layout.totalPanels - 1}
+                aria-label={`Move ${panel.title} forward`}
+                title="Move forward"
+                className="h-5 w-5 inline-flex items-center justify-center rounded bg-background border border-border text-muted-foreground hover:text-foreground disabled:opacity-40 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
+              >
+                <ChevronRight className="h-3 w-3" />
+              </button>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <div
+                className="inline-flex items-center rounded bg-background border border-border overflow-hidden text-[10px] font-mono"
+                role="group"
+                aria-label={`Width presets for ${panel.title}`}
+              >
+                {WIDTH_PRESETS.map((w) => {
+                  const active = panel.position.w === w;
+                  return (
+                    <button
+                      key={w}
+                      type="button"
+                      onClick={() => layout.onResizeWidth(w)}
+                      aria-label={`Set ${panel.title} width to ${w} columns`}
+                      aria-pressed={active}
+                      className={`px-1.5 py-0.5 transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary ${
+                        active
+                          ? "bg-primary text-primary-foreground font-semibold"
+                          : "text-muted-foreground hover:text-foreground hover:bg-muted/50"
+                      }`}
+                    >
+                      {w}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div
+                className="inline-flex items-center rounded bg-background border border-border overflow-hidden text-[10px] font-mono"
+                role="group"
+                aria-label={`Height presets for ${panel.title}`}
+              >
+                {HEIGHT_PRESETS.map(({ label, h }) => {
+                  const active = isHeightPresetActive(panel.position.h, h);
+                  return (
+                    <button
+                      key={label}
+                      type="button"
+                      onClick={() => layout.onResizeHeight(h)}
+                      aria-label={`Set ${panel.title} height to ${label}`}
+                      aria-pressed={active}
+                      className={`px-1.5 py-0.5 transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary ${
+                        active
+                          ? "bg-muted text-foreground font-semibold"
+                          : "text-muted-foreground hover:text-foreground hover:bg-muted/50"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
       </CardHeader>
 
       <CardContent className="p-3 flex-1 overflow-auto flex flex-col">
         {queryResult.error ? (
-          <div className="flex-1 flex flex-col items-center justify-center text-center p-4 space-y-2 text-destructive">
-            <AlertCircle className="h-6 w-6" aria-hidden="true" />
-            <p className="text-xs font-mono">{queryResult.error.message}</p>
-          </div>
+          <AsyncStateCard
+            variant="inline"
+            state="error"
+            icon={<AlertCircle className="h-6 w-6 text-destructive" />}
+            description={queryResult.error.message}
+            className="flex-1 p-4 space-y-2 text-destructive"
+            descriptionClassName="text-xs font-mono text-destructive"
+          />
         ) : activeView === "table" && resolvedTable ? (
           <ChartDataTable table={resolvedTable} />
         ) : (

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { useDashboardStore } from "@/stores/dashboard.store";
 import { queryLqlEvents } from "@/lib/api/events";
 import { Input } from "@/components/ui/input";
@@ -13,11 +14,12 @@ import {
 const TEXTBOX_DEBOUNCE_MS = 250;
 
 interface TextboxVariableInputProps {
+  ariaLabel: string;
   value: string;
   onCommit: (value: string) => void;
 }
 
-function TextboxVariableInput({ value, onCommit }: TextboxVariableInputProps) {
+function TextboxVariableInput({ ariaLabel, value, onCommit }: TextboxVariableInputProps) {
   const [prevValue, setPrevValue] = useState(value);
   const [draft, setDraft] = useState(value);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -68,6 +70,7 @@ function TextboxVariableInput({ value, onCommit }: TextboxVariableInputProps) {
 
   return (
     <Input
+      aria-label={ariaLabel}
       value={draft}
       onChange={(e) => handleChange(e.target.value)}
       onKeyDown={(e) => {
@@ -87,7 +90,12 @@ interface VariableBarProps {
 }
 
 export function VariableBar({ variables }: VariableBarProps) {
-  const { variableValues, setVariableValue } = useDashboardStore();
+  const { variableValues, setVariableValue } = useDashboardStore(
+    useShallow((s) => ({
+      variableValues: s.variableValues,
+      setVariableValue: s.setVariableValue,
+    }))
+  );
   const [dynamicOptions, setDynamicOptions] = useState<Record<string, string[]>>({});
   const [queryErrors, setQueryErrors] = useState<Record<string, string>>({});
 
@@ -123,15 +131,19 @@ export function VariableBar({ variables }: VariableBarProps) {
 
       {variables.map((v) => {
         const currentValue = resolveVariableValue(v, variableValues);
-        const options =
+        const rawOptions =
           v.type === "query"
             ? dynamicOptions[v.name] || getVariableFallbackOptions(v)
             : v.options || [];
+        const options = Array.from(
+          new Set(v.includeAll ? rawOptions.filter((opt) => opt !== "all") : rawOptions)
+        );
         const queryError = v.type === "query" ? queryErrors[v.name] : undefined;
+        const labelText = v.label || v.name;
 
         return (
           <div key={v.id || v.name} className="flex items-center gap-1.5 text-xs">
-            <span className="font-medium text-foreground/80">{v.label || v.name}:</span>
+            <span className="font-medium text-foreground/80">{labelText}:</span>
 
             {queryError && (
               <span
@@ -146,11 +158,13 @@ export function VariableBar({ variables }: VariableBarProps) {
 
             {v.type === "textbox" ? (
               <TextboxVariableInput
+                ariaLabel={labelText}
                 value={currentValue}
                 onCommit={(nextValue) => setVariableValue(v.name, nextValue)}
               />
             ) : (
               <select
+                aria-label={labelText}
                 value={currentValue}
                 onChange={(e) => setVariableValue(v.name, e.target.value)}
                 className="h-7 rounded-md bg-background border border-input px-2 text-xs font-mono focus:ring-1 focus:ring-primary"

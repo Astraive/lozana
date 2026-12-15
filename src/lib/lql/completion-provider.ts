@@ -1,5 +1,6 @@
 import type * as MonacoType from "monaco-editor";
 import { LQL_LANGUAGE_ID } from "./monaco-lql";
+import { isLqlIdentifier } from "./query-contract";
 import {
   LQL_MANIFEST,
   type LqlAliasEntry,
@@ -8,7 +9,6 @@ import {
   type LqlFunctionManifest,
   type LqlReturnType,
 } from "./lql-manifest.generated";
-import { isLqlIdentifier } from "./query-contract";
 
 let isCompletionProviderRegistered = false;
 let isHoverProviderRegistered = false;
@@ -538,12 +538,17 @@ export function registerLqlCompletionProvider(
           startColumn: word.startColumn,
           endColumn: word.endColumn,
         };
-
-        const lineContent =
+        const linePrefix =
           typeof model.getLineContent === "function"
-            ? model.getLineContent(position.lineNumber)
-            : "";
-        const linePrefix = lineContent.slice(0, Math.max(0, position.column - 1));
+            ? model.getLineContent(position.lineNumber).slice(0, Math.max(0, position.column - 1))
+            : typeof model.getValueInRange === "function"
+              ? model.getValueInRange({
+                  startLineNumber: position.lineNumber,
+                  startColumn: 1,
+                  endLineNumber: position.lineNumber,
+                  endColumn: position.column,
+                })
+              : "";
         const dottedMatch = linePrefix.match(/[A-Za-z_][A-Za-z0-9_.]*$/);
         const fieldRange = dottedMatch
           ? {

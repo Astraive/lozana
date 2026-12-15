@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useInRouterContext, useSearchParams } from "react-router-dom";
+import { useShallow } from "zustand/react/shallow";
 import { useDashboardStore } from "@/stores/dashboard.store";
 import { useDocumentTitle } from "@/lib/document-title";
 import { useAppStore } from "@/stores/app.store";
@@ -16,10 +17,12 @@ import { exportDashboardJson, importDashboardJson } from "@/lib/storage/dashboar
 import { DashboardGrid } from "@/components/dashboard/DashboardGrid";
 import { VariableBar } from "@/components/dashboard/VariableBar";
 import { PanelEditorModal } from "@/components/dashboard/PanelEditorModal";
+import { createDraftPanel } from "@/components/dashboard/new-panel";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
+import { FormField } from "@/components/ui/form-field";
 import {
   Dialog,
   DialogContent,
@@ -41,9 +44,11 @@ import {
   Upload,
   Copy,
   Trash2,
+  Edit2,
   RotateCcw,
   Check,
   ChevronDown,
+  AlertTriangle,
 } from "lucide-react";
 import { toast } from "sonner";
 import type { Panel } from "@/types/dashboard";
@@ -108,12 +113,29 @@ export default function DashboardsPage() {
     deleteDashboard,
     duplicateDashboard,
     resetToPresets,
+    restoreStarterPresets,
     addPanelToActiveDashboard,
-    updatePanelInActiveDashboard,
-    getActiveDashboard,
-  } = useDashboardStore();
+    isEditingLayout,
+    setIsEditingLayout,
+  } = useDashboardStore(
+    useShallow((s) => ({
+      dashboards: s.dashboards,
+      activeDashboardId: s.activeDashboardId,
+      setActiveDashboardId: s.setActiveDashboardId,
+      addDashboard: s.addDashboard,
+      deleteDashboard: s.deleteDashboard,
+      duplicateDashboard: s.duplicateDashboard,
+      resetToPresets: s.resetToPresets,
+      restoreStarterPresets: s.restoreStarterPresets,
+      addPanelToActiveDashboard: s.addPanelToActiveDashboard,
+      isEditingLayout: s.isEditingLayout,
+      setIsEditingLayout: s.setIsEditingLayout,
+    }))
+  );
 
-  const activeDashboard = getActiveDashboard() || dashboards[0];
+  const activeDashboard =
+    dashboards.find((d) => d.id === activeDashboardId) || dashboards[0];
+  const customDashboardCount = dashboards.filter((d) => !d.isPreset).length;
   useDocumentTitle(
     activeDashboard?.title ? `${activeDashboard.title} - Dashboards` : undefined,
     "Dashboards",
@@ -122,14 +144,21 @@ export default function DashboardsPage() {
   // Modals state
   const [createOpen, setCreateOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const [newTitle, setNewTitle] = useState("");
   const [newDescription, setNewDescription] = useState("");
+  const [titleError, setTitleError] = useState<string | undefined>();
   const [importJson, setImportJson] = useState("");
+  const [importError, setImportError] = useState<string | undefined>();
   const [newPanelOpen, setNewPanelOpen] = useState(false);
   const [editingPanel, setEditingPanel] = useState<Panel | null>(null);
 
   const handleCreateDashboard = () => {
-    if (!newTitle.trim()) return;
+    if (!newTitle.trim()) {
+      setTitleError("Enter a dashboard title before creating a dashboard.");
+      return;
+    }
+    setTitleError(undefined);
     addDashboard({
       title: newTitle.trim(),
       description: newDescription.trim(),
@@ -154,14 +183,25 @@ export default function DashboardsPage() {
   };
 
   const handleImportDashboard = () => {
+    if (!importJson.trim()) {
+      const message =
+        'Paste a valid Lozana dashboard JSON object (containing "title" and "panels") before importing.';
+      setImportError(message);
+      toast.error(message);
+      return;
+    }
     try {
       const imported = importDashboardJson(importJson);
       addDashboard(imported);
       setImportJson("");
+      setImportError(undefined);
       setImportOpen(false);
       toast.success(`Imported dashboard: ${imported.title}`);
     } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : "Invalid JSON format");
+      const detail = err instanceof Error ? err.message : "Invalid JSON format";
+      const message = `${detail}. Paste a valid exported Lozana dashboard JSON object with "title" and "panels".`;
+      setImportError(message);
+      toast.error(detail);
     }
   };
 
@@ -179,23 +219,20 @@ export default function DashboardsPage() {
   };
 
   const handleAddNewPanel = () => {
-    const newId = addPanelToActiveDashboard({
-      title: "New Time Series",
-      type: "timeseries",
-      query: "from events | summarize event_count = count() by bin(timestamp, 5m) | sort bin asc",
-      position: { x: 0, y: 100, w: 6, h: 4 },
-      visualization: { chartType: "area", color: "#3b82f6" },
-    });
-    const panel = activeDashboard.panels.find((p) => p.id === newId) || {
-      id: newId,
-      title: "New Time Series",
-      type: "timeseries" as const,
-      query: "from events | summarize event_count = count() by bin(timestamp, 5m) | sort bin asc",
-      position: { x: 0, y: 100, w: 6, h: 4 },
-      visualization: { chartType: "area" as const, color: "#3b82f6" },
-    };
-    setEditingPanel(panel);
+    setEditingPanel(createDraftPanel());
     setNewPanelOpen(true);
+  };
+
+  const handleRestorePresetsOnly = () => {
+    restoreStarterPresets();
+    setResetConfirmOpen(false);
+    toast.success("Restored starter presets while keeping custom dashboards");
+  };
+
+  const handleResetAllDashboards = () => {
+    resetToPresets();
+    setResetConfirmOpen(false);
+    toast.success("Reset all dashboards to starter presets");
   };
 
   const handleRefreshAllPanels = () => {
@@ -285,6 +322,26 @@ export default function DashboardsPage() {
 
           <div className="h-5 w-px bg-border mx-0.5 hidden sm:block" aria-hidden="true" />
 
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setIsEditingLayout(!isEditingLayout)}
+            className={`h-8 text-xs gap-1.5 ${
+              isEditingLayout ? "bg-primary/20 text-primary border-primary/40" : ""
+            }`}
+          >
+            {isEditingLayout ? (
+              <Check className="h-3.5 w-3.5" />
+            ) : (
+              <Edit2 className="h-3.5 w-3.5" />
+            )}
+            {isEditingLayout ? "Finish Editing" : "Edit Layout"}
+          </Button>
+
+          <Button size="sm" onClick={handleAddNewPanel} className="h-8 text-xs gap-1.5 bg-primary">
+            <Plus className="h-3.5 w-3.5" />
+            Add Panel
+          </Button>
           <DropdownMenu>
             <DropdownMenuTrigger
               render={<Button variant="outline" size="sm" className="h-8 text-xs gap-1" />}
@@ -302,7 +359,10 @@ export default function DashboardsPage() {
                 <Copy className="h-3.5 w-3.5" /> Duplicate Dashboard
               </DropdownMenuItem>
               <DropdownMenuSeparator />
-              <DropdownMenuItem onClick={resetToPresets} className="gap-2 text-muted-foreground">
+              <DropdownMenuItem
+                onClick={() => setResetConfirmOpen(true)}
+                className="gap-2 text-muted-foreground"
+              >
                 <RotateCcw className="h-3.5 w-3.5" /> Reset Starter Presets
               </DropdownMenuItem>
               {dashboards.length > 1 && !activeDashboard.isPreset && (
@@ -318,11 +378,6 @@ export default function DashboardsPage() {
               )}
             </DropdownMenuContent>
           </DropdownMenu>
-
-          <Button size="sm" onClick={handleAddNewPanel} className="h-8 text-xs gap-1.5 bg-primary">
-            <Plus className="h-3.5 w-3.5" />
-            Add Panel
-          </Button>
         </div>
       </div>
 
@@ -335,11 +390,17 @@ export default function DashboardsPage() {
       <DashboardGrid dashboard={activeDashboard} />
 
       {/* Create Dashboard Modal */}
-      <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+      <Dialog
+        open={createOpen}
+        onOpenChange={(open) => {
+          setCreateOpen(open);
+          if (!open) setTitleError(undefined);
+        }}
+      >
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle className="text-base flex items-center gap-2">
-              <Plus className="h-4 w-4 text-primary" />
+              <Plus aria-hidden="true" className="h-4 w-4 text-primary" />
               Create Custom Dashboard
             </DialogTitle>
             <DialogDescription className="text-xs">
@@ -347,24 +408,35 @@ export default function DashboardsPage() {
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3 pt-2">
-            <div className="space-y-1">
-              <label className="text-xs font-semibold text-muted-foreground uppercase">Title</label>
+            <FormField
+              label="Title"
+              error={titleError}
+              required
+              className="space-y-1"
+              labelClassName="font-semibold"
+            >
               <Input
                 value={newTitle}
-                onChange={(e) => setNewTitle(e.target.value)}
+                onChange={(e) => {
+                  setNewTitle(e.target.value);
+                  if (titleError) setTitleError(undefined);
+                }}
                 placeholder="e.g. Payments & Checkout Reliability"
                 className="text-xs"
               />
-            </div>
-            <div className="space-y-1">
-              <label className="text-xs font-semibold text-muted-foreground uppercase">Description</label>
+            </FormField>
+            <FormField
+              label="Description"
+              className="space-y-1"
+              labelClassName="font-semibold"
+            >
               <Input
                 value={newDescription}
                 onChange={(e) => setNewDescription(e.target.value)}
                 placeholder="Optional description"
                 className="text-xs"
               />
-            </div>
+            </FormField>
             <div className="flex justify-end gap-2 pt-2">
               <Button variant="outline" size="sm" onClick={() => setCreateOpen(false)} className="text-xs">
                 Cancel
@@ -378,11 +450,17 @@ export default function DashboardsPage() {
       </Dialog>
 
       {/* Import Dashboard Modal */}
-      <Dialog open={importOpen} onOpenChange={setImportOpen}>
+      <Dialog
+        open={importOpen}
+        onOpenChange={(open) => {
+          setImportOpen(open);
+          if (!open) setImportError(undefined);
+        }}
+      >
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
             <DialogTitle className="text-base flex items-center gap-2">
-              <Upload className="h-4 w-4 text-primary" />
+              <Upload aria-hidden="true" className="h-4 w-4 text-primary" />
               Import Dashboard JSON
             </DialogTitle>
             <DialogDescription className="text-xs">
@@ -390,12 +468,23 @@ export default function DashboardsPage() {
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3 pt-2">
-            <Textarea
-              value={importJson}
-              onChange={(e) => setImportJson(e.target.value)}
-              placeholder="Paste JSON here..."
-              className="font-mono text-xs h-48"
-            />
+            <FormField
+              label="Dashboard JSON"
+              error={importError}
+              required
+              className="space-y-1"
+              labelClassName="font-semibold"
+            >
+              <Textarea
+                value={importJson}
+                onChange={(e) => {
+                  setImportJson(e.target.value);
+                  if (importError) setImportError(undefined);
+                }}
+                placeholder="Paste JSON here..."
+                className="font-mono text-xs h-48"
+              />
+            </FormField>
             <div className="flex justify-end gap-2 pt-2">
               <Button variant="outline" size="sm" onClick={() => setImportOpen(false)} className="text-xs">
                 Cancel
@@ -408,14 +497,67 @@ export default function DashboardsPage() {
         </DialogContent>
       </Dialog>
 
+      {/* Reset Starter Presets Confirmation Dialog */}
+      <Dialog open={resetConfirmOpen} onOpenChange={setResetConfirmOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-base flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4 text-amber-400" />
+              Reset Starter Presets
+            </DialogTitle>
+            <DialogDescription className="text-xs leading-relaxed">
+              Resetting all dashboards replaces your saved dashboards with the default starter
+              presets. You currently have{" "}
+              <span className="font-semibold text-foreground">
+                {customDashboardCount} custom {customDashboardCount === 1 ? "dashboard" : "dashboards"}
+              </span>
+              . You can restore starter presets without deleting custom dashboards, or perform a
+              full reset.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex flex-wrap justify-end gap-2 pt-3">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setResetConfirmOpen(false)}
+              className="text-xs"
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={handleRestorePresetsOnly}
+              className="text-xs"
+            >
+              Restore Presets Only
+            </Button>
+            <Button
+              variant="destructive"
+              size="sm"
+              onClick={handleResetAllDashboards}
+              className="text-xs"
+            >
+              Reset All Dashboards
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
       {/* Panel Editor Modal for adding new panel */}
       <PanelEditorModal
         panel={editingPanel}
         open={newPanelOpen}
-        onOpenChange={setNewPanelOpen}
+        onOpenChange={(open) => {
+          setNewPanelOpen(open);
+          if (!open) setEditingPanel(null);
+        }}
         onSave={(updated) => {
-          updatePanelInActiveDashboard(updated.id, updated);
+          const { id: _draftId, ...panelPayload } = updated;
+          void _draftId;
+          addPanelToActiveDashboard(panelPayload);
           setNewPanelOpen(false);
+          setEditingPanel(null);
         }}
       />
       </div>

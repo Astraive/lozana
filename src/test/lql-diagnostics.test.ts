@@ -1,11 +1,17 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import type * as MonacoType from "monaco-editor";
 import {
+  DEFAULT_MARKER_SEVERITY,
   LQL_MARKER_OWNER,
+  computeLeadingTrimByteOffset,
+  diagnosticPrimaryRange,
   diagnosticToMonacoRange,
   diagnosticsToMonacoMarkers,
   extractCustomAttributes,
+  formatDiagnosticMessage,
   mergeDiagnostics,
+  spanToMonacoRange,
+  utf8ByteOffsetToLineColumn,
   utf8ByteOffsetToMonacoPosition,
 } from "@/lib/lql/diagnostics";
 import {
@@ -14,6 +20,7 @@ import {
   setLqlWasmValidatorForTests,
   validateLqlWithWasm,
 } from "@/lib/lql/wasm-validator";
+import type { LqlDiagnostic } from "@/lib/api/events";
 
 function utf8ByteIndex(source: string, needle: string): { start: number; end: number } {
   const encoder = new TextEncoder();
@@ -45,6 +52,31 @@ describe("UTF-8 byte span to Monaco UTF-16 position conversion", () => {
     });
   });
 
+  it("converts single-line and multi-line ASCII byte offsets via spanToMonacoRange", () => {
+    const query =
+      'from events | where attrs.region = "us-east"\n| summarize count() by servce | limit 100';
+    const start = query.indexOf("servce");
+    const end = start + "servce".length;
+
+    expect(spanToMonacoRange(query, { start, end })).toEqual({
+      startLineNumber: 2,
+      startColumn: 24,
+      endLineNumber: 2,
+      endColumn: 30,
+    });
+  });
+
+  it("handles 2-byte UTF-8 characters and clamps mid-character offsets", () => {
+    // 'é' is 2 UTF-8 bytes (offsets 1..3) and 1 UTF-16 code unit.
+    const source = "aé\nb";
+    expect(utf8ByteOffsetToLineColumn(source, 0)).toEqual({ lineNumber: 1, column: 1 });
+    expect(utf8ByteOffsetToLineColumn(source, 1)).toEqual({ lineNumber: 1, column: 2 });
+    expect(utf8ByteOffsetToLineColumn(source, 2)).toEqual({ lineNumber: 1, column: 2 });
+    expect(utf8ByteOffsetToLineColumn(source, 3)).toEqual({ lineNumber: 1, column: 3 });
+    expect(utf8ByteOffsetToLineColumn(source, 4)).toEqual({ lineNumber: 2, column: 1 });
+    expect(utf8ByteOffsetToLineColumn(source, 999)).toEqual({ lineNumber: 2, column: 2 });
+  });
+
   it("converts multi-byte UTF-8 and astral emoji offsets accurately to UTF-16 columns", () => {
     // 'é' = 2 UTF-8 bytes / 1 UTF-16 unit
     // '日' = 3 UTF-8 bytes / 1 UTF-16 unit
@@ -69,6 +101,23 @@ describe("UTF-8 byte span to Monaco UTF-16 position conversion", () => {
     });
   });
 
+  it("converts 4-byte UTF-8 emoji into 2 UTF-16 code units for Monaco columns", () => {
+    // '😀' is 4 UTF-8 bytes and 2 UTF-16 code units.
+    const query = 'from events | where msg = "😀" | project bad_col';
+    const encoder = new TextEncoder();
+    const prefix = 'from events | where msg = "😀" | project ';
+    const startByte = encoder.encode(prefix).length;
+    const endByte = startByte + encoder.encode("bad_col").length;
+
+    const range = spanToMonacoRange(query, { start: startByte, end: endByte });
+    expect(range).toEqual({
+      startLineNumber: 1,
+      startColumn: prefix.length + 1,
+      endLineNumber: 1,
+      endColumn: prefix.length + "bad_col".length + 1,
+    });
+  });
+
   it("snaps mid-character byte offsets and clamps out-of-range offsets safely", () => {
     const source = "aé💡z";
     // 'a' (0..1), 'é' (1..3), '💡' (3..7), 'z' (7..8)
@@ -79,6 +128,24 @@ describe("UTF-8 byte span to Monaco UTF-16 position conversion", () => {
     expect(utf8ByteOffsetToMonacoPosition(source, 5)).toEqual({ lineNumber: 1, column: 3 });
     expect(utf8ByteOffsetToMonacoPosition(source, 7)).toEqual({ lineNumber: 1, column: 5 });
     expect(utf8ByteOffsetToMonacoPosition(source, 999)).toEqual({ lineNumber: 1, column: 6 });
+  });
+
+  it("accounts for leading whitespace trimmed before submitting to /lql/query", () => {
+    const raw = "\n  from events | where bad = 1";
+    const trimmed = raw.trim();
+    const delta = computeLeadingTrimByteOffset(raw, trimmed);
+    const startInTrimmed = trimmed.indexOf("bad");
+    const range = spanToMonacoRange(
+      raw,
+      { start: startInTrimmed, end: startInTrimmed + 3 },
+      delta
+    );
+    expect(range).toEqual({
+      startLineNumber: 2,
+      startColumn: 23,
+      endLineNumber: 2,
+      endColumn: 26,
+    });
   });
 
   it("maps diagnostics to Monaco markers with code, severity, and EOF fallback", () => {
@@ -116,17 +183,97 @@ describe("UTF-8 byte span to Monaco UTF-16 position conversion", () => {
       source: LQL_MARKER_OWNER,
       code: "LQL002",
       severity: 8,
-      message: "LQL002: unexpected end of input",
+      message: "unexpected end of input",
       startLineNumber: 1,
     });
     expect(markers[1]).toMatchObject({
       source: LQL_MARKER_OWNER,
       code: "LQL201",
       severity: 4,
-      message: "LQL201: deprecated operator",
+      message: "deprecated operator",
       startLineNumber: 1,
       startColumn: 15,
       endColumn: 20,
+    });
+    expect(
+      formatDiagnosticMessage({
+        code: "LQL002",
+        severity: "error",
+        message: "unexpected end of input",
+      })
+    ).toBe("LQL002: unexpected end of input");
+  });
+
+  it("maps primary_span and labels to Monaco markers and avoids duplicating identical label spans", () => {
+    const query = "from events | where foo = bar";
+    const fooStart = query.indexOf("foo");
+    const barStart = query.indexOf("bar");
+
+    const diagnostics: LqlDiagnostic[] = [
+      {
+        code: "LQL102",
+        severity: "error",
+        message: "unknown field 'foo'",
+        primary_span: { start: fooStart, end: fooStart + 3 },
+        labels: [
+          // Identical to primary_span + same message -> deduplicated
+          { span: { start: fooStart, end: fooStart + 3 }, message: "unknown field 'foo'" },
+          // Distinct secondary label -> Info marker
+          { span: { start: barStart, end: barStart + 3 }, message: "compared with unknown field 'bar'" },
+        ],
+      },
+    ];
+
+    const markers = diagnosticsToMonacoMarkers(query, diagnostics, DEFAULT_MARKER_SEVERITY);
+    expect(markers).toHaveLength(2);
+    expect(markers[0]).toMatchObject({
+      severity: DEFAULT_MARKER_SEVERITY.Error,
+      code: "LQL102",
+      message: "unknown field 'foo'",
+      startLineNumber: 1,
+      startColumn: fooStart + 1,
+      endLineNumber: 1,
+      endColumn: fooStart + 4,
+    });
+    expect(markers[1]).toMatchObject({
+      severity: DEFAULT_MARKER_SEVERITY.Info,
+      code: "LQL102",
+      message: "compared with unknown field 'bar'",
+      startLineNumber: 1,
+      startColumn: barStart + 1,
+      endLineNumber: 1,
+      endColumn: barStart + 4,
+    });
+  });
+
+  it("expands zero-width spans to 1 column for visible squiggles and resolves label fallback ranges", () => {
+    const query = "from events | limit";
+    const emptyDiag: LqlDiagnostic = {
+      code: "LQL003",
+      severity: "warning",
+      message: "expected integer",
+      primary_span: { start: 19, end: 19 },
+    };
+    const markers = diagnosticsToMonacoMarkers(query, [emptyDiag], DEFAULT_MARKER_SEVERITY);
+    expect(markers[0]).toMatchObject({
+      severity: DEFAULT_MARKER_SEVERITY.Warning,
+      startLineNumber: 1,
+      startColumn: 20,
+      endLineNumber: 1,
+      endColumn: 21,
+    });
+
+    const labelOnlyDiag: LqlDiagnostic = {
+      code: "LQL103",
+      message: "type mismatch",
+      primary_span: null,
+      labels: [{ span: { start: 5, end: 11 }, message: "source here" }],
+    };
+    expect(diagnosticPrimaryRange(query, labelOnlyDiag)).toEqual({
+      startLineNumber: 1,
+      startColumn: 6,
+      endLineNumber: 1,
+      endColumn: 12,
     });
   });
 });

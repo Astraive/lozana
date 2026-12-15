@@ -7,27 +7,41 @@ import { shouldSyncUrlQuery, resolveQueryError } from "@/lib/page-logic";
 import { useQueryEvents } from "@/lib/hooks";
 import { useQueryStore } from "@/stores/query.store";
 import { useAppStore } from "@/stores/app.store";
+import {
+  analyzeQueryResultSchema,
+  buildExploreBarData,
+  buildExplorePieData,
+  buildExploreTimeSeriesData,
+  getDefaultChartConfig,
+  getExploreViewAvailability,
+  reconcileChartConfig,
+  type ExploreChartConfig,
+  type ExploreViewKey,
+} from "@/lib/explore-schema";
 import { initializeLqlMonaco } from "@/lib/lql/setup";
 import {
   LQL_MARKER_OWNER,
+  computeLeadingTrimByteOffset,
   diagnosticsToMonacoMarkers,
   extractCustomAttributes,
   mergeDiagnostics,
   resolveDiagnostics,
+  type LqlMonacoRange,
   type ResolvedLqlDiagnostic,
 } from "@/lib/lql/diagnostics";
 import { validateLqlWithWasm } from "@/lib/lql/wasm-validator";
-import { resolveMetricValue } from "@/lib/timeseries-data";
 import {
+  applyTimeRangeToLql,
   buildLqlWhere,
   insertLqlWhereStage,
   applyLqlGroupByStage,
   extractLqlQueryChips,
   removeLqlStageAt,
   clearLqlFilterAndGroupStages,
-  applyTimeRangeToLql,
 } from "@/lib/lql/query-contract";
+import { DiagnosticsPanel } from "@/components/lql/DiagnosticsPanel";
 import { LqlEditor } from "@/components/lql/LqlEditor";
+import { SaveQueryDialog } from "@/components/lql/SaveQueryDialog";
 import {
   parseTimeRangeFromSearchParams,
   timeRangeEquals,
@@ -39,8 +53,8 @@ import { AutoRefreshControl } from "@/components/common/AutoRefreshControl";
 import { VisualQueryBuilder } from "@/components/lql/VisualQueryBuilder";
 import { QuerySnippetsDrawer } from "@/components/lql/QuerySnippetsDrawer";
 import { QueryHistoryDrawer } from "@/components/lql/QueryHistoryDrawer";
-import { SaveQueryDialog } from "@/components/lql/SaveQueryDialog";
 import { FacetSidebar } from "@/components/explorer/FacetSidebar";
+import { ExploreChartToolbar } from "@/components/explorer/ExploreChartToolbar";
 import { EventDataGrid, getStableRowKey } from "@/components/explorer/EventDataGrid";
 import { EventDetailDrawer } from "@/components/explorer/EventDetailDrawer";
 import { EventDiffModal } from "@/components/explorer/EventDiffModal";
@@ -49,6 +63,8 @@ import { BarChart } from "@/components/charts/BarChart";
 import { PieChart } from "@/components/charts/PieChart";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { LiveStatus } from "@/components/ui/live-status";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import {
   Play,
@@ -70,13 +86,11 @@ import {
   Pin,
   Split,
   AlertCircle,
-  AlertTriangle,
   RefreshCw,
   Filter,
 } from "lucide-react";
 import { toast } from "sonner";
 import type { LozaEvent } from "@/types/event";
-import { getEventError, getServiceName } from "@/lib/events/normalize";
 
 export default function ExplorePage() {
   const [searchParams] = useSearchParams();
@@ -107,6 +121,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     updateActiveTabQuery,
     togglePinFacet,
     addHistoryEntry,
+    cacheAttributesFromRows,
     getActiveQuery,
   } = useQueryStore();
 
@@ -116,7 +131,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const [submittedQuery, setSubmittedQuery] = useState(initialQuery);
   const [queryEnabled, setQueryEnabled] = useState(Boolean(initialQuery));
   const [isVisualMode, setIsVisualMode] = useState(false);
-  const [activeView, setActiveView] = useState<"table" | "timeseries" | "bar" | "pie" | "json">("table");
+  const [activeView, setActiveView] = useState<ExploreViewKey>("table");
 
   // Drawers & Modals
   const [snippetsOpen, setSnippetsOpen] = useState(false);
@@ -145,6 +160,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const monacoRef = useRef<typeof MonacoType | null>(null);
   const customAttrsRef = useRef<string[]>([]);
   const [editorReady, setEditorReady] = useState(false);
+  const [markersClearedByEdit, setMarkersClearedByEdit] = useState(false);
   const [wasmDiagnostics, setWasmDiagnostics] = useState<LqlDiagnostic[]>([]);
   const [activeDiagnosticIndex, setActiveDiagnosticIndex] = useState(0);
 
@@ -163,7 +179,6 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
       controller.abort();
     };
   }, []);
-
   // Synchronize global time range with URL search params without remounting Monaco.
   // Reads live store state via getState() so React StrictMode double-effects remain idempotent.
   useEffect(() => {
@@ -218,6 +233,14 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     setQueryEnabled(true);
   }, [urlQuery, updateActiveTabQuery]);
 
+  const clearEditorMarkers = useCallback(() => {
+    const monaco = monacoRef.current;
+    const model = editorRef.current?.getModel();
+    if (monaco && model) {
+      monaco.editor.setModelMarkers(model, LQL_MARKER_OWNER, []);
+    }
+  }, []);
+
   // Execute query handler — accepts an optional query override to avoid
   // racing Zustand state reads immediately after updateActiveTabQuery().
   const handleExecute = useCallback(
@@ -225,8 +248,11 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
       const current = (queryOverride ?? getActiveQuery()).trim();
       if (!current) {
         setQueryEnabled(false);
+        clearEditorMarkers();
         return;
       }
+      setMarkersClearedByEdit(false);
+      clearEditorMarkers();
       setSubmittedQuery(current);
       setQueryEnabled(true);
       setSearchParams((prev) => {
@@ -235,10 +261,10 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
         return next;
       });
     },
-    [getActiveQuery, setSearchParams, timeRange]
+    [getActiveQuery, setSearchParams, clearEditorMarkers, timeRange]
   );
 
-  // Record history on successful/failed query result
+  // Record history and cache discovered attrs.* keys on query result
   useEffect(() => {
     if (queryResult.isSuccess && queryResult.data) {
       addHistoryEntry({
@@ -246,6 +272,9 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
         durationMs: queryResult.data.duration_ms || 0,
         rowCount: queryResult.data.rows?.length || 0,
       });
+      if (queryResult.data.rows?.length) {
+        cacheAttributesFromRows(queryResult.data.rows);
+      }
     } else if (queryResult.isError) {
       addHistoryEntry({
         query: submittedQuery,
@@ -254,7 +283,15 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
         error: queryResult.error?.message || "Execution error",
       });
     }
-  }, [queryResult.data, queryResult.isSuccess, queryResult.isError, queryResult.error, submittedQuery, addHistoryEntry]);
+  }, [
+    queryResult.data,
+    queryResult.isSuccess,
+    queryResult.isError,
+    queryResult.error,
+    submittedQuery,
+    addHistoryEntry,
+    cacheAttributesFromRows,
+  ]);
 
   // Format query handler (triggers Monaco DocumentFormattingEditProvider)
   const handleFormat = useCallback(() => {
@@ -266,14 +303,30 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     (editor: MonacoType.editor.IStandaloneCodeEditor, monaco: typeof MonacoType) => {
       editorRef.current = editor;
       monacoRef.current = monaco;
-      initializeLqlMonaco(monaco, () => customAttrsRef.current);
+      initializeLqlMonaco(monaco, () => {
+        const cached = useQueryStore.getState().cachedAttributes;
+        const current = customAttrsRef.current;
+        if (current.length === 0) return cached;
+        if (cached.length === 0) return current;
+        return Array.from(new Set([...cached, ...current])).sort();
+      });
       setEditorReady(true);
     },
     []
   );
 
+  const queryErrorDisplay = useMemo(
+    () => resolveQueryError(queryResult.error),
+    [queryResult.error]
+  );
+
+  // Clear markers when switching tabs
+  useEffect(() => {
+    clearEditorMarkers();
+  }, [activeTabId, clearEditorMarkers]);
+
   const rows = useMemo(() => queryResult.data?.rows ?? [], [queryResult.data?.rows]);
-  const columns = queryResult.data?.columns ?? [];
+  const columns = useMemo(() => queryResult.data?.columns ?? [], [queryResult.data?.columns]);
 
   const customAttributes = useMemo(() => extractCustomAttributes(rows), [rows]);
   useEffect(() => {
@@ -424,40 +477,100 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     });
   };
 
-  // Convert row data to chart-friendly format for time series
-  const timeSeriesData = rows.map((r) => ({
-    timestamp: String(r.bin || r.bin_timestamp || r.timestamp || ""),
-    value: resolveMetricValue(r),
-    service: getServiceName(r.service, "events"),
+  // Infer result schema and view availability client-side
+  const resultSchema = useMemo(
+    () => analyzeQueryResultSchema(columns, rows),
+    [columns, rows]
+  );
+
+  const viewAvailability = useMemo(
+    () => getExploreViewAvailability(resultSchema),
+    [resultSchema]
+  );
+
+  const [chartConfigState, setChartConfigState] = useState<{
+    signature: string;
+    config: ExploreChartConfig;
+  }>(() => ({
+    signature: resultSchema.signature,
+    config: getDefaultChartConfig(resultSchema),
   }));
 
-  const barData = rows.slice(0, 20).map((r) => ({
-    name: String(
-      getServiceName(r.service) ||
-        r.route ||
-        r.status_code ||
-        getEventError(r)?.type ||
-        "Item"
-    ),
-    value: Number(r.event_count || r.count_ || r.count || r.duration_ms || 0),
-  }));
+  const chartConfig = useMemo(
+    () => reconcileChartConfig(chartConfigState.config, chartConfigState.signature, resultSchema),
+    [chartConfigState, resultSchema]
+  );
 
-  const pieData = rows.slice(0, 10).map((r) => ({
-    name: String(getServiceName(r.service) || r.level || r.status_code || r.outcome || "Category"),
-    value: Number(r.event_count || r.count_ || r.count || 1),
-  }));
+  const handleChartConfigChange = useCallback(
+    (next: ExploreChartConfig) => {
+      setChartConfigState({ signature: resultSchema.signature, config: next });
+    },
+    [resultSchema.signature]
+  );
 
-  const queryErrorDisplay = resolveQueryError(queryResult.error);
+  // Fall back to Table whenever a new query result invalidates the active chart tab
+  const effectiveView: ExploreViewKey = viewAvailability[activeView].enabled
+    ? activeView
+    : "table";
+
+  const timeSeriesResult = useMemo(
+    () =>
+      buildExploreTimeSeriesData(rows, {
+        xField: chartConfig.timeseries.xField,
+        yFields: chartConfig.timeseries.yFields,
+        seriesField: chartConfig.timeseries.seriesField || undefined,
+      }),
+    [rows, chartConfig.timeseries]
+  );
+
+  const barResult = useMemo(
+    () =>
+      buildExploreBarData(rows, {
+        xField: chartConfig.bar.xField,
+        yFields: chartConfig.bar.yFields,
+      }),
+    [rows, chartConfig.bar]
+  );
+
+  const pieResult = useMemo(
+    () =>
+      buildExplorePieData(rows, {
+        categoryField: chartConfig.pie.categoryField,
+        valueField: chartConfig.pie.valueField,
+        topN: chartConfig.pie.topN,
+      }),
+    [rows, chartConfig.pie]
+  );
+
+  const diagnosticsSourceQuery =
+    activeQuery.trim() === submittedQuery ? activeQuery : submittedQuery;
+  const diagnosticsByteDelta =
+    activeQuery.trim() === submittedQuery
+      ? computeLeadingTrimByteOffset(activeQuery, submittedQuery)
+      : 0;
 
   const serverDiagnostics = useMemo(() => {
+    if (markersClearedByEdit || queryResult.isFetching || !queryResult.isError) return [];
     if (!queryErrorDisplay?.diagnostics?.length) return [];
     if (submittedQuery.trim() !== activeQuery.trim()) return [];
     return queryErrorDisplay.diagnostics;
-  }, [queryErrorDisplay, submittedQuery, activeQuery]);
+  }, [
+    markersClearedByEdit,
+    queryResult.isFetching,
+    queryResult.isError,
+    queryErrorDisplay,
+    submittedQuery,
+    activeQuery,
+  ]);
 
   const mergedDiagnostics = useMemo(
-    () => mergeDiagnostics(activeQuery.trim() ? wasmDiagnostics : [], serverDiagnostics),
-    [activeQuery, wasmDiagnostics, serverDiagnostics]
+    () =>
+      mergeDiagnostics(
+        activeQuery.trim() ? wasmDiagnostics : [],
+        serverDiagnostics,
+        diagnosticsByteDelta
+      ),
+    [activeQuery, wasmDiagnostics, serverDiagnostics, diagnosticsByteDelta]
   );
 
   const resolvedDiagnostics = useMemo(
@@ -477,7 +590,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     monaco.editor.setModelMarkers(model, LQL_MARKER_OWNER, markers);
 
     return () => {
-      if (!model.isDisposed()) {
+      if (typeof model.isDisposed !== "function" || !model.isDisposed()) {
         monaco.editor.setModelMarkers(model, LQL_MARKER_OWNER, []);
       }
     };
@@ -491,65 +604,71 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const errorCount = resolvedDiagnostics.filter((d) => d.severity === "error").length;
   const warningCount = resolvedDiagnostics.filter((d) => d.severity === "warning").length;
 
+  const handleJumpToRange = useCallback((range: LqlMonacoRange) => {
+    const editor = editorRef.current;
+    if (!editor) return;
+    editor.focus();
+    editor.setPosition({
+      lineNumber: range.startLineNumber,
+      column: range.startColumn,
+    });
+    editor.setSelection(range);
+    editor.revealRangeInCenter(range);
+  }, []);
+
   const handleJumpToDiagnostic = useCallback(
     (target: ResolvedLqlDiagnostic) => {
-      const editor = editorRef.current;
-      if (!editor) return;
-      editor.focus();
-      editor.setPosition({
-        lineNumber: target.range.startLineNumber,
-        column: target.range.startColumn,
-      });
-      editor.setSelection(target.range);
-      editor.revealPositionInCenter({
-        lineNumber: target.range.startLineNumber,
-        column: target.range.startColumn,
-      });
+      handleJumpToRange(target.range);
       if (resolvedDiagnostics.length > 1) {
         setActiveDiagnosticIndex((prev) => (prev + 1) % resolvedDiagnostics.length);
       }
     },
-    [resolvedDiagnostics.length]
-  );
-
-  const showFallbackErrorBanner = Boolean(
-    queryErrorDisplay &&
-      (isVisualMode || !(queryErrorDisplay.diagnostics && queryErrorDisplay.diagnostics.length > 0))
+    [handleJumpToRange, resolvedDiagnostics.length]
   );
 
   return (
     <>
       <h1 className="sr-only">Explore</h1>
-      <div className="flex flex-col min-h-[calc(100vh-4rem)] lg:h-[calc(100vh-4rem)] space-y-3 min-w-0">
+      <Tabs
+        value={activeTabId}
+        onValueChange={setActiveTabId}
+        className="flex flex-col min-h-[calc(100vh-8.75rem)] lg:h-[calc(100vh-8.75rem)] space-y-3 min-w-0"
+      >
       {/* Top Header & Tab Bar */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-border pb-2 px-1">
         <div className="flex items-center gap-1.5 overflow-x-auto min-w-0 flex-1">
-          {tabs.map((t) => (
-            <div
-              key={t.id}
-              onClick={() => setActiveTabId(t.id)}
-              className={`flex items-center gap-2 px-3 py-1.5 rounded-t-md text-xs font-medium cursor-pointer border border-b-0 transition-colors shrink-0 ${
-                t.id === activeTabId
-                  ? "bg-card text-foreground border-border shadow-sm"
-                  : "bg-muted/40 text-muted-foreground border-transparent hover:bg-muted/70"
-              }`}
-            >
-              <Terminal className="h-3 w-3 text-primary" />
-              <span>{t.title}</span>
-              {t.isPinned && <Pin className="h-2.5 w-2.5 text-primary" />}
-              {tabs.length > 1 && (
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    closeTab(t.id);
-                  }}
-                  className="text-muted-foreground hover:text-destructive p-0.5 rounded"
+          <TabsList className="h-auto bg-transparent border-0 p-0 gap-1.5">
+            {tabs.map((t) => (
+              <div
+                key={t.id}
+                role="presentation"
+                className={`flex items-center rounded-t-md border border-b-0 transition-colors shrink-0 ${
+                  t.id === activeTabId
+                    ? "bg-card text-foreground border-border shadow-sm"
+                    : "bg-muted/40 text-muted-foreground border-transparent hover:bg-muted/70"
+                }`}
+              >
+                <TabsTrigger
+                  value={t.id}
+                  className="gap-2 px-3 py-1.5 text-xs font-medium rounded-none rounded-tl-md border-0 shadow-none bg-transparent hover:bg-transparent text-inherit"
                 >
-                  <X className="h-3 w-3" />
-                </button>
-              )}
-            </div>
-          ))}
+                  <Terminal className="h-3 w-3 text-primary" aria-hidden="true" />
+                  <span>{t.title}</span>
+                  {t.isPinned && <Pin className="h-2.5 w-2.5 text-primary" aria-hidden="true" />}
+                </TabsTrigger>
+                {tabs.length > 1 && (
+                  <button
+                    type="button"
+                    aria-label={`Close ${t.title}`}
+                    onClick={() => closeTab(t.id)}
+                    className="text-muted-foreground hover:text-destructive p-1 mr-1 rounded cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <X className="h-3 w-3" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+            ))}
+          </TabsList>
 
           <Button
             variant="ghost"
@@ -566,11 +685,27 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
           <Button
             variant="outline"
             size="sm"
-            onClick={() => setIsVisualMode((prev) => !prev)}
+            onClick={() => {
+              setIsVisualMode((prev) => {
+                const next = !prev;
+                if (next) setEditorReady(false);
+                return next;
+              });
+            }}
             className={`h-7 text-xs gap-1.5 ${isVisualMode ? "bg-primary/20 text-primary border-primary/40" : ""}`}
           >
             <Sparkles className="h-3.5 w-3.5" />
             {isVisualMode ? "Monaco Mode" : "Visual Builder"}
+          </Button>
+
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setSaveDialogOpen(true)}
+            className="h-7 text-xs gap-1.5"
+          >
+            <Bookmark className="h-3.5 w-3.5 text-primary" />
+            Save Query
           </Button>
 
           <Button
@@ -591,16 +726,6 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
           >
             <History className="h-3.5 w-3.5" />
             History
-          </Button>
-
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setSaveDialogOpen(true)}
-            className="h-7 text-xs gap-1.5"
-          >
-            <Bookmark className="h-3.5 w-3.5 text-primary" />
-            Save Query
           </Button>
 
           {diffEvents.length > 0 && (
@@ -629,6 +754,10 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
       </div>
 
       {/* Query Input Section (Monaco or Visual Builder) */}
+      <TabsContent
+        value={activeTabId}
+        className="mt-0 flex-1 flex flex-col space-y-3 overflow-hidden"
+      >
       {isVisualMode ? (
         <VisualQueryBuilder
           initialQuery={activeQuery}
@@ -644,7 +773,11 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
             <div className="h-28 rounded-md overflow-hidden border border-border/80 bg-editor-surface">
               <LqlEditor
                 value={activeQuery}
-                onChange={(val) => updateActiveTabQuery(val)}
+                onChange={(val) => {
+                  updateActiveTabQuery(val);
+                  setMarkersClearedByEdit(true);
+                  clearEditorMarkers();
+                }}
                 onExecute={handleExecute}
                 onMount={handleEditorDidMount}
                 options={{ fixedOverflowWidgets: true }}
@@ -673,9 +806,9 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                   className="h-8 gap-1.5 bg-primary text-primary-foreground font-semibold shrink-0"
                 >
                   {queryResult.isLoading ? (
-                    <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                    <RefreshCw aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
                   ) : (
-                    <Play className="h-3.5 w-3.5 fill-current" />
+                    <Play aria-hidden="true" className="h-3.5 w-3.5 fill-current" />
                   )}
                   {queryResult.isLoading ? "Running..." : "Run LQL"}
                 </Button>
@@ -725,32 +858,32 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                     </span>
                   </button>
                 )}
-                {queryResult.data?.duration_ms !== undefined && (
-                  <div className="flex items-center gap-1 font-mono">
-                    <Zap className="h-3.5 w-3.5 text-warning" />
-                    <span>{queryResult.data.duration_ms}ms</span>
-                  </div>
-                )}
-                <span className="font-mono">{rows.length} rows</span>
+                <LiveStatus busy={queryResult.isLoading} className="flex items-center gap-3 text-xs text-muted-foreground shrink-0">
+                  {queryResult.isLoading && (
+                    <span className="sr-only">Running LQL query...</span>
+                  )}
+                  {queryResult.data?.duration_ms !== undefined && (
+                    <div className="flex items-center gap-1 font-mono">
+                      <Zap aria-hidden="true" className="h-3.5 w-3.5 text-warning" />
+                      <span>{queryResult.data.duration_ms}ms</span>
+                    </div>
+                  )}
+                  <span className="font-mono">{rows.length} rows</span>
+                </LiveStatus>
               </div>
             </div>
           </CardContent>
         </Card>
       )}
 
-      {/* Generic / Network Error Banner (structured LQL diagnostics render inline in Monaco) */}
-      {showFallbackErrorBanner && queryErrorDisplay && (
-        <div role="alert" className="p-3 rounded-lg bg-red-500/10 border border-red-500/30 text-xs space-y-1">
-          <div className="flex items-center gap-1.5 text-red-400 font-semibold">
-            <AlertTriangle className="h-4 w-4" />
-            <span>{queryErrorDisplay.title}</span>
-          </div>
-          {queryErrorDisplay.messages.map((message, i) => (
-            <p key={i} className="font-mono text-red-300 pl-5">
-              • {message}
-            </p>
-          ))}
-        </div>
+      {/* Diagnostics / Error Panel (LQL diagnostics and generic/network failures) */}
+      {queryErrorDisplay && (
+        <DiagnosticsPanel
+          errorDisplay={queryErrorDisplay}
+          sourceQuery={diagnosticsSourceQuery}
+          byteOffsetDelta={diagnosticsByteDelta}
+          onJumpToRange={isVisualMode ? undefined : handleJumpToRange}
+        />
       )}
 
       {/* Results Workspace: Facet Sidebar + Visualizations */}
@@ -819,27 +952,54 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                 Facets
               </Button>
 
-              <div className="flex items-center gap-1 bg-muted p-0.5 rounded-md overflow-x-auto max-w-full">
+              <div className="flex items-center flex-wrap gap-1 bg-muted p-0.5 rounded-md max-w-full">
                 {[
                   { key: "table" as const, label: "Table", icon: TableIcon },
                   { key: "timeseries" as const, label: "Time Series", icon: LineChart },
                   { key: "bar" as const, label: "Bar", icon: BarChart2 },
                   { key: "pie" as const, label: "Pie", icon: PieIcon },
                   { key: "json" as const, label: "JSON", icon: FileJson },
-                ].map(({ key, label, icon: Icon }) => (
-                  <button
-                    key={key}
-                    onClick={() => setActiveView(key)}
-                    className={`flex items-center gap-1.5 px-2.5 py-1 text-xs rounded font-medium transition-colors shrink-0 whitespace-nowrap ${
-                      activeView === key
-                        ? "bg-background shadow text-foreground"
-                        : "text-muted-foreground hover:text-foreground"
-                    }`}
-                  >
-                    <Icon className="h-3 w-3" />
-                    <span>{label}</span>
-                  </button>
-                ))}
+                ].map(({ key, label, icon: Icon }) => {
+                  const availability = viewAvailability[key];
+                  const isDisabled = !availability.enabled;
+                  const isSelected = effectiveView === key;
+
+                  return (
+                    <div
+                      key={key}
+                      className="relative group shrink-0"
+                      title={isDisabled ? availability.reason : undefined}
+                    >
+                      <button
+                        type="button"
+                        disabled={isDisabled}
+                        aria-selected={isSelected}
+                        aria-disabled={isDisabled}
+                        onClick={() => {
+                          if (!isDisabled) setActiveView(key);
+                        }}
+                        className={`flex items-center gap-1.5 px-2.5 py-1 text-xs rounded font-medium transition-colors whitespace-nowrap ${
+                          isDisabled
+                            ? "text-muted-foreground opacity-40 cursor-not-allowed"
+                            : isSelected
+                              ? "bg-primary/15 text-primary border border-primary/30 shadow-xs"
+                              : "text-muted-foreground hover:text-foreground"
+                        }`}
+                      >
+                        <Icon className="h-3 w-3" />
+                        <span>{label}</span>
+                      </button>
+                      {isDisabled && availability.reason && (
+                        <div
+                          role="tooltip"
+                          className="pointer-events-none hidden group-hover:block group-focus-within:block absolute left-1/2 -translate-x-1/2 top-full mt-1.5 z-30 whitespace-nowrap px-2.5 py-1 rounded bg-popover border border-border text-[11px] text-popover-foreground shadow-lg"
+                        >
+                          {availability.reason}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             </div>
 
@@ -860,9 +1020,22 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
             </div>
           </div>
 
+          {/* Inline Chart Column Selector Toolbar */}
+          {(effectiveView === "timeseries" || effectiveView === "bar" || effectiveView === "pie") && (
+            <ExploreChartToolbar
+              activeView={effectiveView}
+              schema={resultSchema}
+              config={chartConfig}
+              onChange={handleChartConfigChange}
+              totalSeriesCount={timeSeriesResult.totalSeriesCount}
+              truncatedSeriesCount={timeSeriesResult.truncatedSeriesCount}
+              pieOtherCount={pieResult.otherCount}
+            />
+          )}
+
           {/* View Content Area */}
           <div className="flex-1 overflow-auto p-2 min-w-0">
-            {activeView === "table" && (
+            {effectiveView === "table" && (
               <EventDataGrid
                 events={rows}
                 columns={columns}
@@ -879,14 +1052,15 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
               />
             )}
 
-            {activeView === "timeseries" && (
-              <div className="h-full min-h-[350px] p-4 flex flex-col">
-                <div className="flex-1">
+            {effectiveView === "timeseries" && (
+              <div className="h-full min-h-[340px] p-3 flex flex-col">
+                <div className="flex-1 min-h-[320px]">
                   <TimeSeriesChart
-                    data={timeSeriesData}
-                    xField="timestamp"
-                    yField="value"
-                    height={320}
+                    data={timeSeriesResult.data}
+                    xField={chartConfig.timeseries.xField}
+                    series={timeSeriesResult.series}
+                    showLegend={timeSeriesResult.series.length > 0}
+                    height={340}
                     title="Time Series Chart"
                     titleAs="h2"
                     enableTableToggle
@@ -895,14 +1069,15 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
               </div>
             )}
 
-            {activeView === "bar" && (
-              <div className="h-full min-h-[350px] p-4 flex flex-col">
-                <div className="flex-1">
+            {effectiveView === "bar" && (
+              <div className="h-full min-h-[340px] p-3 flex flex-col">
+                <div className="flex-1 min-h-[320px]">
                   <BarChart
-                    data={barData}
-                    xField="name"
-                    yField="value"
-                    height={320}
+                    data={barResult.data}
+                    xField={chartConfig.bar.xField}
+                    series={barResult.series}
+                    showLegend={barResult.series.length > 1}
+                    height={340}
                     title="Bar Aggregation Chart"
                     titleAs="h2"
                     enableTableToggle
@@ -911,12 +1086,12 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
               </div>
             )}
 
-            {activeView === "pie" && (
-              <div className="h-full min-h-[350px] p-4 flex flex-col">
-                <div className="flex-1">
+            {effectiveView === "pie" && (
+              <div className="h-full min-h-[340px] p-3 flex flex-col">
+                <div className="flex-1 min-h-[320px]">
                   <PieChart
-                    data={pieData}
-                    height={320}
+                    data={pieResult.data}
+                    height={340}
                     title="Distribution Pie Chart"
                     titleAs="h2"
                     enableTableToggle
@@ -925,7 +1100,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
               </div>
             )}
 
-            {activeView === "json" && (
+            {effectiveView === "json" && (
               <pre className="p-4 rounded-lg bg-muted/40 font-mono text-xs text-foreground overflow-auto h-full leading-relaxed border border-border">
                 {JSON.stringify(rows, null, 2)}
               </pre>
@@ -955,6 +1130,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
       </Sheet>
 
       {/* Drawers and Modals */}
+      </TabsContent>
       <QuerySnippetsDrawer
         open={snippetsOpen}
         onOpenChange={setSnippetsOpen}
@@ -993,7 +1169,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
         onOpenChange={setSaveDialogOpen}
         initialQuery={activeQuery}
       />
-      </div>
+      </Tabs>
     </>
   );
 }
