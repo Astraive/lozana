@@ -104,6 +104,10 @@ const DEFAULTS = {
   activeEnvironment: "all" as const,
 };
 
+function getActiveAlerts() {
+  return screen.queryAllByRole("alert").filter((el) => Boolean(el.textContent?.trim()));
+}
+
 function renderLiveTail(ui: React.ReactNode = <LiveTailView />) {
   return render(<MemoryRouter>{ui}</MemoryRouter>);
 }
@@ -376,6 +380,7 @@ describe("LiveTailView", () => {
       expect(screen.getByText("connected")).toBeTruthy();
     });
 
+    expect(getActiveAlerts()).toHaveLength(0);
     expect(screen.getByText("Waiting for live wide events to stream...")).toBeTruthy();
     expect(screen.getByText("Endpoint: /tail (NDJSON)")).toBeTruthy();
     expect(screen.queryByText(/:9308/)).toBeNull();
@@ -479,7 +484,8 @@ describe("LiveTailView", () => {
 
     await waitFor(() => {
       expect(screen.getByText("error")).toBeTruthy();
-      const alert = screen.getByRole("alert");
+      const [alert] = getActiveAlerts();
+      expect(alert).toBeTruthy();
       expect(within(alert).getByText("Live tail connection failed")).toBeTruthy();
       expect(within(alert).getByText("HTTP 401: Unauthorized")).toBeTruthy();
       expect(within(alert).getByText("Endpoint: /tail (NDJSON)")).toBeTruthy();
@@ -488,12 +494,12 @@ describe("LiveTailView", () => {
       );
     });
 
-    const alert = screen.getByRole("alert");
+    const [alert] = getActiveAlerts();
     fireEvent.click(within(alert).getByRole("button", { name: /reconnect/i }));
 
     await waitFor(() => {
       expect(screen.getByText("connected")).toBeTruthy();
-      expect(screen.queryByRole("alert")).toBeNull();
+      expect(getActiveAlerts()).toHaveLength(0);
     });
 
     stream.close();
@@ -514,14 +520,16 @@ describe("LiveTailView", () => {
 
     await waitFor(() => {
       expect(screen.getByText("error")).toBeTruthy();
-      expect(screen.getByRole("alert").textContent).toContain("HTTP 403: Forbidden");
+      const [alert] = getActiveAlerts();
+      expect(alert?.textContent).toContain("HTTP 403: Forbidden");
     });
 
-    fireEvent.click(within(screen.getByRole("alert")).getByRole("button", { name: /reconnect/i }));
+    fireEvent.click(within(getActiveAlerts()[0]).getByRole("button", { name: /reconnect/i }));
 
     await waitFor(() => {
       expect(screen.getByText("error")).toBeTruthy();
-      expect(screen.getByRole("alert").textContent).toContain("Failed to fetch");
+      const [alert] = getActiveAlerts();
+      expect(alert?.textContent).toContain("Failed to fetch");
     });
   });
 
@@ -536,7 +544,8 @@ describe("LiveTailView", () => {
     renderLiveTail();
 
     await waitFor(() => {
-      const alert = screen.getByRole("alert");
+      const [alert] = getActiveAlerts();
+      expect(alert).toBeTruthy();
       expect(within(alert).getByText("Live tail connection failed")).toBeTruthy();
       expect(
         within(alert).getByText(
@@ -585,7 +594,7 @@ describe("LiveTailView", () => {
     await waitFor(() => {
       expect(screen.getByText("order.created")).toBeTruthy();
     });
-    expect(screen.queryByRole("alert")).toBeNull();
+    expect(getActiveAlerts()).toHaveLength(0);
 
     // Trigger a reconnect that fails with 401 while buffered events are present.
     fireEvent.change(screen.getByPlaceholderText("Filter by service..."), {
@@ -594,7 +603,8 @@ describe("LiveTailView", () => {
 
     await waitFor(() => {
       expect(screen.getByText("order.created")).toBeTruthy();
-      const banner = screen.getByRole("alert");
+      const [banner] = getActiveAlerts();
+      expect(banner).toBeTruthy();
       expect(within(banner).getByText("HTTP 401: Unauthorized")).toBeTruthy();
       expect(within(banner).getByRole("button", { name: /reconnect/i })).toBeTruthy();
       expect(within(banner).getByRole("link", { name: /check settings/i }).getAttribute("href")).toBe(
@@ -603,8 +613,8 @@ describe("LiveTailView", () => {
     });
 
     // Dismissing the banner hides it while keeping buffered events visible.
-    fireEvent.click(within(screen.getByRole("alert")).getByRole("button", { name: /dismiss error/i }));
-    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.click(within(getActiveAlerts()[0]).getByRole("button", { name: /dismiss error/i }));
+    expect(getActiveAlerts()).toHaveLength(0);
     expect(screen.getByText("order.created")).toBeTruthy();
 
     stream.close();
