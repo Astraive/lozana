@@ -105,9 +105,12 @@ describe("SettingsPage redirect guidance and save flow", () => {
       </MemoryRouter>
     );
 
-    const banner = screen.getByRole("status");
-    expect(banner.textContent).toContain("/traces?limit=50");
-    expect(banner.textContent).toContain("browser session");
+    const banner = screen
+      .getAllByRole("status")
+      .find((el) => el.textContent?.includes("Connect your Loza Collector to continue"));
+    expect(banner).toBeTruthy();
+    expect(banner?.textContent).toContain("/traces?limit=50");
+    expect(banner?.textContent).toContain("browser session");
 
     const apiKeyInput = screen.getByLabelText(/API Token \/ Bearer Key/i);
     expect(document.activeElement).toBe(apiKeyInput);
@@ -162,7 +165,11 @@ describe("SettingsPage redirect guidance and save flow", () => {
       </MemoryRouter>
     );
 
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(
+      screen
+        .queryAllByRole("status")
+        .find((el) => el.textContent?.includes("Connect your Loza Collector to continue"))
+    ).toBeUndefined();
     const saveButton = screen.getByRole("button", { name: /Save Changes/i });
     fireEvent.click(saveButton);
 
@@ -188,8 +195,11 @@ describe("SettingsPage redirect guidance and save flow", () => {
       </MemoryRouter>
     );
 
-    const banner = screen.getByRole("status");
-    expect(banner.textContent).not.toContain("evil.example");
+    const banner = screen
+      .getAllByRole("status")
+      .find((el) => el.textContent?.includes("Connect your Loza Collector to continue"));
+    expect(banner).toBeTruthy();
+    expect(banner?.textContent).not.toContain("evil.example");
     const saveButton = screen.getByRole("button", { name: /Save Changes/i });
 
     const apiKeyInput = screen.getByLabelText(/API Token \/ Bearer Key/i);
@@ -211,8 +221,11 @@ describe("SettingsPage redirect guidance and save flow", () => {
       </MemoryRouter>
     );
 
-    const banner = screen.getByRole("status");
-    expect(banner.textContent).toContain("/traces?service=api&limit=50#span-1");
+    const banner = screen
+      .getAllByRole("status")
+      .find((el) => el.textContent?.includes("Connect your Loza Collector to continue"));
+    expect(banner).toBeTruthy();
+    expect(banner?.textContent).toContain("/traces?service=api&limit=50#span-1");
 
     const apiKeyInput = screen.getByLabelText(/API Token \/ Bearer Key/i);
     expect(document.activeElement).toBe(apiKeyInput);

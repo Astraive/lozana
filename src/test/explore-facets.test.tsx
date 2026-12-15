@@ -316,8 +316,9 @@ describe("ExplorePage instant facet execution", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: /Save Query/i }));
     expect(useQueryStore.getState().getActiveQuery()).toBe("from events | limit 99");
-    const saveQueryTextarea = screen.getByLabelText(/LQL Query/i) as HTMLTextAreaElement;
-    expect(saveQueryTextarea.value).toBe("from events | limit 99");
+    const editors = screen.getAllByTestId("mock-monaco") as HTMLTextAreaElement[];
+    expect(editors.length).toBeGreaterThanOrEqual(2);
+    expect(editors[editors.length - 1]?.value).toBe("from events | limit 99");
     fireEvent.click(screen.getByRole("button", { name: /Cancel/i }));
 
     // Visual Builder flushes pending draft before switching modes
