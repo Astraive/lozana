@@ -20,12 +20,12 @@ describe("AppShell lazy CommandMenu", () => {
       </MemoryRouter>,
     );
 
-    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(screen.queryByPlaceholderText("Type a command...")).toBeNull();
 
     fireEvent.keyDown(window, { key: "k", ctrlKey: true });
 
-    const combobox = await screen.findByRole("combobox", {}, { timeout: 5000 });
-    expect(combobox).toBeTruthy();
+    const combobox = await screen.findByPlaceholderText("Type a command...", {}, { timeout: 5000 });
+    expect(combobox.getAttribute("role")).toBe("combobox");
 
     // Keyboard navigation works inside the lazily loaded CommandMenu
     fireEvent.keyDown(combobox, { key: "ArrowDown" });
@@ -33,7 +33,7 @@ describe("AppShell lazy CommandMenu", () => {
 
     // Pressing Escape closes the menu
     fireEvent.keyDown(combobox, { key: "Escape" });
-    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(screen.queryByPlaceholderText("Type a command...")).toBeNull();
   });
 
   it("opens CommandMenu when clicking the sidebar search trigger", async () => {
@@ -45,10 +45,11 @@ describe("AppShell lazy CommandMenu", () => {
       </MemoryRouter>,
     );
 
-    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(screen.queryByPlaceholderText("Type a command...")).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: /to search/i }));
 
-    expect(await screen.findByRole("combobox")).toBeTruthy();
+    const combobox = await screen.findByPlaceholderText("Type a command...");
+    expect(combobox.getAttribute("role")).toBe("combobox");
   });
 });
