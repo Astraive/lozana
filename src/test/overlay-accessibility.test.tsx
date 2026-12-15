@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   Dialog,
   DialogContent,
@@ -140,12 +141,17 @@ describe("Detail drawers accessible naming", () => {
 
 describe("AppShell mobile navigation drawer", () => {
   it("unmounts mobile drawer when closed, opens labeled modal dialog, closes on Escape, and restores focus", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
     render(
-      <MemoryRouter initialEntries={["/"]}>
-        <AppShell>
-          <div>Page content</div>
-        </AppShell>
-      </MemoryRouter>,
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/"]}>
+          <AppShell>
+            <div>Page content</div>
+          </AppShell>
+        </MemoryRouter>
+      </QueryClientProvider>,
     );
 
     const toggle = screen.getByRole("button", { name: "Toggle sidebar" });
@@ -174,12 +180,17 @@ describe("AppShell mobile navigation drawer", () => {
   });
 
   it("closes the mobile drawer when navigating to another route", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
     render(
-      <MemoryRouter initialEntries={["/"]}>
-        <AppShell>
-          <div>Page content</div>
-        </AppShell>
-      </MemoryRouter>,
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/"]}>
+          <AppShell>
+            <div>Page content</div>
+          </AppShell>
+        </MemoryRouter>
+      </QueryClientProvider>,
     );
 
     const toggle = screen.getByRole("button", { name: "Toggle sidebar" });
