@@ -1,6 +1,7 @@
 import { useState, useCallback, useEffect, useRef, type ReactNode } from "react"
 import { useLocation } from "react-router-dom"
 import { Sidebar, SidebarNavContent } from "@/components/layout/sidebar"
+import { AnalyticalControlBar } from "@/components/layout/analytical-control-bar"
 import { DesktopContextBar } from "@/components/layout/desktop-context-bar"
 import { CommandMenu } from "@/components/layout/command-menu"
 import { CommandMenuProvider } from "@/components/layout/command-menu-context"
@@ -12,6 +13,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet"
 import { cn } from "@/lib/cn"
+import { isAnalyticalRoute } from "@/lib/time-range"
 import { isSidebarToggleShortcut } from "@/lib/ui-utils"
 import { useAppStore } from "@/stores/app.store"
 import { Menu } from "lucide-react"
@@ -23,6 +25,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const mobileMenuTriggerRef = useRef<HTMLButtonElement>(null)
   const { pathname } = useLocation()
   const sidebarOpen = openPathname === pathname
+  const showAnalyticalBar = isAnalyticalRoute(pathname)
   const sidebarCollapsed = useAppStore((s) => s.sidebarCollapsed)
   const toggleDesktopSidebar = useAppStore((s) => s.toggleSidebar)
 
@@ -106,7 +109,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         >
           {/* Persistent 44px desktop context bar */}
           <DesktopContextBar />
-
+          {showAnalyticalBar && <AnalyticalControlBar />}
           {/* Scrollable content area */}
           <main id="main-content" className="flex-1 overflow-y-auto" tabIndex={-1}>
             <div className="mx-auto w-full max-w-[1600px] p-4 lg:p-6">
