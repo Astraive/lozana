@@ -463,9 +463,9 @@ describe("Page heading outlines and dynamic titles", () => {
 
     await waitFor(() => {
       expect(screen.getByText("Database Connection Pool Exhausted")).toBeTruthy();
+      expect(document.title).toBe("Database Connection Pool Exhausted - Incidents - Lozana");
     });
 
-    expect(document.title).toBe("Database Connection Pool Exhausted - Incidents - Lozana");
     assertValidHeadingOutline(container);
     expect(container.querySelector("h1")?.textContent).toBe("Cortex Autonomous RCA");
     expect(container.querySelector("h2")?.textContent).toBe("Database Connection Pool Exhausted");
