@@ -5,7 +5,11 @@ import { useTheme } from "@/components/layout/theme-provider";
 import { LQL_LANGUAGE_ID } from "@/lib/lql/monaco-lql";
 import { initializeLqlMonaco } from "@/lib/lql/setup";
 import * as completionProvider from "@/lib/lql/completion-provider";
-import { LQL_MARKER_OWNER, mapLqlDiagnosticsToMarkers } from "@/lib/lql/diagnostics";
+import {
+  attachLqlDiagnostics,
+  LQL_MARKER_OWNER,
+  mapLqlDiagnosticsToMarkers,
+} from "@/lib/lql/diagnostics";
 import type { LqlDiagnostic } from "@/lib/api/events";
 import { cn } from "@/lib/utils";
 
@@ -79,6 +83,8 @@ export function LqlEditor({
     valueRef.current = value;
   }, [value]);
 
+  const diagnosticsDisposableRef = useRef<{ dispose: () => void } | null>(null);
+
   const clearMarkers = () => {
     const editor = editorRef.current;
     const monaco = monacoRef.current;
@@ -110,13 +116,15 @@ export function LqlEditor({
     monaco.editor.setModelMarkers(model, LQL_MARKER_OWNER, markers);
   }, [diagnostics, executedQuery]);
 
-  // Unregister per-model dynamic attributes and clear markers on unmount.
+  // Unregister per-model dynamic attributes, dispose WASM diagnostics, and clear markers on unmount.
   useEffect(() => {
     return () => {
       if (modelUriRef.current) {
         completionProvider.unregisterLqlModelCustomAttributes?.(modelUriRef.current);
         modelUriRef.current = null;
       }
+      diagnosticsDisposableRef.current?.dispose();
+      diagnosticsDisposableRef.current = null;
       clearMarkers();
     };
   }, []);
@@ -134,7 +142,6 @@ export function LqlEditor({
     getCustomAttributesRef.current
       ? getCustomAttributesRef.current()
       : [...customAttributesRef.current];
-
   const handleBeforeMount: BeforeMount = (monaco) => {
     initializeLqlMonaco(
       monaco,
@@ -157,6 +164,9 @@ export function LqlEditor({
       modelUriRef.current = uri;
       completionProvider.registerLqlModelCustomAttributes?.(uri, resolveCustomAttributes);
     }
+
+    diagnosticsDisposableRef.current?.dispose();
+    diagnosticsDisposableRef.current = attachLqlDiagnostics(editor, monaco);
 
     if (
       typeof editor?.addCommand === "function" &&

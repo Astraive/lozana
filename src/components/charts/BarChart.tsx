@@ -7,8 +7,10 @@ import {
   YAxis,
   Tooltip,
   CartesianGrid,
+  Legend,
 } from "recharts"
 import { cn } from "@/lib/cn"
+import { getSeriesColor, type ChartSeriesDescriptor } from "@/lib/explore-schema"
 import {
   ChartDataTable,
   ViewModeToggle,
@@ -20,7 +22,9 @@ export type BarRadius = [number, number, number, number]
 export interface BarChartProps {
   data: Record<string, unknown>[]
   xField: string
-  yField: string
+  yField?: string
+  series?: ChartSeriesDescriptor[]
+  showLegend?: boolean
   height?: number
   color?: string
   className?: string
@@ -43,13 +47,15 @@ const CHART_TABLE_OPTIONS = [
 function buildBarSummary(
   data: Record<string, unknown>[],
   xField: string,
-  yField: string,
+  resolvedSeries: ChartSeriesDescriptor[],
 ): string {
   if (data.length === 0) return "No bar chart data."
+  const primaryKey = resolvedSeries[0]?.key
+  if (!primaryKey) return `${data.length} categories.`
   let max = -Infinity
   let topCategory = ""
   for (const row of data) {
-    const num = Number(row[yField])
+    const num = Number(row[primaryKey])
     if (Number.isFinite(num) && num > max) {
       max = num
       topCategory = String(row[xField] ?? "")
@@ -83,6 +89,8 @@ export const BarChart = memo(function BarChart({
   data,
   xField,
   yField,
+  series,
+  showLegend,
   height = 300,
   color = "var(--primary)",
   className,
@@ -95,22 +103,39 @@ export const BarChart = memo(function BarChart({
   const [viewMode, setViewMode] = useState<"chart" | "table">("chart")
   const TitleTag = titleAs
   const summaryId = useId()
+  const resolvedSeries: ChartSeriesDescriptor[] =
+    series && series.length > 0
+      ? series
+      : yField
+        ? [{ key: yField, label: yField, color }]
+        : []
+  const shouldShowLegend = showLegend ?? resolvedSeries.length > 1
   const chartTitle = title || "Bar chart"
-  const resolvedSummary = summary ?? buildBarSummary(data, xField, yField)
+  const resolvedSummary = summary ?? buildBarSummary(data, xField, resolvedSeries)
 
   const tableData: PanelTableData = {
     caption: `${chartTitle} data table`,
     columns: [
       { key: xField, label: xField, align: "left" },
-      { key: yField, label: yField, align: "right" },
+      ...resolvedSeries.map((entry) => ({
+        key: entry.key,
+        label: entry.label || entry.key,
+        align: "right" as const,
+      })),
     ],
-    rows: data.map((row) => ({
-      [xField]: String(row[xField] ?? ""),
-      [yField]:
-        typeof row[yField] === "number" || typeof row[yField] === "string"
-          ? row[yField]
-          : String(row[yField] ?? ""),
-    })),
+    rows: data.map((row) => {
+      const mapped: Record<string, string | number> = {
+        [xField]: String(row[xField] ?? ""),
+      }
+      for (const entry of resolvedSeries) {
+        const val = row[entry.key]
+        mapped[entry.key] =
+          typeof val === "number" || typeof val === "string"
+            ? val
+            : String(val ?? "")
+      }
+      return mapped
+    }),
   }
 
   return (
@@ -166,7 +191,35 @@ export const BarChart = memo(function BarChart({
                 itemStyle={TOOLTIP_ITEM_STYLE}
                 cursor={TOOLTIP_CURSOR}
               />
-              <Bar dataKey={yField} fill={color} radius={radius} isAnimationActive={false} />
+              {shouldShowLegend && (
+                <Legend
+                  verticalAlign="bottom"
+                  height={32}
+                  iconType="circle"
+                  iconSize={8}
+                  formatter={(value: string) => (
+                    <span
+                      style={{
+                        color: "var(--muted-foreground)",
+                        fontSize: "0.75rem",
+                        fontFamily: "var(--font-mono)",
+                      }}
+                    >
+                      {value}
+                    </span>
+                  )}
+                />
+              )}
+              {resolvedSeries.map((entry, index) => (
+                <Bar
+                  key={entry.key}
+                  dataKey={entry.key}
+                  name={entry.label || entry.key}
+                  fill={entry.color ?? getSeriesColor(index)}
+                  radius={radius}
+                  isAnimationActive={false}
+                />
+              ))}
             </RechartsBarChart>
           </ResponsiveContainer>
         </div>
