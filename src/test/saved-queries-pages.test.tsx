@@ -110,10 +110,11 @@ describe("QueriesPage", () => {
     fireEvent.change(screen.getByLabelText("Query Name"), {
       target: { value: "Checkout 5xx Errors" },
     });
-    fireEvent.change(screen.getByLabelText("LQL Query"), {
+    fireEvent.change(screen.getByLabelText("LQL Monaco Editor"), {
       target: { value: 'from events | where service = "checkout" and status_code >= 500' },
     });
-    fireEvent.click(screen.getByRole("button", { name: /^Save Query$/i }));
+    const submitButtons = screen.getAllByRole("button", { name: /^Save Query$/i });
+    fireEvent.click(submitButtons[submitButtons.length - 1]!);
 
     expect(useSavedQueriesStore.getState().queries).toHaveLength(1);
     expect(toastMocks.success).toHaveBeenCalledWith('Saved query "Checkout 5xx Errors"');
@@ -167,21 +168,22 @@ describe("ExplorePage Save Query action", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /Save Query/i }));
 
-    const titleInput = screen.getByLabelText("Query Name") as HTMLInputElement;
-    const queryInput = screen.getByLabelText("LQL Query") as HTMLTextAreaElement;
-    const submitButtons = screen.getAllByRole("button", { name: /^Save Query$/i });
-    const submitButton = submitButtons[submitButtons.length - 1] as HTMLButtonElement;
+    const nameInput = screen.getByLabelText("Query Name") as HTMLInputElement;
+    const editors = screen.getAllByLabelText("LQL Monaco Editor") as HTMLTextAreaElement[];
+    const queryInput = editors[editors.length - 1]!;
+    const submitButtons = screen.getAllByRole("button", { name: /^Save Query$/i }) as HTMLButtonElement[];
+    const submitButton = submitButtons[submitButtons.length - 1]!;
 
     expect(queryInput.value).toBe('from events | where level = "error" | limit 50');
-    expect(titleInput.value).toBe("");
+    expect(nameInput.value).toBe("");
     expect(submitButton.disabled).toBe(true);
 
-    // Whitespace-only title keeps submit disabled
-    fireEvent.change(titleInput, { target: { value: "   " } });
+    // Whitespace-only name disables submit
+    fireEvent.change(nameInput, { target: { value: "   " } });
     expect(submitButton.disabled).toBe(true);
 
-    // Valid title enables submit
-    fireEvent.change(titleInput, { target: { value: "Recent Error Events" } });
+    // Valid name enables submit
+    fireEvent.change(nameInput, { target: { value: "Recent Error Events" } });
     expect(submitButton.disabled).toBe(false);
 
     // Empty query disables submit

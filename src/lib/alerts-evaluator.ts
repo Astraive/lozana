@@ -44,6 +44,14 @@ export const MONITOR_OPERATOR_OPTIONS: { value: MonitorOperator; label: string }
   { value: "!=", label: "!= (not equals)" },
 ];
 
+export const MONITOR_INTERVAL_OPTIONS: { value: number; label: string }[] = [
+  { value: 30, label: "Every 30s" },
+  { value: 60, label: "Every 1m" },
+  { value: 300, label: "Every 5m" },
+  { value: 900, label: "Every 15m" },
+  { value: 3600, label: "Every 1h" },
+];
+
 export { hasLqlTimestampFilter };
 
 /**
@@ -55,6 +63,23 @@ export function scopeMonitorQuery(
   window: MonitorWindow,
 ): ScopedLqlQueryResult {
   return scopeLqlQueryToWindow(query, window);
+}
+
+/**
+ * Enforces a monitor's rolling time window in LQL by injecting
+ * `| where timestamp >= ago(<window>)` after the `from <source>` stage when
+ * `window` is not `"none"` and the query omits an explicit timestamp filter.
+ */
+export function applyMonitorWindow(query: string, window: MonitorWindow): string {
+  return scopeLqlQueryToWindow(query, window).query;
+}
+
+export function formatInterval(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds <= 0) return "Every 1m";
+  if (seconds < 60) return `Every ${seconds}s`;
+  if (seconds % 3600 === 0) return `Every ${seconds / 3600}h`;
+  if (seconds % 60 === 0) return `Every ${seconds / 60}m`;
+  return `Every ${seconds}s`;
 }
 
 /** Human-readable label for a monitor's configured time window. */
