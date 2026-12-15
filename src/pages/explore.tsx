@@ -47,6 +47,7 @@ import { BarChart } from "@/components/charts/BarChart";
 import { PieChart } from "@/components/charts/PieChart";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { LiveStatus } from "@/components/ui/live-status";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import {
@@ -697,9 +698,9 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                   className="h-8 gap-1.5 bg-primary text-primary-foreground font-semibold shrink-0"
                 >
                   {queryResult.isLoading ? (
-                    <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                    <RefreshCw aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
                   ) : (
-                    <Play className="h-3.5 w-3.5 fill-current" />
+                    <Play aria-hidden="true" className="h-3.5 w-3.5 fill-current" />
                   )}
                   {queryResult.isLoading ? "Running..." : "Run LQL"}
                 </Button>
@@ -726,15 +727,18 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                 </span>
               </div>
 
-              <div className="flex items-center gap-3 text-xs text-muted-foreground shrink-0">
+              <LiveStatus busy={queryResult.isLoading} className="flex items-center gap-3 text-xs text-muted-foreground shrink-0">
+                {queryResult.isLoading && (
+                  <span className="sr-only">Running LQL query...</span>
+                )}
                 {queryResult.data?.duration_ms !== undefined && (
                   <div className="flex items-center gap-1 font-mono">
-                    <Zap className="h-3.5 w-3.5 text-warning" />
+                    <Zap aria-hidden="true" className="h-3.5 w-3.5 text-warning" />
                     <span>{queryResult.data.duration_ms}ms</span>
                   </div>
                 )}
                 <span className="font-mono">{rows.length} rows</span>
-              </div>
+              </LiveStatus>
             </div>
           </CardContent>
         </Card>
