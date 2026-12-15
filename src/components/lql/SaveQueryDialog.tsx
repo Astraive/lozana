@@ -153,9 +153,10 @@ function SaveQueryForm({
         </span>
         <div
           id="saved-query-lql"
-          className="h-28 rounded-md border border-border/80 bg-background overflow-hidden"
+          className="h-32 rounded-md border border-border/80 bg-background overflow-hidden focus-within:border-primary/60 focus-within:ring-1 focus-within:ring-primary/30"
         >
           <LqlEditor
+            height="100%"
             ariaLabel="LQL Query"
             value={query}
             onChange={(val) => setQuery(val)}
@@ -197,10 +198,12 @@ export function SaveQueryDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="bg-card border-border">
+      <DialogContent className="bg-card border-border sm:max-w-[560px]">
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <Bookmark className="h-4 w-4 text-primary" />
+          <DialogTitle className="flex items-center gap-2.5">
+            <span className="inline-flex h-7 w-7 items-center justify-center rounded-md bg-primary/15 border border-primary/30 text-primary">
+              <Bookmark className="h-4 w-4" />
+            </span>
             {isEditing ? "Edit Saved Query" : "Save Query"}
           </DialogTitle>
           <DialogDescription>

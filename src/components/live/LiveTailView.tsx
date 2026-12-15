@@ -15,6 +15,8 @@ import { EventDetailDrawer } from "@/components/explorer/EventDetailDrawer";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { LiveStatus } from "@/components/ui/live-status";
+import { FieldMessage } from "@/components/ui/form-field";
 import { cn } from "@/lib/cn";
 import {
   Play,
@@ -33,6 +35,7 @@ import {
 import type { LozaEvent } from "@/types/event";
 import { getServiceName } from "@/lib/events/normalize";
 
+const BACKPRESSURE_ALERT_THROTTLE_MS = 5000;
 const ROW_HEIGHT = 28;
 const OVERSCAN = 10;
 const DEFAULT_VIEWPORT_HEIGHT = 600;
@@ -46,6 +49,8 @@ export function LiveTailView() {
   const [events, setEvents] = useState<LozaEvent[]>([]);
   const [isPaused, setIsPaused] = useState(false);
   const [autoScroll, setAutoScroll] = useState(true);
+  const [droppedAlertMessage, setDroppedAlertMessage] = useState("");
+  const lastDroppedAlertAtRef = useRef<number>(0);
 
   // Filters & Highlights
   const [serviceFilter, setServiceFilter] = useState("");
@@ -89,6 +94,21 @@ export function LiveTailView() {
 
     const unsubStats = client.onStats((newStats) => {
       setStats(newStats);
+      if (newStats.droppedCount <= 0) {
+        lastDroppedAlertAtRef.current = 0;
+        setDroppedAlertMessage("");
+      } else {
+        const now = Date.now();
+        if (
+          lastDroppedAlertAtRef.current === 0 ||
+          now - lastDroppedAlertAtRef.current >= BACKPRESSURE_ALERT_THROTTLE_MS
+        ) {
+          lastDroppedAlertAtRef.current = now;
+          setDroppedAlertMessage(
+            `${newStats.droppedCount} dropped (backpressure)`
+          );
+        }
+      }
     });
 
     const unsubEvents = client.onEvent(() => {
@@ -152,6 +172,8 @@ export function LiveTailView() {
     cancelPendingFlush();
     client.clearBuffer();
     setEvents([]);
+    lastDroppedAlertAtRef.current = 0;
+    setDroppedAlertMessage("");
   };
 
   const handleCapacityChange = (cap: number) => {
@@ -222,8 +244,9 @@ export function LiveTailView() {
         <div className="flex items-center justify-between flex-wrap gap-2">
           {/* Status & Speed Gauge */}
           <div className="flex items-center gap-3">
-            <div className="flex items-center gap-2">
+            <LiveStatus as="div" className="flex items-center gap-2">
               <span
+                aria-hidden="true"
                 className={`h-2.5 w-2.5 rounded-full ${
                   status === "connected"
                     ? "bg-emerald-400 animate-pulse"
@@ -241,10 +264,10 @@ export function LiveTailView() {
               >
                 {status}
               </span>
-            </div>
+            </LiveStatus>
 
             <Badge variant="outline" className="text-xs font-mono text-log-duration border-log-duration/30 gap-1">
-              <Zap className="h-3 w-3" />
+              <Zap aria-hidden="true" className="h-3 w-3" />
               {stats.eventsPerSecond} events/sec
             </Badge>
 
@@ -257,6 +280,9 @@ export function LiveTailView() {
                 {stats.droppedCount} dropped (backpressure)
               </Badge>
             )}
+            <LiveStatus as="span" politeness="assertive" srOnly>
+              {droppedAlertMessage}
+            </LiveStatus>
           </div>
 
           {/* Action Buttons */}
@@ -363,9 +389,9 @@ export function LiveTailView() {
           </select>
         </div>
         {searchRegexError && (
-          <p id="live-tail-regex-error" role="alert" className="text-xs text-destructive">
+          <FieldMessage id="live-tail-regex-error">
             {searchRegexError}
-          </p>
+          </FieldMessage>
         )}
       </div>
 

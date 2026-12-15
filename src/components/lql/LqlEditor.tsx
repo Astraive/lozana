@@ -21,6 +21,8 @@ export interface LqlEditorProps {
   onExecute?: () => void;
   onMount?: OnMount;
   options?: MonacoType.editor.IStandaloneEditorConstructionOptions;
+  readOnly?: boolean;
+  getCustomAttributes?: () => string[];
 }
 
 const DEFAULT_OPTIONS: MonacoType.editor.IStandaloneEditorConstructionOptions = {
@@ -33,6 +35,7 @@ const DEFAULT_OPTIONS: MonacoType.editor.IStandaloneEditorConstructionOptions = 
   automaticLayout: true,
   padding: { top: 6, bottom: 6 },
   suggestOnTriggerCharacters: true,
+  fixedOverflowWidgets: true,
 };
 
 export function resolveMonacoLqlTheme(resolvedTheme: "dark" | "light"): "lozana-dark" | "lozana-light" {
@@ -45,12 +48,14 @@ export function LqlEditor({
   height = "100%",
   className,
   ariaLabel = "LQL Query",
-  customAttributes = [],
+  customAttributes,
   diagnostics,
   executedQuery,
   onExecute,
   onMount,
   options,
+  readOnly,
+  getCustomAttributes,
 }: LqlEditorProps) {
   const { resolvedTheme } = useTheme();
   const monacoTheme = resolveMonacoLqlTheme(resolvedTheme);
@@ -58,12 +63,12 @@ export function LqlEditor({
   const editorRef = useRef<MonacoType.editor.IStandaloneCodeEditor | null>(null);
   const monacoRef = useRef<typeof MonacoType | null>(null);
   const modelUriRef = useRef<string | null>(null);
-  const customAttributesRef = useRef<readonly string[]>(customAttributes);
+  const customAttributesRef = useRef<readonly string[]>(customAttributes ?? []);
   const onExecuteRef = useRef<(() => void) | undefined>(onExecute);
   const valueRef = useRef<string>(value);
 
   useEffect(() => {
-    customAttributesRef.current = customAttributes;
+    customAttributesRef.current = customAttributes ?? [];
   }, [customAttributes]);
 
   useEffect(() => {
@@ -116,23 +121,41 @@ export function LqlEditor({
     };
   }, []);
 
+  const getCustomAttributesRef = useRef<(() => string[]) | undefined>(getCustomAttributes);
+
+  useEffect(() => {
+    getCustomAttributesRef.current = getCustomAttributes;
+  }, [getCustomAttributes]);
+
+  const hasCustomAttributesProvider =
+    getCustomAttributes !== undefined || customAttributes !== undefined;
+
+  const resolveCustomAttributes = () =>
+    getCustomAttributesRef.current
+      ? getCustomAttributesRef.current()
+      : [...customAttributesRef.current];
+
   const handleBeforeMount: BeforeMount = (monaco) => {
-    initializeLqlMonaco(monaco);
+    initializeLqlMonaco(
+      monaco,
+      hasCustomAttributesProvider ? resolveCustomAttributes : undefined
+    );
   };
 
   const handleMount: OnMount = (editor, monaco) => {
     editorRef.current = editor;
     monacoRef.current = monaco;
 
-    initializeLqlMonaco(monaco, () => [...customAttributesRef.current]);
+    initializeLqlMonaco(
+      monaco,
+      hasCustomAttributesProvider ? resolveCustomAttributes : undefined
+    );
 
     const model = typeof editor?.getModel === "function" ? editor.getModel() : null;
     const uri = typeof model?.uri?.toString === "function" ? model.uri.toString() : null;
     if (uri) {
       modelUriRef.current = uri;
-      completionProvider.registerLqlModelCustomAttributes?.(uri, () => [
-        ...customAttributesRef.current,
-      ]);
+      completionProvider.registerLqlModelCustomAttributes?.(uri, resolveCustomAttributes);
     }
 
     if (
@@ -168,8 +191,18 @@ export function LqlEditor({
     onChange?.(nextValue ?? "");
   };
 
+  const mergedOptions: MonacoType.editor.IStandaloneEditorConstructionOptions = {
+    ...DEFAULT_OPTIONS,
+    ariaLabel,
+    ...(readOnly !== undefined ? { readOnly } : {}),
+    ...options,
+  };
+
   return (
-    <div className={cn("h-full w-full overflow-hidden", className)}>
+    <div
+      className={cn("h-full w-full overflow-hidden", className)}
+      style={typeof height === "number" ? { height } : undefined}
+    >
       <Editor
         height={height}
         language={LQL_LANGUAGE_ID}
@@ -186,11 +219,7 @@ export function LqlEditor({
             Loading LQL editor...
           </div>
         }
-        options={{
-          ...DEFAULT_OPTIONS,
-          ariaLabel,
-          ...options,
-        }}
+        options={mergedOptions}
       />
     </div>
   );
