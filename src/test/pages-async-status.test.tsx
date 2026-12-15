@@ -51,6 +51,7 @@ vi.mock("@/lib/api/cortex", async () => {
     ...actual,
     reconstructIncident: (...args: unknown[]) => mockReconstructIncident(...args),
     getIncidentGraph: (...args: unknown[]) => mockGetIncidentGraph(...args),
+    getIncidentsList: vi.fn().mockResolvedValue({ incidents: [], total: 0 }),
   };
 });
 

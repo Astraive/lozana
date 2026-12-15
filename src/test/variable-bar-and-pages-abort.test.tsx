@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   testDatabaseConnection: vi.fn(),
   reconstructIncident: vi.fn(),
   getIncidentGraph: vi.fn(),
+  getIncidentsList: vi.fn(),
   toastSuccess: vi.fn(),
   toastError: vi.fn(),
   toastInfo: vi.fn(),
@@ -26,6 +27,7 @@ vi.mock("@/lib/api/events", () => ({
 vi.mock("@/lib/api/cortex", () => ({
   reconstructIncident: mocks.reconstructIncident,
   getIncidentGraph: mocks.getIncidentGraph,
+  getIncidentsList: mocks.getIncidentsList,
 }));
 
 vi.mock("sonner", () => ({
@@ -309,11 +311,15 @@ describe("Pages abort in-flight requests on unmount without error banners or toa
   it("IncidentsPage aborts reconstructIncident and getIncidentGraph on unmount without error toast", async () => {
     const recPending = createPendingAbortable<unknown>();
     const graphPending = createPendingAbortable<unknown>();
+    const listPending = createPendingAbortable<{ incidents: unknown[]; total: number }>();
     mocks.reconstructIncident.mockImplementation(
       (_id: string, _mode: string, signal?: AbortSignal) => recPending.mockImpl(signal)
     );
     mocks.getIncidentGraph.mockImplementation(
       (_id: string, _depth: number, signal?: AbortSignal) => graphPending.mockImpl(signal)
+    );
+    mocks.getIncidentsList.mockImplementation(
+      (_opts: unknown, signal?: AbortSignal) => listPending.mockImpl(signal)
     );
 
     const { unmount } = render(
