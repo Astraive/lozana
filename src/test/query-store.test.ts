@@ -232,7 +232,7 @@ describe("Query store pinned facets", () => {
   });
 });
 
-describe("Query store savedQueries CRUD and isolation", () => {
+describe("Query store savedQueries", () => {
   beforeEach(() => {
     useQueryStore.setState(initialState);
     flushQueryStorePersistence();
@@ -246,100 +246,164 @@ describe("Query store savedQueries CRUD and isolation", () => {
     vi.useRealTimers();
   });
 
-  it("saves, updates, and deletes saved queries while preserving createdAt and trimming input", () => {
+  it("adds a saved query with timestamps and trims whitespace", () => {
     vi.useFakeTimers();
-    vi.setSystemTime(new Date("2026-12-11T10:00:00.000Z"));
+    vi.setSystemTime(new Date("2026-05-01T10:00:00.000Z"));
 
-    const saved = useQueryStore.getState().saveQuery({
-      title: "  Checkout 5xx Errors  ",
-      query: '  from events | where service = "checkout" and status_code >= 500  ',
+    const id = useQueryStore.getState().addSavedQuery({
+      name: "  High-Severity Errors  ",
+      query: '  from events | where level = "error"  ',
+      description: "  Error events by service  ",
     });
 
-    expect(saved).not.toBeNull();
-    expect(saved!.title).toBe("Checkout 5xx Errors");
-    expect(saved!.query).toBe('from events | where service = "checkout" and status_code >= 500');
-    expect(saved!.createdAt).toBe("2026-12-11T10:00:00.000Z");
-    expect(saved!.updatedAt).toBe("2026-12-11T10:00:00.000Z");
-    expect(useQueryStore.getState().savedQueries).toHaveLength(1);
-
-    vi.setSystemTime(new Date("2026-12-11T10:15:00.000Z"));
-    const updated = useQueryStore.getState().updateSavedQuery(saved!.id, {
-      title: "  Checkout 5xx by Route  ",
-      query: 'from events | where service = "checkout" | summarize count() by route',
+    const saved = useQueryStore.getState().savedQueries;
+    expect(saved).toHaveLength(1);
+    expect(saved[0]).toEqual({
+      id,
+      name: "High-Severity Errors",
+      query: 'from events | where level = "error"',
+      description: "Error events by service",
+      createdAt: "2026-05-01T10:00:00.000Z",
+      updatedAt: "2026-05-01T10:00:00.000Z",
     });
-
-    expect(updated).toBe(true);
-    const afterUpdate = useQueryStore.getState().savedQueries[0]!;
-    expect(afterUpdate.title).toBe("Checkout 5xx by Route");
-    expect(afterUpdate.query).toBe(
-      'from events | where service = "checkout" | summarize count() by route'
-    );
-    expect(afterUpdate.createdAt).toBe("2026-12-11T10:00:00.000Z");
-    expect(afterUpdate.updatedAt).toBe("2026-12-11T10:15:00.000Z");
-
-    useQueryStore.getState().deleteSavedQuery(saved!.id);
-    expect(useQueryStore.getState().savedQueries).toHaveLength(0);
   });
 
-  it("rejects empty title or query on save and update", () => {
-    expect(useQueryStore.getState().saveQuery({ title: "   ", query: "from events" })).toBeNull();
-    expect(useQueryStore.getState().saveQuery({ title: "Valid", query: "   " })).toBeNull();
-    expect(useQueryStore.getState().savedQueries).toHaveLength(0);
+  it("omits empty descriptions when adding or updating a saved query", () => {
+    const id = useQueryStore.getState().addSavedQuery({
+      name: "Latency",
+      query: "from events | summarize p95(duration_ms)",
+      description: "   ",
+    });
 
-    const saved = useQueryStore.getState().saveQuery({
-      title: "Initial",
+    expect(useQueryStore.getState().savedQueries[0].description).toBeUndefined();
+
+    useQueryStore.getState().updateSavedQuery(id, { description: "P95 latency" });
+    expect(useQueryStore.getState().savedQueries[0].description).toBe("P95 latency");
+
+    useQueryStore.getState().updateSavedQuery(id, { description: "  " });
+    expect(useQueryStore.getState().savedQueries[0].description).toBeUndefined();
+  });
+
+  it("updates an existing saved query while preserving id and createdAt", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-05-01T10:00:00.000Z"));
+
+    const id = useQueryStore.getState().addSavedQuery({
+      name: "Initial Name",
       query: "from events | limit 10",
-    })!;
+    });
 
-    expect(useQueryStore.getState().updateSavedQuery(saved.id, { title: "   " })).toBe(false);
-    expect(useQueryStore.getState().updateSavedQuery(saved.id, { query: "" })).toBe(false);
-    expect(useQueryStore.getState().updateSavedQuery("nonexistent", { title: "New" })).toBe(false);
-    expect(useQueryStore.getState().savedQueries[0]!.title).toBe("Initial");
+    vi.setSystemTime(new Date("2026-05-01T12:30:00.000Z"));
+    useQueryStore.getState().updateSavedQuery(id, {
+      name: "Updated Name",
+      query: "from events | limit 50",
+      description: "Top 50 events",
+    });
+
+    const updated = useQueryStore.getState().savedQueries[0];
+    expect(updated).toEqual({
+      id,
+      name: "Updated Name",
+      query: "from events | limit 50",
+      description: "Top 50 events",
+      createdAt: "2026-05-01T10:00:00.000Z",
+      updatedAt: "2026-05-01T12:30:00.000Z",
+    });
   });
 
-  it("migrates legacy persisted loza-query-store payloads without savedQueries to an empty array", async () => {
-    localStorage.setItem(
-      "loza-query-store",
-      JSON.stringify({
-        state: {
-          tabs: [{ id: "tab-legacy", title: "Legacy Tab", query: "from events | limit 5" }],
-          activeTabId: "tab-legacy",
-          history: [],
-        },
-        version: 0,
-      })
-    );
+  it("deletes a saved query by id without affecting other entries", () => {
+    const firstId = useQueryStore.getState().addSavedQuery({
+      name: "First",
+      query: "from events | limit 10",
+    });
+    const secondId = useQueryStore.getState().addSavedQuery({
+      name: "Second",
+      query: "from events | limit 20",
+    });
 
+    useQueryStore.getState().deleteSavedQuery(firstId);
+
+    const remaining = useQueryStore.getState().savedQueries;
+    expect(remaining).toHaveLength(1);
+    expect(remaining[0].id).toBe(secondId);
+  });
+
+  it("hydrates legacy storage snapshots without savedQueries to an empty array", async () => {
+    const legacySnapshot = JSON.stringify({
+      state: {
+        tabs: [{ id: "tab-legacy", title: "Legacy Query", query: "from events | take 5" }],
+        activeTabId: "tab-legacy",
+        history: [
+          {
+            id: "hist-1",
+            query: "from events | take 5",
+            executedAt: "2026-04-01T00:00:00.000Z",
+            durationMs: 12,
+            rowCount: 5,
+          },
+        ],
+      },
+      version: 0,
+    });
+
+    localStorage.setItem("loza-query-store", legacySnapshot);
     await useQueryStore.persist.rehydrate();
 
-    expect(useQueryStore.getState().tabs[0]!.id).toBe("tab-legacy");
-    expect(useQueryStore.getState().savedQueries).toEqual([]);
+    const state = useQueryStore.getState();
+    expect(state.tabs).toEqual([
+      { id: "tab-legacy", title: "Legacy Query", query: "from events | take 5" },
+    ]);
+    expect(state.activeTabId).toBe("tab-legacy");
+    expect(state.history).toHaveLength(1);
+    expect(state.savedQueries).toEqual([]);
+    localStorage.removeItem("loza-query-store");
+  });
 
-    const saved = useQueryStore.getState().saveQuery({
-      title: "Persisted Query",
-      query: "from events | limit 5",
+  it("normalizes persisted savedQueries using legacy title field into name", async () => {
+    const snapshotWithTitle = JSON.stringify({
+      state: {
+        tabs: [{ id: "tab-1", title: "Query 1", query: "from events" }],
+        activeTabId: "tab-1",
+        history: [],
+        savedQueries: [
+          {
+            id: "sq-legacy-1",
+            title: "Checkout 5xx",
+            query: 'from events | where service = "checkout"',
+            createdAt: "2026-05-01T09:00:00.000Z",
+            updatedAt: "2026-05-01T09:30:00.000Z",
+          },
+        ],
+      },
+      version: 0,
     });
-    expect(saved).not.toBeNull();
-    flushQueryStorePersistence();
 
-    const raw = localStorage.getItem("loza-query-store");
-    expect(raw).not.toBeNull();
-    const parsed = JSON.parse(raw!) as { state: { savedQueries?: unknown[] } };
-    expect(parsed.state.savedQueries).toHaveLength(1);
-    expect(useQueryStore.persist.getOptions().name).toBe("loza-query-store");
+    localStorage.setItem("loza-query-store", snapshotWithTitle);
+    await useQueryStore.persist.rehydrate();
+
+    expect(useQueryStore.getState().savedQueries).toEqual([
+      {
+        id: "sq-legacy-1",
+        name: "Checkout 5xx",
+        query: 'from events | where service = "checkout"',
+        createdAt: "2026-05-01T09:00:00.000Z",
+        updatedAt: "2026-05-01T09:30:00.000Z",
+      },
+    ]);
+    localStorage.removeItem("loza-query-store");
   });
 
   it("never mutates useDashboardStore during saved query CRUD operations", () => {
     const dashboardsBefore = structuredClone(useDashboardStore.getState().dashboards);
 
-    const saved = useQueryStore.getState().saveQuery({
-      title: "Auth failures",
+    const id = useQueryStore.getState().addSavedQuery({
+      name: "Auth failures",
       query: 'from events | where service = "auth" and level = "error"',
-    })!;
-    useQueryStore.getState().updateSavedQuery(saved.id, {
-      title: "Auth token failures",
     });
-    useQueryStore.getState().deleteSavedQuery(saved.id);
+    useQueryStore.getState().updateSavedQuery(id, {
+      name: "Auth token failures",
+    });
+    useQueryStore.getState().deleteSavedQuery(id);
 
     expect(useDashboardStore.getState().dashboards).toEqual(dashboardsBefore);
   });

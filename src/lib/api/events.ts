@@ -6,7 +6,7 @@ import type {
   DatabaseConnectionTestResult,
   DatabaseQueryResult,
 } from "@/types/api";
-import { lqlStringLiteral } from "@/lib/lql/query-contract";
+import { lqlStringLiteral, requireLqlDuration } from "@/lib/lql/query-contract";
 import {
   buildErrorGroupsLql,
   buildErrorOccurrencesLql,
@@ -14,6 +14,13 @@ import {
   type NormalizedErrorGroup,
 } from "@/lib/errors/error-groups";
 import { normalizeLozaEvent, normalizeQueryRow } from "@/lib/events/normalize";
+import {
+  DEFAULT_TIME_RANGE,
+  getTimeRangeBin,
+  isValidAbsoluteRange,
+  parseUtcInput,
+  type TimeRange,
+} from "@/lib/time-range";
 
 export { normalizeLozaEvent, normalizeQueryRow };
 
@@ -260,14 +267,62 @@ export async function getServiceEvents(service: string, limit = 100, signal?: Ab
   );
 }
 
-export async function getErrorEvents(limit = 100, signal?: AbortSignal): Promise<QueryResult> {
+function isAbortSignal(value: unknown): value is AbortSignal {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "aborted" in value &&
+    typeof (value as AbortSignal).addEventListener === "function"
+  );
+}
+
+function buildTimeRangeClause(
+  timeRange?: TimeRange | string,
+): { clause: string; parameters: Record<string, LqlQueryValue> } {
+  if (!timeRange) {
+    return { clause: "", parameters: {} };
+  }
+  if (typeof timeRange === "string") {
+    return {
+      clause: ` | where timestamp >= ago(${requireLqlDuration(timeRange)})`,
+      parameters: {},
+    };
+  }
+  if (timeRange.type === "relative") {
+    return {
+      clause: ` | where timestamp >= ago(${requireLqlDuration(timeRange.preset)})`,
+      parameters: {},
+    };
+  }
+  if (!isValidAbsoluteRange(timeRange.from, timeRange.to)) {
+    throw new Error("Absolute time range start must precede end");
+  }
+  const fromIso = parseUtcInput(timeRange.from)!;
+  const toIso = parseUtcInput(timeRange.to)!;
+  return {
+    clause: " | where timestamp >= $time_from and timestamp <= $time_to",
+    parameters: {
+      time_from: { type: "timestamp", value: fromIso },
+      time_to: { type: "timestamp", value: toIso },
+    },
+  };
+}
+
+export async function getErrorEvents(
+  limit = 100,
+  timeRangeOrSignal?: TimeRange | string | AbortSignal,
+  signal?: AbortSignal,
+): Promise<QueryResult> {
   const normalized = normalizeLimit(limit);
+  const resolvedSignal = isAbortSignal(timeRangeOrSignal) ? timeRangeOrSignal : signal;
+  const timeRange = isAbortSignal(timeRangeOrSignal) ? undefined : timeRangeOrSignal;
+  const { clause, parameters } = buildTimeRangeClause(timeRange);
   return queryLqlEvents(
-    `from events | where level = "error" or level = "fatal" | sort timestamp desc | take ${normalized}`,
-    {},
+    `from events${clause} | where level = "error" or level = "fatal" | sort timestamp desc | take ${normalized}`,
+    parameters,
     normalized,
     undefined,
-    signal
+    resolvedSignal
   );
 }
 
@@ -312,37 +367,78 @@ export async function getRecentEvents(limit = 50, signal?: AbortSignal): Promise
   );
 }
 
-export async function getEventsOverTime(intervalMinutes = 5, hours = 24, signal?: AbortSignal): Promise<QueryResult> {
-  const interval = normalizePositive(intervalMinutes, 5, 1440);
-  const normalizedHours = normalizePositive(hours, 24, 720);
+export async function getEventsOverTime(
+  timeRangeOrInterval: TimeRange | string | number = DEFAULT_TIME_RANGE,
+  binSizeOrHours?: string | number | AbortSignal,
+  signal?: AbortSignal,
+): Promise<QueryResult> {
+  let resolvedSignal = signal;
+  let resolvedTimeRange: TimeRange | string;
+  let validatedBin: string;
+
+  if (typeof timeRangeOrInterval === "number") {
+    const interval = normalizePositive(timeRangeOrInterval, 5, 1440);
+    const normalizedHours =
+      typeof binSizeOrHours === "number" ? normalizePositive(binSizeOrHours, 24, 720) : 24;
+    if (isAbortSignal(binSizeOrHours)) {
+      resolvedSignal = binSizeOrHours;
+    }
+    resolvedTimeRange = `${normalizedHours}h`;
+    validatedBin = `${interval}m`;
+  } else {
+    resolvedTimeRange = timeRangeOrInterval;
+    if (isAbortSignal(binSizeOrHours)) {
+      resolvedSignal = binSizeOrHours;
+      validatedBin = getTimeRangeBin(resolvedTimeRange);
+    } else {
+      const binSize = typeof binSizeOrHours === "string" ? binSizeOrHours : undefined;
+      validatedBin = binSize ? requireLqlDuration(binSize) : getTimeRangeBin(resolvedTimeRange);
+    }
+  }
+
+  const { clause, parameters } = buildTimeRangeClause(resolvedTimeRange);
   return queryLqlEvents(
-    `from events | where timestamp >= ago(${normalizedHours}h) | summarize event_count = count() by bin(timestamp, ${interval}m) | sort bin asc`,
-    {},
+    `from events${clause} | summarize event_count = count() by bin(timestamp, ${validatedBin}) | sort bin asc`,
+    parameters,
     1000,
     undefined,
-    signal
+    resolvedSignal
   );
 }
 
-export async function getTopServices(limit = 10, signal?: AbortSignal): Promise<QueryResult> {
+export async function getTopServices(
+  limit = 10,
+  timeRangeOrSignal?: TimeRange | string | AbortSignal,
+  signal?: AbortSignal,
+): Promise<QueryResult> {
   const normalized = normalizePositive(limit, 10, 100);
+  const resolvedSignal = isAbortSignal(timeRangeOrSignal) ? timeRangeOrSignal : signal;
+  const timeRange = isAbortSignal(timeRangeOrSignal) ? undefined : timeRangeOrSignal;
+  const { clause, parameters } = buildTimeRangeClause(timeRange);
   return queryLqlEvents(
-    `from events | summarize event_count = count() by service | sort event_count desc | take ${normalized}`,
-    {},
+    `from events${clause} | summarize event_count = count() by service | sort event_count desc | take ${normalized}`,
+    parameters,
     normalized,
     undefined,
-    signal
+    resolvedSignal
   );
 }
 
-export async function getTopErrors(limit = 10, signal?: AbortSignal): Promise<QueryResult> {
+export async function getTopErrors(
+  limit = 10,
+  timeRangeOrSignal?: TimeRange | string | AbortSignal,
+  signal?: AbortSignal,
+): Promise<QueryResult> {
   const normalized = normalizePositive(limit, 10, 100);
+  const resolvedSignal = isAbortSignal(timeRangeOrSignal) ? timeRangeOrSignal : signal;
+  const timeRange = isAbortSignal(timeRangeOrSignal) ? undefined : timeRangeOrSignal;
+  const { clause, parameters } = buildTimeRangeClause(timeRange);
   return queryLqlEvents(
-    `from events | where level = "error" or level = "fatal" | summarize event_count = count() by error.type | sort event_count desc | take ${normalized}`,
-    {},
+    `from events${clause} | where level = "error" or level = "fatal" | summarize event_count = count() by error.type | sort event_count desc | take ${normalized}`,
+    parameters,
     normalized,
     undefined,
-    signal
+    resolvedSignal
   );
 }
 

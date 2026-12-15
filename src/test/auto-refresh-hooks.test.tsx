@@ -48,7 +48,7 @@ function RecentEventsProbe() {
   return null;
 }
 function EventsOverTimeProbe() {
-  useEventsOverTime(5, 24);
+  useEventsOverTime("1h");
   return null;
 }
 function TopServicesProbe() {
