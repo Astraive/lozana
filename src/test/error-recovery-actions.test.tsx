@@ -62,13 +62,18 @@ vi.mock("@/components/live/LiveTailView", () => ({
   LiveTailView: () => <div>Mock live tail</div>,
 }));
 
-vi.mock("@/stores/app.store", () => ({
-  useAppStore: () => ({
+vi.mock("@/stores/app.store", () => {
+  const state = {
     collectorUrl: "http://localhost:9308",
     activeCollector: "",
     activeEnvironment: "all",
-  }),
-}));
+    timeRange: { type: "relative" as const, preset: "1h" as const },
+  };
+  return {
+    useAppStore: (selector?: (s: typeof state) => unknown) =>
+      typeof selector === "function" ? selector(state) : state,
+  };
+});
 
 vi.mock("recharts", () => ({
   ResponsiveContainer: () => null,

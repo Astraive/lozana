@@ -14,6 +14,7 @@ import { SpanDetailPanel } from "@/components/traces/SpanDetailPanel";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { AsyncStateCard } from "@/components/ui/async-state-card";
 import {
   Search,
   GitBranch,
@@ -301,7 +302,7 @@ export default function TracesPage() {
   );
 
   return (
-    <div className="flex flex-col h-[calc(100vh-4rem)] space-y-3 pb-2">
+    <div className="flex flex-col h-[calc(100vh-8.75rem)] lg:h-[calc(100vh-6rem)] space-y-3 pb-2">
       {/* Header & Quick Trace ID Lookup */}
       <div className="flex items-center justify-between gap-4 border-b border-border pb-3">
         <div className="flex items-center gap-3">
@@ -641,30 +642,37 @@ export default function TracesPage() {
             )}
           </div>
         ) : traceQuery.isLoading ? (
-          <div className="h-full flex flex-col items-center justify-center space-y-3">
-            <RefreshCw className="h-8 w-8 animate-spin text-primary" />
-            <span className="text-xs text-muted-foreground font-mono">
-              Reconstructing trace waterfall...
-            </span>
-          </div>
+          <AsyncStateCard
+            variant="inline"
+            state="loading"
+            icon={<RefreshCw className="h-8 w-8 animate-spin text-primary" />}
+            title="Reconstructing trace waterfall..."
+            className="h-full"
+            titleClassName="text-xs font-mono"
+          />
         ) : traceQuery.isError ? (
-          <div className="h-full flex flex-col items-center justify-center space-y-3 text-destructive p-6">
-            <AlertTriangle className="h-10 w-10" />
-            <p className="text-sm font-semibold">Failed to fetch trace events</p>
-            <p className="text-xs font-mono text-muted-foreground">
-              {traceQuery.error?.message || "Unexpected error while loading trace"}
-            </p>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => traceQuery.refetch?.()}
-              className="h-8 text-xs gap-1.5"
-            >
-              <RefreshCw className="h-3.5 w-3.5" />
-              Retry
-            </Button>
-          </div>
+          <AsyncStateCard
+            variant="inline"
+            state="error"
+            icon={<AlertTriangle className="h-10 w-10 text-destructive" />}
+            title="Failed to fetch trace events"
+            description={traceQuery.error?.message || "Unexpected error while loading trace"}
+            action={
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => traceQuery.refetch?.()}
+                className="h-8 text-xs gap-1.5"
+              >
+                <RefreshCw aria-hidden="true" className="h-3.5 w-3.5" />
+                Retry
+              </Button>
+            }
+            className="h-full p-6 text-destructive"
+            titleClassName="text-destructive"
+            descriptionClassName="font-mono"
+          />
         ) : !events || events.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center space-y-2 text-center p-6">
             <GitBranch className="h-10 w-10 text-muted-foreground/40" />
