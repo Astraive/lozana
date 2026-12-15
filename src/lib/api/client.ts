@@ -453,6 +453,19 @@ export async function postCortexJSON<T>(path: string, body: unknown, init?: Requ
   });
 }
 
+export async function putCortexJSON<T>(path: string, body: unknown): Promise<T> {
+  return fetchCortexJSON<T>(path, {
+    method: "PUT",
+    body: JSON.stringify(body),
+  });
+}
+
+export async function deleteCortexJSON<T>(path: string): Promise<T> {
+  return fetchCortexJSON<T>(path, {
+    method: "DELETE",
+  });
+}
+
 export async function testCollectorConnection(
   optionsOrUrl?: string | CollectorConnectionTestOptions,
   extraOptions?: CollectorConnectionTestOptions
