@@ -146,9 +146,11 @@ describe("Async status and alert regions across pages", () => {
       </MemoryRouter>
     );
 
-    const status = screen.getByRole("status");
-    expect(status.textContent).toContain("25ms");
-    expect(status.textContent).toContain("1 rows");
+    const statuses = screen.getAllByRole("status");
+    const metricsStatus = statuses.find(
+      (el) => el.textContent?.includes("25ms") && el.textContent?.includes("1 rows")
+    );
+    expect(metricsStatus).toBeDefined();
 
     mockUseQueryEvents.mockReturnValue({
       data: undefined,
