@@ -53,6 +53,7 @@ export default defineConfig(({ mode }) => {
         "/health": collectorProxy(),
         "/tail": collectorProxy(),
         "/ws/tail": collectorProxy({ ws: true }),
+        "/ws/ticket": collectorProxy(),
         "/events": collectorProxy(),
         "/sinks": collectorProxy(),
         "/dlq": collectorProxy(),

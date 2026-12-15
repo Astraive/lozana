@@ -86,11 +86,41 @@ vi.mock("@/lib/hooks", () => ({
       ],
     },
   }),
+  useErrorGroups: () => ({
+    isLoading: false,
+    isError: false,
+    error: null,
+    data: {
+      rows: [
+        {
+          service: "api",
+          "error.type": "TimeoutError",
+          "error.code": "ERR_504",
+          event_count: 12,
+          first_seen: "2026-01-01T00:00:00Z",
+          last_seen: "2026-01-01T01:00:00Z",
+          sample_message: "Upstream timed out",
+        },
+      ],
+    },
+  }),
+  useErrorOccurrences: () => ({
+    isLoading: false,
+    isError: false,
+    error: null,
+    data: { rows: [] },
+  }),
   useDistinctServices: () => ({
     isLoading: false,
     isError: false,
     error: null,
     data: ["api", "payments"],
+  }),
+  useDistinctEnvironments: () => ({
+    isLoading: false,
+    isError: false,
+    error: null,
+    data: ["production", "staging"],
   }),
   useIncidentsList: () => ({
     isLoading: false,
@@ -139,6 +169,7 @@ const { reconstructIncidentMock, getIncidentGraphMock } = vi.hoisted(() => ({
 vi.mock("@/lib/api/cortex", () => ({
   reconstructIncident: reconstructIncidentMock,
   getIncidentGraph: getIncidentGraphMock,
+  getIncidentsList: vi.fn().mockResolvedValue({ incidents: [], total: 0 }),
   submitRemediationFeedback: vi.fn().mockResolvedValue({}),
 }));
 
@@ -468,9 +499,9 @@ describe("Page heading outlines and dynamic titles", () => {
 
     await waitFor(() => {
       expect(screen.getByText("Database Connection Pool Exhausted")).toBeTruthy();
+      expect(document.title).toBe("Database Connection Pool Exhausted - Incidents - Lozana");
     });
 
-    expect(document.title).toBe("Database Connection Pool Exhausted - Incidents - Lozana");
     assertValidHeadingOutline(container);
     expect(container.querySelector("h1")?.textContent).toBe("Cortex Autonomous RCA");
     expect(container.querySelector("h2")?.textContent).toBe("Database Connection Pool Exhausted");
