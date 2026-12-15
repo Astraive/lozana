@@ -203,10 +203,10 @@ describe("Trace builder and SpanDetailPanel with canonical and legacy fixtures",
       <SpanDetailPanel span={child} open={true} onOpenChange={() => {}} />
     );
     expect(screen.getByText("Steps (2)")).toBeTruthy();
-    expect(screen.getByText("sp-root-1")).toBeTruthy();
-    fireEvent.click(screen.getByRole("tab", { name: "Error" }));
     expect(screen.getByText("GatewayTimeoutError")).toBeTruthy();
     expect(screen.getByText("Upstream stripe gateway timed out")).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
+    expect(screen.getByText("sp-root-1")).toBeTruthy();
   });
 });
 

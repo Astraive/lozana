@@ -1,6 +1,7 @@
 import { useState, useMemo, useEffect, useRef, useId } from "react";
 import { useNavigate } from "react-router-dom";
 import { useInfiniteErrorEvents, useErrorKpiSummary } from "@/lib/hooks";
+import { useAppStore } from "@/stores/app.store";
 import { errorMessage, formatHealthMetric } from "@/lib/page-logic";
 import { writeTextWithFeedback } from "@/lib/clipboard";
 import { Card, CardContent } from "@/components/ui/card";
@@ -71,8 +72,9 @@ export default function ErrorsPage() {
     };
   }, []);
 
-  const errorQuery = useInfiniteErrorEvents(100);
-  const summaryQuery = useErrorKpiSummary();
+  const timeRange = useAppStore((s) => s.timeRange);
+  const errorQuery = useInfiniteErrorEvents(100, timeRange);
+  const summaryQuery = useErrorKpiSummary(timeRange);
 
   const pages = errorQuery.data?.pages;
   const rows = useMemo(

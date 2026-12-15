@@ -14,6 +14,22 @@ vi.mock("sonner", () => ({
   },
 }));
 
+vi.mock("@monaco-editor/react", () => ({
+  default: ({
+    value,
+    onChange,
+  }: {
+    value?: string;
+    onChange?: (value: string) => void;
+  }) => (
+    <textarea
+      aria-label="LQL Query"
+      value={value}
+      onChange={(event) => onChange?.(event.target.value)}
+    />
+  ),
+}));
+
 import QueriesPage from "@/pages/queries";
 import { useDashboardStore } from "@/stores/dashboard.store";
 import { useSavedQueriesStore } from "@/stores/saved-queries.store";
