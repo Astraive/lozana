@@ -16,16 +16,17 @@ import {
 } from "@/lib/lql/diagnostics";
 import { resolveMetricValue } from "@/lib/timeseries-data";
 import {
+  applyTimeRangeToLql,
   buildLqlWhere,
   insertLqlWhereStage,
   applyLqlGroupByStage,
   extractLqlQueryChips,
   removeLqlStageAt,
   clearLqlFilterAndGroupStages,
-  applyTimeRangeToLql,
 } from "@/lib/lql/query-contract";
 import { DiagnosticsPanel } from "@/components/lql/DiagnosticsPanel";
 import { LqlEditor } from "@/components/lql/LqlEditor";
+import { SaveQueryDialog } from "@/components/lql/SaveQueryDialog";
 import {
   parseTimeRangeFromSearchParams,
   timeRangeEquals,
@@ -37,7 +38,6 @@ import { AutoRefreshControl } from "@/components/common/AutoRefreshControl";
 import { VisualQueryBuilder } from "@/components/lql/VisualQueryBuilder";
 import { QuerySnippetsDrawer } from "@/components/lql/QuerySnippetsDrawer";
 import { QueryHistoryDrawer } from "@/components/lql/QueryHistoryDrawer";
-import { SaveQueryDialog } from "@/components/lql/SaveQueryDialog";
 import { FacetSidebar } from "@/components/explorer/FacetSidebar";
 import { EventDataGrid, getStableRowKey } from "@/components/explorer/EventDataGrid";
 import { EventDetailDrawer } from "@/components/explorer/EventDetailDrawer";
@@ -50,6 +50,7 @@ import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { ToggleButton } from "@/components/ui/toggle-button";
 import { Select } from "@/components/ui/select";
+import { LiveStatus } from "@/components/ui/live-status";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import {
@@ -162,7 +163,6 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
       controller.abort();
     };
   }, []);
-
   // Synchronize global time range with URL search params without remounting Monaco.
   // Reads live store state via getState() so React StrictMode double-effects remain idempotent.
   useEffect(() => {
@@ -527,7 +527,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
       <Tabs
         value={activeTabId}
         onValueChange={setActiveTabId}
-        className="flex flex-col min-h-[calc(100vh-4rem)] lg:h-[calc(100vh-4rem)] space-y-3 min-w-0"
+        className="flex flex-col min-h-[calc(100vh-8.75rem)] lg:h-[calc(100vh-8.75rem)] space-y-3 min-w-0"
       >
       {/* Top Header & Tab Bar */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-border pb-2 px-1">
@@ -598,6 +598,16 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
           <Button
             variant="outline"
             size="sm"
+            onClick={() => setSaveDialogOpen(true)}
+            className="h-7 text-xs gap-1.5"
+          >
+            <Bookmark className="h-3.5 w-3.5 text-primary" />
+            Save Query
+          </Button>
+
+          <Button
+            variant="outline"
+            size="sm"
             onClick={() => setSnippetsOpen(true)}
             className="h-7 text-xs gap-1.5"
           >
@@ -613,16 +623,6 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
           >
             <History className="h-3.5 w-3.5" />
             History
-          </Button>
-
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setSaveDialogOpen(true)}
-            className="h-7 text-xs gap-1.5"
-          >
-            <Bookmark className="h-3.5 w-3.5 text-primary" />
-            Save Query
           </Button>
 
           {diffEvents.length > 0 && (
@@ -702,9 +702,9 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                   className="h-8 gap-1.5 bg-primary text-primary-foreground font-semibold shrink-0"
                 >
                   {queryResult.isLoading ? (
-                    <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                    <RefreshCw aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
                   ) : (
-                    <Play className="h-3.5 w-3.5 fill-current" />
+                    <Play aria-hidden="true" className="h-3.5 w-3.5 fill-current" />
                   )}
                   {queryResult.isLoading ? "Running..." : "Run LQL"}
                 </Button>
@@ -731,15 +731,18 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                 </span>
               </div>
 
-              <div className="flex items-center gap-3 text-xs text-muted-foreground shrink-0">
+              <LiveStatus busy={queryResult.isLoading} className="flex items-center gap-3 text-xs text-muted-foreground shrink-0">
+                {queryResult.isLoading && (
+                  <span className="sr-only">Running LQL query...</span>
+                )}
                 {queryResult.data?.duration_ms !== undefined && (
                   <div className="flex items-center gap-1 font-mono">
-                    <Zap className="h-3.5 w-3.5 text-warning" />
+                    <Zap aria-hidden="true" className="h-3.5 w-3.5 text-warning" />
                     <span>{queryResult.data.duration_ms}ms</span>
                   </div>
                 )}
                 <span className="font-mono">{rows.length} rows</span>
-              </div>
+              </LiveStatus>
             </div>
           </CardContent>
         </Card>

@@ -1,6 +1,7 @@
 import { useState, useMemo, useEffect, useRef, useId } from "react";
 import { useNavigate } from "react-router-dom";
 import { useErrorEvents } from "@/lib/hooks";
+import { useAppStore } from "@/stores/app.store";
 import { errorMessage, formatHealthMetric } from "@/lib/page-logic";
 import { writeTextWithFeedback } from "@/lib/clipboard";
 import { Card, CardContent } from "@/components/ui/card";
@@ -58,7 +59,8 @@ export default function ErrorsPage() {
     };
   }, []);
 
-  const errorQuery = useErrorEvents(100);
+  const timeRange = useAppStore((s) => s.timeRange);
+  const errorQuery = useErrorEvents(100, timeRange);
   const rows = errorQuery.data?.rows ?? EMPTY_ROWS;
   const metricsUnavailable = errorQuery.isLoading || errorQuery.isError;
 

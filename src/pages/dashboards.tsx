@@ -147,12 +147,18 @@ export default function DashboardsPage() {
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const [newTitle, setNewTitle] = useState("");
   const [newDescription, setNewDescription] = useState("");
+  const [titleError, setTitleError] = useState<string | undefined>();
   const [importJson, setImportJson] = useState("");
+  const [importError, setImportError] = useState<string | undefined>();
   const [newPanelOpen, setNewPanelOpen] = useState(false);
   const [editingPanel, setEditingPanel] = useState<Panel | null>(null);
 
   const handleCreateDashboard = () => {
-    if (!newTitle.trim()) return;
+    if (!newTitle.trim()) {
+      setTitleError("Enter a dashboard title before creating a dashboard.");
+      return;
+    }
+    setTitleError(undefined);
     addDashboard({
       title: newTitle.trim(),
       description: newDescription.trim(),
@@ -177,14 +183,25 @@ export default function DashboardsPage() {
   };
 
   const handleImportDashboard = () => {
+    if (!importJson.trim()) {
+      const message =
+        'Paste a valid Lozana dashboard JSON object (containing "title" and "panels") before importing.';
+      setImportError(message);
+      toast.error(message);
+      return;
+    }
     try {
       const imported = importDashboardJson(importJson);
       addDashboard(imported);
       setImportJson("");
+      setImportError(undefined);
       setImportOpen(false);
       toast.success(`Imported dashboard: ${imported.title}`);
     } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : "Invalid JSON format");
+      const detail = err instanceof Error ? err.message : "Invalid JSON format";
+      const message = `${detail}. Paste a valid exported Lozana dashboard JSON object with "title" and "panels".`;
+      setImportError(message);
+      toast.error(detail);
     }
   };
 
@@ -376,11 +393,17 @@ export default function DashboardsPage() {
       <DashboardGrid dashboard={activeDashboard} />
 
       {/* Create Dashboard Modal */}
-      <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+      <Dialog
+        open={createOpen}
+        onOpenChange={(open) => {
+          setCreateOpen(open);
+          if (!open) setTitleError(undefined);
+        }}
+      >
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle className="text-base flex items-center gap-2">
-              <Plus className="h-4 w-4 text-primary" />
+              <Plus aria-hidden="true" className="h-4 w-4 text-primary" />
               Create Custom Dashboard
             </DialogTitle>
             <DialogDescription className="text-xs">
@@ -390,12 +413,17 @@ export default function DashboardsPage() {
           <div className="space-y-3 pt-2">
             <FormField
               label="Title"
+              error={titleError}
+              required
               className="space-y-1"
               labelClassName="text-xs font-semibold text-muted-foreground uppercase"
             >
               <Input
                 value={newTitle}
-                onChange={(e) => setNewTitle(e.target.value)}
+                onChange={(e) => {
+                  setNewTitle(e.target.value);
+                  if (titleError) setTitleError(undefined);
+                }}
                 placeholder="e.g. Payments & Checkout Reliability"
                 className="text-xs"
               />
@@ -425,11 +453,17 @@ export default function DashboardsPage() {
       </Dialog>
 
       {/* Import Dashboard Modal */}
-      <Dialog open={importOpen} onOpenChange={setImportOpen}>
+      <Dialog
+        open={importOpen}
+        onOpenChange={(open) => {
+          setImportOpen(open);
+          if (!open) setImportError(undefined);
+        }}
+      >
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
             <DialogTitle className="text-base flex items-center gap-2">
-              <Upload className="h-4 w-4 text-primary" />
+              <Upload aria-hidden="true" className="h-4 w-4 text-primary" />
               Import Dashboard JSON
             </DialogTitle>
             <DialogDescription className="text-xs">
@@ -437,12 +471,23 @@ export default function DashboardsPage() {
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3 pt-2">
-            <Textarea
-              value={importJson}
-              onChange={(e) => setImportJson(e.target.value)}
-              placeholder="Paste JSON here..."
-              className="font-mono text-xs h-48"
-            />
+            <FormField
+              label="Dashboard JSON"
+              error={importError}
+              required
+              className="space-y-1"
+              labelClassName="font-semibold"
+            >
+              <Textarea
+                value={importJson}
+                onChange={(e) => {
+                  setImportJson(e.target.value);
+                  if (importError) setImportError(undefined);
+                }}
+                placeholder="Paste JSON here..."
+                className="font-mono text-xs h-48"
+              />
+            </FormField>
             <div className="flex justify-end gap-2 pt-2">
               <Button variant="outline" size="sm" onClick={() => setImportOpen(false)} className="text-xs">
                 Cancel
