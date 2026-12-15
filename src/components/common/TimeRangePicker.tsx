@@ -153,6 +153,7 @@ export function TimeRangePicker({ value, onChange, className }: TimeRangePickerP
         ref={triggerRef}
         type="button"
         role="combobox"
+        aria-label="Time range"
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={listboxId}
