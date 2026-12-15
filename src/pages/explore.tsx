@@ -16,13 +16,13 @@ import {
 } from "@/lib/lql/diagnostics";
 import { resolveMetricValue } from "@/lib/timeseries-data";
 import {
+  applyTimeRangeToLql,
   buildLqlWhere,
   insertLqlWhereStage,
   applyLqlGroupByStage,
   extractLqlQueryChips,
   removeLqlStageAt,
   clearLqlFilterAndGroupStages,
-  applyTimeRangeToLql,
 } from "@/lib/lql/query-contract";
 import { DiagnosticsPanel } from "@/components/lql/DiagnosticsPanel";
 import { LqlEditor } from "@/components/lql/LqlEditor";
@@ -160,7 +160,6 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
       controller.abort();
     };
   }, []);
-
   // Synchronize global time range with URL search params without remounting Monaco.
   // Reads live store state via getState() so React StrictMode double-effects remain idempotent.
   useEffect(() => {
@@ -525,7 +524,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
       <Tabs
         value={activeTabId}
         onValueChange={setActiveTabId}
-        className="flex flex-col min-h-[calc(100vh-4rem)] lg:h-[calc(100vh-4rem)] space-y-3 min-w-0"
+        className="flex flex-col min-h-[calc(100vh-8.75rem)] lg:h-[calc(100vh-8.75rem)] space-y-3 min-w-0"
       >
       {/* Top Header & Tab Bar */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-border pb-2 px-1">

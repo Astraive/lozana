@@ -302,7 +302,7 @@ export default function TracesPage() {
   );
 
   return (
-    <div className="flex flex-col h-[calc(100vh-4rem)] space-y-3 pb-2">
+    <div className="flex flex-col h-[calc(100vh-8.75rem)] lg:h-[calc(100vh-6rem)] space-y-3 pb-2">
       {/* Header & Quick Trace ID Lookup */}
       <div className="flex items-center justify-between gap-4 border-b border-border pb-3">
         <div className="flex items-center gap-3">

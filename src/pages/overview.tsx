@@ -2,6 +2,8 @@ import { useMemo } from "react";
 import { useCollectorHealth, useTopServices, useTopErrors, useErrorSummary, useEventsOverTime } from "@/lib/hooks";
 import { formatMetricValue } from "@/lib/format";
 import { errorMessage, isSinkHealthy, sinkStatus } from "@/lib/page-logic";
+import { getTimeRangeBin, getTimeRangeLabel } from "@/lib/time-range";
+import { useAppStore } from "@/stores/app.store";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { LiveStatus } from "@/components/ui/live-status";
@@ -163,11 +165,15 @@ function ChartTooltip({ active, payload, label }: { active?: boolean; payload?: 
 /* -- Page ------------------------------------------------------------------ */
 
 export default function OverviewPage() {
+  const timeRange = useAppStore((s) => s.timeRange);
+  const timeRangeLabel = getTimeRangeLabel(timeRange);
+  const binIntervalLabel = getTimeRangeBin(timeRange);
+
   const health = useCollectorHealth();
-  const services = useTopServices(8);
-  const errors = useTopErrors(8);
+  const services = useTopServices(8, timeRange);
+  const errors = useTopErrors(8, timeRange);
   const errorSummary = useErrorSummary();
-  const eventsOverTime = useEventsOverTime(5, 24);
+  const eventsOverTime = useEventsOverTime(timeRange);
 
   const totalEvents = health.data?.events_ingested ?? 0;
   const accepted = health.data?.events_accepted ?? 0;
@@ -326,11 +332,11 @@ export default function OverviewPage() {
             <div className="flex items-center justify-between">
               <CardTitle as="h2" className="text-sm font-medium flex items-center gap-2">
                 <TrendingUp className="h-4 w-4 text-primary" />
-                Event Volume (24h)
+                Event Volume ({timeRangeLabel})
               </CardTitle>
               <div className="flex items-center gap-2 text-xs text-muted-foreground">
                 <Clock className="h-3 w-3" />
-                5m intervals
+                {binIntervalLabel} intervals
               </div>
             </div>
           </CardHeader>
