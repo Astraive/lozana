@@ -380,9 +380,13 @@ test.describe(`Lozana live E2E suite (${MODE} mode)`, () => {
     assertGuardsClean(guards, "/explore");
 
     // ── Route 4: /traces ────────────────────────────────────────────────────
-    const tracesLqlPromise = page.waitForResponse(
-      (res) => new URL(res.url()).pathname.endsWith("/lql/query") && res.status() === 200
-    );
+    const tracesLqlPromise = page.waitForResponse((res) => {
+      if (!new URL(res.url()).pathname.endsWith("/lql/query") || res.status() !== 200) {
+        return false;
+      }
+      const postData = res.request().postData() ?? "";
+      return postData.includes("trace_id");
+    });
     await page.goto("/traces");
     await expect(page).toHaveURL(/\/traces/);
     const tracesResp = await tracesLqlPromise;
@@ -406,7 +410,12 @@ test.describe(`Lozana live E2E suite (${MODE} mode)`, () => {
     const errorsResp = await errorsLqlPromise;
     const errorsJson = await errorsResp.json();
     expect(errorsJson.rows.length).toBeGreaterThanOrEqual(2);
-    await expect(page.getByText(/checkout_payment_failed|payments-svc/).first()).toBeVisible();
+    await expect(
+      page
+        .getByRole("region", { name: /Error groups/i })
+        .getByText(/checkout_payment_failed|payments-svc|PaymentGatewayTimeout/)
+        .first()
+    ).toBeVisible();
     await page.waitForLoadState("networkidle", { timeout: 10_000 }).catch(() => {});
     assertGuardsClean(guards, "/errors");
 
@@ -429,9 +438,15 @@ test.describe(`Lozana live E2E suite (${MODE} mode)`, () => {
       .first();
     if (!(await existingRunBtn.isVisible())) {
       await page.getByRole("button", { name: /Save Query/i }).first().click();
-      await page.getByLabel("Query Name").fill("E2E Recent Events");
-      await page.getByLabel("LQL Query").fill("from events | sort timestamp desc | take 10");
-      await page.getByRole("dialog").getByRole("button", { name: /Save Query/i }).click();
+      const dialog = page.getByRole("dialog");
+      await dialog.getByLabel("Query Name").fill("E2E Recent Events");
+      const lqlEditor = dialog
+        .getByLabel("LQL Query")
+        .or(dialog.getByRole("textbox", { name: "Editor content" }))
+        .first();
+      await lqlEditor.focus();
+      await page.keyboard.insertText("from events | sort timestamp desc | take 10");
+      await dialog.getByRole("button", { name: /Save Query/i }).click();
     }
     const runBtn = page
       .getByRole("link", { name: /Run/i })
@@ -478,13 +493,16 @@ test.describe(`Lozana live E2E suite (${MODE} mode)`, () => {
     await page.goto("/services");
     await expect(page).toHaveURL(/\/services/);
     await expect(page.getByRole("heading", { name: /Services & Topology Map/i })).toBeVisible();
-    await page.getByLabel("Topology root service").fill("checkout-api");
-    await page.locator("form").getByRole("button", { name: /Load topology/i }).click();
+    await page.getByRole("combobox", { name: "Root service" }).click();
+    const rootServiceInput = page.getByLabel("Filter or enter root service");
+    await rootServiceInput.fill("checkout-api");
+    await rootServiceInput.press("Enter");
+    await expect(page).toHaveURL(/\/services\?.*service=checkout-api/);
     if (CORTEX_URL) {
-      await expect(page.getByText("checkout-api")).toBeVisible();
+      await expect(page.getByText("checkout-api").first()).toBeVisible();
     } else {
       // Honest disconnected Cortex state when Cortex is absent.
-      await expect(page.getByText(/Failed|Unable|error|Cortex|Offline|fetch/i).first()).toBeVisible();
+      await expect(page.getByText(/Failed|Unable|error|Cortex|Offline|fetch|unavailable/i).first()).toBeVisible();
     }
     assertGuardsClean(servicesGuards, "/services");
   });
