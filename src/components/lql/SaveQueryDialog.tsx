@@ -3,7 +3,6 @@ import { Bookmark } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
 import {
   Dialog,
   DialogContent,
@@ -12,6 +11,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { LqlEditor } from "@/components/lql/LqlEditor";
 import {
   parseTagsInput,
   useSavedQueriesStore,
@@ -139,20 +139,22 @@ function SaveQueryForm({
       </div>
 
       <div className="space-y-1.5">
-        <label
-          htmlFor="saved-query-lql"
-          className="text-xs font-medium text-muted-foreground uppercase tracking-wider"
-        >
+        <label className="block text-xs font-medium text-muted-foreground uppercase tracking-wider">
           LQL Query
         </label>
-        <Textarea
-          id="saved-query-lql"
-          className="w-full h-24 bg-background font-mono text-sm resize-none"
-          placeholder='from events | where level = "error" | limit 10'
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          required
-        />
+        <div className="h-40 rounded-lg border border-border bg-background overflow-hidden focus-within:border-primary/60 focus-within:ring-1 focus-within:ring-primary/30">
+          <LqlEditor
+            height="100%"
+            className="h-full w-full"
+            value={query}
+            onChange={setQuery}
+            options={{
+              fontSize: 12.5,
+              lineNumbersMinChars: 3,
+              padding: { top: 8, bottom: 8 },
+            }}
+          />
+        </div>
       </div>
 
       <DialogFooter className="gap-2 pt-1">
@@ -182,10 +184,12 @@ export function SaveQueryDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="bg-card border-border">
+      <DialogContent className="bg-card border-border sm:max-w-[560px]">
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <Bookmark className="h-4 w-4 text-primary" />
+          <DialogTitle className="flex items-center gap-2.5">
+            <span className="inline-flex h-7 w-7 items-center justify-center rounded-md bg-primary/15 border border-primary/30 text-primary">
+              <Bookmark className="h-4 w-4" />
+            </span>
             {isEditing ? "Edit Saved Query" : "Save Query"}
           </DialogTitle>
           <DialogDescription>

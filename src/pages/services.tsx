@@ -8,9 +8,10 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { AsyncStateCard } from "@/components/ui/async-state-card";
 import {
-  Server,
   AlertCircle,
+  Server,
   Search,
   ArrowRight,
   Network,
@@ -229,34 +230,30 @@ export default function ServicesPage() {
           </CardContent>
         </Card>
       ) : graphQuery.isLoading ? (
-        <Card className="min-h-[420px] bg-card border-border">
-          <CardContent className="h-full min-h-[420px] flex flex-col items-center justify-center gap-3 text-muted-foreground">
-            <RefreshCw className="h-5 w-5 animate-spin" />
-            <p className="text-sm">Loading service topology from Cortex…</p>
-          </CardContent>
-        </Card>
+        <AsyncStateCard
+          state="loading"
+          icon={<RefreshCw className="h-5 w-5 animate-spin text-muted-foreground" />}
+          title="Loading service topology from Cortex…"
+          className="min-h-[420px]"
+          contentClassName="h-full min-h-[420px]"
+        />
       ) : graphQuery.error ? (
-        <Card className="min-h-[420px] bg-card border-destructive/40">
-          <CardContent
-            role="alert"
-            className="h-full min-h-[420px] flex flex-col items-center justify-center gap-3 text-center"
-          >
-            <AlertCircle className="h-7 w-7 text-destructive" />
-            <div>
-              <p className="text-sm font-semibold">Service topology unavailable</p>
-              <p className="mt-1 text-xs text-muted-foreground">
-                {errorMessage(
-                  graphQuery.error,
-                  "Cortex did not return a service graph for the active scope.",
-                )}
-              </p>
-            </div>
+        <AsyncStateCard
+          state="error"
+          title="Service topology unavailable"
+          description={errorMessage(
+            graphQuery.error,
+            "Cortex did not return a service graph for the active scope.",
+          )}
+          action={
             <Button variant="outline" size="sm" onClick={() => graphQuery.refetch()} className="gap-1.5">
-              <RefreshCw className="h-3.5 w-3.5" />
+              <RefreshCw aria-hidden="true" className="h-3.5 w-3.5" />
               Retry
             </Button>
-          </CardContent>
-        </Card>
+          }
+          className="min-h-[420px]"
+          contentClassName="h-full min-h-[420px]"
+        />
       ) : !graph || graph.nodes.length === 0 ? (
         <Card className="min-h-[420px] bg-card border-border">
           <CardContent className="h-full min-h-[420px] flex flex-col items-center justify-center gap-3 text-center">
