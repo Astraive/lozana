@@ -210,8 +210,14 @@ export function useExploreController({
   );
 
   const isError = queryResult.isError;
-  const rows: Record<string, unknown>[] = isError ? [] : (queryResult.data?.rows ?? []);
-  const columns: string[] = isError ? [] : (queryResult.data?.columns ?? []);
+  const rows: Record<string, unknown>[] = useMemo(
+    () => (isError ? [] : (queryResult.data?.rows ?? [])),
+    [isError, queryResult.data?.rows],
+  );
+  const columns: string[] = useMemo(
+    () => (isError ? [] : (queryResult.data?.columns ?? [])),
+    [isError, queryResult.data?.columns],
+  );
   const queryErrorDisplay = useMemo(
     () => resolveQueryError(queryResult.error),
     [queryResult.error],

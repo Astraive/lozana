@@ -1,7 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import {
   ChevronRight,
   ChevronDown,
@@ -10,22 +9,53 @@ import {
   AlertTriangle,
   Flame,
   Search,
+  X,
   ZoomIn,
   ZoomOut,
   RotateCcw,
-  X,
 } from "lucide-react";
 import type { TraceTree, TraceSpan } from "@/lib/traces/trace-builder";
+import {
+  clampZoomWindow,
+  filterTraceTree,
+  flattenVisibleSpans,
+  formatAxisTickMs,
+  formatSpanDuration,
+  getDurationLabelPlacement,
+  getIndentedPaddingPx,
+  getNextErrorSpan,
+  isErrorSpan,
+  zoomInWindow,
+  zoomOutWindow,
+  type ZoomWindow,
+} from "@/lib/traces/waterfall-utils";
 
 const ROW_HEIGHT = 40; // Matches h-10 (2.5rem = 40px)
 const DEFAULT_VIEWPORT_HEIGHT = 600;
 const OVERSCAN = 10;
 
-interface TraceWaterfallProps {
+export interface TraceWaterfallActions {
+  focusSearch: () => void;
+  clearSearch: () => void;
+  hasActiveSearch: () => boolean;
+  isSearchFocused: () => boolean;
+  blurSearch: () => void;
+  jumpToNextError: () => void;
+  collapseOrSelectParent: (spanId: string) => void;
+  expandOrSelectFirstChild: (spanId: string) => void;
+}
+
+export interface TraceWaterfallProps {
   traceTree: TraceTree;
   selectedSpanId?: string;
   onSelectSpan: (span: TraceSpan) => void;
+  onVisibleSpansChange?: (visibleSpans: TraceSpan[]) => void;
+  actionsRef?: React.MutableRefObject<TraceWaterfallActions | null>;
 }
+
+const DEFAULT_HIERARCHY_WIDTH = 44;
+const MIN_HIERARCHY_WIDTH = 25;
+const MAX_HIERARCHY_WIDTH = 65;
 
 export interface SpanFilterCriteria {
   query: string;
@@ -165,45 +195,38 @@ export function computeSpanBarGeometry(
   };
 }
 
-function formatAxisTick(ms: number, windowDuration: number): string {
-  if (windowDuration < 10) {
-    return `${ms.toFixed(1)}ms`;
-  }
-  return `${Math.round(ms)}ms`;
-}
-
 export const TraceWaterfall = memo(function TraceWaterfall({
   traceTree,
   selectedSpanId,
   onSelectSpan,
+  onVisibleSpansChange,
+  actionsRef,
 }: TraceWaterfallProps) {
   const [collapsedSpans, setCollapsedSpans] = useState<Record<string, boolean>>({});
   const [prevTraceId, setPrevTraceId] = useState(traceTree.trace_id);
   const [highlightCriticalPath, setHighlightCriticalPath] = useState(true);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [errorOnly, setErrorOnly] = useState(false);
+  const [selectedServices, setSelectedServices] = useState<Set<string>>(() => new Set());
+  const [zoomWindow, setZoomWindow] = useState<ZoomWindow | null>(null);
+  const [brushRange, setBrushRange] = useState<{ startFrac: number; endFrac: number } | null>(
+    null
+  );
+  const [hierarchyWidthPercent, setHierarchyWidthPercent] = useState(DEFAULT_HIERARCHY_WIDTH);
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(DEFAULT_VIEWPORT_HEIGHT);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
-
-  // In-trace span filtering state
-  const [spanSearch, setSpanSearch] = useState("");
-  const [errorsOnly, setErrorsOnly] = useState(false);
-  const [selectedServices, setSelectedServices] = useState<Set<string>>(() => new Set());
-
-  // Timeline zoom state: null represents full [0, totalDuration]
-  const [zoomWindow, setZoomWindow] = useState<[number, number] | null>(null);
-  const [dragRange, setDragRange] = useState<{ startFrac: number; currentFrac: number } | null>(null);
-  const axisRef = useRef<HTMLDivElement | null>(null);
 
   // Reset collapse, scroll, zoom, and filters when switching to a different trace
   if (prevTraceId !== traceTree.trace_id) {
     setPrevTraceId(traceTree.trace_id);
     setCollapsedSpans({});
     setScrollTop(0);
-    setZoomWindow(null);
-    setDragRange(null);
-    setSpanSearch("");
-    setErrorsOnly(false);
+    setSearchQuery("");
+    setErrorOnly(false);
     setSelectedServices(new Set());
+    setZoomWindow(null);
+    setBrushRange(null);
   }
 
   useEffect(() => {
@@ -224,203 +247,294 @@ export const TraceWaterfall = memo(function TraceWaterfall({
     return () => observer.disconnect();
   }, []);
 
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const axisTrackRef = useRef<HTMLDivElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const rowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+
   const totalDuration = Math.max(1, traceTree.total_duration_ms);
-  const minWindowMs = Math.max(1, totalDuration * 0.01);
+  const viewStart = zoomWindow ? zoomWindow.startMs : 0;
+  const viewEnd = zoomWindow ? zoomWindow.endMs : totalDuration;
+  const viewDuration = Math.max(1, viewEnd - viewStart);
+  const isZoomed = zoomWindow !== null;
 
-  const windowStartMs = zoomWindow
-    ? Math.max(0, Math.min(zoomWindow[0], totalDuration - minWindowMs))
-    : 0;
-  const windowEndMs = zoomWindow
-    ? Math.min(totalDuration, Math.max(zoomWindow[1], windowStartMs + minWindowMs))
-    : totalDuration;
-  const windowDuration = Math.max(0.001, windowEndMs - windowStartMs);
-  const isZoomed = zoomWindow !== null && (windowStartMs > 0.01 || windowEndMs < totalDuration - 0.01);
+  const filterResult = useMemo(
+    () =>
+      filterTraceTree(traceTree.root_spans, {
+        searchQuery,
+        errorOnly,
+        selectedServices,
+      }),
+    [traceTree.root_spans, searchQuery, errorOnly, selectedServices]
+  );
 
-  const handleZoomIn = useCallback(() => {
-    const currentWidth = windowEndMs - windowStartMs;
-    const nextWidth = Math.max(minWindowMs, currentWidth * 0.5);
-    const center = (windowStartMs + windowEndMs) / 2;
-    let nextStart = center - nextWidth / 2;
-    let nextEnd = center + nextWidth / 2;
-    if (nextStart < 0) {
-      nextEnd = Math.min(totalDuration, nextEnd - nextStart);
-      nextStart = 0;
-    }
-    if (nextEnd > totalDuration) {
-      nextStart = Math.max(0, nextStart - (nextEnd - totalDuration));
-      nextEnd = totalDuration;
-    }
-    setZoomWindow([nextStart, nextEnd]);
-  }, [minWindowMs, totalDuration, windowEndMs, windowStartMs]);
+  const { visibleIds, matchedIds, ancestorsById, parentById, hasActiveFilters } = filterResult;
 
-  const handleZoomOut = useCallback(() => {
-    if (!isZoomed) return;
-    const currentWidth = windowEndMs - windowStartMs;
-    const nextWidth = Math.min(totalDuration, currentWidth * 2);
-    if (nextWidth >= totalDuration * 0.99) {
-      setZoomWindow(null);
-      return;
-    }
-    const center = (windowStartMs + windowEndMs) / 2;
-    let nextStart = center - nextWidth / 2;
-    let nextEnd = center + nextWidth / 2;
-    if (nextStart < 0) {
-      nextEnd = Math.min(totalDuration, nextEnd - nextStart);
-      nextStart = 0;
-    }
-    if (nextEnd > totalDuration) {
-      nextStart = Math.max(0, nextStart - (nextEnd - totalDuration));
-      nextEnd = totalDuration;
-    }
-    setZoomWindow([nextStart, nextEnd]);
-  }, [isZoomed, totalDuration, windowEndMs, windowStartMs]);
+  const visibleSpans = useMemo(
+    () =>
+      flattenVisibleSpans(
+        traceTree.root_spans,
+        hasActiveFilters ? {} : collapsedSpans,
+        visibleIds
+      ),
+    [traceTree.root_spans, collapsedSpans, visibleIds, hasActiveFilters]
+  );
 
-  const handleResetZoom = useCallback(() => {
-    setZoomWindow(null);
-  }, []);
-
-  const getAxisFraction = useCallback((clientX: number): number => {
-    const rect = axisRef.current?.getBoundingClientRect();
-    if (!rect || rect.width <= 0) return 0;
-    return Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
-  }, []);
-
-  const handleAxisMouseDown = (event: React.MouseEvent<HTMLDivElement>) => {
-    if (event.button !== 0) return;
-    const startFrac = getAxisFraction(event.clientX);
-    setDragRange({ startFrac, currentFrac: startFrac });
-  };
-
-  useEffect(() => {
-    if (!dragRange) return;
-
-    const handleMouseMove = (event: MouseEvent) => {
-      const currentFrac = getAxisFraction(event.clientX);
-      setDragRange((prev) => (prev ? { ...prev, currentFrac } : null));
-    };
-
-    const handleMouseUp = (event: MouseEvent) => {
-      const endFrac = getAxisFraction(event.clientX);
-      setDragRange((prev) => {
-        if (!prev) return null;
-        const lowFrac = Math.min(prev.startFrac, endFrac);
-        const highFrac = Math.max(prev.startFrac, endFrac);
-        if (highFrac - lowFrac >= 0.02) {
-          const nextStart = windowStartMs + lowFrac * windowDuration;
-          const nextEnd = Math.max(
-            nextStart + minWindowMs,
-            windowStartMs + highFrac * windowDuration
-          );
-          setZoomWindow([
-            Math.max(0, nextStart),
-            Math.min(totalDuration, nextEnd),
-          ]);
-        }
-        return null;
-      });
-    };
-
-    window.addEventListener("mousemove", handleMouseMove);
-    window.addEventListener("mouseup", handleMouseUp);
-    return () => {
-      window.removeEventListener("mousemove", handleMouseMove);
-      window.removeEventListener("mouseup", handleMouseUp);
-    };
-  }, [dragRange, getAxisFraction, minWindowMs, totalDuration, windowDuration, windowStartMs]);
-
-  const toggleServiceFilter = (service: string) => {
-    setSelectedServices((prev) => {
-      const next = new Set(prev);
-      if (next.has(service)) {
-        next.delete(service);
-      } else {
-        next.add(service);
-      }
-      return next;
-    });
-  };
-
-  const hasActiveFilters =
-    spanSearch.trim().length > 0 || errorsOnly || selectedServices.size > 0;
-
-  const clearFilters = () => {
-    setSpanSearch("");
-    setErrorsOnly(false);
-    setSelectedServices(new Set());
-  };
-
-  const { matchedSpanIds, visibleSpanIds } = useMemo(() => {
-    if (!hasActiveFilters) {
-      return {
-        matchedSpanIds: new Set<string>(),
-        visibleSpanIds: null as Set<string> | null,
-      };
-    }
-
-    const criteria: SpanFilterCriteria = {
-      query: spanSearch,
-      errorsOnly,
-      selectedServices,
-    };
-    const matched = new Set<string>();
+  const spanById = useMemo(() => {
+    const map = new Map<string, TraceSpan>();
     for (const span of traceTree.all_spans) {
-      if (spanMatchesFilter(span, criteria)) {
-        matched.add(span.id);
-      }
+      map.set(span.id, span);
     }
-    const visible = computeVisibleSpanIds(traceTree.root_spans, matched);
-    return { matchedSpanIds: matched, visibleSpanIds: visible };
-  }, [errorsOnly, hasActiveFilters, selectedServices, spanSearch, traceTree.all_spans, traceTree.root_spans]);
+    return map;
+  }, [traceTree.all_spans]);
 
-  const toggleCollapse = (spanId: string) => {
+  const allErrorSpans = useMemo(
+    () => traceTree.all_spans.filter(isErrorSpan),
+    [traceTree.all_spans]
+  );
+
+  const effectiveErrorCount = Math.max(traceTree.error_count, allErrorSpans.length);
+
+  // Keep parent page synchronized with the ordered list of visible spans.
+  useEffect(() => {
+    onVisibleSpansChange?.(visibleSpans);
+  }, [onVisibleSpansChange, visibleSpans]);
+
+  // Scroll the selected row into view when selection changes.
+  useEffect(() => {
+    if (!selectedSpanId) return;
+    const rowEl = rowRefs.current.get(selectedSpanId);
+    rowEl?.scrollIntoView?.({ block: "nearest" });
+  }, [selectedSpanId]);
+
+  const toggleCollapse = useCallback((spanId: string) => {
     setCollapsedSpans((prev) => ({ ...prev, [spanId]: !prev[spanId] }));
-  };
+  }, []);
 
-  const expandAll = () => setCollapsedSpans({});
-  const collapseAll = () => {
+  const expandAll = useCallback(() => setCollapsedSpans({}), []);
+
+  const collapseAll = useCallback(() => {
     const all: Record<string, boolean> = {};
     for (const s of traceTree.all_spans) {
       if (s.children.length > 0) all[s.id] = true;
     }
     setCollapsedSpans(all);
-  };
+  }, [traceTree.all_spans]);
 
-  const axisTicks = [0, 0.25, 0.5, 0.75, 1].map((fraction) =>
-    formatAxisTick(windowStartMs + windowDuration * fraction, windowDuration)
+  const toggleServiceFilter = useCallback((serviceName: string) => {
+    setSelectedServices((prev) => {
+      const next = new Set(prev);
+      if (next.has(serviceName)) {
+        next.delete(serviceName);
+      } else {
+        next.add(serviceName);
+      }
+      return next;
+    });
+  }, []);
+
+  const clearAllFilters = useCallback(() => {
+    setSearchQuery("");
+    setErrorOnly(false);
+    setSelectedServices(new Set());
+  }, []);
+
+  const handleJumpToNextError = useCallback(() => {
+    const filteredErrors = visibleSpans.filter(isErrorSpan);
+    let target = getNextErrorSpan(filteredErrors, selectedSpanId);
+
+    if (!target && allErrorSpans.length > 0) {
+      // If active search/service filters hid all errors, clear them so the error span is visible.
+      if (searchQuery.trim().length > 0 || selectedServices.size > 0) {
+        setSearchQuery("");
+        setSelectedServices(new Set());
+      }
+      target = getNextErrorSpan(allErrorSpans, selectedSpanId);
+    }
+
+    if (!target) return;
+
+    const ancestors = ancestorsById.get(target.id) ?? [];
+    if (ancestors.length > 0) {
+      setCollapsedSpans((prev) => {
+        let changed = false;
+        const next = { ...prev };
+        for (const ancestorId of ancestors) {
+          if (next[ancestorId]) {
+            next[ancestorId] = false;
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+    }
+
+    onSelectSpan(target);
+  }, [
+    visibleSpans,
+    selectedSpanId,
+    allErrorSpans,
+    searchQuery,
+    selectedServices.size,
+    ancestorsById,
+    onSelectSpan,
+  ]);
+
+  const collapseOrSelectParent = useCallback(
+    (spanId: string) => {
+      const span = spanById.get(spanId);
+      if (!span) return;
+      const hasVisibleChild = span.children.some((c) => visibleIds.has(c.id));
+      if (hasVisibleChild && !collapsedSpans[span.id]) {
+        setCollapsedSpans((prev) => ({ ...prev, [span.id]: true }));
+        return;
+      }
+      const parentId = parentById.get(span.id);
+      if (parentId && visibleIds.has(parentId)) {
+        const parentSpan = spanById.get(parentId);
+        if (parentSpan) onSelectSpan(parentSpan);
+      }
+    },
+    [spanById, visibleIds, collapsedSpans, parentById, onSelectSpan]
   );
 
-  // Iteratively flatten visible spans in pre-order DFS with cycle protection
-  const visibleSpans = useMemo(() => {
-    const result: TraceSpan[] = [];
-    const visited = new Set<string>();
-    const stack: TraceSpan[] = [];
-
-    for (let i = traceTree.root_spans.length - 1; i >= 0; i--) {
-      stack.push(traceTree.root_spans[i]);
-    }
-
-    while (stack.length > 0) {
-      const span = stack.pop()!;
-      if (visited.has(span.id)) continue;
-      visited.add(span.id);
-
-      if (visibleSpanIds && !visibleSpanIds.has(span.id)) {
-        continue;
+  const expandOrSelectFirstChild = useCallback(
+    (spanId: string) => {
+      const span = spanById.get(spanId);
+      if (!span) return;
+      const visibleChildren = span.children.filter((c) => visibleIds.has(c.id));
+      if (visibleChildren.length === 0) return;
+      if (collapsedSpans[span.id]) {
+        setCollapsedSpans((prev) => ({ ...prev, [span.id]: false }));
+        return;
       }
+      onSelectSpan(visibleChildren[0]);
+    },
+    [spanById, visibleIds, collapsedSpans, onSelectSpan]
+  );
 
-      result.push(span);
+  // Register imperative actions for page-level keyboard shortcuts.
+  useEffect(() => {
+    if (!actionsRef) return;
+    actionsRef.current = {
+      focusSearch: () => {
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+      },
+      clearSearch: () => setSearchQuery(""),
+      hasActiveSearch: () => searchQuery.trim().length > 0,
+      isSearchFocused: () =>
+        typeof document !== "undefined" && document.activeElement === searchInputRef.current,
+      blurSearch: () => searchInputRef.current?.blur(),
+      jumpToNextError: handleJumpToNextError,
+      collapseOrSelectParent,
+      expandOrSelectFirstChild,
+    };
+    return () => {
+      actionsRef.current = null;
+    };
+  }, [
+    actionsRef,
+    searchQuery,
+    handleJumpToNextError,
+    collapseOrSelectParent,
+    expandOrSelectFirstChild,
+  ]);
 
-      // Auto-expand ancestor context rows while filtering so matched descendants stay visible
-      const isRowCollapsed = hasActiveFilters ? false : Boolean(collapsedSpans[span.id]);
-      if (!isRowCollapsed && span.children.length > 0) {
-        for (let i = span.children.length - 1; i >= 0; i--) {
-          stack.push(span.children[i]);
+  // Zoom toolbar handlers
+  const handleZoomIn = useCallback(() => {
+    const current = zoomWindow ?? { startMs: 0, endMs: totalDuration };
+    setZoomWindow(zoomInWindow(current, totalDuration));
+  }, [zoomWindow, totalDuration]);
+
+  const handleZoomOut = useCallback(() => {
+    if (!zoomWindow) return;
+    setZoomWindow(zoomOutWindow(zoomWindow, totalDuration));
+  }, [zoomWindow, totalDuration]);
+
+  const handleResetZoom = useCallback(() => {
+    setZoomWindow(null);
+  }, []);
+
+  // Draggable column divider handler
+  const handleColumnDividerMouseDown = useCallback((e: React.MouseEvent) => {
+    e.preventDefault();
+    const container = containerRef.current;
+    if (!container) return;
+
+    const handleMouseMove = (moveEvent: MouseEvent) => {
+      const rect = container.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const rawPercent = ((moveEvent.clientX - rect.left) / rect.width) * 100;
+      const clamped = Math.min(
+        MAX_HIERARCHY_WIDTH,
+        Math.max(MIN_HIERARCHY_WIDTH, rawPercent)
+      );
+      setHierarchyWidthPercent(clamped);
+    };
+
+    const handleMouseUp = () => {
+      window.removeEventListener("mousemove", handleMouseMove);
+      window.removeEventListener("mouseup", handleMouseUp);
+    };
+
+    window.addEventListener("mousemove", handleMouseMove);
+    window.addEventListener("mouseup", handleMouseUp);
+  }, []);
+
+  // Timeline axis click-and-drag brushing handler
+  const handleAxisMouseDown = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      if (e.button !== 0) return;
+      const track = axisTrackRef.current;
+      if (!track) return;
+      e.preventDefault();
+
+      const getFrac = (clientX: number) => {
+        const rect = track.getBoundingClientRect();
+        if (rect.width <= 0) return 0;
+        return Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+      };
+
+      const startFrac = getFrac(e.clientX);
+      let latestEndFrac = startFrac;
+      setBrushRange({ startFrac, endFrac: startFrac });
+
+      const handleMouseMove = (moveEvent: MouseEvent) => {
+        latestEndFrac = getFrac(moveEvent.clientX);
+        setBrushRange({ startFrac, endFrac: latestEndFrac });
+      };
+
+      const handleMouseUp = () => {
+        window.removeEventListener("mousemove", handleMouseMove);
+        window.removeEventListener("mouseup", handleMouseUp);
+        setBrushRange(null);
+
+        const minFrac = Math.min(startFrac, latestEndFrac);
+        const maxFrac = Math.max(startFrac, latestEndFrac);
+        if (maxFrac - minFrac >= 0.02) {
+          const nextStart = viewStart + minFrac * viewDuration;
+          const nextEnd = viewStart + maxFrac * viewDuration;
+          setZoomWindow(clampZoomWindow(nextStart, nextEnd, totalDuration));
         }
-      }
-    }
+      };
 
-    return result;
-  }, [traceTree.root_spans, collapsedSpans, visibleSpanIds, hasActiveFilters]);
+      window.addEventListener("mousemove", handleMouseMove);
+      window.addEventListener("mouseup", handleMouseUp);
+    },
+    [viewStart, viewDuration, totalDuration]
+  );
+
+  const axisTicks = useMemo(
+    () => [
+      viewStart,
+      viewStart + viewDuration * 0.25,
+      viewStart + viewDuration * 0.5,
+      viewStart + viewDuration * 0.75,
+      viewEnd,
+    ],
+    [viewStart, viewDuration, viewEnd]
+  );
 
   const totalHeight = visibleSpans.length * ROW_HEIGHT;
   const effectiveViewportHeight =
@@ -433,33 +547,48 @@ export const TraceWaterfall = memo(function TraceWaterfall({
   const endIndex = Math.min(visibleSpans.length, startIndex + visibleCount);
   const renderedSpans = visibleSpans.slice(startIndex, endIndex);
   const offsetY = startIndex * ROW_HEIGHT;
-
   const renderSpanRow = (span: TraceSpan) => {
-    const isDirectMatch = !hasActiveFilters || matchedSpanIds.has(span.id);
+    if (!visibleIds.has(span.id)) return null;
+
+    const isDirectMatch = !hasActiveFilters || matchedIds.has(span.id);
     const isAncestorContext = hasActiveFilters && !isDirectMatch;
-    // Auto-expand ancestor context rows while filtering so matched descendants stay visible
     const isCollapsed = hasActiveFilters ? false : Boolean(collapsedSpans[span.id]);
     const isSelected = selectedSpanId === span.id;
     const isCritical = highlightCriticalPath && span.is_critical_path;
-    const hasChildren = span.children.length > 0;
-    const spanHasError = isSpanError(span);
+    const isError = isErrorSpan(span);
+    const visibleChildren = span.children.filter((c) => visibleIds.has(c.id));
+    const hasChildren = visibleChildren.length > 0;
 
     const geometry = computeSpanBarGeometry(
       span.start_offset_ms,
       span.duration_ms,
-      windowStartMs,
-      windowEndMs
+      viewStart,
+      viewEnd
+    );
+    const durationLabel = formatSpanDuration(span.duration_ms);
+    const labelPlacement = getDurationLabelPlacement(
+      geometry.leftPercent,
+      geometry.widthPercent
     );
 
     return (
       <div
         key={span.id}
+        ref={(el) => {
+          if (el) {
+            rowRefs.current.set(span.id, el);
+          } else {
+            rowRefs.current.delete(span.id);
+          }
+        }}
+        role="row"
         data-span-id={span.id}
-        className={`relative flex items-center h-10 border-b border-border/40 hover:bg-accent/40 transition-colors text-xs select-none ${
+        data-selected={isSelected ? "true" : "false"}
+        className={`relative flex items-center h-10 border-b border-border/40 hover:bg-primary/10 transition-colors text-xs select-none ${
           isSelected
-            ? "bg-primary/15 hover:bg-primary/20 border-l-2 border-l-primary"
+            ? "bg-primary/20 border-l-2 border-l-primary hover:bg-primary/25"
             : isCritical
-            ? "bg-amber-500/5 dark:bg-amber-500/10"
+            ? "bg-amber-500/5"
             : ""
         } ${isAncestorContext ? "opacity-60" : ""}`}
       >
@@ -469,7 +598,7 @@ export const TraceWaterfall = memo(function TraceWaterfall({
             aria-expanded={!isCollapsed}
             aria-label={isCollapsed ? `Expand ${span.name} child spans` : `Collapse ${span.name} child spans`}
             onClick={() => toggleCollapse(span.id)}
-            style={{ left: `${Math.max(8, span.depth * 20 + 8)}px` }}
+            style={{ left: `${getIndentedPaddingPx(span.depth)}px` }}
             className="absolute z-10 h-5 w-5 rounded flex items-center justify-center text-muted-foreground hover:text-foreground cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             {isCollapsed ? (
@@ -482,6 +611,7 @@ export const TraceWaterfall = memo(function TraceWaterfall({
 
         <button
           type="button"
+          data-selected={isSelected ? "true" : "false"}
           data-testid={`span-row-${span.id}`}
           data-filter-state={
             hasActiveFilters ? (isDirectMatch ? "match" : "ancestor") : "default"
@@ -491,102 +621,147 @@ export const TraceWaterfall = memo(function TraceWaterfall({
         >
           {/* Left Column: Span Hierarchy & Info */}
           <div
-            className="w-[45%] flex items-center pr-2 overflow-hidden flex-shrink-0"
-            style={{ paddingLeft: `${Math.max(8, span.depth * 20 + 8)}px` }}
+            className="flex items-center pr-2 overflow-hidden shrink-0 h-full"
+            style={{
+              width: `${hierarchyWidthPercent}%`,
+              paddingLeft: `${getIndentedPaddingPx(span.depth)}px`,
+            }}
           >
-            <div className="w-5 mr-1 flex-shrink-0" aria-hidden="true" />
+            <div className="w-5 mr-1 shrink-0" aria-hidden="true" />
 
-            {/* Service Color Pill */}
+            {/* Service Color Dot */}
             <div
-              className="h-2.5 w-2.5 rounded-full mr-2 flex-shrink-0"
+              className="h-2 w-2 rounded-full mr-1.5 shrink-0"
               style={{ backgroundColor: span.service_color || "#3b82f6" }}
             />
 
+            {isError && (
+              <AlertTriangle className="h-3.5 w-3.5 text-red-400 shrink-0 mr-1" aria-hidden="true" />
+            )}
+
             <span
-              className="font-mono text-[11px] font-semibold text-foreground truncate mr-2"
-              title={span.name}
+              className={`font-mono text-[11px] truncate mr-1.5 ${
+                isSelected ? "font-semibold text-foreground" : "font-medium text-foreground/90"
+              }`}
+              title={`${span.name} (${span.service})`}
             >
               {span.name}
-            </span>
-
-            <span className="text-[10px] text-muted-foreground font-mono truncate mr-2">
-              {span.service}
             </span>
 
             {span.status_code && (
               <Badge
                 variant="outline"
-                className={`text-[9px] h-4 px-1 font-mono mr-1.5 ${
+                className={`text-[9px] h-4 px-1 font-mono ml-auto mr-1 shrink-0 ${
                   span.status_code >= 500
-                    ? "text-red-400 border-red-500/40 bg-red-500/10"
+                    ? "text-red-300 border-red-500/40 bg-red-500/15"
                     : span.status_code >= 400
-                    ? "text-amber-400 border-amber-500/40 bg-amber-500/10"
+                    ? "text-amber-300 border-amber-500/40 bg-amber-500/15"
                     : "text-emerald-400 border-emerald-500/40 bg-emerald-500/10"
                 }`}
               >
-                {span.status_code}
+                {span.status_code >= 400 ? `HTTP ${span.status_code}` : span.status_code}
               </Badge>
             )}
 
-            {spanHasError && (
-              <AlertTriangle className="h-3.5 w-3.5 text-red-400 flex-shrink-0 mr-1" aria-hidden="true" />
-            )}
-
             {isCritical && (
-              <span title="Critical Path" className="flex items-center">
-                <Flame className="h-3.5 w-3.5 text-amber-400 flex-shrink-0 mr-1" aria-hidden="true" />
+              <span title="Critical Path" className="flex items-center shrink-0">
+                <Flame className="h-3 w-3 text-amber-400 shrink-0" aria-hidden="true" />
               </span>
             )}
           </div>
 
+          {/* Column Divider Gutter */}
+          <div className="w-1.5 h-full border-x border-border/50 shrink-0" />
+
           {/* Right Column: Gantt Timeline Bar */}
-          <div className="w-[55%] h-full flex items-center pr-4 pl-2 relative border-l border-border/50 overflow-hidden">
+          <div className="flex-1 h-full flex items-center pr-3 pl-2 relative overflow-hidden">
             {geometry.visible && (
-              <div
-                data-testid={`span-bar-${span.id}`}
-                className={`h-5 rounded relative flex items-center transition-all shadow-sm ${
-                  isCritical ? "ring-2 ring-amber-400 ring-offset-1 ring-offset-background" : ""
-                }`}
-                style={{
-                  marginLeft: `${geometry.leftPercent}%`,
-                  width: `${geometry.widthPercent}%`,
-                  backgroundColor: span.service_color || "#3b82f6",
-                  minWidth: "6px",
-                }}
-                title={`${span.name}: ${span.duration_ms}ms (offset +${span.start_offset_ms}ms)`}
-              >
-                {/* Duration Text label inside or outside bar */}
-                <span className="text-[10px] font-mono font-bold text-white px-1.5 truncate drop-shadow">
-                  {span.duration_ms >= 1 ? `${span.duration_ms.toFixed(0)}ms` : "<1ms"}
-                </span>
+              <div className="relative w-full h-full flex items-center">
+                {labelPlacement === "outside-left" && (
+                  <span
+                    data-duration-placement="outside-left"
+                    className={`absolute font-mono text-[10px] whitespace-nowrap pointer-events-none select-none ${
+                      isError ? "text-red-300 font-medium" : "text-muted-foreground"
+                    }`}
+                    style={{
+                      right: `calc(${Math.max(0, 100 - geometry.leftPercent)}% + 6px)`,
+                    }}
+                  >
+                    {durationLabel}
+                  </span>
+                )}
 
-                {/* Intra-span Checkpoint Micro-Pills */}
-                {span.checkpoints && span.checkpoints.length > 0 && (
-                  <div className="absolute inset-0 flex items-center pointer-events-auto">
-                    {span.checkpoints.map((cp, idx) => {
-                      const cpAbs = span.start_offset_ms + Number(cp.at_ms || 0);
-                      if (cpAbs < geometry.clippedStartMs || cpAbs > geometry.clippedEndMs) {
-                        return null;
-                      }
-                      const clippedDuration = Math.max(
-                        0.001,
-                        geometry.clippedEndMs - geometry.clippedStartMs
-                      );
-                      const cpPercent = Math.min(
-                        100,
-                        Math.max(0, ((cpAbs - geometry.clippedStartMs) / clippedDuration) * 100)
-                      );
+                {/* Timeline Bar */}
+                <div
+                  data-testid={`span-bar-${span.id}`}
+                  className={`h-4 rounded-sm relative flex items-center transition-[box-shadow] shadow-sm ${
+                    isCritical
+                      ? "ring-1 ring-amber-400/90 ring-offset-1 ring-offset-background"
+                      : ""
+                  }`}
+                  style={{
+                    marginLeft: `${geometry.leftPercent}%`,
+                    width: `${geometry.widthPercent}%`,
+                    backgroundColor: isError
+                      ? "#ef4444"
+                      : span.service_color || "#3b82f6",
+                    minWidth: "6px",
+                  }}
+                  title={`${span.name}: ${span.duration_ms}ms (offset +${span.start_offset_ms}ms)`}
+                >
+                  {labelPlacement === "inside" && (
+                    <span
+                      data-duration-placement="inside"
+                      className="text-[10px] font-mono font-bold text-white px-1.5 truncate drop-shadow pointer-events-none"
+                    >
+                      {durationLabel}
+                    </span>
+                  )}
 
-                      return (
-                        <div
-                          key={idx}
-                          className="absolute top-0 bottom-0 w-1 bg-white ring-1 ring-black/40 rounded-full cursor-help hover:w-1.5 hover:bg-amber-300 transition-all z-10"
-                          style={{ left: `${cpPercent}%` }}
-                          title={`Checkpoint: ${cp.name} (+${cp.at_ms}ms)`}
-                        />
-                      );
-                    })}
-                  </div>
+                  {/* Intra-span Checkpoint Micro-Markers */}
+                  {span.checkpoints && span.checkpoints.length > 0 && (
+                    <div className="absolute inset-0 flex items-center pointer-events-auto">
+                      {span.checkpoints.map((cp, idx) => {
+                        const cpAbsMs = span.start_offset_ms + Number(cp.at_ms || 0);
+                        if (
+                          cpAbsMs < geometry.clippedStartMs ||
+                          cpAbsMs > geometry.clippedEndMs
+                        ) {
+                          return null;
+                        }
+                        const clippedDur = Math.max(
+                          0.001,
+                          geometry.clippedEndMs - geometry.clippedStartMs
+                        );
+                        const cpPercent = Math.min(
+                          100,
+                          Math.max(
+                            0,
+                            ((cpAbsMs - geometry.clippedStartMs) / clippedDur) * 100
+                          )
+                        );
+
+                        return (
+                          <div
+                            key={idx}
+                            className="absolute top-0 bottom-0 w-[2px] bg-white/90 ring-1 ring-black/40 rounded-full cursor-help hover:w-1 hover:bg-amber-300 transition-all z-10"
+                            style={{ left: `${cpPercent}%` }}
+                            title={`Checkpoint: ${cp.name} (+${cp.at_ms}ms)`}
+                          />
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+                {labelPlacement === "outside-right" && (
+                  <span
+                    data-duration-placement="outside-right"
+                    className={`ml-2 font-mono text-[10px] whitespace-nowrap shrink-0 pointer-events-none select-none ${
+                      isError ? "text-red-300 font-medium" : "text-muted-foreground"
+                    }`}
+                  >
+                    {durationLabel}
+                  </span>
                 )}
               </div>
             )}
@@ -596,70 +771,110 @@ export const TraceWaterfall = memo(function TraceWaterfall({
     );
   };
 
-  const dragLeftPercent = dragRange
-    ? Math.min(dragRange.startFrac, dragRange.currentFrac) * 100
+  const brushLeft = brushRange
+    ? Math.min(brushRange.startFrac, brushRange.endFrac) * 100
     : 0;
-  const dragWidthPercent = dragRange
-    ? Math.abs(dragRange.currentFrac - dragRange.startFrac) * 100
+  const brushWidth = brushRange
+    ? Math.abs(brushRange.endFrac - brushRange.startFrac) * 100
     : 0;
 
   return (
-    <div className="flex flex-col h-full bg-card border border-border rounded-lg overflow-hidden shadow-sm">
-      {/* Top Summary Bar & Controls */}
-      <div className="p-3 bg-card/80 border-b border-border space-y-2.5">
+    <div
+      ref={containerRef}
+      className="flex flex-col h-full bg-card border border-border rounded-lg overflow-hidden shadow-sm"
+    >
+      {/* Top Triage Toolbar */}
+      <div className="px-3 py-2.5 bg-card/90 border-b border-border space-y-2 shrink-0">
         <div className="flex items-center justify-between flex-wrap gap-2">
+          {/* Left Trace Summary + Error Triage Controls */}
           <div className="flex items-center gap-2 flex-wrap">
             <div className="flex items-center gap-1.5 text-xs font-semibold">
-              <GitBranch className="h-4 w-4 text-primary" />
-              <span>Trace:</span>
-              <code className="font-mono text-xs text-foreground bg-muted/60 px-1.5 py-0.5 rounded">
+              <GitBranch className="h-3.5 w-3.5 text-primary shrink-0" />
+              <code className="font-mono text-xs text-foreground">
                 {traceTree.trace_id || "unknown"}
               </code>
             </div>
 
-            <Badge variant="outline" className="font-mono text-xs text-emerald-400 border-emerald-500/30">
+            <Badge
+              variant="outline"
+              className="font-mono text-[11px] text-emerald-400 border-emerald-500/30 bg-emerald-500/10"
+            >
               <Clock className="h-3 w-3 mr-1" />
               {traceTree.total_duration_ms.toFixed(1)}ms total
             </Badge>
 
-            <Badge variant="secondary" className="font-mono text-xs">
+            <span className="text-[11px] font-mono text-muted-foreground">
               {traceTree.span_count} spans
-            </Badge>
+            </span>
 
-            <Badge variant="secondary" className="font-mono text-xs">
-              {traceTree.service_count} services
-            </Badge>
+            {effectiveErrorCount > 0 && (
+              <>
+                <button
+                  type="button"
+                  aria-pressed={errorOnly}
+                  onClick={() => setErrorOnly((prev) => !prev)}
+                  className={`px-2 py-0.5 rounded-md text-[11px] font-mono font-medium flex items-center gap-1.5 border transition-colors cursor-pointer ${
+                    errorOnly
+                      ? "bg-red-500/30 text-red-200 border-red-400 shadow-sm"
+                      : "bg-red-500/15 text-red-400 border-red-500/30 hover:bg-red-500/25"
+                  }`}
+                >
+                  <span className="w-1.5 h-1.5 rounded-full bg-red-400" />
+                  {effectiveErrorCount} {effectiveErrorCount === 1 ? "error" : "errors"}
+                </button>
 
-            {traceTree.error_count > 0 && (
-              <Badge variant="destructive" className="font-mono text-xs gap-1">
-                <AlertTriangle className="h-3 w-3" />
-                {traceTree.error_count} {traceTree.error_count === 1 ? "error" : "errors"}
-              </Badge>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={handleJumpToNextError}
+                  className="h-6 px-2 text-[11px] gap-1"
+                  title="Jump to next error span (e)"
+                >
+                  Next Error
+                  <ChevronDown className="h-3 w-3" />
+                </Button>
+              </>
             )}
           </div>
 
+          {/* Right Search, Tree & Zoom Controls */}
           <div className="flex items-center gap-1.5 flex-wrap">
-            {/* In-trace Span Search */}
-            <div className="relative">
-              <Search className="h-3 w-3 text-muted-foreground absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <Input
-                value={spanSearch}
-                onChange={(event) => setSpanSearch(event.target.value)}
-                placeholder="Filter spans..."
+            <div className="relative flex items-center">
+              <Search className="h-3 w-3 text-muted-foreground absolute left-2 pointer-events-none" />
+              <input
+                ref={searchInputRef}
+                type="text"
                 aria-label="Filter spans"
-                className="h-7 w-40 pl-7 pr-2 text-xs font-mono"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Filter spans..."
+                className="w-36 sm:w-44 h-7 bg-background border border-input rounded-md pl-7 pr-6 text-[11px] font-mono text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
               />
+              {searchQuery ? (
+                <button
+                  type="button"
+                  aria-label="Clear span search"
+                  onClick={() => setSearchQuery("")}
+                  className="absolute right-1.5 text-muted-foreground hover:text-foreground"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              ) : (
+                <kbd className="absolute right-1.5 px-1 rounded bg-background border border-border text-[10px] font-mono text-muted-foreground pointer-events-none">
+                  /
+                </kbd>
+              )}
             </div>
 
-            {/* Errors-Only Toggle */}
             <Button
               type="button"
               variant="outline"
               size="sm"
-              aria-pressed={errorsOnly}
-              onClick={() => setErrorsOnly((prev) => !prev)}
-              className={`h-7 text-xs gap-1 ${
-                errorsOnly
+              aria-pressed={errorOnly}
+              onClick={() => setErrorOnly((prev) => !prev)}
+              className={`h-7 px-2 text-[11px] gap-1 ${
+                errorOnly
                   ? "bg-rose-500/15 text-rose-300 border-rose-500/40 hover:bg-rose-500/25"
                   : ""
               }`}
@@ -668,29 +883,50 @@ export const TraceWaterfall = memo(function TraceWaterfall({
               Errors Only
             </Button>
 
-            {/* Timeline Zoom Controls */}
-            <div className="flex items-center rounded-md border border-border overflow-hidden">
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={handleZoomOut}
-                disabled={!isZoomed}
-                aria-label="Zoom Out"
-                title="Zoom Out"
-                className="h-7 px-2 rounded-none text-xs"
-              >
-                <ZoomOut className="h-3.5 w-3.5" />
-              </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              aria-pressed={highlightCriticalPath}
+              onClick={() => setHighlightCriticalPath((p) => !p)}
+              className={`h-7 px-2 text-[11px] gap-1 ${
+                highlightCriticalPath
+                  ? "bg-amber-500/15 text-amber-300 border-amber-500/40 hover:bg-amber-500/25"
+                  : ""
+              }`}
+            >
+              <Flame className="h-3 w-3" />
+              Critical Path
+            </Button>
+
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={expandAll}
+              className="h-7 px-2 text-[11px]"
+            >
+              Expand All
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={collapseAll}
+              className="h-7 px-2 text-[11px]"
+            >
+              Collapse All
+            </Button>
+
+            <div className="flex items-center gap-0.5 border border-border rounded-md p-0.5 bg-background/60">
               <Button
                 type="button"
                 variant="ghost"
                 size="sm"
                 onClick={handleZoomIn}
-                disabled={windowDuration <= minWindowMs + 0.01}
                 aria-label="Zoom In"
-                title="Zoom In"
-                className="h-7 px-2 rounded-none border-x border-border text-xs"
+                title="Zoom in timeline"
+                className="h-6 w-6 p-0"
               >
                 <ZoomIn className="h-3.5 w-3.5" />
               </Button>
@@ -698,41 +934,34 @@ export const TraceWaterfall = memo(function TraceWaterfall({
                 type="button"
                 variant="ghost"
                 size="sm"
+                onClick={handleZoomOut}
+                disabled={!isZoomed}
+                aria-label="Zoom Out"
+                title="Zoom out timeline"
+                className="h-6 w-6 p-0"
+              >
+                <ZoomOut className="h-3.5 w-3.5" />
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
                 onClick={handleResetZoom}
                 disabled={!isZoomed}
-                className="h-7 px-2 rounded-none text-xs gap-1"
+                title="Reset timeline zoom"
+                className="h-6 px-1.5 text-[11px] gap-1"
               >
                 <RotateCcw className="h-3 w-3" />
                 Reset Zoom
               </Button>
             </div>
-
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setHighlightCriticalPath((p) => !p)}
-              className={`h-7 text-xs gap-1.5 ${
-                highlightCriticalPath ? "bg-amber-500/20 text-amber-400 border-amber-500/40" : ""
-              }`}
-            >
-              <Flame className="h-3.5 w-3.5" />
-              Critical Path
-            </Button>
-
-            <Button type="button" variant="ghost" size="sm" onClick={expandAll} className="h-7 text-xs">
-              Expand All
-            </Button>
-            <Button type="button" variant="ghost" size="sm" onClick={collapseAll} className="h-7 text-xs">
-              Collapse All
-            </Button>
           </div>
         </div>
 
-        {/* Service Color Distribution Pills & Match Counter */}
-        <div className="flex items-center justify-between gap-2 flex-wrap pt-0.5">
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-            <span className="text-[11px] text-muted-foreground mr-0.5 flex-shrink-0">
+        {/* Service Multi-Select Filter Pills & Match Counter */}
+        <div className="flex items-center justify-between gap-2 flex-wrap pb-0.5">
+          <div className="flex items-center flex-wrap gap-1.5">
+            <span className="text-[10px] uppercase tracking-wider text-muted-foreground font-semibold mr-1 shrink-0">
               Services:
             </span>
             {traceTree.services.map((svc) => {
@@ -744,43 +973,39 @@ export const TraceWaterfall = memo(function TraceWaterfall({
                   type="button"
                   aria-pressed={isActive}
                   onClick={() => toggleServiceFilter(svc.service)}
-                  className={`flex items-center gap-1.5 px-2 py-0.5 rounded-full border text-[11px] font-mono flex-shrink-0 transition-colors cursor-pointer ${
+                  className={`flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-mono shrink-0 border transition-colors cursor-pointer ${
                     isActive
-                      ? "bg-primary/15 border-primary/60 text-foreground"
+                      ? "bg-primary/20 text-foreground border-primary/60 shadow-sm"
                       : isDimmed
-                      ? "bg-muted/20 border-border/40 text-muted-foreground opacity-55 hover:opacity-90"
-                      : "bg-muted/40 border-border/60 text-foreground hover:border-primary/50"
+                      ? "bg-background/40 text-muted-foreground border-border/50 opacity-55 hover:opacity-90"
+                      : "bg-background/60 text-muted-foreground border-border hover:text-foreground hover:border-border/80"
                   }`}
                 >
                   <span
-                    className="h-2 w-2 rounded-full"
+                    className="h-2 w-2 rounded-full shrink-0"
                     style={{ backgroundColor: svc.color }}
                   />
-                  <span className="font-semibold">{svc.service}</span>
-                  <span className="text-muted-foreground text-[10px]">
-                    ({svc.span_count})
-                  </span>
+                  <span>{svc.service}</span>
+                  <span className="text-[10px] opacity-80">({svc.span_count})</span>
                 </button>
               );
             })}
           </div>
 
-          <div className="flex items-center gap-2 text-[11px] font-mono">
-            {isZoomed && (
-              <Badge variant="outline" className="text-[10px] font-mono text-primary border-primary/40">
-                Window: {formatAxisTick(windowStartMs, windowDuration)} – {formatAxisTick(windowEndMs, windowDuration)}
-              </Badge>
-            )}
+          <div className="flex items-center gap-2 text-[11px] font-mono shrink-0">
             {hasActiveFilters && (
               <div className="flex items-center gap-1.5">
-                <span data-testid="span-match-count" className="text-muted-foreground">
-                  {matchedSpanIds.size} / {traceTree.span_count} matches
+                <span
+                  data-testid="span-match-count"
+                  className="text-[11px] font-mono text-primary bg-primary/10 border border-primary/30 rounded px-1.5 py-0.5"
+                >
+                  {matchedIds.size} / {traceTree.span_count} matches
                 </span>
                 <Button
                   type="button"
                   variant="ghost"
                   size="sm"
-                  onClick={clearFilters}
+                  onClick={clearAllFilters}
                   className="h-5 px-1.5 text-[10px] gap-0.5"
                 >
                   <X className="h-3 w-3" />
@@ -792,32 +1017,64 @@ export const TraceWaterfall = memo(function TraceWaterfall({
         </div>
       </div>
 
-      {/* Timeline Axis Header (supports drag-to-zoom) */}
-      <div className="flex items-center h-7 bg-muted/50 border-b border-border text-[10px] font-mono text-muted-foreground select-none">
-        <div className="w-[45%] pl-4 font-semibold uppercase tracking-wider">
-          Span Hierarchy & Service
-        </div>
+      {/* Timeline Axis Header */}
+      <div className="flex items-center h-8 bg-background/80 border-b border-border text-[10px] font-mono text-muted-foreground select-none shrink-0">
         <div
-          ref={axisRef}
+          className="pl-3 pr-2 font-sans font-medium text-[11px] text-foreground/80 truncate shrink-0"
+          style={{ width: `${hierarchyWidthPercent}%` }}
+        >
+          Span Hierarchy &amp; Service
+        </div>
+
+        {/* Draggable Column Splitter Handle */}
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize hierarchy and timeline columns"
+          aria-valuenow={Math.round(hierarchyWidthPercent)}
+          aria-valuemin={MIN_HIERARCHY_WIDTH}
+          aria-valuemax={MAX_HIERARCHY_WIDTH}
+          onMouseDown={handleColumnDividerMouseDown}
+          title="Drag to resize columns"
+          className="w-1.5 h-full cursor-col-resize flex items-center justify-center border-x border-border hover:bg-primary/30 transition-colors shrink-0"
+        >
+          <div className="w-0.5 h-3.5 bg-muted-foreground/50 rounded-full" />
+        </div>
+
+        {/* Interactive Millisecond Ruler (Click-and-drag to zoom) */}
+        <div
+          ref={axisTrackRef}
           data-testid="waterfall-timeline-axis"
           onMouseDown={handleAxisMouseDown}
-          title="Drag across timeline to zoom into a time range"
-          className="w-[55%] h-full pr-4 pl-2 flex items-center justify-between border-l border-border/50 relative cursor-crosshair"
+          title="Drag across timeline to zoom"
+          className="flex-1 h-full relative px-3 flex items-center justify-between cursor-crosshair overflow-hidden"
         >
-          {axisTicks.map((tick, index) => (
-            <span key={index} data-testid={`timeline-tick-${index}`}>
-              {tick}
-            </span>
-          ))}
-          {dragRange && dragWidthPercent > 0 && (
+          {isZoomed && (
+            <div className="absolute inset-0 bg-primary/10 border-x border-primary/30 pointer-events-none" />
+          )}
+
+          {brushRange && brushWidth > 0 && (
             <div
+              data-testid="timeline-brush-selection"
               className="absolute inset-y-0 bg-primary/25 border-x border-primary pointer-events-none"
               style={{
-                left: `${dragLeftPercent}%`,
-                width: `${dragWidthPercent}%`,
+                left: `${brushLeft}%`,
+                width: `${brushWidth}%`,
               }}
             />
           )}
+
+          {axisTicks.map((tick, idx) => (
+            <span
+              key={idx}
+              data-testid={`timeline-tick-${idx}`}
+              className={`relative z-10 pointer-events-none ${
+                isZoomed && idx === 2 ? "text-primary font-semibold" : ""
+              }`}
+            >
+              {formatAxisTickMs(tick)}
+            </span>
+          ))}
         </div>
       </div>
 
@@ -825,14 +1082,24 @@ export const TraceWaterfall = memo(function TraceWaterfall({
       <div
         ref={scrollContainerRef}
         onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
-        className="flex-1 overflow-y-auto"
+        className="flex-1 overflow-y-auto min-h-0"
+        role="table"
+        aria-label="Trace waterfall"
         data-testid="trace-waterfall-scroll"
       >
-        {hasActiveFilters && matchedSpanIds.size === 0 ? (
+        {visibleSpans.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center p-8 text-center space-y-2">
             <Search className="h-8 w-8 text-muted-foreground/40" />
-            <p className="text-sm font-medium">No spans match the current filters</p>
-            <Button type="button" variant="outline" size="sm" onClick={clearFilters} className="h-7 text-xs">
+            <p className="text-sm font-medium text-foreground">
+              No spans match the active filters
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={clearAllFilters}
+              className="h-7 text-xs"
+            >
               Clear Filters
             </Button>
           </div>
@@ -844,6 +1111,38 @@ export const TraceWaterfall = memo(function TraceWaterfall({
           </div>
         )}
       </div>
+
+      {/* Slim Bottom Keyboard Hint Bar */}
+      <footer className="h-7 px-3 border-t border-border bg-background/80 flex items-center justify-between gap-2 text-[11px] text-muted-foreground shrink-0">
+        <div className="flex items-center gap-2 font-mono whitespace-nowrap overflow-hidden">
+          <span>
+            <kbd className="text-foreground/90">j / k</kbd> Step
+          </span>
+          <span aria-hidden="true">·</span>
+          <span>
+            <kbd className="text-foreground/90">Left / Right</kbd> Collapse
+          </span>
+          <span aria-hidden="true">·</span>
+          <span>
+            <kbd className="text-foreground/90">e</kbd> Next error
+          </span>
+          <span aria-hidden="true">·</span>
+          <span>
+            <kbd className="text-foreground/90">/</kbd> Search
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2.5 font-mono whitespace-nowrap shrink-0">
+          {isZoomed && (
+            <span className="text-primary" data-testid="zoom-range-indicator">
+              {formatAxisTickMs(viewStart)} – {formatAxisTickMs(viewEnd)}
+            </span>
+          )}
+          <span data-testid="visible-spans-count">
+            Showing {visibleSpans.length} of {traceTree.span_count} spans
+          </span>
+        </div>
+      </footer>
     </div>
   );
 });
