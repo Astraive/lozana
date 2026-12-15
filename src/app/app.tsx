@@ -4,6 +4,7 @@ import { Providers } from "./providers";
 import { AppShell } from "@/components/layout/app-shell";
 import { ThemeProvider } from "@/components/layout/theme-provider";
 import { Toaster } from "@/components/ui/sonner";
+import { LiveStatus } from "@/components/ui/live-status";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { isAuthenticated } from "@/lib/auth/auth.client";
 import { buildRedirectTarget, saveRedirectTarget } from "@/lib/auth/redirect";
@@ -23,11 +24,15 @@ const IncidentsPage = lazy(() => import("@/pages/incidents"));
 const SettingsPage = lazy(() => import("@/pages/settings"));
 const NotFoundPage = lazy(() => import("@/pages/not-found"));
 
-function PageLoader() {
+export function PageLoader() {
   return (
-    <div className="flex h-full items-center justify-center">
-      <div className="h-6 w-6 animate-spin rounded-full border-2 border-current border-t-transparent" />
-    </div>
+    <LiveStatus busy className="flex h-full items-center justify-center">
+      <div
+        aria-hidden="true"
+        className="h-6 w-6 animate-spin rounded-full border-2 border-current border-t-transparent"
+      />
+      <span className="sr-only">Loading page...</span>
+    </LiveStatus>
   );
 }
 

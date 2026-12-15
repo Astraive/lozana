@@ -13,6 +13,7 @@ import { initializeLqlMonaco } from "@/lib/lql/setup";
 import { useQueryStore } from "@/stores/query.store";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { LiveStatus } from "@/components/ui/live-status";
 import { AlignLeft, Play, RefreshCw, Zap } from "lucide-react";
 
 export interface ExploreQueryEditorHandle {
@@ -98,7 +99,11 @@ export const ExploreQueryEditor = memo(
         draftRef.current = nextQuery;
         lastPersistedRef.current = nextQuery;
         const editor = editorRef.current;
-        if (editor && editor.getValue() !== nextQuery) {
+        if (
+          editor &&
+          typeof editor.setValue === "function" &&
+          (typeof editor.getValue !== "function" || editor.getValue() !== nextQuery)
+        ) {
           editor.setValue(nextQuery);
         }
       },
@@ -121,7 +126,11 @@ export const ExploreQueryEditor = memo(
       draftRef.current = storeQuery;
       lastPersistedRef.current = storeQuery;
       const editor = editorRef.current;
-      if (editor && editor.getValue() !== storeQuery) {
+      if (
+        editor &&
+        typeof editor.setValue === "function" &&
+        (typeof editor.getValue !== "function" || editor.getValue() !== storeQuery)
+      ) {
         editor.setValue(storeQuery);
       }
     }, [tabId, storeQuery, clearDebounce]);
@@ -178,20 +187,28 @@ export const ExploreQueryEditor = memo(
           () => useQueryStore.getState().cachedAttributes,
         );
 
-        if (editor.getValue() !== draftRef.current) {
+        if (
+          typeof editor.setValue === "function" &&
+          (typeof editor.getValue !== "function" || editor.getValue() !== draftRef.current)
+        ) {
           editor.setValue(draftRef.current);
         }
 
         blurDisposableRef.current?.dispose();
-        blurDisposableRef.current = editor.onDidBlurEditorText(() => {
-          flushDraft();
-        });
+        blurDisposableRef.current =
+          typeof editor.onDidBlurEditorText === "function"
+            ? editor.onDidBlurEditorText(() => {
+                flushDraft();
+              })
+            : null;
 
         // Keyboard shortcut: Ctrl+Enter or Cmd+Enter to execute
-        editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
-          const current = flushDraft();
-          onExecuteRef.current(current);
-        });
+        if (typeof editor.addCommand === "function" && monaco?.KeyMod && monaco?.KeyCode) {
+          editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
+            const current = flushDraft();
+            onExecuteRef.current(current);
+          });
+        }
 
         onEditorMountRef.current?.(editor, monaco);
       },
@@ -246,9 +263,9 @@ export const ExploreQueryEditor = memo(
                 className="h-8 gap-1.5 bg-primary text-primary-foreground font-semibold shrink-0"
               >
                 {isLoading ? (
-                  <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                  <RefreshCw aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
                 ) : (
-                  <Play className="h-3.5 w-3.5 fill-current" />
+                  <Play aria-hidden="true" className="h-3.5 w-3.5 fill-current" />
                 )}
                 {isLoading ? "Running..." : "Run LQL"}
               </Button>
@@ -275,15 +292,19 @@ export const ExploreQueryEditor = memo(
               </span>
             </div>
 
-            <div className="flex items-center gap-3 text-xs text-muted-foreground shrink-0">
+            <LiveStatus
+              busy={isLoading}
+              className="flex items-center gap-3 text-xs text-muted-foreground shrink-0"
+            >
+              {isLoading && <span className="sr-only">Running LQL query...</span>}
               {durationMs !== undefined && (
                 <div className="flex items-center gap-1 font-mono">
-                  <Zap className="h-3.5 w-3.5 text-warning" />
+                  <Zap aria-hidden="true" className="h-3.5 w-3.5 text-warning" />
                   <span>{durationMs}ms</span>
                 </div>
               )}
               <span className="font-mono">{rowCount} rows</span>
-            </div>
+            </LiveStatus>
           </div>
         </CardContent>
       </Card>
