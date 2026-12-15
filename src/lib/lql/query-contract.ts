@@ -60,6 +60,18 @@ export function isLqlIdentifier(value: string): boolean {
   return IDENTIFIER.test(value);
 }
 
+export function isLqlDuration(value: string): boolean {
+  return DURATION.test(value);
+}
+
+export function requireLqlDuration(value: string): string {
+  const trimmed = value.trim();
+  if (!DURATION.test(trimmed)) {
+    throw new Error(`invalid LQL duration: ${value}`);
+  }
+  return trimmed;
+}
+
 function requireIdentifier(value: string): string {
   if (!isLqlIdentifier(value)) throw new Error(`invalid LQL identifier: ${value}`);
   return value;
@@ -959,10 +971,8 @@ export function applyTimeRangeToLql(
   let parameters: Record<string, { type?: string; value: unknown }> = existingParameters;
 
   if (timeRange.type === "relative") {
-    if (!DURATION.test(timeRange.preset)) {
-      throw new Error(`invalid LQL duration: ${timeRange.preset}`);
-    }
-    timeClause = `where timestamp >= ago(${timeRange.preset})`;
+    const validatedRange = requireLqlDuration(timeRange.preset);
+    timeClause = `where timestamp >= ago(${validatedRange})`;
   } else {
     if (!isValidAbsoluteRange(timeRange.from, timeRange.to)) {
       throw new Error("Absolute time range start must precede end");
