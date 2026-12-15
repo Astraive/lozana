@@ -9,6 +9,16 @@ import { useDashboardStore } from "@/stores/dashboard.store";
 import { useQueryStore } from "@/stores/query.store";
 import { STARTER_PRESETS } from "@/lib/storage/dashboard-storage";
 
+vi.mock("@monaco-editor/react", () => ({
+  default: ({ value, onChange }: { value?: string; onChange?: (v: string) => void }) => (
+    <textarea
+      aria-label="LQL Query"
+      value={value}
+      onChange={(e) => onChange?.(e.target.value)}
+    />
+  ),
+}));
+
 function resetStores() {
   useSavedQueriesStore.setState({ queries: [] });
   useDashboardStore.setState({
