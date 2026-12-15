@@ -26,6 +26,7 @@ import {
 } from "@/lib/lql/query-contract";
 import { DiagnosticsPanel } from "@/components/lql/DiagnosticsPanel";
 import { LqlEditor } from "@/components/lql/LqlEditor";
+import { SaveQueryDialog } from "@/components/lql/SaveQueryDialog";
 import {
   parseTimeRangeFromSearchParams,
   timeRangeEquals,
@@ -37,7 +38,6 @@ import { AutoRefreshControl } from "@/components/common/AutoRefreshControl";
 import { VisualQueryBuilder } from "@/components/lql/VisualQueryBuilder";
 import { QuerySnippetsDrawer } from "@/components/lql/QuerySnippetsDrawer";
 import { QueryHistoryDrawer } from "@/components/lql/QueryHistoryDrawer";
-import { SaveQueryDialog } from "@/components/lql/SaveQueryDialog";
 import { FacetSidebar } from "@/components/explorer/FacetSidebar";
 import { EventDataGrid, getStableRowKey } from "@/components/explorer/EventDataGrid";
 import { EventDetailDrawer } from "@/components/explorer/EventDetailDrawer";
@@ -594,6 +594,16 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
           <Button
             variant="outline"
             size="sm"
+            onClick={() => setSaveDialogOpen(true)}
+            className="h-7 text-xs gap-1.5"
+          >
+            <Bookmark className="h-3.5 w-3.5 text-primary" />
+            Save Query
+          </Button>
+
+          <Button
+            variant="outline"
+            size="sm"
             onClick={() => setSnippetsOpen(true)}
             className="h-7 text-xs gap-1.5"
           >
@@ -609,16 +619,6 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
           >
             <History className="h-3.5 w-3.5" />
             History
-          </Button>
-
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setSaveDialogOpen(true)}
-            className="h-7 text-xs gap-1.5"
-          >
-            <Bookmark className="h-3.5 w-3.5 text-primary" />
-            Save Query
           </Button>
 
           {diffEvents.length > 0 && (
