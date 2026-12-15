@@ -96,4 +96,18 @@ describe("collector API key is never exposed to the client bundle", () => {
     const config = createCollectorProxyConfig("http://localhost:9308", "lz_server_secret");
     expect(JSON.stringify(config)).not.toContain("lz_server_secret");
   });
+
+  it("enables WebSocket upgrade forwarding when ws option is set and proxies collector, database, and ws routes", () => {
+    const wsConfig = createCollectorProxyConfig("http://localhost:9308", "lz_server_secret", { ws: true });
+    expect(wsConfig.ws).toBe(true);
+
+    const httpConfig = createCollectorProxyConfig("http://localhost:9308", "lz_server_secret");
+    expect(httpConfig.ws).toBeUndefined();
+
+    const viteConfig = raw(configFiles, "/vite.config.ts");
+    expect(viteConfig).toContain('"/collectors"');
+    expect(viteConfig).toContain('"/database"');
+    expect(viteConfig).toContain('"/ws/tail"');
+    expect(viteConfig).toContain('"/ws/ticket"');
+  });
 });

@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useInRouterContext, useNavigate } from "react-router-dom";
 import { useQueryEvents } from "@/lib/hooks";
-import { useDashboardStore } from "@/stores/dashboard.store";
 import { useAppStore } from "@/stores/app.store";
+import { interpolateDashboardQuery, useDashboardStore } from "@/stores/dashboard.store";
 import { applyTimeRangeToLql } from "@/lib/lql/query-contract";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -119,11 +119,16 @@ export function PanelWrapper({
 }: PanelWrapperProps) {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [viewMode, setViewMode] = useState<"chart" | "table">("chart");
-  const finalQuery = useDashboardStore((s) => s.interpolateQuery(panel.query));
+  const finalQuery = useDashboardStore((s) =>
+    s.variableValues
+      ? interpolateDashboardQuery(panel.query, s.variableValues)
+      : s.interpolateQuery
+        ? s.interpolateQuery(panel.query)
+        : panel.query
+  );
   const isEditingLayout = useDashboardStore((s) => s.isEditingLayout);
   const layout = usePanelLayout();
   const timeRange = useAppStore((s) => s.timeRange);
-
   const scopedQuery = useMemo(
     () => applyTimeRangeToLql(finalQuery, timeRange),
     [finalQuery, timeRange],
@@ -202,9 +207,9 @@ export function PanelWrapper({
 
   return (
     <Card
-      className={`bg-card border-border flex flex-col overflow-hidden transition-all shadow-sm ${
+      className={`bg-card flex flex-col overflow-hidden transition-all shadow-sm ${
         isFullscreen
-          ? "fixed inset-4 z-50 shadow-2xl ring-2 ring-primary bg-card/95 backdrop-blur"
+          ? "fixed inset-4 z-50 shadow-2xl ring-2 ring-primary bg-card/95 backdrop-blur border-border"
           : "h-full w-full"
       } ${
         showLayoutControls

@@ -100,51 +100,41 @@ vi.mock("@/lib/hooks", () => ({
       ],
     },
   }),
-  useInfiniteErrorEvents: () => ({
+  useErrorGroups: () => ({
     isLoading: false,
-    isFetching: false,
-    isFetchingNextPage: false,
     isError: false,
     error: null,
-    hasNextPage: false,
-    fetchNextPage: vi.fn(),
     data: {
-      pages: [
+      rows: [
         {
-          columns: ["event_id", "service", "error_type", "error_code", "error_message", "timestamp"],
-          rows: [
-            {
-              event_id: "evt-1",
-              service: "api",
-              error_type: "TimeoutError",
-              error_code: "ERR_504",
-              error_message: "Upstream timed out",
-              timestamp: "2026-01-01T00:00:00Z",
-            },
-          ],
-          duration_ms: 4,
-          has_more: false,
-          truncated: false,
+          service: "api",
+          "error.type": "TimeoutError",
+          "error.code": "ERR_504",
+          event_count: 12,
+          first_seen: "2026-01-01T00:00:00Z",
+          last_seen: "2026-01-01T01:00:00Z",
+          sample_message: "Upstream timed out",
         },
       ],
-      pageParams: [undefined],
     },
   }),
-  useErrorKpiSummary: () => ({
+  useErrorOccurrences: () => ({
     isLoading: false,
     isError: false,
     error: null,
-    data: {
-      columns: ["total_errors", "distinct_signatures", "failing_services"],
-      rows: [{ total_errors: 1, distinct_signatures: 1, failing_services: 1 }],
-      duration_ms: 2,
-    },
+    data: { rows: [] },
   }),
   useDistinctServices: () => ({
     isLoading: false,
     isError: false,
     error: null,
     data: ["api", "payments"],
+  }),
+  useDistinctEnvironments: () => ({
+    isLoading: false,
+    isError: false,
+    error: null,
+    data: ["production", "staging"],
   }),
   useIncidentsList: () => ({
     isLoading: false,
@@ -193,6 +183,7 @@ const { reconstructIncidentMock, getIncidentGraphMock } = vi.hoisted(() => ({
 vi.mock("@/lib/api/cortex", () => ({
   reconstructIncident: reconstructIncidentMock,
   getIncidentGraph: getIncidentGraphMock,
+  getIncidentsList: vi.fn().mockResolvedValue({ incidents: [], total: 0 }),
   submitRemediationFeedback: vi.fn().mockResolvedValue({}),
 }));
 
@@ -517,9 +508,9 @@ describe("Page heading outlines and dynamic titles", () => {
 
     await waitFor(() => {
       expect(screen.getByText("Database Connection Pool Exhausted")).toBeTruthy();
+      expect(document.title).toBe("Database Connection Pool Exhausted - Incidents - Lozana");
     });
 
-    expect(document.title).toBe("Database Connection Pool Exhausted - Incidents - Lozana");
     assertValidHeadingOutline(container);
     expect(container.querySelector("h1")?.textContent).toBe("Cortex Autonomous RCA");
     expect(container.querySelector("h2")?.textContent).toBe("Database Connection Pool Exhausted");

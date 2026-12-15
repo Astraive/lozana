@@ -5,10 +5,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type * as ReactRouterDOM from "react-router-dom"
 import ErrorsPage from "@/pages/errors"
 
-const { navigateMock, useInfiniteErrorEventsMock, useErrorSummaryMock } = vi.hoisted(() => ({
+const {
+  navigateMock,
+  useErrorGroupsMock,
+  useErrorOccurrencesMock,
+  useDistinctServicesMock,
+  useDistinctEnvironmentsMock,
+} = vi.hoisted(() => ({
   navigateMock: vi.fn(),
-  useInfiniteErrorEventsMock: vi.fn(),
-  useErrorSummaryMock: vi.fn(),
+  useErrorGroupsMock: vi.fn(),
+  useErrorOccurrencesMock: vi.fn(),
+  useDistinctServicesMock: vi.fn(),
+  useDistinctEnvironmentsMock: vi.fn(),
 }))
 
 vi.mock("react-router-dom", async (importOriginal) => {
@@ -17,8 +25,10 @@ vi.mock("react-router-dom", async (importOriginal) => {
 })
 
 vi.mock("@/lib/hooks", () => ({
-  useInfiniteErrorEvents: useInfiniteErrorEventsMock,
-  useErrorKpiSummary: useErrorSummaryMock,
+  useErrorGroups: useErrorGroupsMock,
+  useErrorOccurrences: useErrorOccurrencesMock,
+  useDistinctServices: useDistinctServicesMock,
+  useDistinctEnvironments: useDistinctEnvironmentsMock,
 }))
 
 afterEach(() => {
@@ -27,36 +37,38 @@ afterEach(() => {
 
 beforeEach(() => {
   vi.clearAllMocks()
-  useInfiniteErrorEventsMock.mockReturnValue({
+  useDistinctServicesMock.mockReturnValue({ data: ["checkout-api"], isLoading: false, isError: false })
+  useDistinctEnvironmentsMock.mockReturnValue({ data: ["production"], isLoading: false, isError: false })
+  useErrorGroupsMock.mockReturnValue({
     data: {
-      pages: [
+      rows: [
         {
-          columns: ["service", "error_type", "error_code", "error_message", "timestamp"],
-          rows: [
-            {
-              service: "checkout-api",
-              error_type: "TypeError",
-              error_code: "ERR_500",
-              error_message: "request failed",
-              timestamp: "2026-11-20T09:00:00.000Z",
-            },
-          ],
-          has_more: false,
-          truncated: false,
-          next_cursor: "",
+          service: "checkout-api",
+          "error.type": "TypeError",
+          "error.code": "ERR_500",
+          sample_message: "request failed",
+          event_count: 142,
+          first_seen: "2026-11-20T08:00:00.000Z",
+          last_seen: "2026-11-20T09:00:00.000Z",
         },
       ],
     },
-    hasNextPage: false,
-    isFetchingNextPage: false,
-    fetchNextPage: vi.fn(),
     isLoading: false,
     isError: false,
   })
-  useErrorSummaryMock.mockReturnValue({
+  useErrorOccurrencesMock.mockReturnValue({
     data: {
-      columns: ["total_errors", "distinct_signatures", "failing_services"],
-      rows: [{ total_errors: 1, distinct_signatures: 1, failing_services: 1 }],
+      rows: [
+        {
+          event_id: "evt_01",
+          service: "checkout-api",
+          "error.type": "TypeError",
+          "error.code": "ERR_500",
+          "error.message": "request failed",
+          timestamp: "2026-11-20T09:00:00.000Z",
+          trace_id: "tr_abc123",
+        },
+      ],
     },
     isLoading: false,
     isError: false,
@@ -64,13 +76,14 @@ beforeEach(() => {
 })
 
 describe("Errors page Explore navigation", () => {
-  it("navigates once with the encoded service query when the actual action is clicked", () => {
+  it("navigates once with the encoded service, error.type, and error.code query when the action is clicked", () => {
     render(<ErrorsPage />)
 
-    fireEvent.click(screen.getByText("TypeError"))
-    fireEvent.click(screen.getByRole("button", { name: "Query Events in Explore" }))
+    fireEvent.click(screen.getByRole("button", { name: /TypeError/i }))
+    fireEvent.click(screen.getByRole("button", { name: /Query Events in Explore/i }))
 
-    const query = 'from events | where service = "checkout-api" and (level = "error" or level = "fatal") | sort timestamp desc | limit 50'
+    const query =
+      'from events | where service = "checkout-api" and (level = "error" or level = "fatal") and error.type = "TypeError" and error.code = "ERR_500" | sort timestamp desc | limit 50'
     expect(navigateMock).toHaveBeenCalledTimes(1)
     expect(navigateMock).toHaveBeenCalledWith(`/explore?q=${encodeURIComponent(query)}`)
   })

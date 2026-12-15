@@ -35,7 +35,10 @@ function extractGaugeValue(data: QueryResult | undefined): number {
 export function GaugePanel({ panel, onEdit, onDelete, onDuplicate }: GaugePanelProps) {
   const min = panel.visualization?.gaugeMin ?? 0;
   const max = panel.visualization?.gaugeMax ?? 100;
-  const unit = panel.visualization?.unit || "%";
+  const rawUnit = panel.visualization?.unit;
+  const unitLabel =
+    rawUnit === "percent" ? "%" : rawUnit && rawUnit !== "none" ? rawUnit : "";
+  const formattedUnitSuffix = unitLabel ? (unitLabel === "%" ? "%" : ` ${unitLabel}`) : "";
   const defaultColor = panel.visualization?.color || "#3b82f6";
 
   const buildSummary = (data: QueryResult | undefined): string => {
@@ -43,7 +46,7 @@ export function GaugePanel({ panel, onEdit, onDelete, onDuplicate }: GaugePanelP
     const formatted = val.toFixed(val % 1 === 0 ? 0 : 1);
     const status = resolveThresholdStatus(val, panel.visualization?.thresholds, defaultColor);
     const statusPart = status ? ` • ${status.label}` : "";
-    return `${formatted}${unit} (range ${min}–${max})${statusPart}`;
+    return `${formatted}${formattedUnitSuffix} (range ${min}–${max})${statusPart}`;
   };
 
   return (
@@ -76,8 +79,8 @@ export function GaugePanel({ panel, onEdit, onDelete, onDuplicate }: GaugePanelP
         );
         const arcColor = thresholdStatus?.color ?? defaultColor;
         const valueText = thresholdStatus
-          ? `${formatted}${unit} (${thresholdStatus.label})`
-          : `${formatted}${unit}`;
+          ? `${formatted}${formattedUnitSuffix} (${thresholdStatus.label})`
+          : `${formatted}${formattedUnitSuffix}`;
 
         return (
           <div className="flex-1 flex flex-col items-center justify-center relative py-2">
@@ -113,9 +116,11 @@ export function GaugePanel({ panel, onEdit, onDelete, onDuplicate }: GaugePanelP
                   <span className="text-2xl font-bold font-mono" style={{ color: arcColor }}>
                     {formatted}
                   </span>
-                  <span className="text-xs text-muted-foreground ml-1">
-                    {unit}
-                  </span>
+                  {unitLabel && (
+                    <span className="text-xs text-muted-foreground ml-1">
+                      {unitLabel}
+                    </span>
+                  )}
                 </div>
               </div>
 

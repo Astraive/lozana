@@ -267,86 +267,77 @@ describe("ExploreWorkspace cursor pagination and truncation banner", () => {
   });
 });
 
-describe("ErrorsPage server-aggregated KPIs and cursor pagination", () => {
-  it("displays server-side count() and dcount() KPIs even when total errors exceed 100 and supports Load more", async () => {
-    const page1Rows = Array.from({ length: 100 }, (_, idx) => ({
-      event_id: `err-${idx + 1}`,
-      service: idx % 2 === 0 ? "checkout" : "payments",
-      error_type: "TimeoutError",
-      error_code: "ERR_504",
-      error_message: `timeout ${idx + 1}`,
-      timestamp: "2026-12-11T10:00:00.000Z",
-    }));
-
+describe("ErrorsPage server-aggregated KPIs and truncation disclosure", () => {
+  it("displays server-aggregated error group totals exceeding 100 and surfaces Partial sample when truncated", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
       const body = JSON.parse(String(init?.body ?? "{}"));
-      if (String(body.query).includes("summarize")) {
+      const q = String(body.query ?? "");
+      if (q.includes("distinct service")) {
         return {
           ok: true,
           json: async () => ({
-            columns: ["total_errors", "distinct_signatures", "failing_services"],
-            rows: [{ total_errors: 2450, distinct_signatures: 18, failing_services: 6 }],
+            columns: ["service"],
+            rows: [{ service: "checkout" }, { service: "payments" }],
             has_more: false,
             truncated: false,
             next_cursor: "",
           }),
         } as Response;
       }
-      if (!body.cursor) {
+      if (q.includes("distinct environment")) {
         return {
           ok: true,
           json: async () => ({
-            columns: ["event_id", "service", "error_type", "error_code", "error_message", "timestamp"],
-            rows: page1Rows,
-            row_count: 100,
-            has_more: true,
-            truncated: true,
-            limit_applied: 100,
-            next_cursor: "err_cursor_2",
+            columns: ["environment"],
+            rows: [{ environment: "production" }],
+            has_more: false,
+            truncated: false,
+            next_cursor: "",
           }),
         } as Response;
       }
       return {
         ok: true,
         json: async () => ({
-          columns: ["event_id", "service", "error_type", "error_code", "error_message", "timestamp"],
+          columns: ["service", "error.type", "error.code", "event_count", "first_seen", "last_seen", "sample_message"],
           rows: [
             {
-              event_id: "err-101",
-              service: "billing",
-              error_type: "StripeDeclinedError",
-              error_code: "ERR_402",
-              error_message: "card declined",
-              timestamp: "2026-12-11T09:59:00.000Z",
+              service: "checkout",
+              "error.type": "TimeoutError",
+              "error.code": "ERR_504",
+              event_count: 1450,
+              first_seen: "2026-12-11T08:00:00.000Z",
+              last_seen: "2026-12-11T10:00:00.000Z",
+              sample_message: "upstream timeout",
+            },
+            {
+              service: "payments",
+              "error.type": "StripeDeclinedError",
+              "error.code": "ERR_402",
+              event_count: 1000,
+              first_seen: "2026-12-11T09:00:00.000Z",
+              last_seen: "2026-12-11T09:59:00.000Z",
+              sample_message: "card declined",
             },
           ],
-          row_count: 1,
-          has_more: false,
-          truncated: false,
-          limit_applied: 100,
-          next_cursor: "",
+          row_count: 2,
+          has_more: true,
+          truncated: true,
+          limit_applied: 200,
+          next_cursor: "err_cursor_2",
         }),
       } as Response;
     });
 
     renderWithProviders(<ErrorsPage />);
 
-    // Server-aggregated KPIs reflect global totals (> 100) rather than the 100-row sample
+    // Server-aggregated KPIs reflect totals (> 100) and append '+' when truncated
     await waitFor(() => {
-      expect(screen.getByText("2,450")).toBeTruthy();
-      expect(screen.getByText("18")).toBeTruthy();
-      expect(screen.getByText("6")).toBeTruthy();
+      expect(screen.getByText("2,450+")).toBeTruthy();
+      expect(screen.getByText("Partial sample")).toBeTruthy();
     });
 
-    // Sample disclosure and Load more control are shown
-    expect(screen.getByText(/Showing 100 loaded error events/)).toBeTruthy();
-    expect(screen.getByText("Partial sample")).toBeTruthy();
-
-    fireEvent.click(screen.getByRole("button", { name: "Load more error events" }));
-
-    await waitFor(() => {
-      expect(screen.getByText("StripeDeclinedError")).toBeTruthy();
-      expect(screen.getByText(/Showing 101 loaded error events/)).toBeTruthy();
-    });
+    expect(screen.getByText("TimeoutError")).toBeTruthy();
+    expect(screen.getByText("StripeDeclinedError")).toBeTruthy();
   });
 });

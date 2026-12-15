@@ -1,200 +1,282 @@
-import { useState, useMemo, useEffect, useRef, useId } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { useInfiniteErrorEvents, useErrorKpiSummary } from "@/lib/hooks";
-import { useAppStore } from "@/stores/app.store";
+import {
+  useDistinctEnvironments,
+  useDistinctServices,
+  useErrorGroups,
+  useErrorOccurrences,
+} from "@/lib/hooks";
 import { errorMessage, formatHealthMetric } from "@/lib/page-logic";
-import { writeTextWithFeedback } from "@/lib/clipboard";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import {
-  Search,
-  BrainCircuit,
-  Bug,
-  ArrowRight,
-  Copy,
-  Check,
-  ChevronDown,
-  ChevronRight,
-  AlertTriangle,
-  GitBranch,
-} from "lucide-react";
-import { toast } from "sonner";
-import type { LozaEvent } from "@/types/event";
-import { getServiceName, normalizeLozaEvent } from "@/lib/events/normalize";
+import { AlertTriangle, Bug, Search } from "lucide-react";
 import { buildErrorExploreQuery } from "@/lib/lql/explore-query";
-
-interface ErrorGroup {
-  fingerprint: string;
-  error_type: string;
-  error_code: string;
-  message_pattern: string;
-  service: string;
-  count: number;
-  first_seen: string;
-  last_seen: string;
-  sample_event: LozaEvent | Record<string, unknown>;
-  events: (LozaEvent | Record<string, unknown>)[];
-}
+import {
+  formatErrorTimestamp,
+  normalizeErrorGroups,
+  normalizeErrorOccurrence,
+  type ErrorSortBy,
+  type ErrorTimeWindow,
+  type NormalizedErrorGroup,
+} from "@/lib/errors/error-groups";
+import { ErrorOccurrenceDrawer } from "@/components/errors/ErrorOccurrenceDrawer";
 
 const EMPTY_ROWS: Record<string, unknown>[] = [];
+const EMPTY_OPTIONS: string[] = [];
 
-function parseAggregateNumber(row: Record<string, unknown> | undefined, keys: readonly string[]): number | null {
-  if (!row) return null;
-  for (const key of keys) {
-    const raw = row[key];
-    if (typeof raw === "number" && Number.isFinite(raw)) return raw;
-    if (typeof raw === "string" && raw.trim() !== "") {
-      const parsed = Number(raw);
-      if (Number.isFinite(parsed)) return parsed;
-    }
-  }
-  return null;
-}
+const TIME_WINDOW_OPTIONS: { value: ErrorTimeWindow; label: string }[] = [
+  { value: "1h", label: "Last 1h" },
+  { value: "6h", label: "Last 6h" },
+  { value: "24h", label: "Last 24h" },
+  { value: "7d", label: "Last 7d" },
+  { value: "30d", label: "Last 30d" },
+  { value: "all", label: "All Time" },
+];
+
+const SORT_OPTIONS: { value: ErrorSortBy; label: string }[] = [
+  { value: "count", label: "Sort: Occurrences" },
+  { value: "last_seen", label: "Sort: Last Seen" },
+  { value: "first_seen", label: "Sort: First Seen" },
+];
 
 export default function ErrorsPage() {
   const navigate = useNavigate();
-  const accordionId = useId();
   const [search, setSearch] = useState("");
-  const [expandedFingerprint, setExpandedFingerprint] = useState<string | null>(null);
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
-  const isMounted = useRef(true);
-  const copyRequest = useRef(0);
-  const resetTimeout = useRef<number | undefined>(undefined);
+  const [serviceFilter, setServiceFilter] = useState("");
+  const [environmentFilter, setEnvironmentFilter] = useState("");
+  const [timeWindow, setTimeWindow] = useState<ErrorTimeWindow>("24h");
+  const [sortBy, setSortBy] = useState<ErrorSortBy>("count");
+  const [selectedFingerprint, setSelectedFingerprint] = useState<string | null>(null);
 
-  useEffect(() => {
-    isMounted.current = true;
-    return () => {
-      isMounted.current = false;
-      copyRequest.current += 1;
-      window.clearTimeout(resetTimeout.current);
-    };
-  }, []);
+  const rowButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
 
-  const timeRange = useAppStore((s) => s.timeRange);
-  const errorQuery = useInfiniteErrorEvents(100, timeRange);
-  const summaryQuery = useErrorKpiSummary(timeRange);
+  const servicesQuery = useDistinctServices();
+  const environmentsQuery = useDistinctEnvironments();
 
-  const pages = errorQuery.data?.pages;
-  const rows = useMemo(
-    () => (pages ? pages.flatMap((page) => page.rows) : EMPTY_ROWS),
-    [pages],
-  );
-  const latestPage = pages && pages.length > 0 ? pages[pages.length - 1] : undefined;
-  const hasMore = Boolean(latestPage?.has_more || latestPage?.truncated);
-  const canLoadMore = Boolean(errorQuery.hasNextPage);
-  const metricsUnavailable = errorQuery.isLoading || errorQuery.isError;
-
-  const summaryRow = summaryQuery.data?.rows?.[0];
-  const serverTotalErrors = parseAggregateNumber(summaryRow, ["total_errors", "count_", "count"]);
-  const serverDistinctSignatures = parseAggregateNumber(summaryRow, ["distinct_signatures", "dcount_error_type", "dcount_error.type"]);
-  const serverFailingServices = parseAggregateNumber(summaryRow, ["failing_services", "dcount_service"]);
-
-  // Group errors by fingerprint: error_type + error_code + service
-  const errorGroups: ErrorGroup[] = useMemo(() => {
-    const map = new Map<string, ErrorGroup>();
-
-    for (const rawEvt of rows) {
-      const evt = normalizeLozaEvent(rawEvt);
-      const type = String(evt.error?.type || "UnhandledException");
-      const code = String(evt.error?.code || "ERR_500");
-      const service = getServiceName(evt.service, "unknown");
-      const msg = String(evt.error?.message || evt.message || "An unexpected error occurred");
-      const timestamp = String(evt.timestamp || new Date().toISOString());
-
-      const fingerprint = `${service}::${type}::${code}`;
-
-      if (!map.has(fingerprint)) {
-        map.set(fingerprint, {
-          fingerprint,
-          error_type: type,
-          error_code: code,
-          message_pattern: msg,
-          service,
-          count: 0,
-          first_seen: timestamp,
-          last_seen: timestamp,
-          sample_event: evt,
-          events: [],
-        });
-      }
-
-      const group = map.get(fingerprint)!;
-      group.count++;
-      group.events.push(evt);
-      if (new Date(timestamp) > new Date(group.last_seen)) {
-        group.last_seen = timestamp;
-      }
-      if (new Date(timestamp) < new Date(group.first_seen)) {
-        group.first_seen = timestamp;
-      }
-    }
-
-    return Array.from(map.values()).sort((a, b) => b.count - a.count);
-  }, [rows]);
-
-  const filteredGroups = errorGroups.filter((g) => {
-    const q = search.toLowerCase();
-    return (
-      g.error_type.toLowerCase().includes(q) ||
-      g.error_code.toLowerCase().includes(q) ||
-      g.service.toLowerCase().includes(q) ||
-      g.message_pattern.toLowerCase().includes(q)
-    );
+  const errorGroupsQuery = useErrorGroups({
+    service: serviceFilter || undefined,
+    environment: environmentFilter || undefined,
+    timeWindow,
+    sortBy,
+    limit: 200,
   });
 
-  const handleCopy = async (text: string, key: string, e: React.MouseEvent) => {
-    e.stopPropagation();
-    const request = ++copyRequest.current;
-    await writeTextWithFeedback(text, key, navigator.clipboard, {
-      onSuccess: (resolvedKey) => {
-        if (!isMounted.current || request !== copyRequest.current) return;
-        setCopiedKey(resolvedKey);
-        toast.success("Copied to clipboard");
-        window.clearTimeout(resetTimeout.current);
-        resetTimeout.current = window.setTimeout(() => {
-          setCopiedKey(null);
-          resetTimeout.current = undefined;
-        }, 1500);
-      },
-      onError: () => {
-        if (!isMounted.current || request !== copyRequest.current) return;
-        toast.error("Failed to copy stack trace");
-      },
-    });
+  const rows = errorGroupsQuery.data?.rows ?? EMPTY_ROWS;
+  const hasMore = Boolean(errorGroupsQuery.data?.has_more || errorGroupsQuery.data?.truncated);
+  const metricsUnavailable = errorGroupsQuery.isLoading || errorGroupsQuery.isError;
+
+  const errorGroups = useMemo(
+    () => normalizeErrorGroups(rows, sortBy),
+    [rows, sortBy],
+  );
+
+  const filteredGroups = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return errorGroups;
+    return errorGroups.filter(
+      (g) =>
+        g.error_type.toLowerCase().includes(q) ||
+        g.error_code.toLowerCase().includes(q) ||
+        g.service.toLowerCase().includes(q) ||
+        g.message_pattern.toLowerCase().includes(q),
+    );
+  }, [errorGroups, search]);
+
+  const selectedGroup = useMemo(
+    () => filteredGroups.find((g) => g.fingerprint === selectedFingerprint) ?? null,
+    [filteredGroups, selectedFingerprint],
+  );
+
+  const occurrencesQuery = useErrorOccurrences(
+    selectedGroup,
+    {
+      environment: environmentFilter || undefined,
+      timeWindow,
+    },
+    50,
+  );
+
+  const occurrences = useMemo(
+    () => (occurrencesQuery.data?.rows ?? EMPTY_ROWS).map(normalizeErrorOccurrence),
+    [occurrencesQuery.data?.rows],
+  );
+
+  const totalErrorEvents = useMemo(
+    () => errorGroups.reduce((sum, g) => sum + g.count, 0),
+    [errorGroups],
+  );
+
+  const failingServicesCount = useMemo(
+    () => new Set(errorGroups.map((g) => g.service)).size,
+    [errorGroups],
+  );
+
+  const serviceOptions = useMemo(() => {
+    const set = new Set<string>(servicesQuery.data ?? EMPTY_OPTIONS);
+    for (const group of errorGroups) {
+      if (group.service && group.service !== "unknown") set.add(group.service);
+    }
+    return Array.from(set).sort();
+  }, [servicesQuery.data, errorGroups]);
+
+  const environmentOptions = useMemo(() => {
+    const set = new Set<string>(environmentsQuery.data ?? EMPTY_OPTIONS);
+    return Array.from(set).sort();
+  }, [environmentsQuery.data]);
+
+  const closeDrawer = () => {
+    const currentFp = selectedFingerprint;
+    setSelectedFingerprint(null);
+    if (currentFp) {
+      const btn = rowButtonRefs.current.get(currentFp);
+      btn?.focus();
+    }
   };
 
-  const toggleExpand = (fp: string) => {
-    setExpandedFingerprint((prev) => (prev === fp ? null : fp));
+  useEffect(() => {
+    if (!selectedGroup) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setSelectedFingerprint(null);
+        const btn = rowButtonRefs.current.get(selectedGroup.fingerprint);
+        btn?.focus();
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [selectedGroup]);
+
+  const handleGroupKeyDown = (
+    event: React.KeyboardEvent<HTMLButtonElement>,
+    index: number,
+  ) => {
+    if (filteredGroups.length === 0) return;
+
+    let nextIndex: number | null = null;
+    if (event.key === "ArrowDown") {
+      nextIndex = Math.min(filteredGroups.length - 1, index + 1);
+    } else if (event.key === "ArrowUp") {
+      nextIndex = Math.max(0, index - 1);
+    } else if (event.key === "Home") {
+      nextIndex = 0;
+    } else if (event.key === "End") {
+      nextIndex = filteredGroups.length - 1;
+    }
+
+    if (nextIndex !== null) {
+      event.preventDefault();
+      const target = filteredGroups[nextIndex];
+      if (target) {
+        rowButtonRefs.current.get(target.fingerprint)?.focus();
+      }
+    }
+  };
+
+  const handleExplore = (group: NormalizedErrorGroup) => {
+    const query = buildErrorExploreQuery(group.service, {
+      errorType: group.raw_error_type || undefined,
+      errorCode: group.raw_error_code || undefined,
+    });
+    navigate(`/explore?q=${encodeURIComponent(query)}`);
+  };
+
+  const handleViewTrace = (traceId: string) => {
+    navigate(`/traces?trace_id=${encodeURIComponent(traceId)}`);
+  };
+
+  const handleReconstructCortex = (incidentOrTraceId: string) => {
+    navigate(`/incidents?incident_id=${encodeURIComponent(incidentOrTraceId)}`);
   };
 
   return (
-    <div className="space-y-6 pb-16">
-      {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-border pb-4">
-        <div className="flex items-center gap-3">
-          <div className="h-8 w-8 rounded-lg bg-red-500/10 flex items-center justify-center text-red-400">
-            <Bug className="h-4 w-4" />
-          </div>
-          <div>
-            <h1 className="text-xl font-bold tracking-tight">Error Intelligence & Fingerprinting</h1>
-            <p className="text-xs text-muted-foreground">
-              Intelligent error grouping, panic diagnostics, and autonomous root-cause triggers
-            </p>
-          </div>
+    <div className="space-y-5 pb-16">
+      {/* Page Header */}
+      <div className="flex items-center gap-3 border-b border-border pb-4">
+        <div className="h-9 w-9 rounded-lg bg-rose-500/10 border border-rose-500/25 flex items-center justify-center text-rose-400 shrink-0">
+          <Bug className="h-5 w-5" />
         </div>
+        <div>
+          <h1 className="text-xl font-bold tracking-tight text-foreground">
+            Error Intelligence &amp; Fingerprinting
+          </h1>
+          <p className="text-xs text-muted-foreground">
+            Intelligent error grouping, panic diagnostics, and autonomous root-cause triggers
+          </p>
+        </div>
+      </div>
 
-        <div className="relative w-72">
-          <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
+      {/* Filter & Sort Toolbar */}
+      <section
+        aria-label="Error filters and sorting"
+        className="flex flex-wrap items-center gap-2.5 rounded-lg border border-border bg-card/60 px-3 py-2.5"
+      >
+        <div className="relative flex-1 min-w-[200px] max-w-xs">
+          <Search className="absolute left-2.5 top-2 h-3.5 w-3.5 text-muted-foreground pointer-events-none" />
           <Input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search error signatures..."
+            aria-label="Search error signatures"
             className="pl-8 text-xs h-8"
           />
         </div>
-      </div>
+
+        <select
+          aria-label="Filter by service"
+          value={serviceFilter}
+          onChange={(e) => setServiceFilter(e.target.value)}
+          className="h-8 rounded-md border border-input bg-background px-2.5 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <option value="">All Services</option>
+          {serviceOptions.map((svc) => (
+            <option key={svc} value={svc}>
+              {svc}
+            </option>
+          ))}
+        </select>
+
+        <select
+          aria-label="Filter by environment"
+          value={environmentFilter}
+          onChange={(e) => setEnvironmentFilter(e.target.value)}
+          className="h-8 rounded-md border border-input bg-background px-2.5 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <option value="">All Environments</option>
+          {environmentOptions.map((env) => (
+            <option key={env} value={env}>
+              {env}
+            </option>
+          ))}
+        </select>
+
+        <select
+          aria-label="Time window"
+          value={timeWindow}
+          onChange={(e) => setTimeWindow(e.target.value as ErrorTimeWindow)}
+          className="h-8 rounded-md border border-input bg-background px-2.5 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          {TIME_WINDOW_OPTIONS.map((opt) => (
+            <option key={opt.value} value={opt.value}>
+              {opt.label}
+            </option>
+          ))}
+        </select>
+
+        <select
+          aria-label="Sort error groups"
+          value={sortBy}
+          onChange={(e) => setSortBy(e.target.value as ErrorSortBy)}
+          className="sm:ml-auto h-8 rounded-md border border-input bg-background px-2.5 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          {SORT_OPTIONS.map((opt) => (
+            <option key={opt.value} value={opt.value}>
+              {opt.label}
+            </option>
+          ))}
+        </select>
+      </section>
 
       {/* Summary KPI Cards (server-aggregated totals via LQL summarize) */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -203,21 +285,17 @@ export default function ErrorsPage() {
             <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
               Total Error Events
             </span>
-            {serverTotalErrors !== null ? (
-              <div className="text-2xl font-bold font-mono text-red-400 tabular-nums">
-                {serverTotalErrors.toLocaleString()}
-              </div>
-            ) : summaryQuery.isLoading || errorQuery.isLoading ? (
+            {errorGroupsQuery.isLoading ? (
               <div
                 role="status"
                 aria-label="Loading total error events"
                 className="h-8 w-16 animate-pulse rounded bg-muted"
               />
-            ) : errorQuery.isError ? (
+            ) : errorGroupsQuery.isError ? (
               <div className="text-2xl font-bold font-mono text-muted-foreground">--</div>
             ) : (
               <div className="text-2xl font-bold font-mono text-red-400 tabular-nums">
-                {hasMore ? `${rows.length.toLocaleString()}+` : rows.length.toLocaleString()}
+                {hasMore ? `${totalErrorEvents.toLocaleString()}+` : totalErrorEvents.toLocaleString()}
               </div>
             )}
           </CardContent>
@@ -228,23 +306,17 @@ export default function ErrorsPage() {
             <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
               Distinct Error Signatures
             </span>
-            {serverDistinctSignatures !== null ? (
-              <div className="text-2xl font-bold font-mono text-purple-400 tabular-nums">
-                {serverDistinctSignatures.toLocaleString()}
-              </div>
-            ) : summaryQuery.isLoading || errorQuery.isLoading ? (
+            {errorGroupsQuery.isLoading ? (
               <div
                 role="status"
                 aria-label="Loading distinct error signatures"
                 className="h-8 w-16 animate-pulse rounded bg-muted"
               />
-            ) : errorQuery.isError ? (
+            ) : errorGroupsQuery.isError ? (
               <div className="text-2xl font-bold font-mono text-muted-foreground">--</div>
             ) : (
               <div className="text-2xl font-bold font-mono text-purple-400 tabular-nums">
-                {hasMore
-                  ? `${errorGroups.length.toLocaleString()}+`
-                  : errorGroups.length.toLocaleString()}
+                {hasMore ? `${errorGroups.length.toLocaleString()}+` : errorGroups.length.toLocaleString()}
               </div>
             )}
           </CardContent>
@@ -255,279 +327,152 @@ export default function ErrorsPage() {
             <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
               Failing Services
             </span>
-            {serverFailingServices !== null ? (
-              <div className="text-2xl font-bold font-mono text-amber-400 tabular-nums">
-                {serverFailingServices.toLocaleString()}
-              </div>
-            ) : summaryQuery.isLoading || errorQuery.isLoading ? (
+            {errorGroupsQuery.isLoading ? (
               <div
                 role="status"
                 aria-label="Loading failing services"
                 className="h-8 w-16 animate-pulse rounded bg-muted"
               />
-            ) : errorQuery.isError ? (
+            ) : errorGroupsQuery.isError ? (
               <div className="text-2xl font-bold font-mono text-muted-foreground">--</div>
             ) : (
               <div className="text-2xl font-bold font-mono text-amber-400 tabular-nums">
-                {hasMore
-                  ? `${new Set(errorGroups.map((g) => g.service)).size.toLocaleString()}+`
-                  : new Set(errorGroups.map((g) => g.service)).size.toLocaleString()}
+                {hasMore ? `${failingServicesCount.toLocaleString()}+` : failingServicesCount.toLocaleString()}
               </div>
             )}
           </CardContent>
         </Card>
       </div>
 
-      {/* Grouped Errors List */}
-      <div className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-              Error Groups ({formatHealthMetric(metricsUnavailable ? null : filteredGroups.length)})
-            </h2>
-            {!metricsUnavailable && (
-              <span className="text-xs font-mono text-muted-foreground tabular-nums">
-                · Showing {rows.length.toLocaleString()} loaded error events
+      {/* Master-Detail Workspace */}
+      <div
+        className={
+          selectedGroup
+            ? "grid grid-cols-1 lg:grid-cols-2 gap-4 items-start"
+            : "space-y-3"
+        }
+      >
+        {/* Left Pane: Error Groups List */}
+        <section aria-label="Error groups" className="space-y-2.5 min-w-0">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                Error Groups ({formatHealthMetric(metricsUnavailable ? null : filteredGroups.length)})
+              </h2>
+              {hasMore && (
+                <Badge
+                  variant="outline"
+                  className="text-[10px] px-1.5 py-0 border-amber-500/40 bg-amber-500/10 text-amber-400 gap-1"
+                >
+                  <AlertTriangle className="h-2.5 w-2.5" />
+                  Partial sample
+                </Badge>
+              )}
+            </div>
+            {!metricsUnavailable && filteredGroups.length !== errorGroups.length && (
+              <span className="text-[11px] text-muted-foreground">
+                Showing {filteredGroups.length} of {errorGroups.length}
               </span>
             )}
-            {hasMore && (
-              <Badge
-                variant="outline"
-                className="text-[10px] px-1.5 py-0 border-amber-500/40 bg-amber-500/10 text-amber-400 gap-1"
-              >
-                <AlertTriangle className="h-2.5 w-2.5" />
-                Partial sample
-              </Badge>
-            )}
           </div>
-          {hasMore && canLoadMore && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => void errorQuery.fetchNextPage()}
-              disabled={errorQuery.isFetchingNextPage}
-              className="h-7 text-xs"
+
+          {errorGroupsQuery.isLoading ? (
+            <div className="p-12 text-center text-xs text-muted-foreground border border-dashed border-border rounded-xl bg-card/40">
+              Loading error groups…
+            </div>
+          ) : errorGroupsQuery.isError ? (
+            <div
+              role="alert"
+              className="p-12 text-center text-xs border border-destructive/30 rounded-xl bg-destructive/[0.05]"
             >
-              {errorQuery.isFetchingNextPage ? "Loading..." : "Load more"}
-            </Button>
-          )}
-        </div>
-
-        {errorQuery.isLoading ? (
-          <div className="p-12 text-center text-xs text-muted-foreground border border-dashed border-border rounded-xl bg-card/40">
-            Loading error events…
-          </div>
-        ) : errorQuery.isError ? (
-          <div role="alert" className="p-12 text-center text-xs border border-destructive/30 rounded-xl bg-destructive/[0.05]">
-            <p className="font-semibold text-destructive">Failed to load error events</p>
-            <p className="mt-1 text-muted-foreground">{errorMessage(errorQuery.error)}</p>
-          </div>
-        ) : filteredGroups.length === 0 ? (
-          <div className="p-12 text-center text-xs text-muted-foreground border border-dashed border-border rounded-xl bg-card/40">
-            {search.trim().length > 0
-              ? "No error groups matching search query."
-              : "No error events recorded in the active scope."}
-          </div>
-        ) : (
-          <div className="space-y-3">
-            {filteredGroups.map((group, idx) => {
-              const isExpanded = expandedFingerprint === group.fingerprint;
-              const sample = group.sample_event;
-              const panelId = `${accordionId}-panel-${idx}`;
-              const incidentId =
-                typeof sample.incident_id === "string" ? sample.incident_id.trim() : "";
-              const traceId =
-                typeof sample.trace_id === "string" ? sample.trace_id.trim() : "";
-
-              return (
-                <Card
-                  key={group.fingerprint}
-                  className="bg-card border-border/80 hover:border-border transition-all overflow-hidden shadow-sm"
-                >
-                  {/* Group Header Row */}
-                  <div className="p-4 flex items-center justify-between gap-4 hover:bg-accent/30 transition-colors">
-                    <button
-                      type="button"
-                      aria-expanded={isExpanded}
-                      aria-controls={isExpanded ? panelId : undefined}
-                      onClick={() => toggleExpand(group.fingerprint)}
-                      className="flex flex-1 min-w-0 items-center gap-3 overflow-hidden text-left cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
-                    >
-                      <span className="text-muted-foreground p-0.5 flex-shrink-0" aria-hidden="true">
-                        {isExpanded ? (
-                          <ChevronDown className="h-4 w-4" />
-                        ) : (
-                          <ChevronRight className="h-4 w-4" />
-                        )}
+              <p className="font-semibold text-destructive">Failed to load error groups</p>
+              <p className="mt-1 text-muted-foreground">
+                {errorMessage(errorGroupsQuery.error)}
+              </p>
+            </div>
+          ) : filteredGroups.length === 0 ? (
+            <div className="p-12 text-center text-xs text-muted-foreground border border-dashed border-border rounded-xl bg-card/40">
+              {search.trim().length > 0
+                ? "No error groups matching search query."
+                : serviceFilter || environmentFilter
+                  ? "No error groups matching the current filters."
+                  : "No error events recorded in the active scope."}
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {filteredGroups.map((group, index) => {
+                const isSelected = selectedGroup?.fingerprint === group.fingerprint;
+                return (
+                  <button
+                    key={group.fingerprint}
+                    type="button"
+                    ref={(node) => {
+                      if (node) {
+                        rowButtonRefs.current.set(group.fingerprint, node);
+                      } else {
+                        rowButtonRefs.current.delete(group.fingerprint);
+                      }
+                    }}
+                    aria-expanded={isSelected}
+                    aria-current={isSelected ? "true" : undefined}
+                    onClick={() =>
+                      setSelectedFingerprint((prev) =>
+                        prev === group.fingerprint ? null : group.fingerprint,
+                      )
+                    }
+                    onKeyDown={(e) => handleGroupKeyDown(e, index)}
+                    className={`w-full text-left p-3.5 rounded-lg border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                      isSelected
+                        ? "bg-card border-purple-500/70 ring-1 ring-purple-500/25 shadow-sm"
+                        : "bg-card border-border hover:border-muted-foreground/40 hover:bg-accent/20"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 flex-wrap min-w-0">
+                        <Badge variant="destructive" className="font-mono text-[10px]">
+                          {group.error_code}
+                        </Badge>
+                        <Badge variant="secondary" className="font-mono text-[10px]">
+                          {group.service}
+                        </Badge>
+                      </div>
+                      <span className="text-xs font-mono font-semibold text-foreground shrink-0 tabular-nums">
+                        {group.count.toLocaleString()} {group.count === 1 ? "event" : "events"}
                       </span>
-
-                      <div className="space-y-1 overflow-hidden">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <Badge variant="destructive" className="font-mono text-[10px]">
-                            {group.error_code}
-                          </Badge>
-                          <Badge variant="secondary" className="font-mono text-[10px]">
-                            {group.service}
-                          </Badge>
-                          <span className="font-mono text-xs font-bold text-foreground truncate">
-                            {group.error_type}
-                          </span>
-                        </div>
-
-                        <p className="text-xs text-muted-foreground font-mono truncate max-w-xl">
-                          {group.message_pattern}
-                        </p>
-                      </div>
-                    </button>
-
-                    <div className="flex items-center gap-3 flex-shrink-0">
-                      <div className="text-right">
-                        <div className="font-mono font-bold text-sm text-red-400">
-                          {group.count} events
-                        </div>
-                        <div className="text-[10px] text-muted-foreground font-mono">
-                          Last: {group.last_seen.substring(11, 19)}
-                        </div>
-                      </div>
-
-                      {incidentId ? (
-                        <Button
-                          size="sm"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            navigate(
-                              `/incidents?incident_id=${encodeURIComponent(incidentId)}`
-                            );
-                          }}
-                          className="h-8 text-xs gap-1.5 bg-purple-600 hover:bg-purple-700 text-white"
-                        >
-                          <BrainCircuit className="h-3.5 w-3.5" />
-                          Cortex RCA
-                        </Button>
-                      ) : (
-                        <div className="flex items-center gap-2">
-                          <div className="flex flex-col items-end">
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              disabled
-                              title="Cortex RCA requires an incident_id on the error event"
-                              onClick={(e) => e.stopPropagation()}
-                              className="h-8 text-xs gap-1.5"
-                            >
-                              <BrainCircuit className="h-3.5 w-3.5" />
-                              Cortex RCA
-                            </Button>
-                            <span className="text-[10px] text-muted-foreground mt-0.5">
-                              No incident ID
-                            </span>
-                          </div>
-                          {traceId ? (
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                navigate(`/traces?trace_id=${encodeURIComponent(traceId)}`);
-                              }}
-                              className="h-8 text-xs gap-1.5"
-                            >
-                              <GitBranch className="h-3.5 w-3.5" />
-                              View Trace
-                            </Button>
-                          ) : (
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                navigate(
-                                  `/explore?q=${encodeURIComponent(buildErrorExploreQuery(group.service))}`
-                                );
-                              }}
-                              className="h-8 text-xs gap-1.5"
-                            >
-                              Open in Explore
-                              <ArrowRight className="h-3 w-3" />
-                            </Button>
-                          )}
-                        </div>
-                      )}
                     </div>
-                  </div>
 
-                  {/* Expanded Details: Stack Trace & Sample Events */}
-                  {isExpanded && (() => {
-                    const sampleError = normalizeLozaEvent(sample).error;
-                    return (
-                    <div id={panelId} className="p-4 pt-0 border-t border-border/50 bg-muted/15 space-y-3">
-                      {Boolean(sampleError?.stack) && (
-                        <div className="space-y-1.5 pt-3">
-                          <div className="flex items-center justify-between">
-                            <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                              Sample Stack Trace
-                            </span>
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={(e) => handleCopy(String(sampleError?.stack), group.fingerprint, e)}
-                              className="h-6 text-xs gap-1"
-                            >
-                              {copiedKey === group.fingerprint ? (
-                                <Check className="h-3 w-3 text-emerald-500" />
-                              ) : (
-                                <Copy className="h-3 w-3" />
-                              )}
-                              Copy
-                            </Button>
-                          </div>
-                          <pre className="p-3 rounded-lg bg-black/40 text-[11px] font-mono text-red-300 overflow-x-auto border border-border/70 leading-relaxed">
-                            {String(sampleError?.stack)}
-                          </pre>
-                        </div>
-                      )}
-
-                      <div className="pt-2 flex items-center justify-between">
-                        <span className="text-[11px] text-muted-foreground font-mono">
-                          Fingerprint: <code>{group.fingerprint}</code>
-                        </span>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() =>
-                            navigate(
-                              `/explore?q=${encodeURIComponent(buildErrorExploreQuery(group.service))}`
-                            )
-                          }
-                          className="h-7 text-xs gap-1.5"
-                        >
-                          Query Events in Explore
-                          <ArrowRight className="h-3 w-3" />
-                        </Button>
-                      </div>
+                    <div className="mt-2 text-sm font-mono font-bold text-foreground truncate">
+                      {group.error_type}
                     </div>
-                    );
-                  })()}
-                </Card>
-              );
-            })}
+                    <p className="mt-0.5 text-xs text-muted-foreground truncate">
+                      {group.message_pattern}
+                    </p>
 
-            {hasMore && canLoadMore && (
-              <div className="flex items-center justify-between px-4 py-3 rounded-lg border border-border bg-card/60">
-                <span className="text-xs font-mono text-muted-foreground tabular-nums">
-                  Loaded {rows.length.toLocaleString()} error events · More matching events exist on the server
-                </span>
-                <Button
-                  size="sm"
-                  onClick={() => void errorQuery.fetchNextPage()}
-                  disabled={errorQuery.isFetchingNextPage}
-                  className="h-8 text-xs"
-                >
-                  {errorQuery.isFetchingNextPage ? "Loading more..." : "Load more error events"}
-                </Button>
-              </div>
-            )}
-          </div>
+                    <div className="mt-2.5 text-[11px] font-mono text-muted-foreground">
+                      First: {formatErrorTimestamp(group.first_seen)} · Last:{" "}
+                      {formatErrorTimestamp(group.last_seen)}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
+        {/* Right Pane: Occurrence Triage Drawer */}
+        {selectedGroup && (
+          <ErrorOccurrenceDrawer
+            key={selectedGroup.fingerprint}
+            group={selectedGroup}
+            occurrences={occurrences}
+            isLoading={occurrencesQuery.isLoading}
+            isError={occurrencesQuery.isError}
+            error={occurrencesQuery.error}
+            onClose={closeDrawer}
+            onExplore={handleExplore}
+            onViewTrace={handleViewTrace}
+            onReconstructCortex={handleReconstructCortex}
+          />
         )}
       </div>
     </div>

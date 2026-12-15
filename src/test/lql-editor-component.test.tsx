@@ -10,6 +10,10 @@ const editorPropsSpy = vi.hoisted(() => ({
 
 const registerLqlLanguageSpy = vi.hoisted(() => vi.fn());
 const registerLqlCompletionProviderSpy = vi.hoisted(() => vi.fn());
+const disposeDiagnosticsSpy = vi.hoisted(() => vi.fn());
+const attachLqlDiagnosticsSpy = vi.hoisted(() =>
+  vi.fn(() => ({ dispose: disposeDiagnosticsSpy }))
+);
 
 vi.mock("@monaco-editor/react", () => ({
   default: (props: Record<string, unknown>) => {
@@ -25,6 +29,10 @@ vi.mock("@/lib/lql/monaco-lql", () => ({
 
 vi.mock("@/lib/lql/completion-provider", () => ({
   registerLqlCompletionProvider: registerLqlCompletionProviderSpy,
+}));
+
+vi.mock("@/lib/lql/diagnostics", () => ({
+  attachLqlDiagnostics: attachLqlDiagnosticsSpy,
 }));
 
 import { ThemeProvider } from "@/components/layout/theme-provider";
@@ -58,6 +66,8 @@ describe("LqlEditor component", () => {
     editorPropsSpy.lastProps = null;
     registerLqlLanguageSpy.mockClear();
     registerLqlCompletionProviderSpy.mockClear();
+    attachLqlDiagnosticsSpy.mockClear();
+    disposeDiagnosticsSpy.mockClear();
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     container = document.createElement("div");
     document.body.appendChild(container);
@@ -162,5 +172,30 @@ describe("LqlEditor component", () => {
 
     boundCommand?.();
     expect(onExecute).toHaveBeenCalledTimes(1);
+  });
+
+  it("attaches LQL diagnostics on mount and disposes them on unmount", () => {
+    installMatchMedia(true);
+
+    act(() => {
+      root.render(
+        <ThemeProvider>
+          <LqlEditor value="from events" />
+        </ThemeProvider>
+      );
+    });
+
+    const onMount = editorPropsSpy.lastProps?.onMount as
+      | ((editor: unknown, monaco: unknown) => void)
+      | undefined;
+    const fakeEditor = { addCommand: vi.fn() };
+    const fakeMonaco = { KeyMod: { CtrlCmd: 2048 }, KeyCode: { Enter: 3 } };
+
+    onMount?.(fakeEditor, fakeMonaco);
+    expect(attachLqlDiagnosticsSpy).toHaveBeenCalledWith(fakeEditor, fakeMonaco);
+    expect(disposeDiagnosticsSpy).not.toHaveBeenCalled();
+
+    act(() => root.unmount());
+    expect(disposeDiagnosticsSpy).toHaveBeenCalledTimes(1);
   });
 });
