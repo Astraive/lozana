@@ -6,10 +6,9 @@ import {
   useImperativeHandle,
   useRef,
 } from "react";
-import Editor, { type OnMount } from "@monaco-editor/react";
+import type { OnMount } from "@monaco-editor/react";
 import type * as MonacoType from "monaco-editor";
-import { LQL_LANGUAGE_ID } from "@/lib/lql/monaco-lql";
-import { initializeLqlMonaco } from "@/lib/lql/setup";
+import { LqlCodeEditor } from "@/components/lql/LqlCodeEditor";
 import { useQueryStore } from "@/stores/query.store";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -25,7 +24,6 @@ export interface ExploreQueryEditorHandle {
 interface ExploreQueryEditorProps {
   tabId: string;
   storeQuery: string;
-  theme: string;
   activeDatabaseConnection: string;
   databaseConnections: { name: string; backend: string }[];
   onDatabaseConnectionChange: (value: string) => void;
@@ -41,12 +39,13 @@ interface ExploreQueryEditorProps {
 
 const DEFAULT_DEBOUNCE_MS = 750;
 
+const getCachedAttributes = () => useQueryStore.getState().cachedAttributes;
+
 export const ExploreQueryEditor = memo(
   forwardRef<ExploreQueryEditorHandle, ExploreQueryEditorProps>(function ExploreQueryEditor(
     {
       tabId,
       storeQuery,
-      theme,
       activeDatabaseConnection,
       databaseConnections,
       onDatabaseConnectionChange,
@@ -152,9 +151,8 @@ export const ExploreQueryEditor = memo(
     }, [flushDraft]);
 
     const handleChange = useCallback(
-      (val: string | undefined) => {
-        const next = val ?? "";
-        draftRef.current = next;
+      (val: string) => {
+        draftRef.current = val;
         onDraftEditRef.current?.();
         clearDebounce();
         if (debounceMs > 0) {
@@ -182,10 +180,6 @@ export const ExploreQueryEditor = memo(
     const handleEditorDidMount: OnMount = useCallback(
       (editor, monaco) => {
         editorRef.current = editor;
-        initializeLqlMonaco(
-          monaco,
-          () => useQueryStore.getState().cachedAttributes,
-        );
 
         if (
           typeof editor.setValue === "function" &&
@@ -202,14 +196,6 @@ export const ExploreQueryEditor = memo(
               })
             : null;
 
-        // Keyboard shortcut: Ctrl+Enter or Cmd+Enter to execute
-        if (typeof editor.addCommand === "function" && monaco?.KeyMod && monaco?.KeyCode) {
-          editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
-            const current = flushDraft();
-            onExecuteRef.current(current);
-          });
-        }
-
         onEditorMountRef.current?.(editor, monaco);
       },
       [flushDraft],
@@ -217,95 +203,85 @@ export const ExploreQueryEditor = memo(
 
     return (
       <Card className="bg-card border-border shadow-sm flex-shrink-0">
-        <CardContent className="p-3 space-y-2">
-          <div className="h-28 rounded-md overflow-hidden border border-border/80 bg-editor-surface">
-            <Editor
-              height="100%"
-              language={LQL_LANGUAGE_ID}
-              theme={theme === "light" ? "lozana-light" : "lozana-dark"}
-              value={storeQuery}
-              defaultValue={storeQuery}
-              onChange={handleChange}
-              onMount={handleEditorDidMount}
-              options={{
-                minimap: { enabled: false },
-                fontSize: 13,
-                lineNumbers: "on",
-                lineNumbersMinChars: 3,
-                scrollBeyondLastLine: false,
-                wordWrap: "on",
-                automaticLayout: true,
-                padding: { top: 6, bottom: 6 },
-                suggestOnTriggerCharacters: true,
-              }}
-            />
-          </div>
+        <CardContent className="p-3">
+          <LqlCodeEditor
+            value={storeQuery}
+            onChange={handleChange}
+            ariaLabel="LQL query editor"
+            editorClassName="h-28"
+            onMount={handleEditorDidMount}
+            onExecute={handleRunClick}
+            getCustomAttributes={getCachedAttributes}
+            renderFooter={({ tabFocusToggle }) => (
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <div className="flex flex-wrap items-center gap-2 min-w-0">
+                  <select
+                    aria-label="Database connection"
+                    value={activeDatabaseConnection}
+                    onChange={(event) => onDatabaseConnectionChange(event.target.value)}
+                    className="h-8 max-w-full rounded-md border border-border bg-background px-2 text-xs"
+                  >
+                    <option value="">Primary connection</option>
+                    {databaseConnections.map((connection) => (
+                      <option key={connection.name} value={connection.name}>
+                        {connection.name} ({connection.backend})
+                      </option>
+                    ))}
+                  </select>
+                  <Button
+                    onClick={handleRunClick}
+                    disabled={isLoading}
+                    size="sm"
+                    className="h-8 gap-1.5 bg-primary text-primary-foreground font-semibold shrink-0"
+                  >
+                    {isLoading ? (
+                      <RefreshCw aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Play aria-hidden="true" className="h-3.5 w-3.5 fill-current" />
+                    )}
+                    {isLoading ? "Running..." : "Run LQL"}
+                  </Button>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-            <div className="flex flex-wrap items-center gap-2 min-w-0">
-              <select
-                aria-label="Database connection"
-                value={activeDatabaseConnection}
-                onChange={(event) => onDatabaseConnectionChange(event.target.value)}
-                className="h-8 max-w-full rounded-md border border-border bg-background px-2 text-xs"
-              >
-                <option value="">Primary connection</option>
-                {databaseConnections.map((connection) => (
-                  <option key={connection.name} value={connection.name}>
-                    {connection.name} ({connection.backend})
-                  </option>
-                ))}
-              </select>
-              <Button
-                onClick={handleRunClick}
-                disabled={isLoading}
-                size="sm"
-                className="h-8 gap-1.5 bg-primary text-primary-foreground font-semibold shrink-0"
-              >
-                {isLoading ? (
-                  <RefreshCw aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Play aria-hidden="true" className="h-3.5 w-3.5 fill-current" />
-                )}
-                {isLoading ? "Running..." : "Run LQL"}
-              </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={handleFormat}
+                    title="Format LQL (Shift+Alt+F)"
+                    className="h-8 gap-1.5 text-xs shrink-0"
+                  >
+                    <AlignLeft className="h-3.5 w-3.5" />
+                    Format
+                  </Button>
 
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={handleFormat}
-                title="Format LQL (Shift+Alt+F)"
-                className="h-8 gap-1.5 text-xs shrink-0"
-              >
-                <AlignLeft className="h-3.5 w-3.5" />
-                Format
-              </Button>
+                  <span className="hidden sm:flex text-[11px] text-muted-foreground items-center gap-1">
+                    <kbd className="px-1.5 py-0.5 rounded border border-border bg-muted/60 text-[10px] font-mono">
+                      Ctrl
+                    </kbd>
+                    <span>+</span>
+                    <kbd className="px-1.5 py-0.5 rounded border border-border bg-muted/60 text-[10px] font-mono">
+                      Enter
+                    </kbd>
+                  </span>
 
-              <span className="hidden sm:flex text-[11px] text-muted-foreground items-center gap-1">
-                <kbd className="px-1.5 py-0.5 rounded border border-border bg-muted/60 text-[10px] font-mono">
-                  Ctrl
-                </kbd>
-                <span>+</span>
-                <kbd className="px-1.5 py-0.5 rounded border border-border bg-muted/60 text-[10px] font-mono">
-                  Enter
-                </kbd>
-              </span>
-            </div>
-
-            <LiveStatus
-              busy={isLoading}
-              className="flex items-center gap-3 text-xs text-muted-foreground shrink-0"
-            >
-              {isLoading && <span className="sr-only">Running LQL query...</span>}
-              {durationMs !== undefined && (
-                <div className="flex items-center gap-1 font-mono">
-                  <Zap aria-hidden="true" className="h-3.5 w-3.5 text-warning" />
-                  <span>{durationMs}ms</span>
+                  {tabFocusToggle}
                 </div>
-              )}
-              <span className="font-mono">{rowCount} rows</span>
-            </LiveStatus>
-          </div>
+
+                <LiveStatus
+                  busy={isLoading}
+                  className="flex items-center gap-3 text-xs text-muted-foreground shrink-0"
+                >
+                  {isLoading && <span className="sr-only">Running LQL query...</span>}
+                  {durationMs !== undefined && (
+                    <div className="flex items-center gap-1 font-mono">
+                      <Zap aria-hidden="true" className="h-3.5 w-3.5 text-warning" />
+                      <span>{durationMs}ms</span>
+                    </div>
+                  )}
+                  <span className="font-mono">{rowCount} rows</span>
+                </LiveStatus>
+              </div>
+            )}
+          />
         </CardContent>
       </Card>
     );

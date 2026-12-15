@@ -13,32 +13,52 @@ export interface CortexHealthState {
 
 interface CortexStatusBarProps {
   cortexUrl: string;
+  onStatusChange?: (health: CortexHealthState) => void;
+  /** When true, only renders the full banner when offline/checking (connected status is shown inline in the tab bar). */
+  hideWhenConnected?: boolean;
 }
 
-export function CortexStatusBar({ cortexUrl }: CortexStatusBarProps) {
+export function CortexStatusBar({
+  cortexUrl,
+  onStatusChange,
+  hideWhenConnected = false,
+}: CortexStatusBarProps) {
   const navigate = useNavigate();
   const [health, setHealth] = useState<CortexHealthState>({ status: "checking" });
   const requestSeqRef = useRef(0);
+  const onStatusChangeRef = useRef(onStatusChange);
 
-  const runProbe = useCallback(async (urlToProbe?: string) => {
-    const seq = ++requestSeqRef.current;
-    setHealth({ status: "checking" });
-    const result = await testCortexConnection(urlToProbe);
-    if (seq !== requestSeqRef.current) return;
+  useEffect(() => {
+    onStatusChangeRef.current = onStatusChange;
+  }, [onStatusChange]);
 
-    if (result.ok) {
-      setHealth({
-        status: "connected",
-        latencyMs: result.latencyMs,
-      });
-    } else {
-      setHealth({
-        status: "offline",
-        latencyMs: result.latencyMs,
-        error: result.error || "Connection failed",
-      });
-    }
+  const applyHealth = useCallback((next: CortexHealthState) => {
+    setHealth(next);
+    onStatusChangeRef.current?.(next);
   }, []);
+
+  const runProbe = useCallback(
+    async (urlToProbe?: string) => {
+      const seq = ++requestSeqRef.current;
+      applyHealth({ status: "checking" });
+      const result = await testCortexConnection(urlToProbe);
+      if (seq !== requestSeqRef.current) return;
+
+      if (result.ok) {
+        applyHealth({
+          status: "connected",
+          latencyMs: result.latencyMs,
+        });
+      } else {
+        applyHealth({
+          status: "offline",
+          latencyMs: result.latencyMs,
+          error: result.error || "Connection failed",
+        });
+      }
+    },
+    [applyHealth],
+  );
 
   useEffect(() => {
     let active = true;
@@ -48,9 +68,9 @@ export function CortexStatusBar({ cortexUrl }: CortexStatusBarProps) {
     testCortexConnection(resolvedUrl).then((result) => {
       if (!active || seq !== requestSeqRef.current) return;
       if (result.ok) {
-        setHealth({ status: "connected", latencyMs: result.latencyMs });
+        applyHealth({ status: "connected", latencyMs: result.latencyMs });
       } else {
-        setHealth({
+        applyHealth({
           status: "offline",
           latencyMs: result.latencyMs,
           error: result.error || "Connection failed",
@@ -61,11 +81,15 @@ export function CortexStatusBar({ cortexUrl }: CortexStatusBarProps) {
     return () => {
       active = false;
     };
-  }, [cortexUrl]);
+  }, [cortexUrl, applyHealth]);
 
   const resolvedUrl = cortexUrl || getCortexUrl();
   const isChecking = health.status === "checking";
   const isConnected = health.status === "connected";
+
+  if (hideWhenConnected && isConnected) {
+    return null;
+  }
 
   return (
     <section
@@ -90,9 +114,9 @@ export function CortexStatusBar({ cortexUrl }: CortexStatusBarProps) {
         <span className="text-xs text-muted-foreground">
           {isChecking && `Probing ${resolvedUrl}/healthz`}
           {isConnected &&
-            "Server-side scheduled alerting is not yet enabled on this Cortex build. Rules evaluate locally in this browser session."}
+            "Server-side scheduled alerting, rolling-window evaluation, and channel routing are active on Cortex."}
           {health.status === "offline" &&
-            `Unable to reach ${resolvedUrl}${health.error ? ` (${health.error})` : ""}. Configure Cortex in Settings or test rules locally against Collector.`}
+            `Server-side scheduling is unavailable (${resolvedUrl}${health.error ? ` — ${health.error}` : ""}). You can still run window-aware manual dry runs against Collector.`}
         </span>
       </div>
 

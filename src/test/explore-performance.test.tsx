@@ -17,38 +17,27 @@ let mockCtrlEnterCallback: (() => void) | null = null;
 
 vi.mock("@monaco-editor/react", () => ({
   default: function MockMonacoEditor({
+    value,
     defaultValue = "",
     onChange,
     onMount,
   }: {
+    value?: string;
     defaultValue?: string;
     onChange?: (value: string | undefined) => void;
     onMount?: (editor: unknown, monaco: unknown) => void;
   }) {
-    mockEditorValue = defaultValue;
+    const initial = value ?? defaultValue;
+    mockEditorValue = initial;
     return (
       <textarea
         data-testid="mock-monaco-editor"
-        defaultValue={defaultValue}
+        defaultValue={initial}
         ref={(el) => {
           if (el && onMount) {
-            const fakeEditor = {
-              getValue: () => mockEditorValue,
-              setValue: (v: string) => {
-                mockEditorValue = v;
-                el.value = v;
-              },
-              onDidBlurEditorText: (cb: () => void) => {
-                mockOnBlurCallback = cb;
-                return { dispose: () => {} };
-              },
-              addCommand: (_keybinding: number, cb: () => void) => {
-                mockCtrlEnterCallback = cb;
-              },
-            };
             const fakeMonaco = {
-              KeyMod: { CtrlCmd: 2048 },
-              KeyCode: { Enter: 3 },
+              KeyMod: { CtrlCmd: 2048, WinCtrl: 256 },
+              KeyCode: { Enter: 3, KeyM: 43 },
               languages: {
                 getLanguages: () => [{ id: "lql" }],
                 register: vi.fn(),
@@ -62,6 +51,22 @@ vi.mock("@monaco-editor/react", () => ({
               },
               editor: {
                 defineTheme: vi.fn(),
+              },
+            };
+            const fakeEditor = {
+              getValue: () => mockEditorValue,
+              setValue: (v: string) => {
+                mockEditorValue = v;
+                el.value = v;
+              },
+              onDidBlurEditorText: (cb: () => void) => {
+                mockOnBlurCallback = cb;
+                return { dispose: () => {} };
+              },
+              addCommand: (keybinding: number, cb: () => void) => {
+                if (keybinding === (fakeMonaco.KeyMod.CtrlCmd | fakeMonaco.KeyCode.Enter)) {
+                  mockCtrlEnterCallback = cb;
+                }
               },
             };
             onMount(fakeEditor, fakeMonaco);
@@ -153,7 +158,6 @@ describe("ExploreQueryEditor draft isolation", () => {
         ref={editorRef}
         tabId="tab-1"
         storeQuery="from events"
-        theme="dark"
         activeDatabaseConnection=""
         databaseConnections={[]}
         onDatabaseConnectionChange={() => {}}
