@@ -17,11 +17,12 @@ const TEXTBOX_DEBOUNCE_MS = 250;
 
 interface TextboxVariableInputProps {
   id?: string;
+  ariaLabel: string;
   value: string;
   onCommit: (value: string) => void;
 }
 
-function TextboxVariableInput({ id, value, onCommit }: TextboxVariableInputProps) {
+function TextboxVariableInput({ id, ariaLabel, value, onCommit }: TextboxVariableInputProps) {
   const [prevValue, setPrevValue] = useState(value);
   const [draft, setDraft] = useState(value);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -73,6 +74,7 @@ function TextboxVariableInput({ id, value, onCommit }: TextboxVariableInputProps
   return (
     <Input
       id={id}
+      aria-label={ariaLabel}
       value={draft}
       onChange={(e) => handleChange(e.target.value)}
       onKeyDown={(e) => {
@@ -133,18 +135,20 @@ export function VariableBar({ variables }: VariableBarProps) {
 
       {variables.map((v) => {
         const currentValue = resolveVariableValue(v, variableValues);
-        const options =
+        const rawOptions =
           v.type === "query"
             ? dynamicOptions[v.name] || getVariableFallbackOptions(v)
             : v.options || [];
+        const options = Array.from(
+          new Set(v.includeAll ? rawOptions.filter((opt) => opt !== "all") : rawOptions)
+        );
         const queryError = v.type === "query" ? queryErrors[v.name] : undefined;
-
-        const displayLabel = v.label || v.name;
+        const labelText = v.label || v.name;
 
         return (
           <FormField
             key={v.id || v.name}
-            label={`${displayLabel}:`}
+            label={`${labelText}:`}
             inline
             className="flex items-center gap-1.5 text-xs"
             labelClassName="font-medium text-foreground/80"
@@ -165,12 +169,14 @@ export function VariableBar({ variables }: VariableBarProps) {
                 {v.type === "textbox" ? (
                   <TextboxVariableInput
                     id={id}
+                    ariaLabel={labelText}
                     value={currentValue}
                     onCommit={(nextValue) => setVariableValue(v.name, nextValue)}
                   />
                 ) : (
                   <Select
                     id={id}
+                    aria-label={labelText}
                     value={currentValue}
                     onChange={(e) => setVariableValue(v.name, e.target.value)}
                     className="h-7 rounded-md bg-background border border-input px-2 text-xs font-mono"

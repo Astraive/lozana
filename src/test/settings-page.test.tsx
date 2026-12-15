@@ -112,7 +112,7 @@ describe("SettingsPage", () => {
       expect(statusCall).toBeDefined();
       const headers = new Headers(statusCall?.[1]?.headers);
       expect(headers.get("Authorization")).toBe("Bearer draft_key");
-      expect(headers.get("X-Loza-Collector")).toBe("edge-1");
+      expect(headers.has("X-Loza-Collector")).toBe(false);
       expect(headers.get("X-Loza-Env")).toBe("production");
     });
 

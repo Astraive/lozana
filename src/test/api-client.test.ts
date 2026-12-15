@@ -275,15 +275,16 @@ describe("API Client & Scoped Routing", () => {
       }
     });
 
-    it("keeps the collector key on collector requests", async () => {
-      useAppStore.setState({ apiKey: "lz_collector_secret", activeCollector: "edge-1" });
+    it("keeps the collector key on collector requests and omits X-Loza-Collector", async () => {
+      useAppStore.setState({ apiKey: "lz_collector_secret", activeCollector: "edge-1", activeEnvironment: "all" });
       const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(okResponse);
 
-      await fetchJSON("/health");
+      await fetchJSON("/status");
 
       const headers = new Headers(fetchMock.mock.calls[0]?.[1]?.headers);
       expect(headers.get("Authorization")).toBe("Bearer lz_collector_secret");
-      expect(headers.get("X-Loza-Collector")).toBe("edge-1");
+      expect(headers.get("X-Loza-Env")).toBe("production");
+      expect(headers.has("X-Loza-Collector")).toBe(false);
     });
 
     it("drops a caller-supplied bearer header before calling Cortex", async () => {
@@ -376,7 +377,7 @@ describe("Cross-service header isolation", () => {
     const headers = new Headers(fetchMock.mock.calls[0]?.[1]?.headers);
     expect(headers.get("Authorization")).toBe("Bearer lz_collector_secret");
     expect(headers.get("X-Loza-Env")).toBe("production");
-    expect(headers.get("X-Loza-Collector")).toBe("edge-us-east");
+    expect(headers.has("X-Loza-Collector")).toBe(false);
     expect(headers.get("X-Request-Id")).toBeTruthy();
     expect(String(fetchMock.mock.calls[0]?.[0])).toContain("http://localhost:9308");
   });

@@ -17,12 +17,23 @@ import { EventDataGrid } from "@/components/explorer/EventDataGrid";
 import ErrorsPage from "@/pages/errors";
 import AlertsPage from "@/pages/alerts";
 
-const { useErrorEventsMock } = vi.hoisted(() => ({
-  useErrorEventsMock: vi.fn(),
+const {
+  useErrorGroupsMock,
+  useErrorOccurrencesMock,
+  useDistinctServicesMock,
+  useDistinctEnvironmentsMock,
+} = vi.hoisted(() => ({
+  useErrorGroupsMock: vi.fn(),
+  useErrorOccurrencesMock: vi.fn(),
+  useDistinctServicesMock: vi.fn(),
+  useDistinctEnvironmentsMock: vi.fn(),
 }));
 
 vi.mock("@/lib/hooks", () => ({
-  useErrorEvents: useErrorEventsMock,
+  useErrorGroups: useErrorGroupsMock,
+  useErrorOccurrences: useErrorOccurrencesMock,
+  useDistinctServices: useDistinctServicesMock,
+  useDistinctEnvironments: useDistinctEnvironmentsMock,
 }));
 
 afterEach(() => {
@@ -201,10 +212,10 @@ describe("Trace builder and SpanDetailPanel with canonical and legacy fixtures",
       <SpanDetailPanel span={child} open={true} onOpenChange={() => {}} />
     );
     expect(screen.getByText("Steps (2)")).toBeTruthy();
-    expect(screen.getByText("sp-root-1")).toBeTruthy();
-    fireEvent.click(screen.getByRole("tab", { name: "Error" }));
     expect(screen.getByText("GatewayTimeoutError")).toBeTruthy();
     expect(screen.getByText("Upstream stripe gateway timed out")).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
+    expect(screen.getByText("sp-root-1")).toBeTruthy();
   });
 });
 
@@ -250,8 +261,15 @@ describe("EventDetailDrawer and ErrorsPage with canonical and legacy fixtures", 
   });
 
   it("groups canonical nested error events and legacy flat error rows on ErrorsPage", () => {
-    useErrorEventsMock.mockReturnValue({
+    useDistinctServicesMock.mockReturnValue({ data: [], isLoading: false, isError: false });
+    useDistinctEnvironmentsMock.mockReturnValue({ data: [], isLoading: false, isError: false });
+    useErrorGroupsMock.mockReturnValue({
       data: { rows: [CANONICAL_ERROR_EVENT, LEGACY_PROJECTED_ROW] },
+      isLoading: false,
+      isError: false,
+    });
+    useErrorOccurrencesMock.mockReturnValue({
+      data: { rows: [CANONICAL_ERROR_EVENT] },
       isLoading: false,
       isError: false,
     });
@@ -264,7 +282,7 @@ describe("EventDetailDrawer and ErrorsPage with canonical and legacy fixtures", 
 
     expect(screen.getByText("GatewayTimeoutError")).toBeTruthy();
     expect(screen.getByText("ERR_GW_TIMEOUT")).toBeTruthy();
-    expect(screen.getByText("billing-api")).toBeTruthy();
+    expect(screen.getAllByText("billing-api").length).toBeGreaterThan(0);
     expect(screen.getByText("LegacyUpstreamError")).toBeTruthy();
 
     fireEvent.click(screen.getByText("GatewayTimeoutError"));

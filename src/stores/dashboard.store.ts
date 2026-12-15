@@ -54,6 +54,37 @@ export function clearVariableRegexCache(): void {
   variableRegexCache.clear();
 }
 
+/**
+ * Pure interpolation helper used by both `useDashboardStore.interpolateQuery`
+ * and `PanelWrapper` (which subscribes directly to `variableValues`).
+ */
+export function interpolateDashboardQuery(
+  query: string,
+  variableValues: Record<string, string>
+): string {
+  let result = query;
+
+  for (const [key, val] of Object.entries(variableValues)) {
+    const regexSet = getVariableRegexSet(key);
+    if (!val || val === "all") {
+      // An "all" variable means "no filter": neutralize its condition
+      // wherever it occurs, including as a non-leading term of a compound
+      // predicate (e.g. `where level = "error" and service = "$service"`).
+      // Replacing the condition itself with a tautology keeps the query
+      // valid in any position and under either AND or OR.
+      result = result.replace(regexSet.conditionSimple, "1=1");
+      result = result.replace(regexSet.conditionWrapped, "1=1");
+    }
+
+    // Replace $var and ${var}. Function replacements keep `$` sequences
+    // in values (e.g. `$&`, `$'`, `$1`, `$$`) strictly literal.
+    result = result.replace(regexSet.tokenSimple, () => val);
+    result = result.replace(regexSet.tokenWrapped, () => val);
+  }
+
+  return result;
+}
+
 function pruneVariableValues(
   dashboards: Dashboard[],
   variableValues: Record<string, string>
@@ -335,28 +366,7 @@ export const useDashboardStore = create<DashboardStoreState>()(
       },
 
       interpolateQuery: (query: string) => {
-        let result = query;
-        const vars = get().variableValues;
-
-        for (const [key, val] of Object.entries(vars)) {
-          const regexSet = getVariableRegexSet(key);
-          if (!val || val === "all") {
-            // An "all" variable means "no filter": neutralize its condition
-            // wherever it occurs, including as a non-leading term of a compound
-            // predicate (e.g. `where level = "error" and service = "$service"`).
-            // Replacing the condition itself with a tautology keeps the query
-            // valid in any position and under either AND or OR.
-            result = result.replace(regexSet.conditionSimple, "1=1");
-            result = result.replace(regexSet.conditionWrapped, "1=1");
-          }
-
-          // Replace $var and ${var}. Function replacements keep `$` sequences
-          // in values (e.g. `$&`, `$'`, `$1`, `$$`) strictly literal.
-          result = result.replace(regexSet.tokenSimple, () => val);
-          result = result.replace(regexSet.tokenWrapped, () => val);
-        }
-
-        return result;
+        return interpolateDashboardQuery(query, get().variableValues);
       },
     }),
     {

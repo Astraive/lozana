@@ -38,6 +38,32 @@ vi.mock("@/lib/hooks", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/hooks")>();
   return {
     ...actual,
+    useDistinctServices: () => ({ data: ["checkout"], isLoading: false, isError: false }),
+    useDistinctEnvironments: () => ({ data: ["production"], isLoading: false, isError: false }),
+    useErrorGroups: () => ({
+      data: {
+        rows: [
+          {
+            service: "checkout",
+            error_type: "TimeoutError",
+            error_code: "ERR_TIMEOUT",
+            message_pattern: "Upstream timeout",
+            count: 3,
+            first_seen: "2026-01-01T11:00:00Z",
+            last_seen: "2026-01-01T12:00:00Z",
+          },
+        ],
+      },
+      isLoading: false,
+      isError: false,
+      error: null,
+    }),
+    useErrorOccurrences: () => ({
+      data: { rows: [] },
+      isLoading: false,
+      isError: false,
+      error: null,
+    }),
     useErrorEvents: () => ({
       data: {
         rows: [
