@@ -342,7 +342,6 @@ export default function DashboardsPage() {
             <Plus className="h-3.5 w-3.5" />
             Add Panel
           </Button>
-
           <DropdownMenu>
             <DropdownMenuTrigger
               render={<Button variant="outline" size="sm" className="h-8 text-xs gap-1" />}
@@ -557,8 +556,8 @@ export default function DashboardsPage() {
           const { id: _draftId, ...panelPayload } = updated;
           void _draftId;
           addPanelToActiveDashboard(panelPayload);
-          setEditingPanel(null);
           setNewPanelOpen(false);
+          setEditingPanel(null);
         }}
       />
       </div>
