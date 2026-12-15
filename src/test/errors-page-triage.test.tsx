@@ -4,9 +4,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type * as ReactRouterDOM from "react-router-dom";
 import ErrorsPage from "@/pages/errors";
 
-const { navigateMock, useErrorEventsMock, toastSuccessMock, toastErrorMock } = vi.hoisted(() => ({
+const {
+  navigateMock,
+  useErrorGroupsMock,
+  useErrorOccurrencesMock,
+  useDistinctServicesMock,
+  useDistinctEnvironmentsMock,
+  toastSuccessMock,
+  toastErrorMock,
+} = vi.hoisted(() => ({
   navigateMock: vi.fn(),
-  useErrorEventsMock: vi.fn(),
+  useErrorGroupsMock: vi.fn(),
+  useErrorOccurrencesMock: vi.fn(),
+  useDistinctServicesMock: vi.fn(),
+  useDistinctEnvironmentsMock: vi.fn(),
   toastSuccessMock: vi.fn(),
   toastErrorMock: vi.fn(),
 }));
@@ -17,7 +28,10 @@ vi.mock("react-router-dom", async (importOriginal) => {
 });
 
 vi.mock("@/lib/hooks", () => ({
-  useErrorEvents: useErrorEventsMock,
+  useErrorGroups: useErrorGroupsMock,
+  useErrorOccurrences: useErrorOccurrencesMock,
+  useDistinctServices: useDistinctServicesMock,
+  useDistinctEnvironments: useDistinctEnvironmentsMock,
 }));
 
 vi.mock("sonner", () => ({
@@ -33,11 +47,19 @@ afterEach(() => {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  useDistinctServicesMock.mockReturnValue({ data: [], isLoading: false, isError: false });
+  useDistinctEnvironmentsMock.mockReturnValue({ data: [], isLoading: false, isError: false });
+  useErrorOccurrencesMock.mockReturnValue({
+    data: { rows: [] },
+    isLoading: false,
+    isError: false,
+    error: null,
+  });
 });
 
 describe("ErrorsPage triage hardening", () => {
   it("renders skeleton and dash placeholders in all three KPI cards while loading and on error", () => {
-    useErrorEventsMock.mockReturnValue({
+    useErrorGroupsMock.mockReturnValue({
       data: undefined,
       isLoading: true,
       isError: false,
@@ -50,7 +72,7 @@ describe("ErrorsPage triage hardening", () => {
     expect(screen.getByLabelText("Loading failing services")).toBeTruthy();
     expect(screen.getByText("Error Groups (\u2014)")).toBeTruthy();
 
-    useErrorEventsMock.mockReturnValue({
+    useErrorGroupsMock.mockReturnValue({
       data: undefined,
       isLoading: false,
       isError: true,
@@ -64,7 +86,7 @@ describe("ErrorsPage triage hardening", () => {
   });
 
   it("shows distinct empty copy when search is empty vs non-empty", () => {
-    useErrorEventsMock.mockReturnValue({
+    useErrorGroupsMock.mockReturnValue({
       data: { rows: [] },
       isLoading: false,
       isError: false,
@@ -81,32 +103,36 @@ describe("ErrorsPage triage hardening", () => {
     expect(screen.getByText("No error groups matching search query.")).toBeTruthy();
   });
 
-  it("only enables Cortex RCA for real incident_id and offers Trace or Explore fallback otherwise", () => {
-    useErrorEventsMock.mockReturnValue({
+  it("only enables Cortex RCA for real incident_id or trace_id and offers Trace and Explore pivots in the drawer", () => {
+    useErrorGroupsMock.mockReturnValue({
       data: {
         rows: [
           {
             service: "payments",
-            error_type: "PaymentError",
-            error_code: "ERR_PAY",
-            error_message: "card declined",
-            timestamp: "2026-12-11T10:00:00.000Z",
-            incident_id: "inc-real-123",
+            "error.type": "PaymentError",
+            "error.code": "ERR_PAY",
+            sample_message: "card declined",
+            event_count: 12,
+            first_seen: "2026-12-11T09:00:00.000Z",
+            last_seen: "2026-12-11T10:00:00.000Z",
           },
           {
             service: "checkout",
-            error_type: "TimeoutError",
-            error_code: "ERR_TIMEOUT",
-            error_message: "upstream timeout",
-            timestamp: "2026-12-11T10:01:00.000Z",
-            trace_id: "tr-only-456",
+            "error.type": "TimeoutError",
+            "error.code": "ERR_TIMEOUT",
+            sample_message: "upstream timeout",
+            event_count: 7,
+            first_seen: "2026-12-11T09:30:00.000Z",
+            last_seen: "2026-12-11T10:01:00.000Z",
           },
           {
             service: "inventory",
-            error_type: "StockError",
-            error_code: "ERR_STOCK",
-            error_message: "out of stock",
-            timestamp: "2026-12-11T10:02:00.000Z",
+            "error.type": "StockError",
+            "error.code": "ERR_STOCK",
+            sample_message: "out of stock",
+            event_count: 3,
+            first_seen: "2026-12-11T09:45:00.000Z",
+            last_seen: "2026-12-11T10:02:00.000Z",
           },
         ],
       },
@@ -115,24 +141,85 @@ describe("ErrorsPage triage hardening", () => {
       error: null,
     });
 
+    useErrorOccurrencesMock.mockImplementation((group: { service?: string } | null) => {
+      if (group?.service === "payments") {
+        return {
+          data: {
+            rows: [
+              {
+                event_id: "evt-pay-1",
+                service: "payments",
+                "error.type": "PaymentError",
+                "error.code": "ERR_PAY",
+                "error.message": "card declined",
+                timestamp: "2026-12-11T10:00:00.000Z",
+                incident_id: "inc-real-123",
+              },
+            ],
+          },
+          isLoading: false,
+          isError: false,
+          error: null,
+        };
+      }
+      if (group?.service === "checkout") {
+        return {
+          data: {
+            rows: [
+              {
+                event_id: "evt-chk-1",
+                service: "checkout",
+                "error.type": "TimeoutError",
+                "error.code": "ERR_TIMEOUT",
+                "error.message": "upstream timeout",
+                timestamp: "2026-12-11T10:01:00.000Z",
+                trace_id: "tr-only-456",
+              },
+            ],
+          },
+          isLoading: false,
+          isError: false,
+          error: null,
+        };
+      }
+      return {
+        data: {
+          rows: [
+            {
+              event_id: "evt-inv-1",
+              service: "inventory",
+              "error.type": "StockError",
+              "error.code": "ERR_STOCK",
+              "error.message": "out of stock",
+              timestamp: "2026-12-11T10:02:00.000Z",
+            },
+          ],
+        },
+        isLoading: false,
+        isError: false,
+        error: null,
+      };
+    });
+
     render(<ErrorsPage />);
 
-    const rcaButtons = screen.getAllByRole("button", { name: "Cortex RCA" });
-    expect(rcaButtons).toHaveLength(3);
-
     // Real incident_id -> enabled and navigates to /incidents?incident_id=inc-real-123
-    expect((rcaButtons[0] as HTMLButtonElement).disabled).toBe(false);
-    fireEvent.click(rcaButtons[0]);
+    fireEvent.click(screen.getByRole("button", { name: /PaymentError/i }));
+    const payRcaBtn = screen.getByRole("button", { name: "Cortex RCA" }) as HTMLButtonElement;
+    expect(payRcaBtn.disabled).toBe(false);
+    fireEvent.click(payRcaBtn);
     expect(navigateMock).toHaveBeenCalledWith("/incidents?incident_id=inc-real-123");
 
-    // No incident_id (only trace_id) -> Cortex RCA disabled, View Trace navigates to /traces
-    expect((rcaButtons[1] as HTMLButtonElement).disabled).toBe(true);
+    // trace_id present -> View Trace navigates to /traces
+    fireEvent.click(screen.getByRole("button", { name: /TimeoutError/i }));
     fireEvent.click(screen.getByRole("button", { name: "View Trace" }));
     expect(navigateMock).toHaveBeenCalledWith("/traces?trace_id=tr-only-456");
 
-    // No incident_id and no trace_id -> Cortex RCA disabled, Open in Explore navigates to /explore
-    expect((rcaButtons[2] as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.click(screen.getByRole("button", { name: "Open in Explore" }));
+    // No incident_id and no trace_id -> Cortex RCA disabled, Query Events in Explore navigates to /explore
+    fireEvent.click(screen.getByRole("button", { name: /StockError/i }));
+    const stockRcaBtn = screen.getByRole("button", { name: "Cortex RCA" }) as HTMLButtonElement;
+    expect(stockRcaBtn.disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Query Events in Explore" }));
     expect(navigateMock).toHaveBeenLastCalledWith(
       expect.stringContaining("/explore?q="),
     );
@@ -145,15 +232,35 @@ describe("ErrorsPage triage hardening", () => {
       configurable: true,
     });
 
-    useErrorEventsMock.mockReturnValue({
+    useErrorGroupsMock.mockReturnValue({
       data: {
         rows: [
           {
             service: "checkout",
-            error_type: "CrashError",
-            error_code: "ERR_500",
-            error_message: "boom",
-            error_stack: "Error: boom\n  at checkout.ts:12",
+            "error.type": "CrashError",
+            "error.code": "ERR_500",
+            sample_message: "boom",
+            event_count: 5,
+            first_seen: "2026-12-11T09:50:00.000Z",
+            last_seen: "2026-12-11T10:00:00.000Z",
+          },
+        ],
+      },
+      isLoading: false,
+      isError: false,
+      error: null,
+    });
+
+    useErrorOccurrencesMock.mockReturnValue({
+      data: {
+        rows: [
+          {
+            event_id: "evt-crash-1",
+            service: "checkout",
+            "error.type": "CrashError",
+            "error.code": "ERR_500",
+            "error.message": "boom",
+            "error.stack": "Error: boom\n  at checkout.ts:12",
             timestamp: "2026-12-11T10:00:00.000Z",
           },
         ],
@@ -164,11 +271,11 @@ describe("ErrorsPage triage hardening", () => {
     });
 
     render(<ErrorsPage />);
-    fireEvent.click(screen.getByText("CrashError"));
+    fireEvent.click(screen.getByRole("button", { name: /CrashError/i }));
     fireEvent.click(screen.getByRole("button", { name: "Copy" }));
 
     await waitFor(() => {
-      expect(toastErrorMock).toHaveBeenCalledWith("Failed to copy stack trace");
+      expect(toastErrorMock).toHaveBeenCalledWith("Failed to copy to clipboard");
     });
     expect(toastSuccessMock).not.toHaveBeenCalled();
 

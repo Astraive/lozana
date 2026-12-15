@@ -1,16 +1,14 @@
 import {
-  Activity,
-  Bell,
-  Clock,
+  ArrowRight,
+  BellOff,
   Copy,
   Loader2,
   MoreHorizontal,
   Pause,
   Pencil,
+  Pin,
   Play,
-  Shield,
   Trash2,
-  Zap,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -22,43 +20,33 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
+  formatInterval,
   formatMeasuredValue,
   formatThreshold,
-  formatWindowLabel,
   hasLqlTimestampFilter,
 } from "@/lib/alerts-evaluator";
 import { cn } from "@/lib/utils";
 import type {
   AlertMonitor,
   MonitorEvaluationResult,
-  MonitorIconKey,
+  NotificationChannel,
 } from "@/types/alerts";
 
-const MONITOR_ICONS: Record<MonitorIconKey, typeof Shield> = {
-  shield: Shield,
-  zap: Zap,
-  clock: Clock,
-  activity: Activity,
-  bell: Bell,
-};
-
-function formatTestedTime(isoTimestamp: string | null): string {
-  if (!isoTimestamp) return "";
-  try {
-    return new Date(isoTimestamp).toLocaleTimeString([], {
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
-    });
-  } catch {
-    return "";
-  }
+export function isMonitorSilenced(monitor: AlertMonitor): boolean {
+  if (!monitor.silencedUntil) return false;
+  const ts = Date.parse(monitor.silencedUntil);
+  return Number.isFinite(ts) && ts > Date.now();
 }
 
 interface MonitorCardProps {
   monitor: AlertMonitor;
+  channels: NotificationChannel[];
   evaluation?: MonitorEvaluationResult;
+  selected?: boolean;
+  onSelect: (monitor: AlertMonitor) => void;
   onTestNow: (monitor: AlertMonitor) => void;
+  onSilence: (monitor: AlertMonitor) => void;
+  onUnsilence: (monitor: AlertMonitor) => void;
   onRunInExplore: (monitor: AlertMonitor) => void;
   onPinToDashboard: (monitor: AlertMonitor) => void;
   onEdit: (monitor: AlertMonitor) => void;
@@ -69,8 +57,13 @@ interface MonitorCardProps {
 
 export function MonitorCard({
   monitor,
+  channels,
   evaluation,
+  selected = false,
+  onSelect,
   onTestNow,
+  onSilence,
+  onUnsilence,
   onRunInExplore,
   onPinToDashboard,
   onEdit,
@@ -78,213 +71,276 @@ export function MonitorCard({
   onToggle,
   onDelete,
 }: MonitorCardProps) {
-  const Icon = MONITOR_ICONS[monitor.icon] ?? Bell;
   const isCritical = monitor.severity === "critical";
   const isWarning = monitor.severity === "warning";
   const isRunning = evaluation?.status === "running";
-  const testedTime = formatTestedTime(evaluation?.evaluatedAt ?? null);
+  const silenced = isMonitorSilenced(monitor);
   const hasCustomTimestampFilter = hasLqlTimestampFilter(monitor.query);
-  const windowLabel = formatWindowLabel(monitor.window);
+
+  // Determine effective state badge (prioritize local test result if present, else Cortex state)
+  const effectiveState = (() => {
+    if (!monitor.enabled) return "paused";
+    if (evaluation && evaluation.status !== "idle" && evaluation.status !== "running") {
+      if (evaluation.status === "breaching") return "firing";
+      if (evaluation.status === "error") return "error";
+      return "ok";
+    }
+    return monitor.state || "pending";
+  })();
+
+  const effectiveValue =
+    evaluation &&
+    evaluation.status !== "idle" &&
+    evaluation.status !== "running" &&
+    evaluation.value !== null
+      ? evaluation.value
+      : monitor.lastValue ?? null;
+
+  const linkedChannels = monitor.channelIds
+    .map((id) => channels.find((ch) => ch.id === id))
+    .filter((ch): ch is NotificationChannel => Boolean(ch));
+
+  const windowLabel = hasCustomTimestampFilter
+    ? "query time filter"
+    : monitor.window === "none"
+      ? "no window"
+      : `${monitor.window} window`;
+  const scheduleLabel = monitor.enabled
+    ? `${formatInterval(monitor.intervalSeconds)} · ${windowLabel}`
+    : `Paused · ${windowLabel}`;
+
+  const stateBadgeConfig = (() => {
+    if (effectiveState === "paused") {
+      return {
+        label: "Paused",
+        dot: "bg-muted-foreground",
+        cls: "bg-muted/50 text-muted-foreground border-border",
+      };
+    }
+    if (effectiveState === "firing") {
+      return {
+        label: silenced ? "Firing (Silenced)" : "Firing",
+        dot: "bg-destructive",
+        cls: "bg-destructive/15 text-destructive border-destructive/30",
+      };
+    }
+    if (effectiveState === "error") {
+      return {
+        label: "Error",
+        dot: "bg-destructive",
+        cls: "bg-destructive/15 text-destructive border-destructive/30",
+      };
+    }
+    if (effectiveState === "ok" || effectiveState === "resolved") {
+      return {
+        label: effectiveState === "resolved" ? "Resolved" : "OK",
+        dot: "bg-emerald-400",
+        cls: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/30",
+      };
+    }
+    return {
+      label: "Pending",
+      dot: "bg-amber-400",
+      cls: "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30",
+    };
+  })();
 
   return (
     <article
+      role="button"
+      tabIndex={0}
+      aria-label={`Select monitor ${monitor.name}`}
+      aria-pressed={selected}
+      onClick={() => onSelect(monitor)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onSelect(monitor);
+        }
+      }}
       className={cn(
-        "bg-card border border-border rounded-xl p-5 flex flex-col justify-between gap-4 transition-colors hover:border-border/80",
-        !monitor.enabled && "opacity-70",
+        "bg-card border rounded-xl p-4 flex flex-col justify-between gap-3.5 transition-all cursor-pointer text-left",
+        selected
+          ? "border-primary ring-1 ring-primary/40 shadow-sm"
+          : "border-border hover:border-border/80 hover:bg-card/90",
+        !monitor.enabled && "opacity-75",
       )}
     >
-      {/* Top Row: Icon, Title/Description, Severity */}
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex items-start gap-3.5 min-w-0">
-          <div
-            className={cn(
-              "h-9 w-9 rounded-lg border flex items-center justify-center shrink-0",
-              isCritical && "bg-destructive/10 border-destructive/20",
-              isWarning && "bg-amber-500/10 border-amber-500/20",
-              !isCritical && !isWarning && "bg-primary/10 border-primary/20",
-            )}
-          >
-            <Icon
-              className={cn(
-                "h-4 w-4",
-                isCritical && "text-destructive",
-                isWarning && "text-amber-700 dark:text-amber-400",
-                !isCritical && !isWarning && "text-primary",
-              )}
-            />
-          </div>
-          <div className="min-w-0">
-            <h3 className="text-sm font-semibold text-foreground truncate">
-              {monitor.name}
-            </h3>
-            {monitor.description && (
-              <p className="text-xs text-muted-foreground mt-0.5 line-clamp-2">
-                {monitor.description}
-              </p>
-            )}
-          </div>
-        </div>
-
-        <div className="flex items-center gap-1.5 shrink-0">
-          {!monitor.enabled && (
+      {/* Top Row: Monitor Name + Severity + Live State */}
+      <div className="flex items-start justify-between gap-2.5">
+        <div className="flex items-center gap-2 min-w-0 flex-wrap">
+          <h2 className="text-sm font-semibold text-foreground truncate">
+            {monitor.name}
+          </h2>
+          {monitor.enabled && (
             <Badge
               variant="outline"
-              className="text-[11px] font-medium px-2 py-0.5 border-border text-muted-foreground"
+              className={cn(
+                "text-[10px] font-semibold uppercase tracking-wide px-1.5 py-0 h-5",
+                isCritical &&
+                  "bg-destructive/15 text-destructive border-destructive/30",
+                isWarning &&
+                  "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30",
+                !isCritical &&
+                  !isWarning &&
+                  "bg-primary/15 text-primary border-primary/30",
+              )}
             >
-              Paused
+              {monitor.severity}
             </Badge>
           )}
-          <Badge
-            variant="outline"
-            className={cn(
-              "text-[11px] font-medium px-2 py-0.5",
-              isCritical &&
-                "bg-destructive/15 text-destructive border-destructive/25",
-              isWarning &&
-                "bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/25",
-              !isCritical &&
-                !isWarning &&
-                "bg-primary/15 text-primary border-primary/30",
-            )}
-          >
-            {monitor.severity}
-          </Badge>
         </div>
+
+        <span
+          className={cn(
+            "inline-flex items-center gap-1.5 text-[11px] font-medium px-2 py-0.5 rounded-md border shrink-0",
+            stateBadgeConfig.cls,
+          )}
+        >
+          <span
+            aria-hidden="true"
+            className={cn("h-1.5 w-1.5 rounded-full", stateBadgeConfig.dot)}
+          />
+          {stateBadgeConfig.label}
+        </span>
       </div>
 
       {/* LQL Query Box */}
-      <div className="bg-background/80 border border-border/70 rounded-lg px-3.5 py-2.5 font-mono text-xs text-foreground/90 overflow-x-auto whitespace-nowrap">
+      <div className="bg-background/80 border border-border/70 rounded-lg px-3 py-2 font-mono text-xs text-foreground/90 overflow-x-auto whitespace-nowrap">
         <code>{monitor.query}</code>
       </div>
 
-      {/* Threshold & Live Evaluation Readout */}
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-        <div className="flex flex-wrap items-center gap-2">
-          {hasCustomTimestampFilter ? (
-            <Badge
-              variant="outline"
-              className="text-[11px] font-mono font-medium px-2 py-0.5 bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/25"
-              title="Query contains an explicit timestamp filter, which overrides the selected Time Window."
-            >
-              Query time filter
-            </Badge>
-          ) : (
-            <Badge
-              variant="outline"
-              className={cn(
-                "text-[11px] font-mono font-medium px-2 py-0.5",
-                monitor.window !== "none"
-                  ? "bg-primary/10 text-primary border-primary/30"
-                  : "bg-muted/50 text-muted-foreground border-border",
-              )}
-            >
-              Window: {windowLabel}
-            </Badge>
-          )}
-          <div>
-            <span className="text-muted-foreground">Threshold:</span>
-            <span className="font-mono text-primary font-medium ml-1.5">
-              {formatThreshold(monitor.operator, monitor.threshold, monitor.window)}
-            </span>
+      {/* 2-Column Threshold & Current Readout */}
+      <div className="grid grid-cols-2 gap-3 text-xs">
+        <div>
+          <div className="text-[11px] text-muted-foreground">Threshold</div>
+          <div className="font-mono font-medium text-foreground mt-0.5">
+            {formatThreshold(monitor.operator, monitor.threshold, monitor.window)}
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
-          {isRunning && (
-            <span className="inline-flex items-center gap-1.5 text-muted-foreground">
-              <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
-              Testing...
-            </span>
-          )}
-
-          {!isRunning &&
-            evaluation &&
-            (evaluation.status === "ok" || evaluation.status === "breaching") &&
-            evaluation.value !== null && (
-              <>
-                <span className="font-mono text-foreground/90">
-                  Current: {formatMeasuredValue(evaluation.value, monitor.window)}
-                </span>
-                <span
-                  className={cn(
-                    "text-[11px] font-medium px-2 py-0.5 rounded-full border",
-                    evaluation.status === "breaching"
-                      ? "bg-destructive/15 text-destructive border-destructive/30"
-                      : "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/30",
-                  )}
-                >
-                  {evaluation.status === "breaching" ? "Breaching" : "OK"}
-                </span>
-                {testedTime && (
-                  <span
-                    className="text-[11px] text-muted-foreground/80 font-mono"
-                    title={`Last tested at ${testedTime}`}
-                  >
-                    {testedTime}
-                  </span>
+        <div>
+          <div className="text-[11px] text-muted-foreground">Current</div>
+          <div className="font-mono font-medium mt-0.5">
+            {isRunning ? (
+              <span className="inline-flex items-center gap-1 text-muted-foreground">
+                <Loader2 className="h-3 w-3 animate-spin text-primary" />
+                Testing...
+              </span>
+            ) : evaluation?.status === "error" ||
+              (!evaluation && monitor.state === "error") ? (
+              <span
+                className="text-destructive truncate block"
+                title={evaluation?.error || monitor.lastError}
+              >
+                Error
+              </span>
+            ) : effectiveValue !== null ? (
+              <span
+                className={cn(
+                  effectiveState === "firing"
+                    ? "text-destructive"
+                    : "text-emerald-600 dark:text-emerald-400",
                 )}
-              </>
+              >
+                {formatMeasuredValue(effectiveValue, monitor.window)}
+              </span>
+            ) : (
+              <span className="text-muted-foreground">—</span>
             )}
-
-          {!isRunning && evaluation?.status === "error" && (
-            <span
-              className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-destructive/15 text-destructive border border-destructive/30 max-w-[220px] truncate"
-              title={evaluation.error}
-            >
-              Error: {evaluation.error || "Query failed"}
-            </span>
-          )}
-
-          {(!evaluation || evaluation.status === "idle") && (
-            <span className="text-muted-foreground">Not tested yet</span>
-          )}
+          </div>
         </div>
       </div>
 
-      {/* Action Row */}
-      <div className="pt-3 border-t border-border/70 flex items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1.5">
+      {/* Schedule & Notification Channel Chips */}
+      <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground min-h-[24px]">
+        <span className="truncate">{scheduleLabel}</span>
+        {linkedChannels.length > 0 && (
+          <div className="flex items-center gap-1.5 flex-wrap justify-end">
+            {linkedChannels.slice(0, 2).map((ch) => (
+              <span
+                key={ch.id}
+                className="px-1.5 py-0.5 rounded bg-muted/60 border border-border/80 text-[10px] font-medium text-foreground/80 truncate max-w-[110px]"
+                title={`${ch.name} (${ch.type})`}
+              >
+                {ch.name}
+              </span>
+            ))}
+            {linkedChannels.length > 2 && (
+              <span className="px-1.5 py-0.5 rounded bg-muted/60 border border-border/80 text-[10px] font-medium text-muted-foreground">
+                +{linkedChannels.length - 2}
+              </span>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Footer Actions */}
+      <div
+        className="pt-2.5 border-t border-border/70 flex items-center justify-between gap-2"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center gap-1.5">
+          {monitor.enabled ? (
+            <>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7 px-2.5 text-xs gap-1 hover:text-foreground"
+                onClick={() => onTestNow(monitor)}
+              >
+                {isRunning && <Loader2 className="h-3 w-3 animate-spin" />}
+                Test Now
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className={cn(
+                  "h-7 px-2.5 text-xs gap-1",
+                  silenced
+                    ? "border-amber-500/40 text-amber-600 dark:text-amber-300"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+                onClick={() =>
+                  silenced ? onUnsilence(monitor) : onSilence(monitor)
+                }
+              >
+                {silenced ? (
+                  <>
+                    <BellOff className="h-3 w-3" />
+                    Unsilence
+                  </>
+                ) : (
+                  "Silence"
+                )}
+              </Button>
+            </>
+          ) : (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-7 px-2.5 text-xs gap-1 hover:text-foreground"
+              onClick={() => onToggle(monitor)}
+            >
+              <Play className="h-3 w-3" />
+              Resume
+            </Button>
+          )}
+        </div>
+
+        <div className="flex items-center gap-1 shrink-0">
           <Button
             type="button"
-            variant="outline"
+            variant="ghost"
             size="sm"
-            className="h-8 px-2.5 text-xs gap-1 hover:text-foreground"
-            onClick={() => onTestNow(monitor)}
-          >
-            {isRunning && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-            Test Now
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="h-8 px-2.5 text-xs text-muted-foreground hover:text-foreground"
+            className="h-7 px-2 text-xs text-primary hover:text-primary hover:bg-primary/10 gap-1"
             onClick={() => onRunInExplore(monitor)}
           >
             Run in Explore
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="h-8 px-2.5 text-xs text-muted-foreground hover:text-foreground"
-            onClick={() => onPinToDashboard(monitor)}
-          >
-            Pin to Dashboard
-          </Button>
-        </div>
-
-        <div className="flex items-center gap-1.5 shrink-0">
-          <Button
-            type="button"
-            variant="outline"
-            size="icon"
-            className="h-8 w-8 text-muted-foreground hover:text-foreground"
-            aria-label={`Edit ${monitor.name}`}
-            title="Edit Monitor"
-            onClick={() => onEdit(monitor)}
-          >
-            <Pencil className="h-3.5 w-3.5" />
+            <ArrowRight className="h-3 w-3" />
           </Button>
 
           <DropdownMenu>
@@ -292,9 +348,9 @@ export function MonitorCard({
               render={
                 <Button
                   type="button"
-                  variant="outline"
+                  variant="ghost"
                   size="icon"
-                  className="h-8 w-8 text-muted-foreground hover:text-foreground"
+                  className="h-7 w-7 text-muted-foreground hover:text-foreground"
                   aria-label={`More actions for ${monitor.name}`}
                   title="More actions"
                 />
@@ -303,6 +359,14 @@ export function MonitorCard({
               <MoreHorizontal className="h-3.5 w-3.5" />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-44">
+              <DropdownMenuItem onClick={() => onEdit(monitor)}>
+                <Pencil className="h-3.5 w-3.5" />
+                Edit Monitor
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => onPinToDashboard(monitor)}>
+                <Pin className="h-3.5 w-3.5" />
+                Pin to Dashboard
+              </DropdownMenuItem>
               <DropdownMenuItem onClick={() => onDuplicate(monitor)}>
                 <Copy className="h-3.5 w-3.5" />
                 Duplicate

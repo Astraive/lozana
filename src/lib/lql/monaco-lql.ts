@@ -26,6 +26,8 @@ export const LQL_OPERATORS: string[] = [
   ...aliasesForCategory("operator"),
 ];
 
+export const LQL_COMPARISON_OPERATORS: string[] = [...LQL_MANIFEST.operators.comparison];
+
 export const LQL_FUNCTIONS: string[] = LQL_MANIFEST.functions.map((fn) => fn.name);
 
 export const LQL_CANONICAL_FIELDS: string[] = LQL_MANIFEST.canonical_fields.map(
@@ -45,18 +47,17 @@ function buildLineCommentRegex(): RegExp {
   const escaped = LQL_MANIFEST.comments.line.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return new RegExp(`${escaped}.*$`);
 }
-
 export function createLqlMonarchTokensProvider(): MonacoType.languages.IMonarchLanguage {
   return {
     defaultToken: "",
     tokenPostfix: ".lql",
     ignoreCase: true,
 
-    keywords: LQL_KEYWORDS,
-    aggregates: LQL_AGGREGATES,
-    builtinFunctions: LQL_FUNCTIONS,
-    operators: LQL_OPERATORS,
-    canonicalFields: LQL_CANONICAL_FIELDS,
+    keywords: [...LQL_KEYWORDS],
+    aggregates: [...LQL_AGGREGATES],
+    builtinFunctions: [...LQL_FUNCTIONS],
+    operators: [...LQL_OPERATORS],
+    canonicalFields: [...LQL_CANONICAL_FIELDS],
 
     brackets: [
       { open: "(", close: ")", token: "delimiter.parenthesis" },
@@ -73,9 +74,11 @@ export function createLqlMonarchTokensProvider(): MonacoType.languages.IMonarchL
 
         [new RegExp(LQL_MANIFEST.parameters.pattern), "variable.parameter"],
 
+        [/\b\d+\.\d+\b/, "number.float"],
+
         [buildDurationLiteralRegex(), "number.duration"],
 
-        [/\d+(?:\.\d+)?/, "number"],
+        [/\b\d+\b/, "number"],
 
         [/"([^"\\]|\\.)*"/, "string"],
         [/'([^'\\]|\\.)*'/, "string"],
@@ -96,6 +99,7 @@ export function createLqlMonarchTokensProvider(): MonacoType.languages.IMonarchL
 
         [/[{}()[\]]/, "@brackets"],
         [/[;,]/, "delimiter"],
+        [/={2}/, "invalid"],
         [/=~|!~|!=|<=|>=|<|>|=/, "operator.comparison"],
         [/[+\-*/%]/, "operator.arithmetic"],
       ],
@@ -129,6 +133,9 @@ export function createLqlLanguageConfiguration(): MonacoType.languages.LanguageC
   };
 }
 
+export const LQL_LANGUAGE_CONFIGURATION: MonacoType.languages.LanguageConfiguration =
+  createLqlLanguageConfiguration();
+
 let isRegistered = false;
 let isFormatterRegistered = false;
 
@@ -154,6 +161,7 @@ export function registerLqlLanguage(monaco: typeof MonacoType): void {
         { token: "delimiter.pipe", foreground: "E5C07B", fontStyle: "bold" },
         { token: "operator", foreground: "569CD6" },
         { token: "comment", foreground: "6A9955", fontStyle: "italic" },
+        { token: "invalid", foreground: "F44747", fontStyle: "underline" },
       ],
       colors: {
         "editor.background": "#0c0e14",
@@ -182,6 +190,7 @@ export function registerLqlLanguage(monaco: typeof MonacoType): void {
         { token: "delimiter.pipe", foreground: "D97706", fontStyle: "bold" },
         { token: "operator", foreground: "0000FF" },
         { token: "comment", foreground: "008000", fontStyle: "italic" },
+        { token: "invalid", foreground: "CD3131", fontStyle: "underline" },
       ],
       colors: {
         "editor.background": "#ffffff",
