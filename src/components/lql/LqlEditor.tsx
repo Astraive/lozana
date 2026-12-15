@@ -12,7 +12,10 @@ export interface LqlEditorProps {
   onExecute?: () => void;
   onMount?: OnMount;
   height?: string | number;
+  className?: string;
   options?: MonacoType.editor.IStandaloneEditorConstructionOptions;
+  readOnly?: boolean;
+  getCustomAttributes?: () => string[];
 }
 
 const DEFAULT_OPTIONS: MonacoType.editor.IStandaloneEditorConstructionOptions = {
@@ -25,6 +28,7 @@ const DEFAULT_OPTIONS: MonacoType.editor.IStandaloneEditorConstructionOptions = 
   automaticLayout: true,
   padding: { top: 6, bottom: 6 },
   suggestOnTriggerCharacters: true,
+  fixedOverflowWidgets: true,
 };
 
 export function resolveMonacoLqlTheme(resolvedTheme: "dark" | "light"): "lozana-dark" | "lozana-light" {
@@ -37,7 +41,10 @@ export function LqlEditor({
   onExecute,
   onMount,
   height = "100%",
+  className,
   options,
+  readOnly,
+  getCustomAttributes,
 }: LqlEditorProps) {
   const { resolvedTheme } = useTheme();
   const monacoTheme = resolveMonacoLqlTheme(resolvedTheme);
@@ -56,11 +63,11 @@ export function LqlEditor({
   }, []);
 
   const handleBeforeMount: BeforeMount = (monaco) => {
-    initializeLqlMonaco(monaco);
+    initializeLqlMonaco(monaco, getCustomAttributes);
   };
 
   const handleMount: OnMount = (editor, monaco) => {
-    initializeLqlMonaco(monaco);
+    initializeLqlMonaco(monaco, getCustomAttributes);
     diagnosticsDisposableRef.current?.dispose();
     diagnosticsDisposableRef.current = attachLqlDiagnostics(editor, monaco);
     if (typeof editor?.addCommand === "function" && monaco?.KeyMod && monaco?.KeyCode) {
@@ -71,7 +78,13 @@ export function LqlEditor({
     onMount?.(editor, monaco);
   };
 
-  return (
+  const mergedOptions: MonacoType.editor.IStandaloneEditorConstructionOptions = {
+    ...DEFAULT_OPTIONS,
+    ...(readOnly !== undefined ? { readOnly } : {}),
+    ...options,
+  };
+
+  const editorElement = (
     <Editor
       height={height}
       language={LQL_LANGUAGE_ID}
@@ -88,10 +101,17 @@ export function LqlEditor({
           Loading LQL editor...
         </div>
       }
-      options={{
-        ...DEFAULT_OPTIONS,
-        ...options,
-      }}
+      options={mergedOptions}
     />
   );
+
+  if (className) {
+    return (
+      <div className={className} style={typeof height === "number" ? { height } : undefined}>
+        {editorElement}
+      </div>
+    );
+  }
+
+  return editorElement;
 }

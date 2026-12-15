@@ -1,12 +1,15 @@
 export const RELATIVE_TIME_PRESETS = [
-  { label: "Last 5m", value: "5m", durationMs: 5 * 60 * 1000 },
-  { label: "Last 15m", value: "15m", durationMs: 15 * 60 * 1000 },
-  { label: "Last 1h", value: "1h", durationMs: 60 * 60 * 1000 },
-  { label: "Last 6h", value: "6h", durationMs: 6 * 60 * 60 * 1000 },
-  { label: "Last 24h", value: "24h", durationMs: 24 * 60 * 60 * 1000 },
-  { label: "Last 7d", value: "7d", durationMs: 7 * 24 * 60 * 60 * 1000 },
-  { label: "Last 30d", value: "30d", durationMs: 30 * 24 * 60 * 60 * 1000 },
+  { label: "Last 5m", value: "5m", durationMs: 5 * 60 * 1000, bin: "15s" },
+  { label: "Last 15m", value: "15m", durationMs: 15 * 60 * 1000, bin: "1m" },
+  { label: "Last 1h", value: "1h", durationMs: 60 * 60 * 1000, bin: "5m" },
+  { label: "Last 6h", value: "6h", durationMs: 6 * 60 * 60 * 1000, bin: "15m" },
+  { label: "Last 24h", value: "24h", durationMs: 24 * 60 * 60 * 1000, bin: "1h" },
+  { label: "Last 7d", value: "7d", durationMs: 7 * 24 * 60 * 60 * 1000, bin: "6h" },
+  { label: "Last 30d", value: "30d", durationMs: 30 * 24 * 60 * 60 * 1000, bin: "1d" },
 ] as const;
+
+export type TimeRangePreset = (typeof RELATIVE_TIME_PRESETS)[number];
+export const TIME_RANGE_PRESETS = RELATIVE_TIME_PRESETS;
 
 export type RelativeTimePreset = (typeof RELATIVE_TIME_PRESETS)[number]["value"];
 
@@ -28,6 +31,11 @@ export const DEFAULT_TIME_RANGE: RelativeTimeRange = {
   preset: "1h",
 };
 
+export interface AutoRefreshOption {
+  readonly value: number;
+  readonly label: string;
+}
+
 export const AUTO_REFRESH_OPTIONS = [
   { value: 0, label: "Off" },
   { value: 5, label: "5s" },
@@ -35,6 +43,19 @@ export const AUTO_REFRESH_OPTIONS = [
   { value: 30, label: "30s" },
   { value: 60, label: "1m" },
 ] as const;
+
+export const ANALYTICAL_ROUTES = new Set([
+  "/",
+  "/errors",
+  "/explore",
+  "/traces",
+  "/dashboards",
+]);
+
+export function isAnalyticalRoute(pathname: string): boolean {
+  const normalized = pathname === "/" ? "/" : pathname.replace(/\/+$/, "");
+  return ANALYTICAL_ROUTES.has(normalized);
+}
 
 const PRESET_MAP = new Map<string, (typeof RELATIVE_TIME_PRESETS)[number]>(
   RELATIVE_TIME_PRESETS.map((preset) => [preset.value, preset]),
@@ -57,6 +78,10 @@ const SHORT_MONTHS = [
 
 export function isRelativeTimePreset(value: unknown): value is RelativeTimePreset {
   return typeof value === "string" && PRESET_MAP.has(value);
+}
+
+export function isTimeRangePreset(value: string): boolean {
+  return PRESET_MAP.has(value);
 }
 
 /**
@@ -291,6 +316,71 @@ export function resolveAutoRefreshInterval(
   return Number.isFinite(autoRefreshSeconds) && autoRefreshSeconds > 0
     ? autoRefreshSeconds * 1000
     : false;
+}
+
+export function toRefetchInterval(
+  autoRefreshSeconds: number,
+  override?: number | false,
+): number | false {
+  if (override !== undefined) return override;
+  return Number.isFinite(autoRefreshSeconds) && autoRefreshSeconds > 0
+    ? autoRefreshSeconds * 1000
+    : false;
+}
+
+export function getTimeRangeLabel(range: TimeRange | string): string {
+  if (typeof range !== "string") {
+    return formatTimeRangeLabel(range);
+  }
+  const preset = PRESET_MAP.get(range);
+  return preset ? preset.label : `Last ${range}`;
+}
+
+function binForMinutes(minutes: number): string {
+  if (minutes <= 5) return "15s";
+  if (minutes <= 30) return "1m";
+  if (minutes <= 120) return "5m";
+  if (minutes <= 360) return "15m";
+  if (minutes <= 1_440) return "1h";
+  if (minutes <= 10_080) return "6h";
+  return "1d";
+}
+
+export function getTimeRangeBin(range: TimeRange | string): string {
+  if (typeof range !== "string") {
+    if (range.type === "relative") {
+      return PRESET_MAP.get(range.preset)?.bin ?? getTimeRangeBin(range.preset);
+    }
+    const fromMs = Date.parse(range.from);
+    const toMs = Date.parse(range.to);
+    if (!Number.isFinite(fromMs) || !Number.isFinite(toMs) || toMs <= fromMs) {
+      return "5m";
+    }
+    return binForMinutes((toMs - fromMs) / 60_000);
+  }
+
+  const preset = PRESET_MAP.get(range);
+  if (preset) return preset.bin;
+
+  const match = range.trim().match(/^(\d+)(ms|s|m|h|d|w)$/);
+  if (!match) return "5m";
+
+  const amount = Number(match[1]);
+  const unit = match[2];
+  const minutes =
+    unit === "ms"
+      ? amount / 60_000
+      : unit === "s"
+      ? amount / 60
+      : unit === "m"
+      ? amount
+      : unit === "h"
+      ? amount * 60
+      : unit === "d"
+      ? amount * 1_440
+      : amount * 10_080;
+
+  return binForMinutes(minutes);
 }
 
 export function formatAutoRefreshLabel(seconds: number): string {
