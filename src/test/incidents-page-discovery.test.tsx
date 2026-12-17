@@ -4,19 +4,16 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import IncidentsPage from "@/pages/incidents";
 
-const { reconstructIncidentMock, getIncidentGraphMock, useIncidentsListMock } = vi.hoisted(() => ({
+const { reconstructIncidentMock, getIncidentGraphMock, getIncidentsListMock } = vi.hoisted(() => ({
   reconstructIncidentMock: vi.fn(),
   getIncidentGraphMock: vi.fn(),
-  useIncidentsListMock: vi.fn(),
+  getIncidentsListMock: vi.fn(),
 }));
 
 vi.mock("@/lib/api/cortex", () => ({
   reconstructIncident: reconstructIncidentMock,
   getIncidentGraph: getIncidentGraphMock,
-}));
-
-vi.mock("@/lib/hooks", () => ({
-  useIncidentsList: useIncidentsListMock,
+  getIncidentsList: getIncidentsListMock,
 }));
 
 vi.mock("@/components/cortex/IncidentWorkbench", () => ({
@@ -36,30 +33,32 @@ beforeEach(() => {
   vi.clearAllMocks();
   reconstructIncidentMock.mockResolvedValue({ incident_id: "inc-42" });
   getIncidentGraphMock.mockResolvedValue({ incident_id: "inc-42", nodes: [], edges: [] });
-  useIncidentsListMock.mockReturnValue({
-    data: {
-      incidents: [
-        {
-          incident_id: "inc-42",
-          title: "Checkout latency spike",
-          severity: "critical",
-          root_cause_service: "payments-worker",
-        },
-        {
-          incident_id: "inc-43",
-          title: "Auth token timeouts",
-          severity: "high",
-          root_cause_service: "auth-gateway",
-        },
-      ],
-    },
-    isLoading: false,
-    isError: false,
-    refetch: vi.fn(),
+  getIncidentsListMock.mockResolvedValue({
+    incidents: [
+      {
+        id: "inc-42",
+        timestamp: "2026-06-01T14:22:00Z",
+        status: "active",
+        severity: "critical",
+        primary_service: "payments-worker",
+        affected_services: ["payments-worker", "checkout-api"],
+        created_at: "2026-06-01T14:22:00Z",
+      },
+      {
+        id: "inc-43",
+        timestamp: "2026-06-01T14:00:00Z",
+        status: "active",
+        severity: "high",
+        primary_service: "auth-gateway",
+        affected_services: ["auth-gateway"],
+        created_at: "2026-06-01T14:00:00Z",
+      },
+    ],
+    total: 2,
   });
 });
 
-describe("IncidentsPage recent incidents picker", () => {
+describe("IncidentsPage incident queue discovery", () => {
   it("lists recent Cortex incidents and reconstructs on click", async () => {
     render(
       <MemoryRouter initialEntries={["/incidents"]}>
@@ -70,13 +69,12 @@ describe("IncidentsPage recent incidents picker", () => {
       </MemoryRouter>
     );
 
-    expect(screen.getByText("Recent Incidents (2)")).toBeTruthy();
-    expect(screen.getByText("inc-42")).toBeTruthy();
-    expect(screen.getByText("Checkout latency spike")).toBeTruthy();
-    expect(screen.getByText("critical")).toBeTruthy();
+    expect(await screen.findByText("inc-42")).toBeTruthy();
     expect(screen.getByText("payments-worker")).toBeTruthy();
+    expect(screen.getByText("inc-43")).toBeTruthy();
+    expect(screen.getByText("auth-gateway")).toBeTruthy();
 
-    fireEvent.click(screen.getByText("Checkout latency spike"));
+    fireEvent.click(screen.getByText("inc-42"));
 
     await waitFor(() => {
       expect(screen.getByTestId("location").textContent).toBe("/incidents?incident_id=inc-42");
@@ -88,12 +86,7 @@ describe("IncidentsPage recent incidents picker", () => {
   });
 
   it("keeps manual incident ID entry usable when incidents list fails", async () => {
-    useIncidentsListMock.mockReturnValue({
-      data: undefined,
-      isLoading: false,
-      isError: true,
-      refetch: vi.fn(),
-    });
+    getIncidentsListMock.mockRejectedValue(new Error("network error"));
 
     render(
       <MemoryRouter initialEntries={["/incidents"]}>
@@ -103,7 +96,9 @@ describe("IncidentsPage recent incidents picker", () => {
       </MemoryRouter>
     );
 
-    expect(screen.getByText("Recent incidents unavailable")).toBeTruthy();
+    expect(
+      await screen.findByText(/Unable to reach Cortex incident list/i)
+    ).toBeTruthy();
 
     fireEvent.change(screen.getByLabelText("Incident ID or trace ID"), {
       target: { value: "inc-manual" },

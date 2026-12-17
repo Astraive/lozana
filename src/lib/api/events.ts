@@ -7,6 +7,12 @@ import type {
   DatabaseQueryResult,
 } from "@/types/api";
 import { lqlStringLiteral, requireLqlDuration } from "@/lib/lql/query-contract";
+import {
+  buildErrorGroupsLql,
+  buildErrorOccurrencesLql,
+  type ErrorGroupQueryParams,
+  type NormalizedErrorGroup,
+} from "@/lib/errors/error-groups";
 import { normalizeLozaEvent, normalizeQueryRow } from "@/lib/events/normalize";
 import {
   DEFAULT_TIME_RANGE,
@@ -352,6 +358,26 @@ export async function getErrorEvents(
     undefined,
     resolvedSignal
   );
+}
+
+export async function getErrorGroups(
+  params: ErrorGroupQueryParams = {},
+  signal?: AbortSignal,
+): Promise<QueryResult> {
+  const limit = normalizePositive(params.limit ?? 200, 200, 1000);
+  const query = buildErrorGroupsLql({ ...params, limit });
+  return queryLqlEvents(query, {}, limit, undefined, signal);
+}
+
+export async function getErrorOccurrences(
+  group: Pick<NormalizedErrorGroup, "service" | "raw_error_type" | "raw_error_code">,
+  params: Pick<ErrorGroupQueryParams, "environment" | "timeWindow"> = {},
+  limit = 50,
+  signal?: AbortSignal,
+): Promise<QueryResult> {
+  const normalized = normalizePositive(limit, 50, 50);
+  const query = buildErrorOccurrencesLql(group, params, normalized);
+  return queryLqlEvents(query, {}, normalized, undefined, signal);
 }
 
 export async function getEventById(eventId: string, signal?: AbortSignal): Promise<QueryResult> {

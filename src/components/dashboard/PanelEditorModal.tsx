@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { LqlEditor } from "@/components/lql/LqlEditor";
+import { LqlCodeEditor } from "@/components/lql/LqlCodeEditor";
 import { PanelRenderer } from "@/components/panels/PanelRenderer";
 import type { Panel, PanelType } from "@/types/dashboard";
 import {
@@ -374,7 +374,6 @@ function PanelEditorForm({ panel, open, onOpenChange, onSave }: PanelEditorModal
                   </div>
                 </div>
                 <div
-                  className="h-32 rounded border border-border/80 overflow-hidden bg-editor-surface"
                   onKeyDown={(e) => {
                     if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
                       e.preventDefault();
@@ -382,9 +381,11 @@ function PanelEditorForm({ panel, open, onOpenChange, onSave }: PanelEditorModal
                     }
                   }}
                 >
-                  <LqlEditor
+                  <LqlCodeEditor
                     value={query}
                     onChange={handleQueryChange}
+                    ariaLabel="Panel LQL query editor"
+                    editorClassName="h-32"
                     onExecute={handleRunPreview}
                     options={{
                       fontSize: 12,
