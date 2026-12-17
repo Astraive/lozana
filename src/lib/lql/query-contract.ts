@@ -10,8 +10,9 @@ import {
   parseUtcInput,
   type TimeRange,
 } from "@/lib/time-range";
+import { LQL_CATALOG } from "./wasm-client";
 
-export const LQL_QUERY_CONTRACT_VERSION = "0.4";
+export const LQL_QUERY_CONTRACT_VERSION = LQL_CATALOG.contract_version;
 
 export type QueryOperator = "=" | "!=" | "contains" | ">" | "<" | ">=" | "<=";
 export type AggregateFunction = "count" | "p50" | "p95" | "p99" | "avg" | "sum" | "min" | "max" | "dcount";
@@ -46,10 +47,8 @@ export interface VisualQueryState {
   limit: number;
 }
 const RESERVED_ALIAS = new Set([
-  "from", "where", "project", "extend", "summarize", "by", "sort", "asc", "desc",
-  "take", "limit", "distinct", "count", "sum", "avg", "min", "max", "p50", "p95",
-  "p99", "percentile", "dcount", "first", "last", "and", "or", "not", "in",
-  "between", "as", "true", "false", "null",
+  ...LQL_CATALOG.keywords,
+  ...LQL_CATALOG.aggregates,
 ]);
 
 const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_.]*$/;
@@ -713,7 +712,44 @@ function splitByKeyword(text: string, keyword: string): string[] {
   return parts;
 }
 
-/** Reverse of `lqlStringLiteral`: turn a quoted LQL literal back into its value. */
+/** Strip `#` line comments outside quoted string literals (matching `lql/src/lexer.rs`). */
+function stripLqlComments(query: string): string {
+  let result = "";
+  let quote: string | null = null;
+  let escaped = false;
+  let inComment = false;
+
+  for (let i = 0; i < query.length; i += 1) {
+    const char = query[i];
+    if (inComment) {
+      if (char === "\n") {
+        inComment = false;
+        result += char;
+      }
+      continue;
+    }
+    if (quote) {
+      result += char;
+      if (escaped) escaped = false;
+      else if (char === "\\") escaped = true;
+      else if (char === quote) quote = null;
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      quote = char;
+      result += char;
+      continue;
+    }
+    if (char === "#") {
+      inComment = true;
+      continue;
+    }
+    result += char;
+  }
+  return result;
+}
+
+/** Reverse of `lqlStringLiteral`: decode escapes matching `lql/src/lexer.rs`. */
 function unquoteLqlLiteral(raw: string): string {
   const value = raw.trim();
   if (value.length < 2 || (value[0] !== '"' && value[0] !== "'") || value[value.length - 1] !== value[0]) {
@@ -771,7 +807,6 @@ function isSimpleScalarValue(value: string): boolean {
   }
   return true;
 }
-
 function parseWherePredicates(
   predicates: string,
   state: VisualQueryState,
@@ -860,7 +895,8 @@ export function parseVisualLql(query?: string | null): VisualQueryState {
 
   let filterSeq = 0;
   let aggregateSeq = 0;
-  for (const clause of splitTopLevel(stripLineComments(query), "|")) {
+  const uncommented = stripLqlComments(query);
+  for (const clause of splitTopLevel(uncommented, "|")) {
     const text = clause.trim();
     if (!text) continue;
 

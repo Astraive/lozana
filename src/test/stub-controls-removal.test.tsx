@@ -59,7 +59,6 @@ describe("stub controls removal", () => {
       const { pathname } = useLocation();
       return <div data-testid="pathname">{pathname}</div>;
     }
-
     render(
       <MemoryRouter initialEntries={["/"]}>
         <CommandMenuProvider>

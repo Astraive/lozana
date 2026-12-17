@@ -140,12 +140,15 @@ describe("WebSocket tail contract", () => {
     ).not.toThrow();
   });
 
-  it("never places credential material in WebSocket subprotocols", () => {
+  it("encodes only an explicit short-lived ticket in WebSocket subprotocols", () => {
     expect(buildWebSocketProtocols()).toEqual(["loza.tail.v1"]);
     expect(buildWebSocketProtocols().join(" ")).not.toContain("loza.auth.v1.");
+    const protocols = buildWebSocketProtocols("lz_wst_ticket123");
+    expect(protocols[0]).toBe("loza.tail.v1");
+    expect(protocols[1]).toBe("loza.auth.v1." + btoa("lz_wst_ticket123").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, ""));
   });
 
-  it("opens the tail socket without credential-bearing subprotocols even with a key set over TLS", () => {
+  it("fetches a short-lived ticket over HTTP(S) and never places the raw API key in subprotocols", async () => {
     vi.stubGlobal("window", {
       setInterval: vi.fn(() => 1),
       clearInterval: vi.fn(),
@@ -153,27 +156,41 @@ describe("WebSocket tail contract", () => {
       clearTimeout: vi.fn(),
     });
     vi.stubGlobal("WebSocket", FakeWebSocket);
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => ({ ticket: "lz_wst_single_use_unscoped" }),
+    } as Response);
     useAppStore.setState({
+      collectorUrl: "http://localhost:9308",
       wsUrl: "wss://localhost:9308/ws/tail",
       apiKey: "lz_secret_ws_key",
       activeCollector: "",
-      activeEnvironment: "all",
+      activeEnvironment: "production",
     });
     const client = new LiveStreamClient();
 
     client.connect(true);
-    const socket = FakeWebSocket.instances[0];
+    await vi.waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
 
-    expect(socket.protocols).toEqual(["loza.tail.v1"]);
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://localhost:9308/ws/ticket",
+      expect.objectContaining({ method: "POST" })
+    );
+    const ticketHeaders = new Headers(fetchMock.mock.calls[0]?.[1]?.headers);
+    expect(ticketHeaders.get("Authorization")).toBe("Bearer lz_secret_ws_key");
+    expect(ticketHeaders.get("X-Loza-Env")).toBe("production");
+    expect(ticketHeaders.has("X-Loza-Collector")).toBe(false);
+
+    const socket = FakeWebSocket.instances[0];
+    expect(socket.protocols).toEqual(buildWebSocketProtocols("lz_wst_single_use_unscoped"));
     expect(socket.protocols.join(" ")).not.toContain("lz_secret_ws_key");
-    expect(socket.protocols.some((protocol) => protocol.startsWith("loza.auth.v1."))).toBe(false);
     client.disconnect();
   });
 
   it.each([
     ["ws://localhost:9308/ws/tail"],
     ["http://localhost:9308/ws/tail"],
-  ])("allows loopback plaintext tail connections when an API key is configured (%s)", (wsUrl) => {
+  ])("allows loopback plaintext tail connections with a short-lived ticket when an API key is configured (%s)", async (wsUrl) => {
     vi.stubGlobal("window", {
       setInterval: vi.fn(() => 1),
       clearInterval: vi.fn(),
@@ -181,7 +198,12 @@ describe("WebSocket tail contract", () => {
       clearTimeout: vi.fn(),
     });
     vi.stubGlobal("WebSocket", FakeWebSocket);
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => ({ ticket: "lz_wst_loopback_ticket" }),
+    } as Response);
     useAppStore.setState({
+      collectorUrl: "http://localhost:9308",
       wsUrl,
       apiKey: "lz_sec_live_key",
       activeCollector: "local",
@@ -190,11 +212,15 @@ describe("WebSocket tail contract", () => {
     const client = new LiveStreamClient();
 
     client.connect(true);
+    await vi.waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
 
-    expect(FakeWebSocket.instances).toHaveLength(1);
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://localhost:9308/collectors/local/ws/ticket",
+      expect.objectContaining({ method: "POST" })
+    );
     const socket = FakeWebSocket.instances[0];
-    expect(socket.url).toBe("ws://localhost:9308/collectors/local/ws/tail");
-    expect(socket.protocols).toEqual(["loza.tail.v1"]);
+    expect(socket.url).toBe("ws://localhost:9308/collectors/local/ws/tail?environment=production");
+    expect(socket.protocols).toEqual(buildWebSocketProtocols("lz_wst_loopback_ticket"));
     expect(socket.protocols.join(" ")).not.toContain("lz_sec_live_key");
     expect(client.getStatus()).toBe("connecting");
     client.disconnect();
@@ -231,7 +257,7 @@ describe("WebSocket tail contract", () => {
     expect(errors[0]).toMatch(/https:\/\/ or wss:\/\//);
   });
 
-  it("keeps credentials out of subprotocols even on a TLS-protected (wss://) tail", () => {
+  it("fetches a scoped ticket and opens a TLS-protected (wss://) canonical tail with concrete environment", async () => {
     vi.stubGlobal("window", {
       setInterval: vi.fn(() => 1),
       clearInterval: vi.fn(),
@@ -239,7 +265,12 @@ describe("WebSocket tail contract", () => {
       clearTimeout: vi.fn(),
     });
     vi.stubGlobal("WebSocket", FakeWebSocket);
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => ({ ticket: "lz_wst_scoped_ticket" }),
+    } as Response);
     useAppStore.setState({
+      collectorUrl: "http://localhost:9308",
       wsUrl: "wss://localhost:9308/ws/tail",
       apiKey: "lz_sec_live_key",
       activeCollector: "local",
@@ -248,11 +279,20 @@ describe("WebSocket tail contract", () => {
     const client = new LiveStreamClient();
 
     client.connect(true);
+    await vi.waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
 
-    expect(FakeWebSocket.instances).toHaveLength(1);
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://localhost:9308/collectors/local/ws/ticket",
+      expect.objectContaining({ method: "POST" })
+    );
+    const ticketHeaders = new Headers(fetchMock.mock.calls[0]?.[1]?.headers);
+    expect(ticketHeaders.get("X-Loza-Env")).toBe("production");
+    expect(ticketHeaders.has("X-Loza-Collector")).toBe(false);
+
     const socket = FakeWebSocket.instances[0];
-    expect(socket.url).toMatch(/^wss:/);
-    expect(socket.protocols).toEqual(["loza.tail.v1"]);
+    expect(socket.url).toBe("wss://localhost:9308/collectors/local/ws/tail?environment=production");
+    expect(socket.protocols).toEqual(buildWebSocketProtocols("lz_wst_scoped_ticket"));
+    expect(socket.protocols.join(" ")).not.toContain("lz_sec_live_key");
     client.disconnect();
   });
 
@@ -656,7 +696,7 @@ describe("NDJSON tail contract", () => {
     client.disconnect();
   });
 
-  it("sends Authorization, X-Loza-Env, and X-Loza-Collector headers on NDJSON requests", () => {
+  it("sends Authorization and X-Loza-Env headers and omits X-Loza-Collector on NDJSON requests", () => {
     const fetchMock = vi.fn(() => new Promise<Response>(() => {}));
     vi.stubGlobal("fetch", fetchMock);
     useAppStore.setState({
@@ -675,8 +715,8 @@ describe("NDJSON tail contract", () => {
     expect(init.headers).toMatchObject({
       Authorization: "Bearer lz_sec_live_kadmin_secret",
       "X-Loza-Env": "production",
-      "X-Loza-Collector": "edge-1",
     });
+    expect(init.headers).not.toHaveProperty("X-Loza-Collector");
     client.disconnect();
   });
 
@@ -948,7 +988,7 @@ describe("Streaming search caching and visibility optimizations", () => {
     expect(stored).toBeDefined();
     expect(getEventSearchJson(stored!)).toContain("evt-regex-cached");
     expect(getEventSearchTextLower(stored!)).toContain("timeout");
-    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy).toHaveBeenCalledTimes(0);
     spy.mockRestore();
     client.disconnect();
   });

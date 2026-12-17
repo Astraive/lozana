@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  LQL_QUERY_CONTRACT_VERSION,
   applyLqlGroupBy,
   applyLqlGroupByStage,
   buildServiceExploreQuery,
@@ -19,6 +20,7 @@ import {
   removeLqlStageAt,
   type VisualQueryState,
 } from "@/lib/lql/query-contract";
+import { LQL_CATALOG } from "@/lib/lql/wasm-client";
 
 const baseState: VisualQueryState = {
   source: "events",
@@ -88,7 +90,12 @@ describe("LQL query contract", () => {
     }
   });
 
-  it("escapes supported control characters, normalizes CR/CRLF, and strips other control characters", () => {
+  it("aligns LQL_QUERY_CONTRACT_VERSION with the generated LQL catalog", () => {
+    expect(LQL_QUERY_CONTRACT_VERSION).toBe(LQL_CATALOG.contract_version);
+    expect(LQL_QUERY_CONTRACT_VERSION).not.toBe("0.4");
+  });
+
+  it("escapes supported control characters, normalizes CR/CRLF, and strips other control characters without emitting \\r or \\uXXXX", () => {
     const hasRawControl = (text: string) =>
       [...text].some((char) => {
         const code = char.charCodeAt(0);
@@ -244,14 +251,16 @@ describe("parseVisualLql (visual builder initialQuery)", () => {
 
   it("strips # comments (preserving # inside strings) and ignores // comments", () => {
     const withHashComments = parseVisualLql(
-      '# leading comment | not a pipe\nfrom events # source table\n| where message = "ticket #42" # inline\n| sort timestamp asc',
+      '# leading comment | not a pipe\nfrom events # source table\n| where timestamp >= ago(2h)\n| where message = "ticket #42" # inline\n| sort timestamp asc\n| take 25',
     );
     expect(withHashComments.source).toBe("events");
+    expect(withHashComments.timePreset).toBe("2h");
     expect(withHashComments.filters).toEqual([
       { id: "1", field: "message", operator: "=", value: "ticket #42" },
     ]);
     expect(withHashComments.sortField).toBe("timestamp");
     expect(withHashComments.sortDir).toBe("asc");
+    expect(withHashComments.limit).toBe(25);
 
     const withSlashComment = parseVisualLql(
       'from events | // not a valid LQL comment\nwhere service = "api"',
