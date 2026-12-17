@@ -51,12 +51,6 @@ export interface NormalizedErrorOccurrence {
 
 const VALID_TIME_WINDOWS = new Set<ErrorTimeWindow>(["1h", "6h", "24h", "7d", "30d", "all"]);
 
-const SORT_COLUMN_MAP: Record<ErrorSortBy, string> = {
-  count: "event_count",
-  last_seen: "last_seen",
-  first_seen: "first_seen",
-};
-
 function asNonEmptyString(value: unknown): string {
   if (value === undefined || value === null) return "";
   if (typeof value === "string") return value.trim();
@@ -265,8 +259,14 @@ export function normalizeErrorOccurrence(row: Record<string, unknown>): Normaliz
 }
 
 /**
- * Builds the server-side LQL summarize query for error groups.
+ * Builds the LQL query for error groups.
  * All dynamic filter values are escaped with `lqlStringLiteral`.
+ *
+ * Uses raw error event retrieval (`sort timestamp desc | take N`) rather than
+ * `first()`/`last()` in `summarize`, because LQL v0.5.1 compiles `first()`/`last()`
+ * to SQL `FIRST_VALUE`/`LAST_VALUE` window functions that DuckDB rejects in `GROUP BY`
+ * queries, and `error.code` is not a default DuckDB column. `normalizeErrorGroups`
+ * aggregates and sorts the returned rows cleanly.
  */
 export function buildErrorGroupsLql(params: ErrorGroupQueryParams = {}): string {
   const predicates: string[] = ['(level = "error" or level = "fatal")'];
@@ -286,14 +286,12 @@ export function buildErrorGroupsLql(params: ErrorGroupQueryParams = {}): string 
     predicates.push(`environment = ${lqlStringLiteral(environment)}`);
   }
 
-  const sortCol = SORT_COLUMN_MAP[params.sortBy ?? "count"] ?? "event_count";
   const limit = Math.min(Math.max(1, Math.trunc(params.limit ?? 200)), 1000);
 
   return (
     `from events` +
     ` | where ${predicates.join(" and ")}` +
-    ` | summarize event_count = count(), first_seen = first(timestamp), last_seen = last(timestamp), sample_message = last(error.message), fallback_message = last(message) by service, error.type, error.code` +
-    ` | sort ${sortCol} desc` +
+    ` | sort timestamp desc` +
     ` | take ${limit}`
   );
 }
