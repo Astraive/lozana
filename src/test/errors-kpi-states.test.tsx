@@ -4,23 +4,42 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ErrorsPage from "@/pages/errors";
 
-const { useErrorEventsMock } = vi.hoisted(() => ({
-  useErrorEventsMock: vi.fn(),
+const {
+  useErrorGroupsMock,
+  useErrorOccurrencesMock,
+  useDistinctServicesMock,
+  useDistinctEnvironmentsMock,
+} = vi.hoisted(() => ({
+  useErrorGroupsMock: vi.fn(),
+  useErrorOccurrencesMock: vi.fn(),
+  useDistinctServicesMock: vi.fn(),
+  useDistinctEnvironmentsMock: vi.fn(),
 }));
 
 vi.mock("@/lib/hooks", () => ({
-  useErrorEvents: useErrorEventsMock,
+  useErrorGroups: useErrorGroupsMock,
+  useErrorOccurrences: useErrorOccurrencesMock,
+  useDistinctServices: useDistinctServicesMock,
+  useDistinctEnvironments: useDistinctEnvironmentsMock,
 }));
 
 afterEach(cleanup);
 
 beforeEach(() => {
   vi.clearAllMocks();
+  useDistinctServicesMock.mockReturnValue({ data: [], isLoading: false, isError: false });
+  useDistinctEnvironmentsMock.mockReturnValue({ data: [], isLoading: false, isError: false });
+  useErrorOccurrencesMock.mockReturnValue({
+    data: { rows: [] },
+    isLoading: false,
+    isError: false,
+    error: null,
+  });
 });
 
 describe("ErrorsPage honest KPI states", () => {
   it("renders skeleton placeholders instead of 0 while loading", () => {
-    useErrorEventsMock.mockReturnValue({
+    useErrorGroupsMock.mockReturnValue({
       data: undefined,
       isLoading: true,
       isError: false,
@@ -40,7 +59,7 @@ describe("ErrorsPage honest KPI states", () => {
   });
 
   it("renders -- in all three KPI cards on query error", () => {
-    useErrorEventsMock.mockReturnValue({
+    useErrorGroupsMock.mockReturnValue({
       data: undefined,
       isLoading: false,
       isError: true,

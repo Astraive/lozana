@@ -2,8 +2,8 @@ import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { Link } from "react-router-dom";
 import {
   LiveStreamClient,
-  getEventSearchJson,
-  getEventSearchTextLower,
+  getEventLowerSearchText,
+  getEventSearchText,
   matchesStreamLevel,
   shouldReconnectForFilters,
   type StreamFilterOptions,
@@ -11,6 +11,7 @@ import {
   type StreamConnectionStatus,
 } from "@/lib/api/streaming";
 import { compileSafeRegex, testRegexSafely } from "@/lib/api/safe-regex";
+import { VirtualizedLogList } from "@/components/common/VirtualizedLogList";
 import { EventDetailDrawer } from "@/components/explorer/EventDetailDrawer";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -37,9 +38,18 @@ import type { LozaEvent } from "@/types/event";
 import { getServiceName } from "@/lib/events/normalize";
 
 const BACKPRESSURE_ALERT_THROTTLE_MS = 5000;
-const ROW_HEIGHT = 28;
-const OVERSCAN = 10;
-const DEFAULT_VIEWPORT_HEIGHT = 600;
+
+const eventDisplayNameCache = new WeakMap<LozaEvent, string>();
+
+function getEventDisplayName(evt: LozaEvent): string {
+  if (evt.event) return String(evt.event);
+  if (evt.message) return String(evt.message);
+  const cached = eventDisplayNameCache.get(evt);
+  if (cached !== undefined) return cached;
+  const formatted = evt.attrs ? JSON.stringify(evt.attrs) : "{}";
+  eventDisplayNameCache.set(evt, formatted);
+  return formatted;
+}
 
 export function LiveTailView() {
   const [client] = useState(() => new LiveStreamClient(1000));
@@ -65,17 +75,8 @@ export function LiveTailView() {
 
   const listRef = useRef<HTMLDivElement>(null);
   const appliedFilters = useRef<StreamFilterOptions | null>(null);
-  const pendingFrameRef = useRef<number | null>(null);
-
-  const [scrollTop, setScrollTop] = useState(0);
-  const [viewportHeight, setViewportHeight] = useState(DEFAULT_VIEWPORT_HEIGHT);
-
-  const cancelPendingFlush = useCallback(() => {
-    if (pendingFrameRef.current !== null) {
-      window.cancelAnimationFrame(pendingFrameRef.current);
-      pendingFrameRef.current = null;
-    }
-  }, []);
+  const scrollRafRef = useRef<number | null>(null);
+  const lastScrollTopRef = useRef(0);
 
   // Initialize client lifecycle
   useEffect(() => {
@@ -112,37 +113,20 @@ export function LiveTailView() {
       }
     });
 
-    const unsubEvents = client.onEvent(() => {
-      if (pendingFrameRef.current !== null) return;
-      pendingFrameRef.current = window.requestAnimationFrame(() => {
-        pendingFrameRef.current = null;
-        setEvents(client.getEvents());
-      });
+    const unsubBatch = client.onEventBatch(() => {
+      setEvents(client.getEvents());
+      setStats(client.getStats());
     });
 
     client.connect(false);
 
     return () => {
-      cancelPendingFlush();
       unsubStatus();
       unsubStats();
-      unsubEvents();
+      unsubBatch();
       client.disconnect();
     };
-  }, [client, cancelPendingFlush]);
-
-  // Observe scroll container viewport height for virtualization
-  useEffect(() => {
-    const el = listRef.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-
-    const observer = new ResizeObserver(() => {
-      const nextHeight = el.clientHeight > 0 ? el.clientHeight : DEFAULT_VIEWPORT_HEIGHT;
-      setViewportHeight((prev) => (prev === nextHeight ? prev : nextHeight));
-    });
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
+  }, [client]);
 
   // Update client filters when changed. Server-side filters (service/level)
   // are baked into the stream URL, so only those changes reopen the stream.
@@ -170,7 +154,6 @@ export function LiveTailView() {
   };
 
   const handleClear = () => {
-    cancelPendingFlush();
     client.clearBuffer();
     setEvents([]);
     lastDroppedAlertAtRef.current = 0;
@@ -178,7 +161,6 @@ export function LiveTailView() {
   };
 
   const handleCapacityChange = (cap: number) => {
-    cancelPendingFlush();
     client.setCapacity(cap);
     setEvents(client.getEvents());
   };
@@ -192,45 +174,134 @@ export function LiveTailView() {
     return { displayRegex: regex, searchRegexError: error };
   }, [searchRegex]);
 
-  // Filter events locally for display
+  const normalizedHighlight = useMemo(
+    () => (highlightKeyword ? highlightKeyword.toLowerCase() : ""),
+    [highlightKeyword]
+  );
+
+  // Filter events locally for display using cached raw JSON text
   const displayEvents = useMemo(() => {
     return events.filter((evt) => {
       if (serviceFilter && getServiceName(evt.service) !== serviceFilter) return false;
       if (!matchesStreamLevel(levelFilter, evt.level ?? "")) return false;
-      if (displayRegex && !testRegexSafely(displayRegex, getEventSearchJson(evt))) return false;
+      if (displayRegex && !testRegexSafely(displayRegex, getEventSearchText(evt))) return false;
       return true;
     });
   }, [events, serviceFilter, levelFilter, displayRegex]);
 
   const transport = client.getTransport();
 
-  const normalizedHighlightKeyword = useMemo(
-    () => highlightKeyword.toLowerCase(),
-    [highlightKeyword]
-  );
-
-  // Auto-scroll to bottom when new events arrive
+  // Schedule auto-scroll at most once per flushed batch
   useEffect(() => {
-    if (autoScroll && listRef.current && !isPaused) {
-      listRef.current.scrollTop = listRef.current.scrollHeight;
-    }
-  }, [displayEvents.length, autoScroll, isPaused]);
+    if (!autoScroll || isPaused || displayEvents.length === 0) return;
 
-  const effectiveViewportHeight = viewportHeight > 0 ? viewportHeight : DEFAULT_VIEWPORT_HEIGHT;
-  const totalHeight = displayEvents.length * ROW_HEIGHT;
-  const maxScrollTop = Math.max(0, totalHeight - effectiveViewportHeight);
-  const clampedScrollTop = Math.min(scrollTop, maxScrollTop);
-  const startIndex = Math.max(0, Math.floor(clampedScrollTop / ROW_HEIGHT) - OVERSCAN);
-  const visibleCount = Math.ceil(effectiveViewportHeight / ROW_HEIGHT) + OVERSCAN * 2;
-  const endIndex = Math.min(displayEvents.length, startIndex + visibleCount);
-  const visibleEvents = displayEvents.slice(startIndex, endIndex);
-  const offsetY = startIndex * ROW_HEIGHT;
+    const scrollToBottom = () => {
+      const element = listRef.current;
+      if (!element) return;
+      element.scrollTop = element.scrollHeight;
+      lastScrollTopRef.current = element.scrollTop;
+    };
 
-  const handleScroll = useCallback(() => {
-    if (listRef.current) {
-      setScrollTop(listRef.current.scrollTop);
+    if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+      if (scrollRafRef.current !== null) {
+        window.cancelAnimationFrame(scrollRafRef.current);
+      }
+      scrollRafRef.current = window.requestAnimationFrame(() => {
+        scrollRafRef.current = null;
+        scrollToBottom();
+      });
+      return () => {
+        if (scrollRafRef.current !== null) {
+          window.cancelAnimationFrame(scrollRafRef.current);
+          scrollRafRef.current = null;
+        }
+      };
     }
+
+    scrollToBottom();
+  }, [displayEvents, autoScroll, isPaused]);
+
+  const handleScroll = useCallback((event: React.UIEvent<HTMLDivElement>) => {
+    const element = event.currentTarget;
+    const currentTop = element.scrollTop;
+    const distanceFromBottom =
+      element.scrollHeight - currentTop - element.clientHeight;
+
+    if (distanceFromBottom > 24 && currentTop <= lastScrollTopRef.current) {
+      setAutoScroll(false);
+    }
+    lastScrollTopRef.current = currentTop;
   }, []);
+  const getEventKey = useCallback((evt: LozaEvent, idx: number) => evt.event_id || idx, []);
+
+  const renderEventRow = useCallback(
+    (evt: LozaEvent) => {
+      const time = evt.timestamp ? evt.timestamp.substring(11, 19) : "--:--:--";
+      const level = String(evt.level || "info").toLowerCase();
+      const service = getServiceName(evt.service, "sys");
+      const eventName = getEventDisplayName(evt);
+      const dur = typeof evt.duration_ms === "number" ? evt.duration_ms : undefined;
+
+      const isHighlighted =
+        normalizedHighlight !== "" &&
+        getEventLowerSearchText(evt).includes(normalizedHighlight);
+
+      return (
+        <button
+          type="button"
+          onClick={() => {
+            setSelectedEvent(evt);
+            setDrawerOpen(true);
+          }}
+          className={`w-full text-left flex items-center gap-2 py-1 px-2 h-full rounded cursor-pointer transition-colors hover:bg-log-row-hover overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+            isHighlighted
+              ? "bg-status-warning-surface text-status-warning border-l-2 border-status-warning-border"
+              : level === "error" || level === "fatal"
+              ? "bg-status-error-surface text-status-error"
+              : level === "warn"
+              ? "bg-status-warning-surface text-status-warning"
+              : "text-foreground/90"
+          }`}
+        >
+          <span className="text-muted-foreground text-[10px] select-none flex-shrink-0 w-16">
+            {time}
+          </span>
+
+          <Badge
+            variant={
+              level === "error" || level === "fatal"
+                ? "error"
+                : level === "warn"
+                ? "warning"
+                : "info"
+            }
+            className="text-[9px] uppercase px-1 py-0 flex-shrink-0"
+          >
+            {level}
+          </Badge>
+
+          <span className="text-status-accent font-semibold truncate flex-shrink-0 w-28">
+            {service}
+          </span>
+
+          <span className="truncate flex-1 font-mono text-[11px]">{eventName}</span>
+
+          {evt.status_code && (
+            <Badge variant="outline" className="text-[9px] font-mono flex-shrink-0">
+              HTTP {evt.status_code}
+            </Badge>
+          )}
+
+          {dur !== undefined && (
+            <Badge variant="success" className="text-[9px] font-mono flex-shrink-0">
+              {dur.toFixed(0)}ms
+            </Badge>
+          )}
+        </button>
+      );
+    },
+    [normalizedHighlight]
+  );
   const isErrorState =
     status === "error" || (status === "reconnecting" && Boolean(connectionError));
   const showInlineErrorBanner =
@@ -441,12 +512,17 @@ export function LiveTailView() {
       )}
 
       {/* Real-time Streaming Event Log Stream Table */}
-      <div
-        ref={listRef}
+      <VirtualizedLogList
+        items={displayEvents}
+        estimateSize={28}
+        overscan={10}
+        rowGap={2}
+        getItemKey={getEventKey}
+        renderRow={renderEventRow}
+        scrollRef={listRef}
         onScroll={handleScroll}
         className="flex-1 overflow-y-auto font-mono text-[11px] p-2 bg-background dark:bg-surface-code"
-      >
-        {displayEvents.length === 0 ? (
+        emptyState={
           isErrorState ? (
             <div className="flex items-center justify-center h-full p-6">
               <StatusBanner
@@ -545,81 +621,8 @@ export function LiveTailView() {
               </span>
             </div>
           )
-        ) : (
-          <div style={{ height: totalHeight, position: "relative" }}>
-            <div style={{ transform: `translateY(${offsetY}px)` }}>
-              {visibleEvents.map((evt, offset) => {
-                const rowIndex = startIndex + offset;
-                const time = evt.timestamp ? evt.timestamp.substring(11, 19) : "--:--:--";
-                const level = String(evt.level || "info").toLowerCase();
-                const service = getServiceName(evt.service, "sys");
-                const eventName = String(evt.event || evt.message || JSON.stringify(evt.attrs || {}));
-                const dur = typeof evt.duration_ms === "number" ? evt.duration_ms : undefined;
-
-                const isHighlighted =
-                  normalizedHighlightKeyword.length > 0 &&
-                  getEventSearchTextLower(evt).includes(normalizedHighlightKeyword);
-
-                return (
-                  <button
-                    key={evt.event_id || rowIndex}
-                    type="button"
-                    style={{ height: ROW_HEIGHT - 2, marginBottom: 2 }}
-                    onClick={() => {
-                      setSelectedEvent(evt);
-                      setDrawerOpen(true);
-                    }}
-                    className={`w-full text-left flex items-center gap-2 px-2 rounded cursor-pointer transition-colors hover:bg-log-row-hover overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-                      isHighlighted
-                        ? "bg-status-warning-surface text-status-warning border-l-2 border-status-warning-border"
-                        : level === "error" || level === "fatal"
-                        ? "bg-status-error-surface text-status-error"
-                        : level === "warn"
-                        ? "bg-status-warning-surface text-status-warning"
-                        : "text-foreground/90"
-                    }`}
-                  >
-                    <span className="text-muted-foreground text-[10px] select-none flex-shrink-0 w-16">
-                      {time}
-                    </span>
-
-                    <Badge
-                      variant={
-                        level === "error" || level === "fatal"
-                          ? "error"
-                          : level === "warn"
-                          ? "warning"
-                          : "info"
-                      }
-                      className="text-[9px] uppercase px-1 py-0 flex-shrink-0"
-                    >
-                      {level}
-                    </Badge>
-
-                    <span className="text-status-accent font-semibold truncate flex-shrink-0 w-28">
-                      {service}
-                    </span>
-
-                    <span className="truncate flex-1 font-mono text-[11px]">{eventName}</span>
-
-                    {evt.status_code && (
-                      <Badge variant="outline" className="text-[9px] font-mono flex-shrink-0">
-                        HTTP {evt.status_code}
-                      </Badge>
-                    )}
-
-                    {dur !== undefined && (
-                      <Badge variant="success" className="text-[9px] font-mono flex-shrink-0">
-                        {dur.toFixed(0)}ms
-                      </Badge>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        )}
-      </div>
+        }
+      />
 
       {/* Freeze & Inspect Drawer */}
       <EventDetailDrawer

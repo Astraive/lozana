@@ -7,6 +7,17 @@ import { shouldSyncUrlQuery, resolveQueryError } from "@/lib/page-logic";
 import { useQueryEvents } from "@/lib/hooks";
 import { useQueryStore } from "@/stores/query.store";
 import { useAppStore } from "@/stores/app.store";
+import {
+  analyzeQueryResultSchema,
+  buildExploreBarData,
+  buildExplorePieData,
+  buildExploreTimeSeriesData,
+  getDefaultChartConfig,
+  getExploreViewAvailability,
+  reconcileChartConfig,
+  type ExploreChartConfig,
+  type ExploreViewKey,
+} from "@/lib/explore-schema";
 import { initializeLqlMonaco } from "@/lib/lql/setup";
 import {
   LQL_MARKER_OWNER,
@@ -14,7 +25,6 @@ import {
   diagnosticsToMonacoMarkers,
   type LqlMonacoRange,
 } from "@/lib/lql/diagnostics";
-import { resolveMetricValue } from "@/lib/timeseries-data";
 import {
   applyTimeRangeToLql,
   buildLqlWhere,
@@ -25,7 +35,7 @@ import {
   clearLqlFilterAndGroupStages,
 } from "@/lib/lql/query-contract";
 import { DiagnosticsPanel } from "@/components/lql/DiagnosticsPanel";
-import { LqlEditor } from "@/components/lql/LqlEditor";
+import { LqlCodeEditor } from "@/components/lql/LqlCodeEditor";
 import { SaveQueryDialog } from "@/components/lql/SaveQueryDialog";
 import {
   parseTimeRangeFromSearchParams,
@@ -39,6 +49,7 @@ import { VisualQueryBuilder } from "@/components/lql/VisualQueryBuilder";
 import { QuerySnippetsDrawer } from "@/components/lql/QuerySnippetsDrawer";
 import { QueryHistoryDrawer } from "@/components/lql/QueryHistoryDrawer";
 import { FacetSidebar } from "@/components/explorer/FacetSidebar";
+import { ExploreChartToolbar } from "@/components/explorer/ExploreChartToolbar";
 import { EventDataGrid, getStableRowKey } from "@/components/explorer/EventDataGrid";
 import { EventDetailDrawer } from "@/components/explorer/EventDetailDrawer";
 import { EventDiffModal } from "@/components/explorer/EventDiffModal";
@@ -74,7 +85,6 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import type { LozaEvent } from "@/types/event";
-import { getEventError, getServiceName } from "@/lib/events/normalize";
 
 export default function ExplorePage() {
   const [searchParams] = useSearchParams();
@@ -115,7 +125,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const [submittedQuery, setSubmittedQuery] = useState(initialQuery);
   const [queryEnabled, setQueryEnabled] = useState(Boolean(initialQuery));
   const [isVisualMode, setIsVisualMode] = useState(false);
-  const [activeView, setActiveView] = useState<"table" | "timeseries" | "bar" | "pie" | "json">("table");
+  const [activeView, setActiveView] = useState<ExploreViewKey>("table");
 
   // Drawers & Modals
   const [snippetsOpen, setSnippetsOpen] = useState(false);
@@ -359,8 +369,8 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     });
   }, []);
 
-  const rows = queryResult.data?.rows ?? [];
-  const columns = queryResult.data?.columns ?? [];
+  const rows = useMemo(() => queryResult.data?.rows ?? [], [queryResult.data?.rows]);
+  const columns = useMemo(() => queryResult.data?.columns ?? [], [queryResult.data?.columns]);
 
   const applyAndExecuteQuery = useCallback(
     (nextQuery: string) => {
@@ -488,28 +498,70 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     });
   };
 
-  // Convert row data to chart-friendly format for time series
-  const timeSeriesData = rows.map((r) => ({
-    timestamp: String(r.bin || r.bin_timestamp || r.timestamp || ""),
-    value: resolveMetricValue(r),
-    service: getServiceName(r.service, "events"),
+  // Infer result schema and view availability client-side
+  const resultSchema = useMemo(
+    () => analyzeQueryResultSchema(columns, rows),
+    [columns, rows]
+  );
+
+  const viewAvailability = useMemo(
+    () => getExploreViewAvailability(resultSchema),
+    [resultSchema]
+  );
+
+  const [chartConfigState, setChartConfigState] = useState<{
+    signature: string;
+    config: ExploreChartConfig;
+  }>(() => ({
+    signature: resultSchema.signature,
+    config: getDefaultChartConfig(resultSchema),
   }));
 
-  const barData = rows.slice(0, 20).map((r) => ({
-    name: String(
-      getServiceName(r.service) ||
-        r.route ||
-        r.status_code ||
-        getEventError(r)?.type ||
-        "Item"
-    ),
-    value: Number(r.event_count || r.count_ || r.count || r.duration_ms || 0),
-  }));
+  const chartConfig = useMemo(
+    () => reconcileChartConfig(chartConfigState.config, chartConfigState.signature, resultSchema),
+    [chartConfigState, resultSchema]
+  );
 
-  const pieData = rows.slice(0, 10).map((r) => ({
-    name: String(getServiceName(r.service) || r.level || r.status_code || r.outcome || "Category"),
-    value: Number(r.event_count || r.count_ || r.count || 1),
-  }));
+  const handleChartConfigChange = useCallback(
+    (next: ExploreChartConfig) => {
+      setChartConfigState({ signature: resultSchema.signature, config: next });
+    },
+    [resultSchema.signature]
+  );
+
+  // Fall back to Table whenever a new query result invalidates the active chart tab
+  const effectiveView: ExploreViewKey = viewAvailability[activeView].enabled
+    ? activeView
+    : "table";
+
+  const timeSeriesResult = useMemo(
+    () =>
+      buildExploreTimeSeriesData(rows, {
+        xField: chartConfig.timeseries.xField,
+        yFields: chartConfig.timeseries.yFields,
+        seriesField: chartConfig.timeseries.seriesField || undefined,
+      }),
+    [rows, chartConfig.timeseries]
+  );
+
+  const barResult = useMemo(
+    () =>
+      buildExploreBarData(rows, {
+        xField: chartConfig.bar.xField,
+        yFields: chartConfig.bar.yFields,
+      }),
+    [rows, chartConfig.bar]
+  );
+
+  const pieResult = useMemo(
+    () =>
+      buildExplorePieData(rows, {
+        categoryField: chartConfig.pie.categoryField,
+        valueField: chartConfig.pie.valueField,
+        topN: chartConfig.pie.topN,
+      }),
+    [rows, chartConfig.pie]
+  );
 
   const diagnosticsSourceQuery =
     activeQuery.trim() === submittedQuery ? activeQuery : submittedQuery;
@@ -661,84 +713,90 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
         />
       ) : (
         <Card className="bg-card border-border shadow-sm flex-shrink-0">
-          <CardContent className="p-3 space-y-2">
-            <div className="h-28 rounded-md overflow-hidden border border-border/80 bg-editor-surface">
-              <LqlEditor
-                value={activeQuery}
-                onChange={(val) => {
-                  updateActiveTabQuery(val);
-                  setMarkersClearedByEdit(true);
-                  clearEditorMarkers();
-                }}
-                onExecute={handleExecute}
-                onMount={handleEditorDidMount}
-              />
-            </div>
+          <CardContent className="p-3">
+            <LqlCodeEditor
+              value={activeQuery}
+              onChange={(val) => {
+                updateActiveTabQuery(val);
+                setMarkersClearedByEdit(true);
+                clearEditorMarkers();
+              }}
+              ariaLabel="LQL query editor"
+              editorClassName="h-28"
+              onMount={handleEditorDidMount}
+              onExecute={() => handleExecute()}
+              renderFooter={({ tabFocusToggle }) => (
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
+                    <select
+                      aria-label="Database connection"
+                      value={activeDatabaseConnection}
+                      onChange={(event) => setActiveDatabaseConnection(event.target.value)}
+                      className="h-8 max-w-full rounded-md border border-border bg-background px-2 text-xs"
+                    >
+                      <option value="">Primary connection</option>
+                      {databaseConnections.map((connection) => (
+                        <option key={connection.name} value={connection.name}>
+                          {connection.name} ({connection.backend})
+                        </option>
+                      ))}
+                    </select>
+                    <Button
+                      onClick={() => handleExecute()}
+                      disabled={queryResult.isLoading}
+                      size="sm"
+                      className="h-8 gap-1.5 bg-primary text-primary-foreground font-semibold shrink-0"
+                    >
+                      {queryResult.isLoading ? (
+                        <RefreshCw aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Play aria-hidden="true" className="h-3.5 w-3.5 fill-current" />
+                      )}
+                      {queryResult.isLoading ? "Running..." : "Run LQL"}
+                    </Button>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-              <div className="flex flex-wrap items-center gap-2 min-w-0">
-                <select
-                  aria-label="Database connection"
-                  value={activeDatabaseConnection}
-                  onChange={(event) => setActiveDatabaseConnection(event.target.value)}
-                  className="h-8 max-w-full rounded-md border border-border bg-background px-2 text-xs"
-                >
-                  <option value="">Primary connection</option>
-                  {databaseConnections.map((connection) => (
-                    <option key={connection.name} value={connection.name}>
-                      {connection.name} ({connection.backend})
-                    </option>
-                  ))}
-                </select>
-                <Button
-                  onClick={() => handleExecute()}
-                  disabled={queryResult.isLoading}
-                  size="sm"
-                  className="h-8 gap-1.5 bg-primary text-primary-foreground font-semibold shrink-0"
-                >
-                  {queryResult.isLoading ? (
-                    <RefreshCw aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Play aria-hidden="true" className="h-3.5 w-3.5 fill-current" />
-                  )}
-                  {queryResult.isLoading ? "Running..." : "Run LQL"}
-                </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={handleFormat}
+                      title="Format LQL (Shift+Alt+F)"
+                      className="h-8 gap-1.5 text-xs shrink-0"
+                    >
+                      <AlignLeft className="h-3.5 w-3.5" />
+                      Format
+                    </Button>
 
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={handleFormat}
-                  title="Format LQL (Shift+Alt+F)"
-                  className="h-8 gap-1.5 text-xs shrink-0"
-                >
-                  <AlignLeft className="h-3.5 w-3.5" />
-                  Format
-                </Button>
+                    <span className="hidden sm:flex text-[11px] text-muted-foreground items-center gap-1">
+                      <kbd className="px-1.5 py-0.5 rounded border border-border bg-muted/60 text-[10px] font-mono">
+                        Ctrl
+                      </kbd>
+                      <span>+</span>
+                      <kbd className="px-1.5 py-0.5 rounded border border-border bg-muted/60 text-[10px] font-mono">
+                        Enter
+                      </kbd>
+                    </span>
 
-                <span className="hidden sm:flex text-[11px] text-muted-foreground items-center gap-1">
-                  <kbd className="px-1.5 py-0.5 rounded border border-border bg-muted/60 text-[10px] font-mono">
-                    Ctrl
-                  </kbd>
-                  <span>+</span>
-                  <kbd className="px-1.5 py-0.5 rounded border border-border bg-muted/60 text-[10px] font-mono">
-                    Enter
-                  </kbd>
-                </span>
-              </div>
-
-              <LiveStatus busy={queryResult.isLoading} className="flex items-center gap-3 text-xs text-muted-foreground shrink-0">
-                {queryResult.isLoading && (
-                  <span className="sr-only">Running LQL query...</span>
-                )}
-                {queryResult.data?.duration_ms !== undefined && (
-                  <div className="flex items-center gap-1 font-mono">
-                    <Zap aria-hidden="true" className="h-3.5 w-3.5 text-status-warning" />
-                    <span>{queryResult.data.duration_ms}ms</span>
+                    {tabFocusToggle}
                   </div>
-                )}
-                <span className="font-mono">{rows.length} rows</span>
-              </LiveStatus>
-            </div>
+
+                  <LiveStatus
+                    busy={queryResult.isLoading}
+                    className="flex items-center gap-3 text-xs text-muted-foreground shrink-0"
+                  >
+                    {queryResult.isLoading && (
+                      <span className="sr-only">Running LQL query...</span>
+                    )}
+                    {queryResult.data?.duration_ms !== undefined && (
+                      <div className="flex items-center gap-1 font-mono">
+                        <Zap aria-hidden="true" className="h-3.5 w-3.5 text-status-warning" />
+                        <span>{queryResult.data.duration_ms}ms</span>
+                      </div>
+                    )}
+                    <span className="font-mono">{rows.length} rows</span>
+                  </LiveStatus>
+                </div>
+              )}
+            />
           </CardContent>
         </Card>
       )}
@@ -819,27 +877,54 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                 Facets
               </Button>
 
-              <div className="flex items-center gap-1 bg-muted p-0.5 rounded-md overflow-x-auto max-w-full">
+              <div className="flex items-center flex-wrap gap-1 bg-muted p-0.5 rounded-md max-w-full">
                 {[
                   { key: "table" as const, label: "Table", icon: TableIcon },
                   { key: "timeseries" as const, label: "Time Series", icon: LineChart },
                   { key: "bar" as const, label: "Bar", icon: BarChart2 },
                   { key: "pie" as const, label: "Pie", icon: PieIcon },
                   { key: "json" as const, label: "JSON", icon: FileJson },
-                ].map(({ key, label, icon: Icon }) => (
-                  <button
-                    key={key}
-                    onClick={() => setActiveView(key)}
-                    className={`flex items-center gap-1.5 px-2.5 py-1 text-xs rounded font-medium transition-colors shrink-0 whitespace-nowrap ${
-                      activeView === key
-                        ? "bg-background shadow text-foreground"
-                        : "text-muted-foreground hover:text-foreground"
-                    }`}
-                  >
-                    <Icon className="h-3 w-3" />
-                    <span>{label}</span>
-                  </button>
-                ))}
+                ].map(({ key, label, icon: Icon }) => {
+                  const availability = viewAvailability[key];
+                  const isDisabled = !availability.enabled;
+                  const isSelected = effectiveView === key;
+
+                  return (
+                    <div
+                      key={key}
+                      className="relative group shrink-0"
+                      title={isDisabled ? availability.reason : undefined}
+                    >
+                      <button
+                        type="button"
+                        disabled={isDisabled}
+                        aria-selected={isSelected}
+                        aria-disabled={isDisabled}
+                        onClick={() => {
+                          if (!isDisabled) setActiveView(key);
+                        }}
+                        className={`flex items-center gap-1.5 px-2.5 py-1 text-xs rounded font-medium transition-colors whitespace-nowrap ${
+                          isDisabled
+                            ? "text-muted-foreground opacity-40 cursor-not-allowed"
+                            : isSelected
+                              ? "bg-primary/15 text-primary border border-primary/30 shadow-xs"
+                              : "text-muted-foreground hover:text-foreground"
+                        }`}
+                      >
+                        <Icon className="h-3 w-3" />
+                        <span>{label}</span>
+                      </button>
+                      {isDisabled && availability.reason && (
+                        <div
+                          role="tooltip"
+                          className="pointer-events-none hidden group-hover:block group-focus-within:block absolute left-1/2 -translate-x-1/2 top-full mt-1.5 z-30 whitespace-nowrap px-2.5 py-1 rounded bg-popover border border-border text-[11px] text-popover-foreground shadow-lg"
+                        >
+                          {availability.reason}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             </div>
 
@@ -860,9 +945,22 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
             </div>
           </div>
 
+          {/* Inline Chart Column Selector Toolbar */}
+          {(effectiveView === "timeseries" || effectiveView === "bar" || effectiveView === "pie") && (
+            <ExploreChartToolbar
+              activeView={effectiveView}
+              schema={resultSchema}
+              config={chartConfig}
+              onChange={handleChartConfigChange}
+              totalSeriesCount={timeSeriesResult.totalSeriesCount}
+              truncatedSeriesCount={timeSeriesResult.truncatedSeriesCount}
+              pieOtherCount={pieResult.otherCount}
+            />
+          )}
+
           {/* View Content Area */}
           <div className="flex-1 overflow-auto p-2 min-w-0">
-            {activeView === "table" && (
+            {effectiveView === "table" && (
               <EventDataGrid
                 events={rows}
                 columns={columns}
@@ -879,14 +977,15 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
               />
             )}
 
-            {activeView === "timeseries" && (
-              <div className="h-full min-h-[350px] p-4 flex flex-col">
-                <div className="flex-1">
+            {effectiveView === "timeseries" && (
+              <div className="h-full min-h-[340px] p-3 flex flex-col">
+                <div className="flex-1 min-h-[320px]">
                   <TimeSeriesChart
-                    data={timeSeriesData}
-                    xField="timestamp"
-                    yField="value"
-                    height={320}
+                    data={timeSeriesResult.data}
+                    xField={chartConfig.timeseries.xField}
+                    series={timeSeriesResult.series}
+                    showLegend={timeSeriesResult.series.length > 0}
+                    height={340}
                     title="Time Series Chart"
                     titleAs="h2"
                     enableTableToggle
@@ -895,14 +994,15 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
               </div>
             )}
 
-            {activeView === "bar" && (
-              <div className="h-full min-h-[350px] p-4 flex flex-col">
-                <div className="flex-1">
+            {effectiveView === "bar" && (
+              <div className="h-full min-h-[340px] p-3 flex flex-col">
+                <div className="flex-1 min-h-[320px]">
                   <BarChart
-                    data={barData}
-                    xField="name"
-                    yField="value"
-                    height={320}
+                    data={barResult.data}
+                    xField={chartConfig.bar.xField}
+                    series={barResult.series}
+                    showLegend={barResult.series.length > 1}
+                    height={340}
                     title="Bar Aggregation Chart"
                     titleAs="h2"
                     enableTableToggle
@@ -911,12 +1011,12 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
               </div>
             )}
 
-            {activeView === "pie" && (
-              <div className="h-full min-h-[350px] p-4 flex flex-col">
-                <div className="flex-1">
+            {effectiveView === "pie" && (
+              <div className="h-full min-h-[340px] p-3 flex flex-col">
+                <div className="flex-1 min-h-[320px]">
                   <PieChart
-                    data={pieData}
-                    height={320}
+                    data={pieResult.data}
+                    height={340}
                     title="Distribution Pie Chart"
                     titleAs="h2"
                     enableTableToggle
@@ -925,7 +1025,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
               </div>
             )}
 
-            {activeView === "json" && (
+            {effectiveView === "json" && (
               <pre className="p-4 rounded-lg bg-muted/40 font-mono text-xs text-foreground overflow-auto h-full leading-relaxed border border-border">
                 {JSON.stringify(rows, null, 2)}
               </pre>
