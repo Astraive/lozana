@@ -118,8 +118,7 @@ describe("ExplorePage Save Query flow", () => {
     // Click 1: open Save Query dialog from top action bar
     fireEvent.click(screen.getByRole("button", { name: /Save Query/i }));
 
-    const editors = screen.getAllByLabelText(/LQL editor/i) as HTMLTextAreaElement[];
-    const lqlInput = editors[editors.length - 1];
+    const lqlInput = screen.getByLabelText("LQL Query") as HTMLTextAreaElement;
     expect(lqlInput.value).toBe('from events | where level = "error" | limit 25');
 
     // Submit button disabled when name is empty

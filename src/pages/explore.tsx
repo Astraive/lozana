@@ -39,6 +39,7 @@ import {
   clearLqlFilterAndGroupStages,
 } from "@/lib/lql/query-contract";
 import { DiagnosticsPanel } from "@/components/lql/DiagnosticsPanel";
+import { LqlCodeEditor } from "@/components/lql/LqlCodeEditor";
 import { SaveQueryDialog } from "@/components/lql/SaveQueryDialog";
 import {
   parseTimeRangeFromSearchParams,
@@ -48,7 +49,6 @@ import {
 } from "@/lib/time-range";
 import { TimeRangePicker } from "@/components/common/TimeRangePicker";
 import { AutoRefreshControl } from "@/components/common/AutoRefreshControl";
-import { LqlEditor } from "@/components/lql/LqlEditor";
 import { VisualQueryBuilder } from "@/components/lql/VisualQueryBuilder";
 import { QuerySnippetsDrawer } from "@/components/lql/QuerySnippetsDrawer";
 import { QueryHistoryDrawer } from "@/components/lql/QueryHistoryDrawer";
@@ -709,87 +709,93 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
         />
       ) : (
         <Card className="bg-card border-border shadow-sm flex-shrink-0">
-          <CardContent className="p-3 space-y-2">
-            <div className="h-28 rounded-md overflow-hidden border border-border/80 bg-editor-surface">
-              <LqlEditor
-                ariaLabel="Explore LQL Editor"
-                value={activeQuery}
-                onChange={(val) => {
-                  updateActiveTabQuery(val);
-                  setMarkersClearedByEdit(true);
-                }}
-                customAttributes={discoveredCustomAttributes}
-                diagnostics={activeEditorDiagnostics}
-                executedQuery={scopedExecution.query}
-                onExecute={() => handleExecute()}
-                onMount={handleEditorDidMount}
-              />
-            </div>
+          <CardContent className="p-3">
+            <LqlCodeEditor
+              value={activeQuery}
+              onChange={(val) => {
+                updateActiveTabQuery(val);
+                setMarkersClearedByEdit(true);
+                clearEditorMarkers();
+              }}
+              ariaLabel="LQL query editor"
+              editorClassName="h-28"
+              customAttributes={discoveredCustomAttributes}
+              diagnostics={activeEditorDiagnostics}
+              executedQuery={scopedExecution.query}
+              onMount={handleEditorDidMount}
+              onExecute={() => handleExecute()}
+              renderFooter={({ tabFocusToggle }) => (
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
+                    <select
+                      aria-label="Database connection"
+                      value={activeDatabaseConnection}
+                      onChange={(event) => setActiveDatabaseConnection(event.target.value)}
+                      className="h-8 max-w-full rounded-md border border-border bg-background px-2 text-xs"
+                    >
+                      <option value="">Primary connection</option>
+                      {databaseConnections.map((connection) => (
+                        <option key={connection.name} value={connection.name}>
+                          {connection.name} ({connection.backend})
+                        </option>
+                      ))}
+                    </select>
+                    <Button
+                      onClick={() => handleExecute()}
+                      disabled={queryResult.isLoading}
+                      size="sm"
+                      className="h-8 gap-1.5 bg-primary text-primary-foreground font-semibold shrink-0"
+                    >
+                      {queryResult.isLoading ? (
+                        <RefreshCw aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Play aria-hidden="true" className="h-3.5 w-3.5 fill-current" />
+                      )}
+                      {queryResult.isLoading ? "Running..." : "Run LQL"}
+                    </Button>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-              <div className="flex flex-wrap items-center gap-2 min-w-0">
-                <select
-                  aria-label="Database connection"
-                  value={activeDatabaseConnection}
-                  onChange={(event) => setActiveDatabaseConnection(event.target.value)}
-                  className="h-8 max-w-full rounded-md border border-border bg-background px-2 text-xs"
-                >
-                  <option value="">Primary connection</option>
-                  {databaseConnections.map((connection) => (
-                    <option key={connection.name} value={connection.name}>
-                      {connection.name} ({connection.backend})
-                    </option>
-                  ))}
-                </select>
-                <Button
-                  onClick={() => handleExecute()}
-                  disabled={queryResult.isLoading}
-                  size="sm"
-                  className="h-8 gap-1.5 bg-primary text-primary-foreground font-semibold shrink-0"
-                >
-                  {queryResult.isLoading ? (
-                    <RefreshCw aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Play aria-hidden="true" className="h-3.5 w-3.5 fill-current" />
-                  )}
-                  {queryResult.isLoading ? "Running..." : "Run LQL"}
-                </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={handleFormat}
+                      title="Format LQL (Shift+Alt+F)"
+                      className="h-8 gap-1.5 text-xs shrink-0"
+                    >
+                      <AlignLeft className="h-3.5 w-3.5" />
+                      Format
+                    </Button>
 
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={handleFormat}
-                  title="Format LQL (Shift+Alt+F)"
-                  className="h-8 gap-1.5 text-xs shrink-0"
-                >
-                  <AlignLeft className="h-3.5 w-3.5" />
-                  Format
-                </Button>
+                    <span className="hidden sm:flex text-[11px] text-muted-foreground items-center gap-1">
+                      <kbd className="px-1.5 py-0.5 rounded border border-border bg-muted/60 text-[10px] font-mono">
+                        Ctrl
+                      </kbd>
+                      <span>+</span>
+                      <kbd className="px-1.5 py-0.5 rounded border border-border bg-muted/60 text-[10px] font-mono">
+                        Enter
+                      </kbd>
+                    </span>
 
-                <span className="hidden sm:flex text-[11px] text-muted-foreground items-center gap-1">
-                  <kbd className="px-1.5 py-0.5 rounded border border-border bg-muted/60 text-[10px] font-mono">
-                    Ctrl
-                  </kbd>
-                  <span>+</span>
-                  <kbd className="px-1.5 py-0.5 rounded border border-border bg-muted/60 text-[10px] font-mono">
-                    Enter
-                  </kbd>
-                </span>
-              </div>
-
-              <LiveStatus busy={queryResult.isLoading} className="flex items-center gap-3 text-xs text-muted-foreground shrink-0">
-                {queryResult.isLoading && (
-                  <span className="sr-only">Running LQL query...</span>
-                )}
-                {queryResult.data?.duration_ms !== undefined && (
-                  <div className="flex items-center gap-1 font-mono">
-                    <Zap aria-hidden="true" className="h-3.5 w-3.5 text-warning" />
-                    <span>{queryResult.data.duration_ms}ms</span>
+                    {tabFocusToggle}
                   </div>
-                )}
-                <span className="font-mono">{rows.length} rows</span>
-              </LiveStatus>
-            </div>
+
+                  <LiveStatus
+                    busy={queryResult.isLoading}
+                    className="flex items-center gap-3 text-xs text-muted-foreground shrink-0"
+                  >
+                    {queryResult.isLoading && (
+                      <span className="sr-only">Running LQL query...</span>
+                    )}
+                    {queryResult.data?.duration_ms !== undefined && (
+                      <div className="flex items-center gap-1 font-mono">
+                        <Zap aria-hidden="true" className="h-3.5 w-3.5 text-warning" />
+                        <span>{queryResult.data.duration_ms}ms</span>
+                      </div>
+                    )}
+                    <span className="font-mono">{rows.length} rows</span>
+                  </LiveStatus>
+                </div>
+              )}
+            />
           </CardContent>
         </Card>
       )}

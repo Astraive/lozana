@@ -2,15 +2,33 @@ import { fetchCortexJSON, postCortexJSON } from "./client";
 import type {
   CortexIncidentContextDTO,
   CortexIncidentDTO,
+  CortexIncidentsListDTO,
+  CortexIncidentsListResponse,
+  CortexIncidentSummary,
   CortexGraphViewDTO,
   CortexReconstruction,
   IncidentGraph,
   IncidentGraphEdge,
   IncidentGraphNode,
   IncidentFeedback,
+  IncidentSeverity,
+  IncidentStatus,
   RemediationFeedback,
   ServiceGraph,
 } from "@/types/cortex";
+
+const VALID_SEVERITIES = new Set<IncidentSeverity>(["low", "medium", "high", "critical", "unknown"]);
+const VALID_STATUSES = new Set<IncidentStatus>(["active", "resolved", "unknown"]);
+
+function normalizeSeverity(value: string | undefined): IncidentSeverity {
+  const normalized = value?.trim().toLowerCase() as IncidentSeverity | undefined;
+  return normalized && VALID_SEVERITIES.has(normalized) ? normalized : "unknown";
+}
+
+function normalizeStatus(value: string | undefined): IncidentStatus | undefined {
+  const normalized = value?.trim().toLowerCase() as IncidentStatus | undefined;
+  return normalized && VALID_STATUSES.has(normalized) ? normalized : undefined;
+}
 
 function numericAttribute(
   attributes: Record<string, unknown> | null | undefined,
@@ -27,6 +45,42 @@ function stringAttribute(
 ): string | undefined {
   const value = attributes?.[key];
   return typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
+}
+
+function adaptIncidentNodeType(rawType: string | undefined): IncidentGraphNode["type"] {
+  switch (rawType?.trim().toLowerCase()) {
+    case "metric":
+    case "metric_anomaly":
+      return "metric_anomaly";
+    case "deployment":
+    case "state_change":
+      return "state_change";
+    case "checkpoint_delay":
+      return "checkpoint_delay";
+    default:
+      return "event";
+  }
+}
+
+function adaptIncidentEdgeRelation(rawType: string | undefined): IncidentGraphEdge["relation"] {
+  switch (rawType?.trim().toLowerCase()) {
+    case "caused":
+    case "caused_probably":
+    case "inferred_causality":
+      return "caused";
+    case "preceded":
+    case "deployed_before":
+    case "deployment_adjacent":
+    case "remediation_sequence":
+      return "preceded";
+    case "triggered":
+    case "metric_spiked_after":
+    case "log_error_after":
+    case "remediated_by":
+      return "triggered";
+    default:
+      return "correlated";
+  }
 }
 
 export function adaptServiceGraph(response: CortexGraphViewDTO): ServiceGraph {
@@ -59,42 +113,6 @@ export function adaptServiceGraph(response: CortexGraphViewDTO): ServiceGraph {
   };
 }
 
-function adaptIncidentNodeType(rawType: string): IncidentGraphNode["type"] {
-  switch (rawType) {
-    case "metric":
-    case "metric_anomaly":
-      return "metric_anomaly";
-    case "deployment":
-    case "state_change":
-      return "state_change";
-    case "checkpoint_delay":
-      return "checkpoint_delay";
-    default:
-      return "event";
-  }
-}
-
-function adaptIncidentEdgeRelation(rawType: string): IncidentGraphEdge["relation"] {
-  switch (rawType) {
-    case "caused":
-    case "caused_probably":
-    case "inferred_causality":
-      return "caused";
-    case "preceded":
-    case "deployed_before":
-    case "deployment_adjacent":
-    case "remediation_sequence":
-      return "preceded";
-    case "triggered":
-    case "metric_spiked_after":
-    case "log_error_after":
-    case "remediated_by":
-      return "triggered";
-    default:
-      return "correlated";
-  }
-}
-
 export function adaptIncidentGraph(
   incidentId: string,
   response: CortexGraphViewDTO
@@ -103,8 +121,12 @@ export function adaptIncidentGraph(
     const attributes = node.attributes;
     const service =
       stringAttribute(attributes, "service") ??
+      stringAttribute(attributes, "service_name") ??
       (node.type === "service" ? node.label || node.id : "unknown");
-    const isCulprit = Boolean(attributes?.is_culprit);
+    const isCulprit =
+      attributes?.is_culprit === true ||
+      attributes?.is_root_cause === true ||
+      attributes?.culprit === true;
 
     return {
       id: node.id,
@@ -132,41 +154,39 @@ export function adaptIncidentGraph(
   };
 }
 
-export function adaptIncidentSummary(incident: CortexIncidentDTO): CortexReconstruction {
-  const affectedServices = incident.affected_services ?? [];
-  const primaryService = incident.primary_service || affectedServices[0] || "Unknown service";
-  const validSeverities = ["low", "medium", "high", "critical", "unknown"];
-  const severity = validSeverities.includes(incident.severity)
-    ? (incident.severity as CortexReconstruction["severity"])
-    : "unknown";
-  const summary = incident.primary_service
-    ? `${incident.status || "active"} incident on ${incident.primary_service}`
-    : `Incident ${incident.id}`;
-
+export function adaptIncidentSummary(dto: CortexIncidentDTO): CortexIncidentSummary {
   return {
-    incident_id: incident.id,
-    title: `Incident ${incident.id}`,
-    confidence: 0,
-    summary,
-    root_cause_service: primaryService,
-    root_cause_summary: summary,
-    started_at: incident.timestamp || incident.created_at,
-    resolved_at: incident.resolved_at ?? undefined,
-    severity,
-    causal_chain: [],
-    symptoms: [],
-    affected_services: affectedServices,
-    similar_incidents: [],
-    remediations: [],
-    timeline: [],
+    id: dto.id,
+    timestamp: dto.timestamp,
+    signature_id: dto.signature_id || undefined,
+    status: normalizeStatus(dto.status) ?? "unknown",
+    severity: normalizeSeverity(dto.severity),
+    primary_service: dto.primary_service || dto.affected_services?.[0] || "unknown-service",
+    affected_services: dto.affected_services ?? [],
+    created_at: dto.created_at,
+    resolved_at: dto.resolved_at ?? undefined,
   };
 }
 
-function adaptReconstruction(response: CortexIncidentContextDTO): CortexReconstruction {
+export function adaptReconstruction(response: CortexIncidentContextDTO): CortexReconstruction {
   const causalChain = response.causal_chain ?? [];
   const explanation = response.explain_report?.narrative || response.explain;
   const rootCause = causalChain[0];
   const incidentId = response.incident_id;
+  const explainReport = response.explain_report
+    ? {
+        narrative: response.explain_report.narrative || explanation,
+        confidence_breakdown: {
+          causal_chain_strength: response.explain_report.confidence_breakdown?.causal_chain_strength ?? 0,
+          symptom_coverage: response.explain_report.confidence_breakdown?.symptom_coverage ?? 0,
+          historical_match: response.explain_report.confidence_breakdown?.historical_match ?? 0,
+          remediation_confidence: response.explain_report.confidence_breakdown?.remediation_confidence ?? 0,
+        },
+        key_findings: response.explain_report.key_findings ?? [],
+        data_gaps: response.explain_report.data_gaps ?? [],
+        alternative_hypotheses: response.explain_report.alternative_hypotheses ?? [],
+      }
+    : undefined;
 
   return {
     incident_id: incidentId,
@@ -176,7 +196,12 @@ function adaptReconstruction(response: CortexIncidentContextDTO): CortexReconstr
     root_cause_service: rootCause?.service || response.related_services?.[0] || "Unknown service",
     root_cause_summary: rootCause?.description || explanation,
     started_at: response.timestamp,
-    severity: "unknown",
+    resolved_at: response.resolved_at ?? undefined,
+    severity: normalizeSeverity(response.severity),
+    status: normalizeStatus(response.status),
+    partial: Boolean(response.partial),
+    warnings: response.warnings ?? [],
+    explain_report: explainReport,
     causal_chain: causalChain.map((step, index) => ({
       id: step.event_id || `${incidentId}-${index}`,
       service: step.service,
@@ -272,15 +297,32 @@ export async function submitIncidentFeedback(
   );
 }
 
+export interface ListIncidentsOptions {
+  limit?: number;
+  offset?: number;
+  status?: string;
+  severity?: string;
+}
+
 export async function getIncidentsList(
-  limit = 20,
+  limitOrOptions: number | ListIncidentsOptions = 20,
   signal?: AbortSignal
-): Promise<{ incidents: CortexReconstruction[] }> {
-  const response = await fetchCortexJSON<{ incidents: CortexIncidentDTO[] | null }>(
-    `/incidents?limit=${limit}`,
+): Promise<CortexIncidentsListResponse> {
+  const opts: ListIncidentsOptions =
+    typeof limitOrOptions === "number" ? { limit: limitOrOptions } : limitOrOptions;
+  const params = new URLSearchParams();
+  params.set("limit", String(opts.limit ?? 20));
+  params.set("offset", String(opts.offset ?? 0));
+  if (opts.status) params.set("status", opts.status);
+  if (opts.severity) params.set("severity", opts.severity);
+
+  const response = await fetchCortexJSON<CortexIncidentsListDTO>(
+    `/incidents?${params.toString()}`,
     signal ? { signal } : undefined
   );
+  const incidents = (response.incidents ?? []).map(adaptIncidentSummary);
   return {
-    incidents: (response.incidents ?? []).map(adaptIncidentSummary),
+    incidents,
+    total: typeof response.total === "number" ? response.total : incidents.length,
   };
 }

@@ -71,8 +71,40 @@ export interface StreamStats {
 }
 
 export type StreamEventCallback = (event: LozaEvent) => void;
+export type StreamEventBatchCallback = (events: LozaEvent[]) => void;
 export type StreamStatusCallback = (status: StreamConnectionStatus, error?: string) => void;
 export type StreamStatsCallback = (stats: StreamStats) => void;
+
+interface CachedEventSearchText {
+  raw: string;
+  lower?: string;
+}
+
+const eventSearchTextCache = new WeakMap<LozaEvent, CachedEventSearchText>();
+
+export function cacheEventSearchText(event: LozaEvent, rawJson: string): void {
+  eventSearchTextCache.set(event, { raw: rawJson });
+}
+
+export function getEventSearchText(event: LozaEvent): string {
+  const cached = eventSearchTextCache.get(event);
+  if (cached) return cached.raw;
+  const raw = JSON.stringify(event);
+  eventSearchTextCache.set(event, { raw });
+  return raw;
+}
+
+export function getEventLowerSearchText(event: LozaEvent): string {
+  let cached = eventSearchTextCache.get(event);
+  if (!cached) {
+    cached = { raw: JSON.stringify(event) };
+    eventSearchTextCache.set(event, cached);
+  }
+  if (cached.lower === undefined) {
+    cached.lower = cached.raw.toLowerCase();
+  }
+  return cached.lower;
+}
 
 const TAIL_WEBSOCKET_PROTOCOL = "loza.tail.v1";
 const TAIL_WEBSOCKET_AUTH_PROTOCOL_PREFIX = "loza.auth.v1.";
@@ -89,34 +121,17 @@ function encodeBase64Url(value: string): string {
 /** Maximum NDJSON line size (1 MiB) buffered before discarding until the next newline. */
 export const MAX_NDJSON_LINE_BYTES = 1024 * 1024;
 
-const utf8Encoder = new TextEncoder();
-const eventSearchJsonCache = new WeakMap<LozaEvent, string>();
-const eventSearchLowerCache = new WeakMap<LozaEvent, string>();
-
 /**
  * Returns the cached JSON serialization of a LozaEvent for search/regex matching.
- * Backed by a WeakMap so evicted ring-buffer events are garbage-collected automatically.
+ * Alias for `getEventSearchText` backed by the same WeakMap cache.
  */
-export function getEventSearchJson(event: LozaEvent): string {
-  let serialized = eventSearchJsonCache.get(event);
-  if (serialized === undefined) {
-    serialized = JSON.stringify(event);
-    eventSearchJsonCache.set(event, serialized);
-  }
-  return serialized;
-}
+export const getEventSearchJson = getEventSearchText;
 
 /**
  * Returns the cached lowercase JSON serialization of a LozaEvent for case-insensitive highlighting.
+ * Alias for `getEventLowerSearchText` backed by the same WeakMap cache.
  */
-export function getEventSearchTextLower(event: LozaEvent): string {
-  let lower = eventSearchLowerCache.get(event);
-  if (lower === undefined) {
-    lower = getEventSearchJson(event).toLowerCase();
-    eventSearchLowerCache.set(event, lower);
-  }
-  return lower;
-}
+export const getEventSearchTextLower = getEventLowerSearchText;
 
 /**
  * Builds the WebSocket subprotocol list for live tailing. Long-lived API keys
@@ -305,9 +320,15 @@ export class LiveStreamClient {
   private maxReconnectAttempts = 10;
   private useWebSocket = false;
 
+  private readonly textEncoder = new TextEncoder();
   private eventListeners = new Set<StreamEventCallback>();
+  private batchListeners = new Set<StreamEventBatchCallback>();
   private statusListeners = new Set<StreamStatusCallback>();
   private statsListeners = new Set<StreamStatsCallback>();
+  private pendingBatch: LozaEvent[] = [];
+  private pendingFlushFrameId: number | null = null;
+  private pendingFlushMicrotask = false;
+  private flushGeneration = 0;
 
   constructor(bufferCapacity = 1000) {
     this.ringBuffer = new RingBuffer<LozaEvent>(bufferCapacity);
@@ -368,6 +389,11 @@ export class LiveStreamClient {
     return () => this.eventListeners.delete(cb);
   }
 
+  public onEventBatch(cb: StreamEventBatchCallback): () => void {
+    this.batchListeners.add(cb);
+    return () => this.batchListeners.delete(cb);
+  }
+
   public onStatus(cb: StreamStatusCallback): () => void {
     this.statusListeners.add(cb);
     return () => this.statusListeners.delete(cb);
@@ -420,6 +446,7 @@ export class LiveStreamClient {
   }
 
   public clearBuffer(): void {
+    this.cancelPendingFlush();
     this.ringBuffer.clear();
     this.emitStats();
   }
@@ -633,7 +660,7 @@ export class LiveStreamClient {
         socket.onmessage = (event) => {
           if (this.ws !== socket) return;
           if (typeof event.data === "string") {
-            this.stats.bytesReceived += utf8Encoder.encode(event.data).byteLength;
+            this.stats.bytesReceived += this.textEncoder.encode(event.data).byteLength;
             this.processRawLine(event.data);
           }
         };
@@ -710,7 +737,9 @@ export class LiveStreamClient {
       if (!matchesStreamLevel(this.filters.level, event.level ?? "")) return;
       if (this.filters.trace_id && event.trace_id !== this.filters.trace_id) return;
       if (this.filters.incident_id && event.incident_id !== this.filters.incident_id) return;
-      if (this.searchRegex && !testRegexSafely(this.searchRegex, getEventSearchJson(event))) return;
+      if (this.searchRegex && !testRegexSafely(this.searchRegex, line)) return;
+
+      cacheEventSearchText(event, line);
 
       this.stats.eventsReceived++;
       this.secondWindowEvents++;
@@ -720,10 +749,55 @@ export class LiveStreamClient {
         if (wasDropped) {
           this.stats.droppedCount++;
         }
-        this.eventListeners.forEach((cb) => cb(event));
+        if (this.batchListeners.size > 0 || this.eventListeners.size > 0) {
+          this.pendingBatch.push(event);
+          this.scheduleBatchFlush();
+        }
       }
     } catch {
       // Ignored malformed stream line
+    }
+  }
+
+  private scheduleBatchFlush(): void {
+    if (this.pendingFlushFrameId !== null || this.pendingFlushMicrotask) return;
+    if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+      this.pendingFlushFrameId = window.requestAnimationFrame(() => {
+        this.pendingFlushFrameId = null;
+        this.flushPendingEvents();
+      });
+    } else {
+      const generation = this.flushGeneration;
+      this.pendingFlushMicrotask = true;
+      queueMicrotask(() => {
+        if (!this.pendingFlushMicrotask || this.flushGeneration !== generation) return;
+        this.pendingFlushMicrotask = false;
+        this.flushPendingEvents();
+      });
+    }
+  }
+
+  private cancelPendingFlush(): void {
+    this.flushGeneration++;
+    this.pendingBatch = [];
+    this.pendingFlushMicrotask = false;
+    if (this.pendingFlushFrameId !== null) {
+      if (typeof window !== "undefined" && typeof window.cancelAnimationFrame === "function") {
+        window.cancelAnimationFrame(this.pendingFlushFrameId);
+      }
+      this.pendingFlushFrameId = null;
+    }
+  }
+
+  private flushPendingEvents(): void {
+    if (this.pendingBatch.length === 0) return;
+    const batch = this.pendingBatch;
+    this.pendingBatch = [];
+    this.batchListeners.forEach((cb) => cb(batch));
+    if (this.eventListeners.size > 0) {
+      for (const event of batch) {
+        this.eventListeners.forEach((cb) => cb(event));
+      }
     }
   }
 
@@ -749,6 +823,7 @@ export class LiveStreamClient {
   }
 
   public disconnect(): void {
+    this.cancelPendingFlush();
     if (this.reconnectTimer !== null) {
       window.clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;

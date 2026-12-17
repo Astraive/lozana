@@ -169,6 +169,7 @@ const { reconstructIncidentMock, getIncidentGraphMock } = vi.hoisted(() => ({
 vi.mock("@/lib/api/cortex", () => ({
   reconstructIncident: reconstructIncidentMock,
   getIncidentGraph: getIncidentGraphMock,
+  getIncidentsList: vi.fn().mockResolvedValue({ incidents: [], total: 0 }),
   submitRemediationFeedback: vi.fn().mockResolvedValue({}),
 }));
 
