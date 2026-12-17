@@ -70,7 +70,13 @@ it("saves edits from the page Add Panel editor to the active dashboard store onl
   fireEvent.click(screen.getByRole("button", { name: "Apply Changes" }));
 
   const stored = useDashboardStore.getState().getActiveDashboard()!.panels[0]!;
-  expect({ title: stored.title, query: stored.query, dialogClosed: screen.queryByRole("dialog") === null }).toEqual({
+  expect({
+    count: useDashboardStore.getState().getActiveDashboard()!.panels.length,
+    title: stored.title,
+    query: stored.query,
+    dialogClosed: screen.queryByRole("dialog") === null,
+  }).toEqual({
+    count: 1,
     title: "Edited latency",
     query: "from events | limit 7",
     dialogClosed: true,
