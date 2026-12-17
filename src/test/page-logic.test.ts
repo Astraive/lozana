@@ -173,7 +173,7 @@ describe("Settings connection test uses draft values (LOZ-BUG-003)", () => {
     expect(String(fetchMock.mock.calls[0]?.[0])).toBe("http://127.0.0.1:9309/collectors/edge-1/status");
     const firstHeaders = new Headers(fetchMock.mock.calls[0]?.[1]?.headers);
     expect(firstHeaders.get("Authorization")).toBe("Bearer draft_key");
-    expect(firstHeaders.get("X-Loza-Collector")).toBe("edge-1");
+    expect(firstHeaders.has("X-Loza-Collector")).toBe(false);
     expect(firstHeaders.get("X-Loza-Env")).toBe("production");
 
     await testCollectorConnection("http://127.0.0.1:9309/", {

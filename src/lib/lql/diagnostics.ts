@@ -2,8 +2,15 @@ import type * as MonacoType from "monaco-editor";
 import type { LqlDiagnostic, LqlSpan } from "@/lib/api/events";
 import { isLqlIdentifier } from "@/lib/lql/query-contract";
 import type { LozaEvent } from "@/types/event";
+import {
+  initLqlWasm,
+  validateLqlQuery,
+  type LqlDiagnostic as WasmLqlDiagnostic,
+} from "./wasm-client";
 
-export const LQL_MARKER_OWNER = "lql";
+export const LQL_DIAGNOSTIC_OWNER = "lql-wasm";
+export const LQL_MARKER_OWNER = "lql-diagnostics";
+export const DEFAULT_VALIDATION_DEBOUNCE_MS = 200;
 
 export interface LqlMonacoPosition {
   lineNumber: number;
@@ -76,10 +83,10 @@ export function computeLeadingTrimByteOffset(
 }
 
 /**
- * Convert a 0-based UTF-8 byte offset in `source` to a 1-based Monaco line
- * number and 1-based UTF-16 code-unit column. Mid-character byte offsets clamp
- * to the start of the enclosing code point, and out-of-range offsets clamp to
- * the bounds of `source`.
+ * Convert a 0-based UTF-8 byte offset in `source` (as emitted by the Rust LQL
+ * lexer/analyzer) to a 1-based Monaco line number and 1-based UTF-16 code-unit
+ * column. Mid-character byte offsets clamp to the start of the enclosing code
+ * point, and out-of-range offsets clamp to the bounds of `source`.
  */
 export function utf8ByteOffsetToLineColumn(
   source: string,
@@ -120,6 +127,7 @@ export function utf8ByteOffsetToLineColumn(
 }
 
 export const utf8ByteOffsetToMonacoPosition = utf8ByteOffsetToLineColumn;
+export const utf8ByteOffsetToPosition = utf8ByteOffsetToLineColumn;
 
 /** Convert a UTF-8 byte `LqlSpan` into a 1-based Monaco range. */
 export function spanToMonacoRange(
@@ -150,6 +158,24 @@ function ensureVisibleRange(range: LqlMonacoRange): LqlMonacoRange {
     };
   }
   return range;
+}
+
+/**
+ * Convert a Rust UTF-8 byte span into a Monaco 1-based UTF-16 range.
+ * Ensures the range is non-empty when possible so Monaco renders a visible squiggle.
+ */
+export function utf8ByteSpanToRange(source: string, span: LqlSpan | null): MonacoRange {
+  if (!span) {
+    const end = utf8ByteOffsetToPosition(source, Number.MAX_SAFE_INTEGER);
+    return {
+      startLineNumber: end.lineNumber,
+      startColumn: Math.max(1, end.column - 1),
+      endLineNumber: end.lineNumber,
+      endColumn: Math.max(end.column, 2),
+    };
+  }
+
+  return ensureVisibleRange(spanToMonacoRange(source, span));
 }
 
 /**
@@ -408,4 +434,131 @@ export function extractCustomAttributes(
   }
 
   return Array.from(keys).sort();
+}
+
+function toMarkerSeverity(
+  severity: WasmLqlDiagnostic["severity"],
+  monaco: typeof MonacoType
+): MonacoType.MarkerSeverity {
+  switch (severity) {
+    case "warning":
+      return monaco.MarkerSeverity?.Warning ?? 4;
+    case "info":
+      return monaco.MarkerSeverity?.Info ?? 2;
+    case "error":
+    default:
+      return monaco.MarkerSeverity?.Error ?? 8;
+  }
+}
+
+export function diagnosticsToMarkers(
+  source: string,
+  diagnostics: WasmLqlDiagnostic[],
+  monaco: typeof MonacoType
+): MonacoType.editor.IMarkerData[] {
+  return diagnostics.map((diag) => {
+    const range = utf8ByteSpanToRange(source, diag.primary_span);
+    return {
+      severity: toMarkerSeverity(diag.severity, monaco),
+      message: diag.message,
+      code: diag.code,
+      source: "LQL",
+      ...range,
+    };
+  });
+}
+
+export interface AttachLqlDiagnosticsOptions {
+  debounceMs?: number;
+  validator?: (query: string) => Promise<WasmLqlDiagnostic[] | null>;
+}
+
+/**
+ * Attach debounced client-side WASM LQL diagnostics to a Monaco editor instance.
+ * Degrades gracefully by clearing markers and skipping diagnostics if WASM fails to load.
+ */
+export function attachLqlDiagnostics(
+  editor: MonacoType.editor.IStandaloneCodeEditor,
+  monaco: typeof MonacoType,
+  options: AttachLqlDiagnosticsOptions = {}
+): { dispose: () => void } {
+  if (
+    typeof editor?.getModel !== "function" ||
+    typeof editor?.onDidChangeModelContent !== "function"
+  ) {
+    return { dispose: () => {} };
+  }
+
+  const debounceMs = options.debounceMs ?? DEFAULT_VALIDATION_DEBOUNCE_MS;
+  const validator = options.validator ?? validateLqlQuery;
+
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let disposed = false;
+  let requestSeq = 0;
+
+  // Trigger non-blocking WASM initialization in the background when using default validator.
+  if (!options.validator) {
+    void initLqlWasm();
+  }
+
+  const runValidation = async () => {
+    if (disposed) return;
+    const model = editor.getModel();
+    if (!model) return;
+
+    const query = model.getValue();
+    const seq = ++requestSeq;
+
+    if (!query.trim()) {
+      monaco.editor.setModelMarkers(model, LQL_DIAGNOSTIC_OWNER, []);
+      return;
+    }
+
+    const diagnostics = await validator(query);
+    if (disposed || seq !== requestSeq) return;
+
+    const currentModel = editor.getModel();
+    if (!currentModel || currentModel !== model) return;
+
+    if (diagnostics === null) {
+      monaco.editor.setModelMarkers(currentModel, LQL_DIAGNOSTIC_OWNER, []);
+      return;
+    }
+
+    const markers = diagnosticsToMarkers(query, diagnostics, monaco);
+    monaco.editor.setModelMarkers(currentModel, LQL_DIAGNOSTIC_OWNER, markers);
+  };
+
+  const scheduleValidation = () => {
+    if (disposed) return;
+    if (timer !== null) {
+      clearTimeout(timer);
+    }
+    timer = setTimeout(() => {
+      timer = null;
+      void runValidation();
+    }, debounceMs);
+  };
+
+  const contentDisposable = editor.onDidChangeModelContent(scheduleValidation);
+  const modelDisposable = editor.onDidChangeModel?.(scheduleValidation);
+
+  // Run an initial debounced check for the existing query value.
+  scheduleValidation();
+
+  return {
+    dispose: () => {
+      disposed = true;
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      contentDisposable?.dispose();
+      modelDisposable?.dispose();
+      const model = editor.getModel();
+      if (model) {
+        monaco.editor.setModelMarkers(model, LQL_DIAGNOSTIC_OWNER, []);
+      }
+    },
+  };
 }
