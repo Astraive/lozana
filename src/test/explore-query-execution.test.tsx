@@ -29,15 +29,17 @@ vi.mock("@monaco-editor/react", () => ({
           if (el && onMount && !calledRef.current) {
             calledRef.current = true;
             const fakeEditor = {
-              addCommand: (_keybinding: number, handler: () => void) => {
-                capturedEnterCommand = handler;
+              addCommand: (keybinding: number, handler: () => void) => {
+                if (keybinding === (2048 | 3)) {
+                  capturedEnterCommand = handler;
+                }
               },
               setValue: (next: string) => onChange?.(next),
               getModel: () => null,
             };
             const fakeMonaco = {
-              KeyMod: { CtrlCmd: 2048 },
-              KeyCode: { Enter: 3 },
+              KeyMod: { CtrlCmd: 2048, WinCtrl: 256 },
+              KeyCode: { Enter: 3, KeyM: 43 },
               MarkerSeverity: { Error: 8, Warning: 4, Info: 2, Hint: 1 },
               editor: { setModelMarkers: vi.fn() },
             };

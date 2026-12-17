@@ -4,6 +4,8 @@ import {
   getApiKey,
   getActiveEnvironment,
   getActiveCollector,
+  resolveCollectorEnvironment,
+  fetchJSON,
 } from "./client";
 import { EndpointValidationError, validateEndpointUrl } from "./endpoint-policy";
 import { useAppStore } from "@/stores/app.store";
@@ -69,51 +71,83 @@ export interface StreamStats {
 }
 
 export type StreamEventCallback = (event: LozaEvent) => void;
+export type StreamEventBatchCallback = (events: LozaEvent[]) => void;
 export type StreamStatusCallback = (status: StreamConnectionStatus, error?: string) => void;
 export type StreamStatsCallback = (stats: StreamStats) => void;
 
+interface CachedEventSearchText {
+  raw: string;
+  lower?: string;
+}
+
+const eventSearchTextCache = new WeakMap<LozaEvent, CachedEventSearchText>();
+
+export function cacheEventSearchText(event: LozaEvent, rawJson: string): void {
+  eventSearchTextCache.set(event, { raw: rawJson });
+}
+
+export function getEventSearchText(event: LozaEvent): string {
+  const cached = eventSearchTextCache.get(event);
+  if (cached) return cached.raw;
+  const raw = JSON.stringify(event);
+  eventSearchTextCache.set(event, { raw });
+  return raw;
+}
+
+export function getEventLowerSearchText(event: LozaEvent): string {
+  let cached = eventSearchTextCache.get(event);
+  if (!cached) {
+    cached = { raw: JSON.stringify(event) };
+    eventSearchTextCache.set(event, cached);
+  }
+  if (cached.lower === undefined) {
+    cached.lower = cached.raw.toLowerCase();
+  }
+  return cached.lower;
+}
+
 const TAIL_WEBSOCKET_PROTOCOL = "loza.tail.v1";
+const TAIL_WEBSOCKET_AUTH_PROTOCOL_PREFIX = "loza.auth.v1.";
+
+function encodeBase64Url(value: string): string {
+  const bytes = new TextEncoder().encode(value);
+  let binary = "";
+  for (const byte of bytes) {
+    binary += String.fromCharCode(byte);
+  }
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
 
 /** Maximum NDJSON line size (1 MiB) buffered before discarding until the next newline. */
 export const MAX_NDJSON_LINE_BYTES = 1024 * 1024;
 
-const utf8Encoder = new TextEncoder();
-const eventSearchJsonCache = new WeakMap<LozaEvent, string>();
-const eventSearchLowerCache = new WeakMap<LozaEvent, string>();
-
 /**
  * Returns the cached JSON serialization of a LozaEvent for search/regex matching.
- * Backed by a WeakMap so evicted ring-buffer events are garbage-collected automatically.
+ * Alias for `getEventSearchText` backed by the same WeakMap cache.
  */
-export function getEventSearchJson(event: LozaEvent): string {
-  let serialized = eventSearchJsonCache.get(event);
-  if (serialized === undefined) {
-    serialized = JSON.stringify(event);
-    eventSearchJsonCache.set(event, serialized);
-  }
-  return serialized;
-}
+export const getEventSearchJson = getEventSearchText;
 
 /**
  * Returns the cached lowercase JSON serialization of a LozaEvent for case-insensitive highlighting.
+ * Alias for `getEventLowerSearchText` backed by the same WeakMap cache.
  */
-export function getEventSearchTextLower(event: LozaEvent): string {
-  let lower = eventSearchLowerCache.get(event);
-  if (lower === undefined) {
-    lower = getEventSearchJson(event).toLowerCase();
-    eventSearchLowerCache.set(event, lower);
-  }
-  return lower;
-}
+export const getEventSearchTextLower = getEventLowerSearchText;
 
 /**
- * WebSocket subprotocols are visible in the handshake and are often logged by
- * proxies, so they must never carry credential material (base64 is reversible).
- * Authenticated tail connections rely on a validated WSS endpoint and the
- * browser's normal secure session; HTTP APIs send the key as a bearer header.
+ * Builds the WebSocket subprotocol list for live tailing. Long-lived API keys
+ * must never be passed here; only a short-lived, single-use ticket minted by
+ * POST /ws/ticket (or /collectors/{collector}/ws/ticket) may be attached under
+ * `loza.auth.v1.`.
  */
-export function buildWebSocketProtocols(): string[] {
-  return [TAIL_WEBSOCKET_PROTOCOL];
+export function buildWebSocketProtocols(ticket?: string): string[] {
+  const trimmed = ticket?.trim();
+  if (!trimmed) {
+    return [TAIL_WEBSOCKET_PROTOCOL];
+  }
+  return [
+    TAIL_WEBSOCKET_PROTOCOL,
+    `${TAIL_WEBSOCKET_AUTH_PROTOCOL_PREFIX}${encodeBase64Url(trimmed)}`,
+  ];
 }
 
 export function buildTailNdjsonUrl(
@@ -185,7 +219,9 @@ export function buildTailWebSocketUrl(
   for (const [name, value] of Object.entries(filters)) {
     if (name !== "searchRegex" && !(name === "level" && value === "error-fatal") && value) url.searchParams.set(name, value);
   }
-  if (environment && environment !== "all") {
+  if (collector) {
+    url.searchParams.set("environment", resolveCollectorEnvironment(environment));
+  } else if (environment && environment !== "all") {
     url.searchParams.set("environment", environment);
   }
   return url.toString();
@@ -284,9 +320,15 @@ export class LiveStreamClient {
   private maxReconnectAttempts = 10;
   private useWebSocket = false;
 
+  private readonly textEncoder = new TextEncoder();
   private eventListeners = new Set<StreamEventCallback>();
+  private batchListeners = new Set<StreamEventBatchCallback>();
   private statusListeners = new Set<StreamStatusCallback>();
   private statsListeners = new Set<StreamStatsCallback>();
+  private pendingBatch: LozaEvent[] = [];
+  private pendingFlushFrameId: number | null = null;
+  private pendingFlushMicrotask = false;
+  private flushGeneration = 0;
 
   constructor(bufferCapacity = 1000) {
     this.ringBuffer = new RingBuffer<LozaEvent>(bufferCapacity);
@@ -347,6 +389,11 @@ export class LiveStreamClient {
     return () => this.eventListeners.delete(cb);
   }
 
+  public onEventBatch(cb: StreamEventBatchCallback): () => void {
+    this.batchListeners.add(cb);
+    return () => this.batchListeners.delete(cb);
+  }
+
   public onStatus(cb: StreamStatusCallback): () => void {
     this.statusListeners.add(cb);
     return () => this.statusListeners.delete(cb);
@@ -399,6 +446,7 @@ export class LiveStreamClient {
   }
 
   public clearBuffer(): void {
+    this.cancelPendingFlush();
     this.ringBuffer.clear();
     this.emitStats();
   }
@@ -457,8 +505,11 @@ export class LiveStreamClient {
       Accept: "application/x-ndjson, text/event-stream, */*",
     };
     if (key) headers["Authorization"] = `Bearer ${key}`;
-    if (env && env !== "all") headers["X-Loza-Env"] = env;
-    if (collector) headers["X-Loza-Collector"] = collector;
+    if (collector) {
+      headers["X-Loza-Env"] = resolveCollectorEnvironment(env);
+    } else if (env && env !== "all") {
+      headers["X-Loza-Env"] = env;
+    }
 
     fetch(url, {
       method: "GET",
@@ -575,6 +626,7 @@ export class LiveStreamClient {
     this.setStatus("connecting");
     const collector = getActiveCollector();
     const environment = getActiveEnvironment();
+    const credential = getApiKey();
     let configuredUrl: string;
     try {
       configuredUrl = useAppStore.getState().wsUrl?.trim() || getWebSocketUrl();
@@ -590,35 +642,76 @@ export class LiveStreamClient {
         this.filters
       );
 
-      const socket = new WebSocket(url, buildWebSocketProtocols());
-      this.ws = socket;
-      socket.onopen = () => {
-        if (this.ws !== socket) return;
-        this.reconnectAttempts = 0;
-        this.stats.connectedSince = new Date();
-        this.setStatus("connected");
+      // Authenticated WebSocket tails exchange the bearer API key for a
+      // short-lived, single-use ticket over HTTP(S) and send only that ticket
+      // in Sec-WebSocket-Protocol. Transport TLS enforcement (wss:// on
+      // non-loopback hosts, ws:// allowed on loopback) is handled above by
+      // validateEndpointUrl.
+      const openSocket = (ticket?: string) => {
+        const socket = new WebSocket(url, buildWebSocketProtocols(ticket));
+        this.ws = socket;
+        socket.onopen = () => {
+          if (this.ws !== socket) return;
+          this.reconnectAttempts = 0;
+          this.stats.connectedSince = new Date();
+          this.setStatus("connected");
+        };
+
+        socket.onmessage = (event) => {
+          if (this.ws !== socket) return;
+          if (typeof event.data === "string") {
+            this.stats.bytesReceived += this.textEncoder.encode(event.data).byteLength;
+            this.processRawLine(event.data);
+          }
+        };
+
+        socket.onerror = () => {
+          if (this.ws !== socket) return;
+          this.setStatus("error", "WebSocket connection error");
+        };
+
+        socket.onclose = () => {
+          if (this.ws !== socket) return;
+          this.ws = null;
+          if (this.status !== "disconnected") {
+            this.scheduleReconnect();
+          }
+        };
       };
 
-      socket.onmessage = (event) => {
-        if (this.ws !== socket) return;
-        if (typeof event.data === "string") {
-          this.stats.bytesReceived += utf8Encoder.encode(event.data).byteLength;
-          this.processRawLine(event.data);
-        }
-      };
+      if (!credential) {
+        openSocket();
+        return;
+      }
 
-      socket.onerror = () => {
-        if (this.ws !== socket) return;
-        this.setStatus("error", "WebSocket connection error");
-      };
+      const controller = new AbortController();
+      this.abortController = controller;
+      const ticketPath = collector
+        ? `/collectors/${encodeURIComponent(collector)}/ws/ticket`
+        : "/ws/ticket";
 
-      socket.onclose = () => {
-        if (this.ws !== socket) return;
-        this.ws = null;
-        if (this.status !== "disconnected") {
+      fetchJSON<{ ticket?: string }>(ticketPath, {
+        method: "POST",
+        signal: controller.signal,
+      })
+        .then((res) => {
+          if (this.abortController !== controller || controller.signal.aborted) {
+            return;
+          }
+          const ticket = res?.ticket?.trim();
+          if (!ticket) {
+            throw new Error("Collector returned an empty WebSocket ticket");
+          }
+          openSocket(ticket);
+        })
+        .catch((err: unknown) => {
+          if (controller.signal.aborted || this.abortController !== controller) {
+            return;
+          }
+          const msg = err instanceof Error ? err.message : "Failed to obtain WebSocket ticket";
+          this.setStatus("error", msg);
           this.scheduleReconnect();
-        }
-      };
+        });
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "WebSocket initialization error";
       this.setStatus("error", msg);
@@ -644,7 +737,9 @@ export class LiveStreamClient {
       if (!matchesStreamLevel(this.filters.level, event.level ?? "")) return;
       if (this.filters.trace_id && event.trace_id !== this.filters.trace_id) return;
       if (this.filters.incident_id && event.incident_id !== this.filters.incident_id) return;
-      if (this.searchRegex && !testRegexSafely(this.searchRegex, getEventSearchJson(event))) return;
+      if (this.searchRegex && !testRegexSafely(this.searchRegex, line)) return;
+
+      cacheEventSearchText(event, line);
 
       this.stats.eventsReceived++;
       this.secondWindowEvents++;
@@ -654,10 +749,55 @@ export class LiveStreamClient {
         if (wasDropped) {
           this.stats.droppedCount++;
         }
-        this.eventListeners.forEach((cb) => cb(event));
+        if (this.batchListeners.size > 0 || this.eventListeners.size > 0) {
+          this.pendingBatch.push(event);
+          this.scheduleBatchFlush();
+        }
       }
     } catch {
       // Ignored malformed stream line
+    }
+  }
+
+  private scheduleBatchFlush(): void {
+    if (this.pendingFlushFrameId !== null || this.pendingFlushMicrotask) return;
+    if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+      this.pendingFlushFrameId = window.requestAnimationFrame(() => {
+        this.pendingFlushFrameId = null;
+        this.flushPendingEvents();
+      });
+    } else {
+      const generation = this.flushGeneration;
+      this.pendingFlushMicrotask = true;
+      queueMicrotask(() => {
+        if (!this.pendingFlushMicrotask || this.flushGeneration !== generation) return;
+        this.pendingFlushMicrotask = false;
+        this.flushPendingEvents();
+      });
+    }
+  }
+
+  private cancelPendingFlush(): void {
+    this.flushGeneration++;
+    this.pendingBatch = [];
+    this.pendingFlushMicrotask = false;
+    if (this.pendingFlushFrameId !== null) {
+      if (typeof window !== "undefined" && typeof window.cancelAnimationFrame === "function") {
+        window.cancelAnimationFrame(this.pendingFlushFrameId);
+      }
+      this.pendingFlushFrameId = null;
+    }
+  }
+
+  private flushPendingEvents(): void {
+    if (this.pendingBatch.length === 0) return;
+    const batch = this.pendingBatch;
+    this.pendingBatch = [];
+    this.batchListeners.forEach((cb) => cb(batch));
+    if (this.eventListeners.size > 0) {
+      for (const event of batch) {
+        this.eventListeners.forEach((cb) => cb(event));
+      }
     }
   }
 
@@ -683,6 +823,7 @@ export class LiveStreamClient {
   }
 
   public disconnect(): void {
+    this.cancelPendingFlush();
     if (this.reconnectTimer !== null) {
       window.clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;

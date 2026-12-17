@@ -394,9 +394,13 @@ test.describe(`Lozana live E2E suite (${MODE} mode)`, () => {
     assertGuardsClean(guards, "/traces");
 
     // ── Route 5: /errors ────────────────────────────────────────────────────
-    const errorsLqlPromise = page.waitForResponse(
-      (res) => new URL(res.url()).pathname.endsWith("/lql/query") && res.status() === 200
-    );
+    const errorsLqlPromise = page.waitForResponse((res) => {
+      if (!new URL(res.url()).pathname.endsWith("/lql/query") || res.status() !== 200) {
+        return false;
+      }
+      const postData = res.request().postData() ?? "";
+      return postData.includes("error.type") || postData.includes("level");
+    });
     await page.goto("/errors");
     await expect(page).toHaveURL(/\/errors/);
     const errorsResp = await errorsLqlPromise;
