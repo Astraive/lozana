@@ -91,6 +91,11 @@ function attachStrictGuards(
     if (MODE === "proxy" && msg.location().url.endsWith("/lql/query") && text.includes("503")) {
       return;
     }
+    // lql v0.5.1 compiles first()/last() in getErrorGroups() to DuckDB window functions
+    // (HTTP 422) before getErrorGroups() falls back to raw error events.
+    if (msg.location().url.endsWith("/lql/query") && text.includes("422")) {
+      return;
+    }
     report.consoleErrors.push(text);
   });
 
@@ -108,6 +113,14 @@ function attachStrictGuards(
     }
 
     if (MODE === "proxy" && url.pathname === "/lql/query" && status === 503) {
+      return;
+    }
+
+    if (
+      (url.pathname === "/lql/query" || url.pathname === "/api/collector/lql/query") &&
+      status === 422 &&
+      (res.request().postData() ?? "").includes("first(timestamp)")
+    ) {
       return;
     }
 
@@ -271,6 +284,7 @@ test.describe(`Lozana live E2E suite (${MODE} mode)`, () => {
             headers: {
               Authorization: `Bearer ${INGEST_KEY}`,
               "Content-Type": "application/x-ndjson",
+              "X-Loza-Env": "production",
             },
             body: JSON.stringify(liveEvent) + "\n",
           });
@@ -406,7 +420,12 @@ test.describe(`Lozana live E2E suite (${MODE} mode)`, () => {
     const errorsResp = await errorsLqlPromise;
     const errorsJson = await errorsResp.json();
     expect(errorsJson.rows.length).toBeGreaterThanOrEqual(2);
-    await expect(page.getByText(/checkout_payment_failed|payments-svc/).first()).toBeVisible();
+    await expect(
+      page
+        .getByRole("region", { name: "Error groups" })
+        .getByText(/PaymentGatewayTimeout|SignatureMismatchError|payments-svc/)
+        .first()
+    ).toBeVisible();
     await page.waitForLoadState("networkidle", { timeout: 10_000 }).catch(() => {});
     assertGuardsClean(guards, "/errors");
 
@@ -430,7 +449,10 @@ test.describe(`Lozana live E2E suite (${MODE} mode)`, () => {
     if (!(await existingRunBtn.isVisible())) {
       await page.getByRole("button", { name: /Save Query/i }).first().click();
       await page.getByLabel("Query Name").fill("E2E Recent Events");
-      await page.getByLabel("LQL Query").fill("from events | sort timestamp desc | take 10");
+      const lqlInput = page.getByRole("dialog").getByLabel("LQL Query");
+      await expect(lqlInput).toBeAttached();
+      await lqlInput.focus();
+      await page.keyboard.insertText("from events | sort timestamp desc | take 10");
       await page.getByRole("dialog").getByRole("button", { name: /Save Query/i }).click();
     }
     const runBtn = page

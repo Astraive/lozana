@@ -264,11 +264,9 @@ export function normalizeErrorOccurrence(row: Record<string, unknown>): Normaliz
   };
 }
 
-/**
- * Builds the server-side LQL summarize query for error groups.
- * All dynamic filter values are escaped with `lqlStringLiteral`.
- */
-export function buildErrorGroupsLql(params: ErrorGroupQueryParams = {}): string {
+function buildErrorFilterPredicates(
+  params: Pick<ErrorGroupQueryParams, "service" | "environment" | "timeWindow"> = {},
+): string[] {
   const predicates: string[] = ['(level = "error" or level = "fatal")'];
 
   const timeWindow = params.timeWindow ?? "24h";
@@ -286,6 +284,15 @@ export function buildErrorGroupsLql(params: ErrorGroupQueryParams = {}): string 
     predicates.push(`environment = ${lqlStringLiteral(environment)}`);
   }
 
+  return predicates;
+}
+
+/**
+ * Builds the server-side LQL summarize query for error groups.
+ * All dynamic filter values are escaped with `lqlStringLiteral`.
+ */
+export function buildErrorGroupsLql(params: ErrorGroupQueryParams = {}): string {
+  const predicates = buildErrorFilterPredicates(params);
   const sortCol = SORT_COLUMN_MAP[params.sortBy ?? "count"] ?? "event_count";
   const limit = Math.min(Math.max(1, Math.trunc(params.limit ?? 200)), 1000);
 
@@ -294,6 +301,23 @@ export function buildErrorGroupsLql(params: ErrorGroupQueryParams = {}): string 
     ` | where ${predicates.join(" and ")}` +
     ` | summarize event_count = count(), first_seen = first(timestamp), last_seen = last(timestamp), sample_message = last(error.message), fallback_message = last(message) by service, error.type, error.code` +
     ` | sort ${sortCol} desc` +
+    ` | take ${limit}`
+  );
+}
+
+/**
+ * Builds a raw-event fallback LQL query for backends/compilers (such as lql v0.5.1 on DuckDB)
+ * where first()/last() summarize aggregates are unsupported; `normalizeErrorGroups` aggregates
+ * the returned error rows client-side.
+ */
+export function buildErrorEventsFallbackLql(params: ErrorGroupQueryParams = {}): string {
+  const predicates = buildErrorFilterPredicates(params);
+  const limit = Math.min(Math.max(1, Math.trunc(params.limit ?? 500)), 1000);
+
+  return (
+    `from events` +
+    ` | where ${predicates.join(" and ")}` +
+    ` | sort timestamp desc` +
     ` | take ${limit}`
   );
 }

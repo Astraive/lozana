@@ -8,6 +8,7 @@ import type {
 } from "@/types/api";
 import { lqlStringLiteral, requireLqlDuration } from "@/lib/lql/query-contract";
 import {
+  buildErrorEventsFallbackLql,
   buildErrorGroupsLql,
   buildErrorOccurrencesLql,
   type ErrorGroupQueryParams,
@@ -332,7 +333,20 @@ export async function getErrorGroups(
 ): Promise<QueryResult> {
   const limit = normalizePositive(params.limit ?? 200, 200, 1000);
   const query = buildErrorGroupsLql({ ...params, limit });
-  return queryLqlEvents(query, {}, limit, undefined, signal);
+  try {
+    return await queryLqlEvents(query, {}, limit, undefined, signal);
+  } catch (err) {
+    if (
+      (err instanceof LqlQueryError || err instanceof ApiError) &&
+      (err.status === 422 || err.status === 400) &&
+      !signal?.aborted
+    ) {
+      const fallbackLimit = normalizeLimit(Math.max(limit, 500), 500);
+      const fallbackQuery = buildErrorEventsFallbackLql({ ...params, limit: fallbackLimit });
+      return queryLqlEvents(fallbackQuery, {}, fallbackLimit, undefined, signal);
+    }
+    throw err;
+  }
 }
 
 export async function getErrorOccurrences(
