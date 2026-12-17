@@ -271,6 +271,7 @@ test.describe(`Lozana live E2E suite (${MODE} mode)`, () => {
             headers: {
               Authorization: `Bearer ${INGEST_KEY}`,
               "Content-Type": "application/x-ndjson",
+              "X-Loza-Env": "production",
             },
             body: JSON.stringify(liveEvent) + "\n",
           });
@@ -406,7 +407,12 @@ test.describe(`Lozana live E2E suite (${MODE} mode)`, () => {
     const errorsResp = await errorsLqlPromise;
     const errorsJson = await errorsResp.json();
     expect(errorsJson.rows.length).toBeGreaterThanOrEqual(2);
-    await expect(page.getByText(/checkout_payment_failed|payments-svc/).first()).toBeVisible();
+    await expect(
+      page
+        .getByRole("region", { name: "Error groups" })
+        .getByText(/checkout_payment_failed|payments-svc/)
+        .first()
+    ).toBeVisible();
     await page.waitForLoadState("networkidle", { timeout: 10_000 }).catch(() => {});
     assertGuardsClean(guards, "/errors");
 
@@ -430,7 +436,15 @@ test.describe(`Lozana live E2E suite (${MODE} mode)`, () => {
     if (!(await existingRunBtn.isVisible())) {
       await page.getByRole("button", { name: /Save Query/i }).first().click();
       await page.getByLabel("Query Name").fill("E2E Recent Events");
-      await page.getByLabel("LQL Query").fill("from events | sort timestamp desc | take 10");
+      const lqlQueryInput = page.getByLabel("LQL Query");
+      const tagName = await lqlQueryInput.evaluate((el) => el.tagName.toLowerCase());
+      if (tagName === "input" || tagName === "textarea") {
+        await lqlQueryInput.fill("from events | sort timestamp desc | take 10");
+      } else {
+        await lqlQueryInput.focus();
+        await page.keyboard.press("ControlOrMeta+A");
+        await page.keyboard.type("from events | sort timestamp desc | take 10");
+      }
       await page.getByRole("dialog").getByRole("button", { name: /Save Query/i }).click();
     }
     const runBtn = page

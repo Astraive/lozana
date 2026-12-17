@@ -491,6 +491,7 @@ logging:
       headers: {
         Authorization: `Bearer ${ingestKey}`,
         "Content-Type": "application/x-ndjson",
+        "X-Loza-Env": "production",
       },
       body: ndjsonBody,
     });
