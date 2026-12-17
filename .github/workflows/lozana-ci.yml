@@ -73,7 +73,17 @@ jobs:
           HEAD_REF: ${{ github.head_ref }}
         run: |
           if [ -n "$HEAD_REF" ] && git ls-remote --exit-code --heads https://github.com/Astraive/loza.git "$HEAD_REF" >/dev/null 2>&1; then
-            echo "ref=$HEAD_REF" >> "$GITHUB_OUTPUT"
+            tmp_dir="$(mktemp -d)"
+            git init -q "$tmp_dir"
+            git -C "$tmp_dir" fetch -q --filter=blob:none https://github.com/Astraive/loza.git \
+              "refs/heads/main:refs/heads/main" \
+              "refs/heads/$HEAD_REF:refs/heads/head_ref"
+            if git -C "$tmp_dir" merge-base --is-ancestor refs/heads/head_ref refs/heads/main; then
+              echo "ref=main" >> "$GITHUB_OUTPUT"
+            else
+              echo "ref=$HEAD_REF" >> "$GITHUB_OUTPUT"
+            fi
+            rm -rf "$tmp_dir"
           else
             echo "ref=main" >> "$GITHUB_OUTPUT"
           fi

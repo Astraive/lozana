@@ -361,6 +361,7 @@ duckdb:
   raw_column: raw
   store_raw: true
   schema:
+    collector: collector
     event_id: event_id
     timestamp: timestamp
     event: event
@@ -381,6 +382,8 @@ duckdb:
     event_state: event_state
     environment: environment
     error_type: error.type
+    error_code: error.code
+    error_message: error.message
     error_stack: error.stack
     incident_id: incident_id
   column_types:
@@ -491,6 +494,7 @@ logging:
       headers: {
         Authorization: `Bearer ${ingestKey}`,
         "Content-Type": "application/x-ndjson",
+        "X-Loza-Env": "production",
       },
       body: ndjsonBody,
     });
