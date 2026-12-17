@@ -271,6 +271,7 @@ test.describe(`Lozana live E2E suite (${MODE} mode)`, () => {
             headers: {
               Authorization: `Bearer ${INGEST_KEY}`,
               "Content-Type": "application/x-ndjson",
+              "X-Loza-Env": "production",
             },
             body: JSON.stringify(liveEvent) + "\n",
           });
