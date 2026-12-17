@@ -15,6 +15,7 @@ import {
   LQL_DATA_SOURCES,
   LQL_STAGE_KEYWORDS,
 } from "./completion-context";
+import { getKnownFields } from "./wasm-client";
 
 let isCompletionProviderRegistered = false;
 let isHoverProviderRegistered = false;
@@ -524,6 +525,13 @@ function buildHoverContentsForToken(
     ];
   }
 
+  if (getKnownFields().includes(token)) {
+    return [
+      { value: `**Canonical Field: \`${token}\`**` },
+      { value: "Known Loza canonical field" },
+    ];
+  }
+
   return null;
 }
 
@@ -578,13 +586,25 @@ export function registerLqlCompletionProvider(
         const suggestions: MonacoType.languages.CompletionItem[] = [];
 
         const pushCanonicalFields = () => {
+          const seenFields = new Set<string>();
           for (const field of LQL_MANIFEST.canonical_fields) {
+            seenFields.add(field.name);
             suggestions.push({
               label: field.name,
               kind: monaco.languages.CompletionItemKind.Field,
               insertText: field.name,
               detail: `${field.field_type} (${field.physical.storage})`,
               documentation: `Type: \`${field.field_type}\` | Nullable: \`${field.nullable}\` | Structured: \`${field.structured}\` | Storage: \`${field.physical.storage}\``,
+              range,
+            });
+          }
+          for (const fieldName of getKnownFields()) {
+            if (seenFields.has(fieldName)) continue;
+            suggestions.push({
+              label: fieldName,
+              kind: monaco.languages.CompletionItemKind.Field,
+              insertText: fieldName,
+              detail: "Loza Canonical Field",
               range,
             });
           }

@@ -1,3 +1,38 @@
+export interface CortexConfidenceBreakdown {
+  causal_chain_strength: number;
+  symptom_coverage: number;
+  historical_match: number;
+  remediation_confidence: number;
+}
+
+export interface CortexExplainReport {
+  narrative: string;
+  confidence_breakdown: CortexConfidenceBreakdown;
+  key_findings: string[];
+  data_gaps: string[];
+  alternative_hypotheses: string[];
+}
+
+export type IncidentSeverity = "low" | "medium" | "high" | "critical" | "unknown";
+export type IncidentStatus = "active" | "resolved" | "unknown";
+
+export interface CortexIncidentSummary {
+  id: string;
+  timestamp: string;
+  signature_id?: string;
+  status: IncidentStatus;
+  severity: IncidentSeverity;
+  primary_service: string;
+  affected_services: string[];
+  created_at: string;
+  resolved_at?: string;
+}
+
+export interface CortexIncidentsListResponse {
+  incidents: CortexIncidentSummary[];
+  total: number;
+}
+
 export interface CortexReconstruction {
   incident_id: string;
   title: string;
@@ -7,7 +42,11 @@ export interface CortexReconstruction {
   root_cause_summary: string;
   started_at: string;
   resolved_at?: string;
-  severity: "low" | "medium" | "high" | "critical" | "unknown";
+  severity: IncidentSeverity;
+  status?: IncidentStatus;
+  partial?: boolean;
+  warnings?: string[];
+  explain_report?: CortexExplainReport;
   causal_chain: CausalChainStep[];
   symptoms: string[];
   affected_services: string[];
@@ -166,18 +205,6 @@ export interface CortexGraphViewDTO {
   edges: CortexGraphEdgeDTO[] | null;
 }
 
-export interface CortexIncidentDTO {
-  id: string;
-  timestamp: string;
-  signature_id?: string;
-  status: string;
-  severity: string;
-  primary_service: string;
-  affected_services: string[] | null;
-  created_at: string;
-  resolved_at?: string | null;
-}
-
 export interface CortexCausalEventDTO {
   event_id: string;
   timestamp: string;
@@ -216,9 +243,29 @@ export interface CortexRemediationActionDTO {
   priority: number;
 }
 
+export interface CortexIncidentDTO {
+  id: string;
+  timestamp: string;
+  signature_id?: string;
+  status: string;
+  severity: string;
+  primary_service: string;
+  affected_services: string[] | null;
+  created_at: string;
+  resolved_at?: string | null;
+}
+
+export interface CortexIncidentsListDTO {
+  incidents: CortexIncidentDTO[] | null;
+  total?: number;
+}
+
 export interface CortexIncidentContextDTO {
   incident_id: string;
   timestamp: string;
+  severity?: string;
+  status?: string;
+  resolved_at?: string | null;
   causal_chain: CortexCausalEventDTO[] | null;
   related_services: string[] | null;
   similar_incidents: CortexSimilarIncidentDTO[] | null;
@@ -228,16 +275,5 @@ export interface CortexIncidentContextDTO {
   warnings?: string[];
   confidence: number;
   explain: string;
-  explain_report?: {
-    narrative: string;
-    confidence_breakdown: {
-      causal_chain_strength: number;
-      symptom_coverage: number;
-      historical_match: number;
-      remediation_confidence: number;
-    };
-    key_findings: string[];
-    data_gaps: string[];
-    alternative_hypotheses: string[];
-  } | null;
+  explain_report?: CortexExplainReport | null;
 }

@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { useCollectorHealth, useTopServices, useTopErrors, useErrorSummary, useEventsOverTime } from "@/lib/hooks";
-import { formatMetricValue } from "@/lib/format";
 import { errorMessage, isSinkHealthy, sinkStatus } from "@/lib/page-logic";
+import { formatMetricValue } from "@/lib/format";
 import { getTimeRangeBin, getTimeRangeLabel } from "@/lib/time-range";
 import { useAppStore } from "@/stores/app.store";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
