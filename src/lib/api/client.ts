@@ -192,11 +192,21 @@ export function getActiveCollector(): string {
   }
 }
 
+export const DEFAULT_COLLECTOR_ENVIRONMENT = "production";
+
+export function resolveCollectorEnvironment(env = getActiveEnvironment()): string {
+  const trimmed = env.trim();
+  if (trimmed && trimmed !== "all") {
+    return trimmed;
+  }
+  return DEFAULT_COLLECTOR_ENVIRONMENT;
+}
+
 export function getActiveEnvironment(): string {
   try {
-    return useAppStore.getState().activeEnvironment || "all";
+    return useAppStore.getState().activeEnvironment || DEFAULT_COLLECTOR_ENVIRONMENT;
   } catch {
-    return "all";
+    return DEFAULT_COLLECTOR_ENVIRONMENT;
   }
 }
 
@@ -254,7 +264,8 @@ export function resolveCollectorPath(path: string, collectorOverride?: string): 
     path.startsWith("/events") ||
     path.startsWith("/error-groups") ||
     path.startsWith("/sinks") ||
-    path.startsWith("/tail")
+    path.startsWith("/tail") ||
+    path.startsWith("/ws/ticket")
   ) {
     return `/collectors/${encodeURIComponent(collector)}${path}`;
   }
@@ -289,6 +300,7 @@ export interface CortexConnectionTestOptions {
  */
 function buildCollectorHeaders(
   init?: RequestInit,
+  resolvedPath?: string,
   overrides?: CollectorConnectionTestOptions
 ): Headers {
   const headers = buildBaseHeaders(init);
@@ -312,16 +324,15 @@ function buildCollectorHeaders(
     overrides?.activeEnvironment !== undefined
       ? overrides.activeEnvironment
       : getActiveEnvironment();
-  if (env && env !== "all") {
-    headers.set("X-Loza-Env", env);
-  }
-
   const collector =
     overrides?.activeCollector !== undefined
       ? overrides.activeCollector.trim()
       : getActiveCollector();
-  if (collector) {
-    headers.set("X-Loza-Collector", collector);
+  const isCanonical = Boolean(resolvedPath?.startsWith("/collectors/") || collector);
+  if (isCanonical) {
+    headers.set("X-Loza-Env", resolveCollectorEnvironment(env));
+  } else if (env && env !== "all") {
+    headers.set("X-Loza-Env", env);
   }
 
   return headers;
@@ -370,7 +381,7 @@ export async function fetchJSON<T>(path: string, init?: RequestInit): Promise<T>
   try {
     const res = await fetch(`${baseUrl}${resolvedPath}`, {
       ...init,
-      headers: buildCollectorHeaders(init),
+      headers: buildCollectorHeaders(init, resolvedPath),
       signal: controller.signal,
     });
     if (!res.ok) {
@@ -451,6 +462,19 @@ export async function postCortexJSON<T>(path: string, body: unknown, init?: Requ
   });
 }
 
+export async function putCortexJSON<T>(path: string, body: unknown): Promise<T> {
+  return fetchCortexJSON<T>(path, {
+    method: "PUT",
+    body: JSON.stringify(body),
+  });
+}
+
+export async function deleteCortexJSON<T>(path: string): Promise<T> {
+  return fetchCortexJSON<T>(path, {
+    method: "DELETE",
+  });
+}
+
 export async function testCollectorConnection(
   optionsOrUrl?: string | CollectorConnectionTestOptions,
   extraOptions?: CollectorConnectionTestOptions
@@ -471,7 +495,7 @@ export async function testCollectorConnection(
     options.activeCollector !== undefined ? options.activeCollector.trim() : getActiveCollector();
   const resolvedPath = resolveCollectorPath("/status", collector);
   try {
-    const headers = buildCollectorHeaders(undefined, {
+    const headers = buildCollectorHeaders(undefined, "/health", {
       ...options,
       url: baseUrl,
     });

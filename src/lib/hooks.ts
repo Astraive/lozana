@@ -15,14 +15,15 @@ import {
   updateErrorGroupTriage,
   getEventById,
   getDistinctServices,
+  getDistinctEnvironments,
   type ErrorGroupSampleFilter,
   type UpdateErrorGroupTriagePayload,
 } from "@/lib/api/events";
 import type { ErrorGroupTriageRecord } from "@/lib/errors/error-groups";
 import { getCollectorHealth, getCollectorVersion } from "@/lib/api/collector";
-import { getIncidentsList, getServiceGraph } from "@/lib/api/cortex";
+import { getIncidentsList, getServiceGraph, type ListIncidentsOptions } from "@/lib/api/cortex";
 import { isAbortError } from "@/lib/api/errors";
-import type { CortexReconstruction, ServiceGraph } from "@/types/cortex";
+import type { CortexIncidentsListResponse, ServiceGraph } from "@/types/cortex";
 import type { QueryResult, CollectorHealth, CollectorVersion } from "@/types/event";
 import { scopedQueryKey } from "@/lib/query-client";
 import {
@@ -249,7 +250,6 @@ export function useUpdateErrorGroupTriage() {
     },
   });
 }
-
 export function useEventById(eventId: string) {
   const queryKey = useScopedQueryKey("events", "by-id", eventId);
   return useQuery<QueryResult>({
@@ -265,6 +265,15 @@ export function useDistinctServices() {
   return useQuery<string[]>({
     queryKey,
     queryFn: ({ signal }) => getDistinctServices(signal),
+    staleTime: 30_000,
+  });
+}
+
+export function useDistinctEnvironments() {
+  const queryKey = useScopedQueryKey("events", "distinct-environments");
+  return useQuery<string[]>({
+    queryKey,
+    queryFn: ({ signal }) => getDistinctEnvironments(signal),
     staleTime: 30_000,
   });
 }
@@ -316,11 +325,14 @@ export function useServiceGraph(service: string, depth = 2) {
   });
 }
 
-export function useIncidentsList(limit = 20, enabled = true) {
-  const queryKey = useScopedQueryKey("cortex", "incidents", limit);
-  return useQuery<{ incidents: CortexReconstruction[] }>({
+export function useIncidentsList(
+  limitOrOptions: number | ListIncidentsOptions = 20,
+  enabled = true
+) {
+  const queryKey = useScopedQueryKey("cortex", "incidents", limitOrOptions);
+  return useQuery<CortexIncidentsListResponse>({
     queryKey,
-    queryFn: ({ signal }) => getIncidentsList(limit, signal),
+    queryFn: ({ signal }) => getIncidentsList(limitOrOptions, signal),
     enabled,
     staleTime: 30_000,
   });

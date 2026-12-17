@@ -131,6 +131,12 @@ vi.mock("@/lib/hooks", () => ({
     error: null,
     data: ["api", "payments"],
   }),
+  useDistinctEnvironments: () => ({
+    isLoading: false,
+    isError: false,
+    error: null,
+    data: ["production", "staging"],
+  }),
   useIncidentsList: () => ({
     isLoading: false,
     isError: false,
@@ -178,6 +184,7 @@ const { reconstructIncidentMock, getIncidentGraphMock } = vi.hoisted(() => ({
 vi.mock("@/lib/api/cortex", () => ({
   reconstructIncident: reconstructIncidentMock,
   getIncidentGraph: getIncidentGraphMock,
+  getIncidentsList: vi.fn().mockResolvedValue({ incidents: [], total: 0 }),
   submitRemediationFeedback: vi.fn().mockResolvedValue({}),
 }));
 
@@ -502,9 +509,9 @@ describe("Page heading outlines and dynamic titles", () => {
 
     await waitFor(() => {
       expect(screen.getByText("Database Connection Pool Exhausted")).toBeTruthy();
+      expect(document.title).toBe("Database Connection Pool Exhausted - Incidents - Lozana");
     });
 
-    expect(document.title).toBe("Database Connection Pool Exhausted - Incidents - Lozana");
     assertValidHeadingOutline(container);
     expect(container.querySelector("h1")?.textContent).toBe("Cortex Autonomous RCA");
     expect(container.querySelector("h2")?.textContent).toBe("Database Connection Pool Exhausted");
