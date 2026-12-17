@@ -4,6 +4,7 @@ import type * as MonacoType from "monaco-editor";
 import { useTheme } from "@/components/layout/theme-provider";
 import { LQL_LANGUAGE_ID } from "@/lib/lql/monaco-lql";
 import { initializeLqlMonaco } from "@/lib/lql/setup";
+import { attachLqlDiagnostics } from "@/lib/lql/diagnostics";
 
 export interface LqlEditorProps {
   value: string;
@@ -53,12 +54,22 @@ export function LqlEditor({
     onExecuteRef.current = onExecute;
   }, [onExecute]);
 
+  const diagnosticsDisposableRef = useRef<{ dispose: () => void } | null>(null);
+  useEffect(() => {
+    return () => {
+      diagnosticsDisposableRef.current?.dispose();
+      diagnosticsDisposableRef.current = null;
+    };
+  }, []);
+
   const handleBeforeMount: BeforeMount = (monaco) => {
     initializeLqlMonaco(monaco, getCustomAttributes);
   };
 
   const handleMount: OnMount = (editor, monaco) => {
     initializeLqlMonaco(monaco, getCustomAttributes);
+    diagnosticsDisposableRef.current?.dispose();
+    diagnosticsDisposableRef.current = attachLqlDiagnostics(editor, monaco);
     if (typeof editor?.addCommand === "function" && monaco?.KeyMod && monaco?.KeyCode) {
       editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
         onExecuteRef.current?.();

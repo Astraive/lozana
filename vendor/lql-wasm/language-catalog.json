@@ -1,0 +1,456 @@
+{
+  "contract_version": "0.5.1",
+  "keywords": [
+    "from",
+    "where",
+    "summarize",
+    "by",
+    "sort",
+    "order",
+    "limit",
+    "take",
+    "offset",
+    "skip",
+    "distinct",
+    "project",
+    "select",
+    "extend",
+    "top",
+    "timeseries",
+    "as",
+    "asc",
+    "desc",
+    "and",
+    "or",
+    "not",
+    "in",
+    "between",
+    "true",
+    "false",
+    "null"
+  ],
+  "aggregates": [
+    "count",
+    "sum",
+    "avg",
+    "min",
+    "max",
+    "p50",
+    "p95",
+    "p99",
+    "percentile",
+    "dcount",
+    "first",
+    "last"
+  ],
+  "operators": [
+    "contains",
+    "has",
+    "startswith",
+    "endswith",
+    "matches"
+  ],
+  "comparison_operators": [
+    "=",
+    "!=",
+    "=~",
+    "!~",
+    "<",
+    "<=",
+    ">",
+    ">="
+  ],
+  "duration_units": [
+    "ms",
+    "s",
+    "m",
+    "h",
+    "d",
+    "w"
+  ],
+  "functions": [
+    {
+      "name": "ago",
+      "arity": {
+        "kind": "exact",
+        "count": 1
+      },
+      "returns": {
+        "kind": "fixed",
+        "value_type": "timestamp"
+      },
+      "description": "Subtracts the given duration from the current UTC timestamp."
+    },
+    {
+      "name": "bin",
+      "arity": {
+        "kind": "exact",
+        "count": 2
+      },
+      "returns": {
+        "kind": "fixed",
+        "value_type": "timestamp"
+      },
+      "description": "Rounds a timestamp or numeric value down to a multiple of the given bin size."
+    },
+    {
+      "name": "now",
+      "arity": {
+        "kind": "exact",
+        "count": 0
+      },
+      "returns": {
+        "kind": "fixed",
+        "value_type": "timestamp"
+      },
+      "description": "Returns the current UTC timestamp."
+    },
+    {
+      "name": "coalesce",
+      "arity": {
+        "kind": "at_least",
+        "min": 1
+      },
+      "returns": {
+        "kind": "arg",
+        "index": 0
+      },
+      "description": "Returns the first non-null argument."
+    },
+    {
+      "name": "if",
+      "arity": {
+        "kind": "exact",
+        "count": 3
+      },
+      "returns": {
+        "kind": "arg",
+        "index": 1
+      },
+      "description": "Evaluates a boolean condition and returns the second argument if true, otherwise the third."
+    },
+    {
+      "name": "isempty",
+      "arity": {
+        "kind": "exact",
+        "count": 1
+      },
+      "returns": {
+        "kind": "fixed",
+        "value_type": "bool"
+      },
+      "description": "Returns true if the string is null or empty."
+    },
+    {
+      "name": "isnotempty",
+      "arity": {
+        "kind": "exact",
+        "count": 1
+      },
+      "returns": {
+        "kind": "fixed",
+        "value_type": "bool"
+      },
+      "description": "Returns true if the string is non-null and non-empty."
+    },
+    {
+      "name": "strlen",
+      "arity": {
+        "kind": "exact",
+        "count": 1
+      },
+      "returns": {
+        "kind": "fixed",
+        "value_type": "int"
+      },
+      "description": "Returns the character length of a string."
+    },
+    {
+      "name": "tolower",
+      "arity": {
+        "kind": "exact",
+        "count": 1
+      },
+      "returns": {
+        "kind": "fixed",
+        "value_type": "string"
+      },
+      "description": "Converts a string to lowercase."
+    },
+    {
+      "name": "toupper",
+      "arity": {
+        "kind": "exact",
+        "count": 1
+      },
+      "returns": {
+        "kind": "fixed",
+        "value_type": "string"
+      },
+      "description": "Converts a string to uppercase."
+    },
+    {
+      "name": "trim",
+      "arity": {
+        "kind": "exact",
+        "count": 1
+      },
+      "returns": {
+        "kind": "fixed",
+        "value_type": "string"
+      },
+      "description": "Removes leading and trailing whitespace from a string."
+    },
+    {
+      "name": "substring",
+      "arity": {
+        "kind": "exact",
+        "count": 3
+      },
+      "returns": {
+        "kind": "fixed",
+        "value_type": "string"
+      },
+      "description": "Extracts a substring starting at the given offset with the given length."
+    },
+    {
+      "name": "replace",
+      "arity": {
+        "kind": "exact",
+        "count": 3
+      },
+      "returns": {
+        "kind": "fixed",
+        "value_type": "string"
+      },
+      "description": "Replaces occurrences of a target substring with a replacement string."
+    },
+    {
+      "name": "split",
+      "arity": {
+        "kind": "exact",
+        "count": 2
+      },
+      "returns": {
+        "kind": "arg",
+        "index": 0
+      },
+      "description": "Splits a string into an array using the given delimiter."
+    },
+    {
+      "name": "array_length",
+      "arity": {
+        "kind": "exact",
+        "count": 1
+      },
+      "returns": {
+        "kind": "arg",
+        "index": 0
+      },
+      "description": "Returns the number of elements in an array."
+    },
+    {
+      "name": "typeof",
+      "arity": {
+        "kind": "exact",
+        "count": 1
+      },
+      "returns": {
+        "kind": "fixed",
+        "value_type": "string"
+      },
+      "description": "Returns the runtime type name of an expression."
+    },
+    {
+      "name": "to_string",
+      "arity": {
+        "kind": "exact",
+        "count": 1
+      },
+      "returns": {
+        "kind": "fixed",
+        "value_type": "string"
+      },
+      "description": "Converts a value to its string representation."
+    },
+    {
+      "name": "to_int",
+      "arity": {
+        "kind": "exact",
+        "count": 1
+      },
+      "returns": {
+        "kind": "fixed",
+        "value_type": "int"
+      },
+      "description": "Converts a value to a 64-bit integer."
+    },
+    {
+      "name": "to_float",
+      "arity": {
+        "kind": "exact",
+        "count": 1
+      },
+      "returns": {
+        "kind": "fixed",
+        "value_type": "float"
+      },
+      "description": "Converts a value to a floating-point number."
+    },
+    {
+      "name": "abs",
+      "arity": {
+        "kind": "exact",
+        "count": 1
+      },
+      "returns": {
+        "kind": "arg",
+        "index": 0
+      },
+      "description": "Returns the absolute value of a number."
+    },
+    {
+      "name": "round",
+      "arity": {
+        "kind": "range",
+        "min": 1,
+        "max": 2
+      },
+      "returns": {
+        "kind": "arg",
+        "index": 0
+      },
+      "description": "Rounds a number to the nearest integer or specified decimal places."
+    },
+    {
+      "name": "floor",
+      "arity": {
+        "kind": "exact",
+        "count": 1
+      },
+      "returns": {
+        "kind": "arg",
+        "index": 0
+      },
+      "description": "Rounds a number down to the nearest integer."
+    },
+    {
+      "name": "ceil",
+      "arity": {
+        "kind": "exact",
+        "count": 1
+      },
+      "returns": {
+        "kind": "arg",
+        "index": 0
+      },
+      "description": "Rounds a number up to the nearest integer."
+    },
+    {
+      "name": "log",
+      "arity": {
+        "kind": "exact",
+        "count": 1
+      },
+      "returns": {
+        "kind": "arg",
+        "index": 0
+      },
+      "description": "Returns the natural logarithm of a positive number."
+    },
+    {
+      "name": "sqrt",
+      "arity": {
+        "kind": "exact",
+        "count": 1
+      },
+      "returns": {
+        "kind": "arg",
+        "index": 0
+      },
+      "description": "Returns the square root of a non-negative number."
+    }
+  ],
+  "fields": [
+    "attrs",
+    "checkpoints",
+    "collector",
+    "delivery_attempts",
+    "deployment",
+    "deployment.environment",
+    "deployment.region",
+    "duration_ms",
+    "environment",
+    "error",
+    "error.cause",
+    "error.code",
+    "error.message",
+    "error.retriable",
+    "error.stack",
+    "error.type",
+    "errors",
+    "event",
+    "event_id",
+    "event_state",
+    "event_version",
+    "finished_at",
+    "groups",
+    "http",
+    "http.client_ip",
+    "http.host",
+    "http.method",
+    "http.path",
+    "http.route",
+    "http.status_code",
+    "http.url",
+    "http.user_agent",
+    "incident_id",
+    "kind",
+    "level",
+    "links",
+    "message",
+    "method",
+    "organization",
+    "organization.id",
+    "outcome",
+    "partial",
+    "partial_reason",
+    "path",
+    "pii",
+    "pii.classification",
+    "pii.redacted",
+    "pii.redaction_policy",
+    "processes",
+    "redaction",
+    "release",
+    "request_id",
+    "resource",
+    "route",
+    "sampling",
+    "schema_version",
+    "sdk",
+    "sdk.language",
+    "sdk.name",
+    "sdk.version",
+    "service",
+    "source",
+    "source.instance_id",
+    "source.sdk",
+    "span_id",
+    "started_at",
+    "status_code",
+    "tenant",
+    "tenant.id",
+    "timers",
+    "timestamp",
+    "trace_flags",
+    "trace_id",
+    "user",
+    "user.email",
+    "user.id",
+    "user.plan",
+    "version",
+    "workspace",
+    "workspace.id"
+  ]
+}

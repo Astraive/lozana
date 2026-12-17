@@ -42,8 +42,10 @@ vi.mock("@monaco-editor/react", () => {
         {
           getValue: () => value ?? "",
           setValue: () => {},
-          addCommand: (_keybinding: number, handler: () => void) => {
-            monacoHandlers.ctrlEnter = handler;
+          addCommand: (keybinding: number, handler: () => void) => {
+            if (keybinding === (2048 | 3)) {
+              monacoHandlers.ctrlEnter = handler;
+            }
           },
           onDidBlurEditorWidget: (handler: () => void) => {
             monacoHandlers.blur = handler;
@@ -51,8 +53,8 @@ vi.mock("@monaco-editor/react", () => {
           },
         },
         {
-          KeyMod: { CtrlCmd: 2048 },
-          KeyCode: { Enter: 3 },
+          KeyMod: { CtrlCmd: 2048, WinCtrl: 256 },
+          KeyCode: { Enter: 3, KeyM: 43 },
           languages: {
             getLanguages: () => [],
             register: () => {},

@@ -173,7 +173,7 @@ describe("Draft-key connection tests", () => {
     );
     const headers = new Headers(fetchMock.mock.calls[0]?.[1]?.headers);
     expect(headers.get("Authorization")).toBe("Bearer lz_draft_token_123");
-    expect(headers.get("X-Loza-Collector")).toBe("edge-west");
+    expect(headers.has("X-Loza-Collector")).toBe(false);
     expect(headers.get("X-Loza-Env")).toBe("staging");
     expect(localStorage.getItem("loza-api-key")).toBeNull();
     expect(sessionStorage.getItem("loza-api-key")).toBeNull();
