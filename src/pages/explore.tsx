@@ -292,6 +292,34 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     );
   }, [urlQuery, searchParams, updateActiveTabQuery, executeTabQuery, clearEditorMarkers]);
 
+  // Auto-execute the active tab's initial query once on mount when there is no
+  // URL ?q= override and the tab has not yet been executed in this session.
+  // Remounting Explore or switching back to an already-executed tab sees
+  // submittedQuery !== null and skips re-running so results and history are preserved.
+  useEffect(() => {
+    if (urlQuery.trim()) return;
+    const state = useQueryStore.getState();
+    const currentTab = state.tabs.find((t) => t.id === state.activeTabId) ?? state.tabs[0];
+    const currentRuntime = getTabRuntime(state.tabRuntimes, currentTab.id);
+    const trimmedQuery = currentTab.query.trim();
+    if (!trimmedQuery || currentRuntime.submittedQuery !== null || currentRuntime.isLoading) {
+      return;
+    }
+    const effectiveConnection =
+      currentTab.connection ?? useAppStore.getState().activeDatabaseConnection ?? "";
+    const effectiveTimeRange =
+      parseTimeRangeFromSearchParams(searchParams) ?? useAppStore.getState().timeRange;
+    clearEditorMarkers();
+    void executeTabQuery(
+      currentTab.id,
+      trimmedQuery,
+      effectiveConnection,
+      effectiveTimeRange
+    );
+    // Intentionally run on mount only — tab switches and edits remain imperative.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Execute query handler (reads live store state so Monaco's Ctrl+Enter closure is never stale,
   // and accepts an optional query override to avoid racing Zustand state reads)
   const handleExecute = useCallback(

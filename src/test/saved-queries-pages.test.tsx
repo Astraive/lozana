@@ -14,9 +14,14 @@ vi.mock("sonner", () => ({
   toast: toastMocks,
 }));
 
-vi.mock("@/lib/api/events", () => ({
-  listDatabaseConnections: vi.fn().mockResolvedValue([]),
-}));
+vi.mock("@/lib/api/events", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api/events")>();
+  return {
+    ...actual,
+    listDatabaseConnections: vi.fn().mockResolvedValue([]),
+    queryLqlEvents: vi.fn().mockResolvedValue({ columns: ["timestamp", "service"], rows: [], duration_ms: 4 }),
+  };
+});
 
 vi.mock("@/lib/hooks", () => ({
   useQueryEvents: () => ({

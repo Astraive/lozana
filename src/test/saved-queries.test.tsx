@@ -115,9 +115,14 @@ vi.mock("@/lib/hooks", () => ({
   }),
 }));
 
-vi.mock("@/lib/api/events", () => ({
-  listDatabaseConnections: () => Promise.resolve([]),
-}));
+vi.mock("@/lib/api/events", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api/events")>();
+  return {
+    ...actual,
+    listDatabaseConnections: () => Promise.resolve([]),
+    queryLqlEvents: () => Promise.resolve({ rows: [], columns: [], duration_ms: 0 }),
+  };
+});
 
 import QueriesPage from "@/pages/queries";
 import ExplorePage from "@/pages/explore";

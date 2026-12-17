@@ -94,8 +94,7 @@ describe("Explore multi-tab runtime state, tab controls, and Query History", () 
 
     const { unmount } = renderExplore();
 
-    // Run Tab 1
-    fireEvent.click(screen.getByRole("button", { name: /run lql/i }));
+    // Tab 1 auto-executes once on initial mount when not yet executed
     await waitFor(() => {
       expect(screen.getAllByText("checkout-api").length).toBeGreaterThan(0);
     });
@@ -151,7 +150,6 @@ describe("Explore multi-tab runtime state, tab controls, and Query History", () 
 
     renderExplore();
 
-    fireEvent.click(screen.getByRole("button", { name: /run lql/i }));
     await waitFor(() => {
       expect(screen.getAllByText("checkout-api").length).toBeGreaterThan(0);
     });
@@ -173,6 +171,11 @@ describe("Explore multi-tab runtime state, tab controls, and Query History", () 
   });
 
   it("supports tab menu rename/pin/close protection and double-click inline rename", async () => {
+    vi.spyOn(eventsApi, "queryLqlEvents").mockResolvedValue({
+      columns: ["event_id"],
+      rows: [],
+      duration_ms: 5,
+    });
     renderExplore();
 
     // Add a second tab
