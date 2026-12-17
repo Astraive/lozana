@@ -269,9 +269,9 @@ export function IncidentWorkbench({
       {showWarningBanner && (
         <div
           role="alert"
-          className="rounded-lg bg-amber-500/10 border border-amber-500/25 px-4 py-2.5 flex items-start gap-2.5 text-xs text-amber-300"
+          className="rounded-lg bg-status-warning-surface border border-status-warning-border px-4 py-2.5 flex items-start gap-2.5 text-xs text-status-warning"
         >
-          <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
+          <AlertTriangle className="h-4 w-4 text-status-warning shrink-0 mt-0.5" />
           <div className="space-y-1">
             <p className="font-medium">
               {warnings.length > 0
@@ -279,7 +279,7 @@ export function IncidentWorkbench({
                 : "Partial reconstruction: one or more Cortex enrichment subsystems did not complete."}
             </p>
             {warnings.length > 1 && (
-              <ul className="list-disc pl-4 space-y-0.5 text-amber-200/90">
+              <ul className="list-disc pl-4 space-y-0.5 text-status-warning">
                 {warnings.slice(1).map((warning, idx) => (
                   <li key={idx}>{warning}</li>
                 ))}
@@ -341,7 +341,7 @@ export function IncidentWorkbench({
                       <div className="pt-1 flex items-center gap-2">
                         <SafeRouterLink
                           to={buildEventExploreHref(step.event_id)}
-                          className="inline-flex items-center gap-1 text-[11px] font-mono text-purple-300 hover:text-purple-200 underline underline-offset-2 transition-colors"
+                          className="inline-flex items-center gap-1 text-[11px] font-mono text-status-accent hover:opacity-80 underline underline-offset-2 transition-colors"
                         >
                           <span>{step.event_id}</span>
                           <ExternalLink className="h-3 w-3" />
@@ -375,7 +375,7 @@ export function IncidentWorkbench({
                 className="w-full p-4 flex items-center justify-between text-left hover:bg-muted/20 transition-colors rounded-xl"
               >
                 <span className="flex items-center gap-2 text-xs font-semibold text-foreground">
-                  <FileText className="h-4 w-4 text-purple-400" />
+                  <FileText className="h-4 w-4 text-status-accent" />
                   Explainability &amp; Gaps
                 </span>
                 <ChevronDown
@@ -439,10 +439,10 @@ export function IncidentWorkbench({
                   {/* Data Gaps */}
                   {explainReport.data_gaps.length > 0 && (
                     <div className="space-y-1.5">
-                      <h4 className="text-[11px] font-semibold uppercase tracking-wider text-amber-400">
+                      <h4 className="text-[11px] font-semibold uppercase tracking-wider text-status-warning">
                         Data Gaps
                       </h4>
-                      <ul className="space-y-1 text-xs text-amber-200/90">
+                      <ul className="space-y-1 text-xs text-status-warning">
                         {explainReport.data_gaps.map((gap, idx) => (
                           <li key={idx} className="leading-relaxed">
                             • {gap}

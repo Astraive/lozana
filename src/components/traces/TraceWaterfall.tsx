@@ -636,7 +636,7 @@ export const TraceWaterfall = memo(function TraceWaterfall({
             />
 
             {isError && (
-              <AlertTriangle className="h-3.5 w-3.5 text-red-400 shrink-0 mr-1" aria-hidden="true" />
+              <AlertTriangle className="h-3.5 w-3.5 text-status-error shrink-0 mr-1" aria-hidden="true" />
             )}
 
             <span
