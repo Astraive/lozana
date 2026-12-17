@@ -1,9 +1,24 @@
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { queryLqlEvents, getTraceEvents, getRecentEvents, getEventsOverTime, getTopServices, getTopErrors, getErrorSummary, getErrorEvents, getEventById, getDistinctServices } from "@/lib/api/events";
+import {
+  queryLqlEvents,
+  getTraceEvents,
+  getRecentEvents,
+  getEventsOverTime,
+  getTopServices,
+  getTopErrors,
+  getErrorSummary,
+  getErrorEvents,
+  getErrorGroups,
+  getErrorOccurrences,
+  getEventById,
+  getDistinctServices,
+  getDistinctEnvironments,
+} from "@/lib/api/events";
+import type { ErrorGroupQueryParams, NormalizedErrorGroup } from "@/lib/errors/error-groups";
 import { getCollectorHealth, getCollectorVersion } from "@/lib/api/collector";
-import { getIncidentsList, getServiceGraph } from "@/lib/api/cortex";
+import { getIncidentsList, getServiceGraph, type ListIncidentsOptions } from "@/lib/api/cortex";
 import { isAbortError } from "@/lib/api/errors";
-import type { CortexReconstruction, ServiceGraph } from "@/types/cortex";
+import type { CortexIncidentsListResponse, ServiceGraph } from "@/types/cortex";
 import type { QueryResult, CollectorHealth, CollectorVersion } from "@/types/event";
 import { scopedQueryKey } from "@/lib/query-client";
 import { resolveAutoRefreshInterval, toRefetchInterval, type TimeRange } from "@/lib/time-range";
@@ -147,6 +162,46 @@ export function useErrorEvents(
   });
 }
 
+export function useErrorGroups(params: ErrorGroupQueryParams = {}) {
+  const queryKey = useScopedQueryKey(
+    "events",
+    "error-groups",
+    params.service ?? "",
+    params.environment ?? "",
+    params.timeWindow ?? "24h",
+    params.sortBy ?? "count",
+    params.limit ?? 200,
+  );
+  const refetchInterval = useAutoRefreshInterval();
+  return useQuery<QueryResult>({
+    queryKey,
+    queryFn: ({ signal }) => getErrorGroups(params, signal),
+    refetchInterval,
+    staleTime: 10_000,
+  });
+}
+
+export function useErrorOccurrences(
+  group: Pick<NormalizedErrorGroup, "fingerprint" | "service" | "raw_error_type" | "raw_error_code"> | null,
+  params: Pick<ErrorGroupQueryParams, "environment" | "timeWindow"> = {},
+  limit = 50,
+) {
+  const queryKey = useScopedQueryKey(
+    "events",
+    "error-occurrences",
+    group?.fingerprint ?? "",
+    params.environment ?? "",
+    params.timeWindow ?? "24h",
+    limit,
+  );
+  return useQuery<QueryResult>({
+    queryKey,
+    queryFn: ({ signal }) => getErrorOccurrences(group!, params, limit, signal),
+    enabled: Boolean(group),
+    staleTime: 10_000,
+  });
+}
+
 export function useEventById(eventId: string) {
   const queryKey = useScopedQueryKey("events", "by-id", eventId);
   return useQuery<QueryResult>({
@@ -162,6 +217,15 @@ export function useDistinctServices() {
   return useQuery<string[]>({
     queryKey,
     queryFn: ({ signal }) => getDistinctServices(signal),
+    staleTime: 30_000,
+  });
+}
+
+export function useDistinctEnvironments() {
+  const queryKey = useScopedQueryKey("events", "distinct-environments");
+  return useQuery<string[]>({
+    queryKey,
+    queryFn: ({ signal }) => getDistinctEnvironments(signal),
     staleTime: 30_000,
   });
 }
@@ -213,11 +277,14 @@ export function useServiceGraph(service: string, depth = 2) {
   });
 }
 
-export function useIncidentsList(limit = 20, enabled = true) {
-  const queryKey = useScopedQueryKey("cortex", "incidents", limit);
-  return useQuery<{ incidents: CortexReconstruction[] }>({
+export function useIncidentsList(
+  limitOrOptions: number | ListIncidentsOptions = 20,
+  enabled = true
+) {
+  const queryKey = useScopedQueryKey("cortex", "incidents", limitOrOptions);
+  return useQuery<CortexIncidentsListResponse>({
     queryKey,
-    queryFn: ({ signal }) => getIncidentsList(limit, signal),
+    queryFn: ({ signal }) => getIncidentsList(limitOrOptions, signal),
     enabled,
     staleTime: 30_000,
   });

@@ -53,6 +53,7 @@ vi.mock("@/lib/api/cortex", async () => {
     ...actual,
     reconstructIncident: (...args: unknown[]) => mockReconstructIncident(...args),
     getIncidentGraph: (...args: unknown[]) => mockGetIncidentGraph(...args),
+    getIncidentsList: vi.fn().mockResolvedValue({ incidents: [], total: 0 }),
   };
 });
 
@@ -156,9 +157,11 @@ describe("Async status and alert regions across pages", () => {
       </MemoryRouter>
     );
 
-    const status = screen.getByRole("status");
-    expect(status.textContent).toContain("25ms");
-    expect(status.textContent).toContain("1 rows");
+    const statuses = screen.getAllByRole("status");
+    const metricsStatus = statuses.find(
+      (el) => el.textContent?.includes("25ms") && el.textContent?.includes("1 rows")
+    );
+    expect(metricsStatus).toBeDefined();
 
     act(() => {
       useQueryStore.setState({

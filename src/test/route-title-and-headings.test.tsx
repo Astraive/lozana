@@ -86,11 +86,41 @@ vi.mock("@/lib/hooks", () => ({
       ],
     },
   }),
+  useErrorGroups: () => ({
+    isLoading: false,
+    isError: false,
+    error: null,
+    data: {
+      rows: [
+        {
+          service: "api",
+          "error.type": "TimeoutError",
+          "error.code": "ERR_504",
+          event_count: 12,
+          first_seen: "2026-01-01T00:00:00Z",
+          last_seen: "2026-01-01T01:00:00Z",
+          sample_message: "Upstream timed out",
+        },
+      ],
+    },
+  }),
+  useErrorOccurrences: () => ({
+    isLoading: false,
+    isError: false,
+    error: null,
+    data: { rows: [] },
+  }),
   useDistinctServices: () => ({
     isLoading: false,
     isError: false,
     error: null,
     data: ["api", "payments"],
+  }),
+  useDistinctEnvironments: () => ({
+    isLoading: false,
+    isError: false,
+    error: null,
+    data: ["production", "staging"],
   }),
   useIncidentsList: () => ({
     isLoading: false,
@@ -139,6 +169,7 @@ const { reconstructIncidentMock, getIncidentGraphMock } = vi.hoisted(() => ({
 vi.mock("@/lib/api/cortex", () => ({
   reconstructIncident: reconstructIncidentMock,
   getIncidentGraph: getIncidentGraphMock,
+  getIncidentsList: vi.fn().mockResolvedValue({ incidents: [], total: 0 }),
   submitRemediationFeedback: vi.fn().mockResolvedValue({}),
 }));
 
@@ -184,6 +215,7 @@ import { RouteTitleSync } from "@/app/app";
 import { ROUTE_TITLES, resolveRouteTitle, useDocumentTitle } from "@/lib/document-title";
 import { CardTitle } from "@/components/ui/card";
 import { useDashboardStore } from "@/stores/dashboard.store";
+import { EMPTY_TAB_RUNTIME, useQueryStore } from "@/stores/query.store";
 import OverviewPage from "@/pages/overview";
 import ExplorePage from "@/pages/explore";
 import TracesPage from "@/pages/traces";
@@ -370,6 +402,18 @@ describe("Page heading outlines and dynamic titles", () => {
   });
 
   it("ExplorePage exposes sr-only h1 and h2 chart/builder headings", () => {
+    const activeTabId = useQueryStore.getState().activeTabId;
+    useQueryStore.setState({
+      tabRuntimes: {
+        [activeTabId]: {
+          ...EMPTY_TAB_RUNTIME,
+          submittedQuery: "from events | take 100",
+          columns: MOCK_QUERY_RESULT.data.columns,
+          rows: MOCK_QUERY_RESULT.data.rows,
+          durationMs: MOCK_QUERY_RESULT.data.duration_ms,
+        },
+      },
+    });
     const { container } = render(
       <MemoryRouter initialEntries={["/explore"]}>
         <ExplorePage />
