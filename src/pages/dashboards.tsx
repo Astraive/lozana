@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { useInRouterContext, useSearchParams } from "react-router-dom";
 import { useShallow } from "zustand/react/shallow";
 import { useDashboardStore } from "@/stores/dashboard.store";
@@ -16,7 +16,6 @@ import { AutoRefreshControl } from "@/components/common/AutoRefreshControl";
 import { exportDashboardJson, importDashboardJson } from "@/lib/storage/dashboard-storage";
 import { DashboardGrid } from "@/components/dashboard/DashboardGrid";
 import { VariableBar } from "@/components/dashboard/VariableBar";
-import { PanelEditorModal } from "@/components/dashboard/PanelEditorModal";
 import { createDraftPanel } from "@/components/dashboard/new-panel";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -52,6 +51,12 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import type { Panel } from "@/types/dashboard";
+
+const PanelEditorModal = lazy(() =>
+  import("@/components/dashboard/PanelEditorModal").then((mod) => ({
+    default: mod.PanelEditorModal,
+  }))
+);
 
 function DashboardHeaderTimeControls({
   onRefresh,
@@ -547,21 +552,25 @@ export default function DashboardsPage() {
       </Dialog>
 
       {/* Panel Editor Modal for adding new panel */}
-      <PanelEditorModal
-        panel={editingPanel}
-        open={newPanelOpen}
-        onOpenChange={(open) => {
-          setNewPanelOpen(open);
-          if (!open) setEditingPanel(null);
-        }}
-        onSave={(updated) => {
-          const { id: _draftId, ...panelPayload } = updated;
-          void _draftId;
-          addPanelToActiveDashboard(panelPayload);
-          setNewPanelOpen(false);
-          setEditingPanel(null);
-        }}
-      />
+      {newPanelOpen && (
+        <Suspense fallback={null}>
+          <PanelEditorModal
+            panel={editingPanel}
+            open={newPanelOpen}
+            onOpenChange={(open) => {
+              setNewPanelOpen(open);
+              if (!open) setEditingPanel(null);
+            }}
+            onSave={(updated) => {
+              const { id: _draftId, ...panelPayload } = updated;
+              void _draftId;
+              addPanelToActiveDashboard(panelPayload);
+              setNewPanelOpen(false);
+              setEditingPanel(null);
+            }}
+          />
+        </Suspense>
+      )}
       </div>
     </>
   );
