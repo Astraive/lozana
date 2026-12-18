@@ -75,6 +75,7 @@ import {
   X,
   Pin,
   Split,
+  RefreshCw,
   Filter,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -171,6 +172,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
       controller.abort();
     };
   }, []);
+
   // Synchronize global time range with URL search params without remounting Monaco.
   // Reads live store state via getState() so React StrictMode double-effects remain idempotent.
   useEffect(() => {
@@ -248,6 +250,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     setDrawerOpen,
     setDiffModalOpen,
     executeQuery,
+    cancelQuery,
     retryQuery,
     refetchQuery,
     toggleDiffEvent,
@@ -273,7 +276,6 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     },
     [updateActiveTabQuery, clearEditorMarkers, executeQuery],
   );
-
   // Monaco Editor Mount
   const handleEditorDidMount = useCallback(
     (editor: MonacoType.editor.IStandaloneCodeEditor, monaco: typeof MonacoType) => {
@@ -764,6 +766,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
           onDatabaseConnectionChange={setActiveDatabaseConnection}
           onPersistDraft={updateActiveTabQuery}
           onExecute={handleExecute}
+          onCancel={cancelQuery}
           onEditorMount={handleEditorDidMount}
           onDraftEdit={handleDraftEdit}
           isLoading={isLoading}
@@ -955,84 +958,132 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
           )}
 
           {/* View Content Area */}
-          <div
-            className={`flex-1 ${effectiveView === "table" || effectiveView === "json" ? "overflow-hidden" : "overflow-auto"} p-2 min-w-0`}
-          >
-            {effectiveView === "table" && (
-              <EventDataGrid
-                events={rows}
-                columns={columns}
-                onSelectEvent={handleSelectEvent}
-                onViewTrace={handleViewTrace}
-                onFilterByValue={handleAddFilterFromFacet}
-                onGroupBy={handleGroupByFromFacet}
-                selectedEventId={selectedEvent ? String(selectedEvent.event_id || "") : undefined}
-                selectedEventKey={selectedEventKey}
-                selectedForDiff={diffEvents}
-                onToggleDiffSelect={toggleDiffEvent}
-                onClearDiff={clearDiffEvents}
-                isLoading={isLoading}
-                isError={isError}
-                errorMessage={errorMessage}
-                onRetry={retryQuery}
-              />
-            )}
-
-            {effectiveView === "timeseries" && (
-              <div className="h-full min-h-[340px] p-3 flex flex-col">
-                <div className="flex-1 min-h-[320px]">
-                  <Suspense fallback={<ChartLoadingFallback />}>
-                    <TimeSeriesChart
-                      data={timeSeriesResult.data}
-                      xField={chartConfig.timeseries.xField}
-                      series={timeSeriesResult.series}
-                      showLegend={timeSeriesResult.series.length > 0}
-                      height={340}
-                      title="Time Series Chart"
-                      titleAs="h2"
-                      enableTableToggle
-                    />
-                  </Suspense>
-                </div>
+          <div className="relative flex-1 min-h-0 min-w-0 overflow-hidden">
+            {isFetching && (
+              <div
+                role="progressbar"
+                aria-label="Running LQL query"
+                className="absolute top-0 left-0 right-0 h-[2px] bg-primary/20 z-30 overflow-hidden"
+              >
+                <div className="h-full w-1/2 bg-gradient-to-r from-purple-600 via-fuchsia-400 to-purple-500 animate-progress-indeterminate" />
               </div>
             )}
 
-            {effectiveView === "bar" && (
-              <div className="h-full min-h-[340px] p-3 flex flex-col">
-                <div className="flex-1 min-h-[320px]">
-                  <Suspense fallback={<ChartLoadingFallback />}>
-                    <BarChart
-                      data={barResult.data}
-                      xField={chartConfig.bar.xField}
-                      series={barResult.series}
-                      showLegend={barResult.series.length > 1}
-                      height={340}
-                      title="Bar Aggregation Chart"
-                      titleAs="h2"
-                      enableTableToggle
-                    />
-                  </Suspense>
+            {isFetching && rows.length === 0 ? (
+              <div
+                role="status"
+                aria-live="polite"
+                data-testid="results-loading-empty"
+                className="h-full flex items-center justify-center p-6"
+              >
+                <div className="flex items-center gap-3 px-4 py-2.5 rounded-lg bg-card/95 border border-primary/25 shadow-lg">
+                  <RefreshCw className="h-4 w-4 text-primary animate-spin" />
+                  <span className="text-xs font-medium text-foreground tracking-wide">
+                    Running LQL query...
+                  </span>
                 </div>
               </div>
-            )}
-
-            {effectiveView === "pie" && (
-              <div className="h-full min-h-[340px] p-3 flex flex-col">
-                <div className="flex-1 min-h-[320px]">
-                  <Suspense fallback={<ChartLoadingFallback />}>
-                    <PieChart
-                      data={pieResult.data}
-                      height={340}
-                      title="Distribution Pie Chart"
-                      titleAs="h2"
-                      enableTableToggle
+            ) : (
+              <>
+                <div
+                  className={`h-full ${effectiveView === "table" || effectiveView === "json" ? "overflow-hidden" : "overflow-auto"} p-2 min-w-0 transition-opacity duration-200 ${
+                    isFetching ? "opacity-45 select-none" : ""
+                  }`}
+                >
+                  {effectiveView === "table" && (
+                    <EventDataGrid
+                      events={rows}
+                      columns={columns}
+                      onSelectEvent={handleSelectEvent}
+                      onViewTrace={handleViewTrace}
+                      onFilterByValue={handleAddFilterFromFacet}
+                      onGroupBy={handleGroupByFromFacet}
+                      selectedEventId={selectedEvent ? String(selectedEvent.event_id || "") : undefined}
+                      selectedEventKey={selectedEventKey}
+                      selectedForDiff={diffEvents}
+                      onToggleDiffSelect={toggleDiffEvent}
+                      onClearDiff={clearDiffEvents}
+                      isLoading={isLoading}
+                      isError={isError}
+                      errorMessage={errorMessage}
+                      onRetry={retryQuery}
                     />
-                  </Suspense>
-                </div>
-              </div>
-            )}
+                  )}
 
-            {effectiveView === "json" && <VirtualizedJsonView rows={rows} />}
+                  {effectiveView === "timeseries" && (
+                    <div className="h-full min-h-[340px] p-3 flex flex-col">
+                      <div className="flex-1 min-h-[320px]">
+                        <Suspense fallback={<ChartLoadingFallback />}>
+                          <TimeSeriesChart
+                            data={timeSeriesResult.data}
+                            xField={chartConfig.timeseries.xField}
+                            series={timeSeriesResult.series}
+                            showLegend={timeSeriesResult.series.length > 0}
+                            height={340}
+                            title="Time Series Chart"
+                            titleAs="h2"
+                            enableTableToggle
+                          />
+                        </Suspense>
+                      </div>
+                    </div>
+                  )}
+
+                  {effectiveView === "bar" && (
+                    <div className="h-full min-h-[340px] p-3 flex flex-col">
+                      <div className="flex-1 min-h-[320px]">
+                        <Suspense fallback={<ChartLoadingFallback />}>
+                          <BarChart
+                            data={barResult.data}
+                            xField={chartConfig.bar.xField}
+                            series={barResult.series}
+                            showLegend={barResult.series.length > 1}
+                            height={340}
+                            title="Bar Aggregation Chart"
+                            titleAs="h2"
+                            enableTableToggle
+                          />
+                        </Suspense>
+                      </div>
+                    </div>
+                  )}
+
+                  {effectiveView === "pie" && (
+                    <div className="h-full min-h-[340px] p-3 flex flex-col">
+                      <div className="flex-1 min-h-[320px]">
+                        <Suspense fallback={<ChartLoadingFallback />}>
+                          <PieChart
+                            data={pieResult.data}
+                            height={340}
+                            title="Distribution Pie Chart"
+                            titleAs="h2"
+                            enableTableToggle
+                          />
+                        </Suspense>
+                      </div>
+                    </div>
+                  )}
+
+                  {effectiveView === "json" && <VirtualizedJsonView rows={rows} />}
+                </div>
+
+                {isFetching && (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    data-testid="results-loading-overlay"
+                    className="absolute inset-0 z-20 flex items-center justify-center bg-background/35 backdrop-blur-[1px] pointer-events-none"
+                  >
+                    <div className="flex items-center gap-3 px-4 py-2.5 rounded-lg bg-card/95 border border-primary/25 shadow-xl">
+                      <RefreshCw className="h-4 w-4 text-primary animate-spin" />
+                      <span className="text-xs font-medium text-foreground tracking-wide">
+                        Running LQL query...
+                      </span>
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
           </div>
         </div>
 

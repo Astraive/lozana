@@ -1,5 +1,7 @@
 import { useState, useCallback, useEffect, useMemo, useRef } from "react";
-import { useQueryEvents } from "@/lib/hooks";
+import { useQueryClient } from "@tanstack/react-query";
+import { queryEventsKey, useQueryEvents } from "@/lib/hooks";
+import { isAbortError } from "@/lib/api/errors";
 import { useAppStore } from "@/stores/app.store";
 import { useQueryStore } from "@/stores/query.store";
 import { applyTimeRangeToLql } from "@/lib/lql/query-contract";
@@ -51,6 +53,7 @@ export interface ExploreController {
   setDrawerOpen: (open: boolean) => void;
   setDiffModalOpen: (open: boolean) => void;
   executeQuery: (overrideQuery?: string) => void;
+  cancelQuery: () => void;
   retryQuery: () => void;
   refetchQuery: () => void;
   toggleDiffEvent: (event: ExploreRow) => DiffToggleAction;
@@ -64,12 +67,13 @@ export function useExploreController({
   timeRange,
   onSyncUrlQuery,
 }: UseExploreControllerOptions): ExploreController {
+  const queryClient = useQueryClient();
   const queryScopeRevision = useAppStore((state) => state.queryScopeRevision);
   const { updateActiveTabQuery, addHistoryEntry, cacheAttributesFromRows, getActiveQuery } =
     useQueryStore();
   const activeQuery = getActiveQuery();
 
-  const initialQuery = urlQuery || activeQuery;
+  const initialQuery = (urlQuery || activeQuery).trim();
   const [submittedQuery, setSubmittedQuery] = useState(initialQuery);
   const [queryEnabled, setQueryEnabled] = useState(Boolean(initialQuery));
   const [executionRevision, setExecutionRevision] = useState(initialQuery ? 1 : 0);
@@ -103,12 +107,14 @@ export function useExploreController({
     [submittedQuery, timeRange],
   );
 
+  const activeConnection = activeDatabaseConnection || undefined;
+
   const queryResult = useQueryEvents(
     scopedExecution.query,
     scopedExecution.parameters,
     1000,
     queryEnabled,
-    activeDatabaseConnection || undefined,
+    activeConnection,
   );
 
   // Keep the active tab aligned with a query supplied by navigation, but only
@@ -119,7 +125,7 @@ export function useExploreController({
     if (!shouldSyncUrlQuery(urlQuery, lastSyncedUrlQueryRef.current)) return;
     lastSyncedUrlQueryRef.current = urlQuery;
     updateActiveTabQuery(urlQuery);
-    setSubmittedQuery(urlQuery);
+    setSubmittedQuery(urlQuery.trim());
     setQueryEnabled(true);
     setExecutionRevision((rev) => rev + 1);
   }, [urlQuery, updateActiveTabQuery]);
@@ -127,11 +133,39 @@ export function useExploreController({
   const refetchRef = useRef(queryResult.refetch);
   const submittedQueryRef = useRef(submittedQuery);
   const queryEnabledRef = useRef(queryEnabled);
+  const scopedExecutionRef = useRef(scopedExecution);
+  const queryScopeRevisionRef = useRef(queryScopeRevision);
+  const activeConnectionRef = useRef(activeConnection);
   useEffect(() => {
     refetchRef.current = queryResult.refetch;
     submittedQueryRef.current = submittedQuery;
     queryEnabledRef.current = queryEnabled;
-  }, [queryResult.refetch, submittedQuery, queryEnabled]);
+    scopedExecutionRef.current = scopedExecution;
+    queryScopeRevisionRef.current = queryScopeRevision;
+    activeConnectionRef.current = activeConnection;
+  }, [
+    queryResult.refetch,
+    submittedQuery,
+    queryEnabled,
+    scopedExecution,
+    queryScopeRevision,
+    activeConnection,
+  ]);
+
+  const cancelQuery = useCallback(() => {
+    const activeScoped = scopedExecutionRef.current;
+    if (!activeScoped.query.trim()) return;
+    void queryClient.cancelQueries({
+      queryKey: queryEventsKey(
+        queryScopeRevisionRef.current,
+        activeScoped.query,
+        activeScoped.parameters,
+        1000,
+        activeConnectionRef.current,
+      ),
+      exact: true,
+    });
+  }, [queryClient]);
 
   const executeQuery = useCallback(
     (overrideQuery?: string) => {
@@ -147,16 +181,17 @@ export function useExploreController({
       onSyncUrlQuery(current);
 
       if (current === submittedQueryRef.current && queryEnabledRef.current) {
-        void refetchRef.current?.();
+        void refetchRef.current?.({ cancelRefetch: true });
         return;
       }
 
+      cancelQuery();
       submittedQueryRef.current = current;
       queryEnabledRef.current = true;
       setSubmittedQuery(current);
       setQueryEnabled(true);
     },
-    [getActiveQuery, onSyncUrlQuery],
+    [cancelQuery, getActiveQuery, onSyncUrlQuery],
   );
 
   const retryQuery = useCallback(() => {
@@ -183,7 +218,11 @@ export function useExploreController({
       if (queryResult.data.rows?.length) {
         cacheAttributesFromRows(queryResult.data.rows);
       }
-    } else if (queryResult.isError && queryResult.errorUpdatedAt > 0) {
+    } else if (
+      queryResult.isError &&
+      !isAbortError(queryResult.error) &&
+      queryResult.errorUpdatedAt > 0
+    ) {
       const stamp = `err:${submittedQuery}:${queryResult.errorUpdatedAt}`;
       if (lastRecordedTimestampRef.current === stamp) return;
       lastRecordedTimestampRef.current = stamp;
@@ -229,7 +268,7 @@ export function useExploreController({
     ],
   );
 
-  const isError = queryResult.isError;
+  const isError = queryResult.isError && !isAbortError(queryResult.error);
   const rows: Record<string, unknown>[] = useMemo(
     () => (isError ? [] : (queryResult.data?.rows ?? [])),
     [isError, queryResult.data?.rows],
@@ -423,6 +462,7 @@ export function useExploreController({
     setDrawerOpen,
     setDiffModalOpen,
     executeQuery,
+    cancelQuery,
     retryQuery,
     refetchQuery,
     toggleDiffEvent,

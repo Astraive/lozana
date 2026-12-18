@@ -55,6 +55,7 @@ function renderExplore(initialUrl = "/explore") {
     defaultOptions: {
       queries: {
         retry: false,
+        retryDelay: 0,
       },
     },
   });
