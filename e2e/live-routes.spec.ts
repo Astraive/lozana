@@ -381,9 +381,13 @@ test.describe(`Lozana live E2E suite (${MODE} mode)`, () => {
     assertGuardsClean(guards, "/explore");
 
     // ── Route 4: /traces ────────────────────────────────────────────────────
-    const tracesLqlPromise = page.waitForResponse(
-      (res) => new URL(res.url()).pathname.endsWith("/lql/query") && res.status() === 200
-    );
+    const tracesLqlPromise = page.waitForResponse((res) => {
+      if (!new URL(res.url()).pathname.endsWith("/lql/query") || res.status() !== 200) {
+        return false;
+      }
+      const postData = res.request().postData() ?? "";
+      return postData.includes("trace_id");
+    });
     await page.goto("/traces");
     await expect(page).toHaveURL(/\/traces/);
     const tracesResp = await tracesLqlPromise;
@@ -487,13 +491,16 @@ test.describe(`Lozana live E2E suite (${MODE} mode)`, () => {
     await page.goto("/services");
     await expect(page).toHaveURL(/\/services/);
     await expect(page.getByRole("heading", { name: /Services & Topology Map/i })).toBeVisible();
-    await page.getByLabel("Topology root service").fill("checkout-api");
-    await page.locator("form").getByRole("button", { name: /Load topology/i }).click();
+    const rootServiceCombobox = page.getByRole("combobox", { name: "Root service" });
+    await rootServiceCombobox.click();
+    await rootServiceCombobox.fill("checkout-api");
+    await rootServiceCombobox.press("Enter");
+    await expect(page).toHaveURL(/\/services\?.*service=checkout-api/);
     if (CORTEX_URL) {
-      await expect(page.getByText("checkout-api")).toBeVisible();
+      await expect(page.getByText("checkout-api").first()).toBeVisible();
     } else {
       // Honest disconnected Cortex state when Cortex is absent.
-      await expect(page.getByText(/Failed|Unable|error|Cortex|Offline|fetch/i).first()).toBeVisible();
+      await expect(page.getByText(/Failed|Unable|error|Cortex|Offline|fetch|unavailable/i).first()).toBeVisible();
     }
     assertGuardsClean(servicesGuards, "/services");
   });
