@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen, fireEvent, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 
 const { mockUseInfiniteQueryEvents, mockToastSuccess, mockToastError } = vi.hoisted(() => ({
@@ -19,9 +20,13 @@ vi.mock("@/lib/api/events", () => ({
   listDatabaseConnections: vi.fn().mockResolvedValue([]),
 }));
 
-vi.mock("@/lib/hooks", () => ({
-  useInfiniteQueryEvents: (...args: unknown[]) => mockUseInfiniteQueryEvents(...args),
-}));
+vi.mock("@/lib/hooks", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/hooks")>();
+  return {
+    ...actual,
+    useInfiniteQueryEvents: (...args: unknown[]) => mockUseInfiniteQueryEvents(...args),
+  };
+});
 
 vi.mock("sonner", () => ({
   toast: {
@@ -78,17 +83,22 @@ describe("ExplorePage instant facet execution", () => {
       isFetchingNextPage: false,
       fetchNextPage: vi.fn(),
       isLoading: false,
+      isFetching: false,
       isSuccess: true,
       isError: false,
       error: null,
+      refetch: vi.fn(),
     });
   });
 
   it("rewrites where before limit 100, executes immediately, and supports one-click chip removal", () => {
+    const queryClient = new QueryClient();
     render(
-      <MemoryRouter initialEntries={["/explore"]}>
-        <ExplorePage />
-      </MemoryRouter>,
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/explore"]}>
+          <ExplorePage />
+        </MemoryRouter>
+      </QueryClientProvider>,
     );
 
     // Click include (+) on service = checkout
@@ -133,10 +143,13 @@ describe("ExplorePage instant facet execution", () => {
       history: [],
     });
 
+    const queryClient = new QueryClient();
     render(
-      <MemoryRouter initialEntries={["/explore"]}>
-        <ExplorePage />
-      </MemoryRouter>,
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/explore"]}>
+          <ExplorePage />
+        </MemoryRouter>
+      </QueryClientProvider>,
     );
 
     // Click Group by on service
@@ -173,10 +186,13 @@ describe("ExplorePage instant facet execution", () => {
   });
 
   it("uses action names without a pressed state when switching editor modes", () => {
+    const queryClient = new QueryClient();
     render(
-      <MemoryRouter initialEntries={["/explore"]}>
-        <ExplorePage />
-      </MemoryRouter>,
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/explore"]}>
+          <ExplorePage />
+        </MemoryRouter>
+      </QueryClientProvider>,
     );
 
     const openBuilder = screen.getByRole("button", { name: "Visual Builder" });
@@ -190,10 +206,13 @@ describe("ExplorePage instant facet execution", () => {
   });
 
   it("reports the active result view through each button's pressed state only", () => {
+    const queryClient = new QueryClient();
     render(
-      <MemoryRouter initialEntries={["/explore"]}>
-        <ExplorePage />
-      </MemoryRouter>,
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/explore"]}>
+          <ExplorePage />
+        </MemoryRouter>
+      </QueryClientProvider>,
     );
 
     const resultViews = screen.getByRole("group", { name: "Result view" });

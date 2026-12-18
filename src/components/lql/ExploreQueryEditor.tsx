@@ -14,7 +14,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { LiveStatus } from "@/components/ui/live-status";
-import { AlertTriangle, AlignLeft, Play, RefreshCw, Zap } from "lucide-react";
+import { AlertTriangle, AlignLeft, Play, RefreshCw, Square, Zap } from "lucide-react";
 
 export interface ExploreQueryEditorHandle {
   getDraft: () => string;
@@ -30,6 +30,7 @@ interface ExploreQueryEditorProps {
   onDatabaseConnectionChange: (value: string) => void;
   onPersistDraft: (query: string) => void;
   onExecute: (query: string) => void;
+  onCancel?: () => void;
   onEditorMount?: OnMount;
   onDraftEdit?: () => void;
   isLoading: boolean;
@@ -54,6 +55,7 @@ export const ExploreQueryEditor = memo(
       onDatabaseConnectionChange,
       onPersistDraft,
       onExecute,
+      onCancel,
       onEditorMount,
       onDraftEdit,
       isLoading,
@@ -246,6 +248,19 @@ export const ExploreQueryEditor = memo(
                     )}
                     {isLoading ? "Running..." : "Run LQL"}
                   </Button>
+
+                  {isLoading && onCancel && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={onCancel}
+                      className="h-8 gap-1.5 border-destructive/40 bg-destructive/10 text-destructive hover:bg-destructive/20 hover:border-destructive/60 hover:text-destructive font-medium shrink-0"
+                    >
+                      <Square aria-hidden="true" className="h-3 w-3 fill-current" />
+                      Cancel
+                    </Button>
+                  )}
 
                   <Button
                     variant="outline"
