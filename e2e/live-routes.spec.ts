@@ -85,6 +85,11 @@ function attachStrictGuards(
     if (msg.location().url.endsWith("/dlq") && text.includes("500")) {
       return;
     }
+    // ExplorePage optionally queries /lql/check and degrades to "Live check: unavailable" on
+    // collectors that do not yet expose POST /lql/check (HTTP 404).
+    if (msg.location().url.endsWith("/lql/check") && text.includes("404")) {
+      return;
+    }
     // In Vite dev proxy mode, React <StrictMode> double-mounts abort the initial
     // AbortSignal-enabled /lql/query fetch mid-compile, briefly triggering
     // loza-collector's lql subprocess restart backoff (HTTP 503) before React Query retries.
@@ -104,6 +109,10 @@ function attachStrictGuards(
     }
 
     if ((url.pathname === "/dlq" || url.pathname === "/api/collector/dlq") && status === 500) {
+      return;
+    }
+
+    if (url.pathname.endsWith("/lql/check") && status === 404 && !contentType.includes("text/html")) {
       return;
     }
 
@@ -435,11 +444,11 @@ test.describe(`Lozana live E2E suite (${MODE} mode)`, () => {
     if (!(await existingRunBtn.isVisible())) {
       await page.getByRole("button", { name: /Save Query/i }).first().click();
       await page.getByLabel("Query Name").fill("E2E Recent Events");
-      const saveDialog = page.getByRole("dialog");
-      const lqlEditor = saveDialog.getByRole("textbox", { name: /Editor content/i });
+      const dialog = page.getByRole("dialog");
+      const lqlEditor = dialog.getByRole("textbox", { name: /LQL Query|Editor content/i });
       await lqlEditor.focus();
       await page.keyboard.insertText("from events | sort timestamp desc | take 10");
-      await saveDialog.getByRole("button", { name: /Save Query/i }).click();
+      await dialog.getByRole("button", { name: /Save Query/i }).click();
     }
     const runBtn = page
       .getByRole("link", { name: /Run/i })
