@@ -1,7 +1,18 @@
 import { create } from "zustand";
 import { createJSONStorage, persist, type StateStorage } from "zustand/middleware";
-import { isLqlIdentifier } from "@/lib/lql/query-contract";
+import { isAbortError } from "@/lib/api/errors";
+import { LqlQueryError, queryLqlEvents } from "@/lib/api/events";
+import { shouldRetryQuery } from "@/lib/query-client";
+import { toggleDiffSelection } from "@/lib/explore-state";
+import { applyTimeRangeToLql, isLqlIdentifier } from "@/lib/lql/query-contract";
+import { errorMessage, isLatestRequest } from "@/lib/page-logic";
+import type { TimeRange } from "@/lib/time-range";
+import { useAppStore } from "@/stores/app.store";
+import type { LozaEvent } from "@/types/event";
 
+export type QueryViewMode = "table" | "timeseries" | "bar" | "pie" | "json";
+
+export const MAX_TAB_RESULT_ROWS = 1000;
 export const MAX_QUERY_TABS = 20;
 export const QUERY_STORE_PERSIST_DEBOUNCE_MS = 300;
 
@@ -103,6 +114,51 @@ export function createDebouncedLocalStorage(
 
 const queryStorePersistence = createDebouncedLocalStorage(QUERY_STORE_PERSIST_DEBOUNCE_MS);
 
+// Non-persisted per-tab AbortControllers for cancelling in-flight LQL requests
+const tabAbortControllers = new Map<string, AbortController>();
+
+function abortTabRequest(tabId: string): void {
+  const controller = tabAbortControllers.get(tabId);
+  if (controller) {
+    tabAbortControllers.delete(tabId);
+    controller.abort();
+  }
+}
+
+function abortAllTabRequests(): void {
+  const controllers = Array.from(tabAbortControllers.values());
+  tabAbortControllers.clear();
+  for (const controller of controllers) {
+    controller.abort();
+  }
+}
+
+function getQueryRetryDelayMs(failureCount: number): number {
+  const mode = (import.meta as { env?: { MODE?: string } }).env?.MODE;
+  if (mode === "test") return 0;
+  return Math.min(1000 * 2 ** failureCount, 30_000);
+}
+
+function waitForRetryDelay(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) {
+    return Promise.reject(new DOMException("The operation was aborted.", "AbortError"));
+  }
+  if (ms <= 0) {
+    return Promise.resolve();
+  }
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new DOMException("The operation was aborted.", "AbortError"));
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
 export function flushQueryStorePersistence(): void {
   queryStorePersistence.flush();
 }
@@ -112,7 +168,45 @@ export interface QueryTab {
   title: string;
   query: string;
   isPinned?: boolean;
+  activeView?: QueryViewMode;
+  connection?: string;
 }
+
+export interface TabRequestIdentity {
+  scopeRevision: number;
+  generation: number;
+  seq: number;
+}
+
+export interface QueryTabRuntime {
+  submittedQuery: string | null;
+  submittedConnection: string;
+  isLoading: boolean;
+  columns: string[];
+  rows: Record<string, unknown>[];
+  durationMs?: number;
+  error: unknown | null;
+  selectedEvent: LozaEvent | Record<string, unknown> | null;
+  diffEvents: (LozaEvent | Record<string, unknown>)[];
+  requestScopeRevision: number;
+  requestGeneration: number;
+  requestSeq: number;
+}
+
+export const EMPTY_TAB_RUNTIME: QueryTabRuntime = {
+  submittedQuery: null,
+  submittedConnection: "",
+  isLoading: false,
+  columns: [],
+  rows: [],
+  durationMs: undefined,
+  error: null,
+  selectedEvent: null,
+  diffEvents: [],
+  requestScopeRevision: 0,
+  requestGeneration: 0,
+  requestSeq: 0,
+};
 
 export interface QueryHistoryEntry {
   id: string;
@@ -120,6 +214,7 @@ export interface QueryHistoryEntry {
   executedAt: string;
   durationMs: number;
   rowCount: number;
+  connection?: string;
   error?: string;
 }
 
@@ -204,6 +299,66 @@ export const PRESET_SNIPPETS: QuerySnippet[] = [
   },
 ];
 
+/** Stable partition placing pinned tabs ahead of unpinned tabs. */
+export function orderTabs(tabs: QueryTab[]): QueryTab[] {
+  const pinned: QueryTab[] = [];
+  const unpinned: QueryTab[] = [];
+  for (const tab of tabs) {
+    if (tab.isPinned) {
+      pinned.push(tab);
+    } else {
+      unpinned.push(tab);
+    }
+  }
+  return [...pinned, ...unpinned];
+}
+
+export function getTabRuntime(
+  tabRuntimes: Record<string, QueryTabRuntime>,
+  tabId: string
+): QueryTabRuntime {
+  return tabRuntimes[tabId] ?? EMPTY_TAB_RUNTIME;
+}
+
+/** Guard against stale async responses across scope revisions, tab lifecycle generations, and sequences. */
+export function isLatestTabRequest(
+  request: TabRequestIdentity,
+  current: TabRequestIdentity
+): boolean {
+  return (
+    request.scopeRevision === current.scopeRevision &&
+    request.generation === current.generation &&
+    isLatestRequest(request.seq, current.seq)
+  );
+}
+
+export function isTabResultStale(
+  tab: QueryTab | undefined,
+  runtime: QueryTabRuntime,
+  fallbackConnection = ""
+): boolean {
+  if (!tab || runtime.submittedQuery === null || runtime.isLoading) {
+    return false;
+  }
+  const currentQuery = tab.query.trim();
+  const currentConnection = (tab.connection ?? fallbackConnection).trim();
+  return (
+    currentQuery !== runtime.submittedQuery ||
+    currentConnection !== runtime.submittedConnection
+  );
+}
+
+function formatHistoryError(err: unknown): string {
+  if (err instanceof LqlQueryError) {
+    const diagnostics = err.diagnostics ?? [];
+    if (diagnostics.length > 0) {
+      return diagnostics.map((d) => d.message).join("; ");
+    }
+    return err.message || "LQL compilation failed";
+  }
+  return errorMessage(err, "Execution error");
+}
+
 export const DEFAULT_PINNED_FACETS = [
   "service",
   "level",
@@ -216,18 +371,35 @@ interface QueryStoreState {
   tabs: QueryTab[];
   activeTabId: string;
   history: QueryHistoryEntry[];
+  tabRuntimes: Record<string, QueryTabRuntime>;
+  tabGenerations: Record<string, number>;
   cachedAttributes: string[];
   cachedAttributesRevision: number | null;
   pinnedFacets: string[];
   savedQueries: SavedQuery[];
 
   // Tab actions
-  addTab: (query?: string, title?: string) => string;
+  addTab: (query?: string, title?: string, connection?: string) => string;
   closeTab: (id: string) => void;
   setActiveTabId: (id: string) => void;
   updateActiveTabQuery: (query: string) => void;
+  updateActiveTabView: (activeView: QueryViewMode) => void;
+  updateActiveTabConnection: (connection: string) => void;
   renameTab: (id: string, title: string) => void;
   pinTab: (id: string) => void;
+
+  // Per-tab runtime actions
+  executeTabQuery: (
+    tabId: string,
+    query: string,
+    connection?: string,
+    timeRange?: TimeRange
+  ) => Promise<void>;
+  cancelTabQuery: (tabId: string) => void;
+  setTabSelectedEvent: (tabId: string, event: LozaEvent | Record<string, unknown> | null) => void;
+  toggleTabDiffEvent: (tabId: string, event: LozaEvent | Record<string, unknown>) => void;
+  clearTabDiffEvents: (tabId: string) => void;
+  invalidateQueryScope: () => void;
 
   // Facet actions
   togglePinFacet: (facetKey: string) => void;
@@ -255,7 +427,19 @@ const DEFAULT_TAB: QueryTab = {
   title: "Query 1",
   query: "from events | limit 100",
   isPinned: false,
+  activeView: "table",
+  connection: "",
 };
+
+export function selectPersistedQueryState(state: QueryStoreState) {
+  return {
+    tabs: state.tabs,
+    activeTabId: state.activeTabId,
+    history: state.history,
+    pinnedFacets: state.pinnedFacets,
+    savedQueries: state.savedQueries,
+  };
+}
 
 export const useQueryStore = create<QueryStoreState>()(
   persist(
@@ -263,15 +447,18 @@ export const useQueryStore = create<QueryStoreState>()(
       tabs: [DEFAULT_TAB],
       activeTabId: "tab-1",
       history: [],
+      tabRuntimes: {},
+      tabGenerations: {},
       cachedAttributes: [],
       cachedAttributesRevision: null,
       pinnedFacets: DEFAULT_PINNED_FACETS,
       savedQueries: [],
 
-      addTab: (query = "from events | limit 100", title) => {
+      addTab: (query = "from events | limit 100", title, connection = "") => {
         const currentTabs = get().tabs;
         const activeTabId = get().activeTabId;
         const nextTabs = [...currentTabs];
+        const evictedIds: string[] = [];
 
         while (nextTabs.length >= MAX_QUERY_TABS) {
           const evictIndex = nextTabs.findIndex(
@@ -280,7 +467,10 @@ export const useQueryStore = create<QueryStoreState>()(
           if (evictIndex === -1) {
             return activeTabId;
           }
-          nextTabs.splice(evictIndex, 1);
+          const [evicted] = nextTabs.splice(evictIndex, 1);
+          if (evicted) {
+            evictedIds.push(evicted.id);
+          }
         }
 
         const nextId = "tab-" + Math.random().toString(36).substring(2, 9);
@@ -291,21 +481,51 @@ export const useQueryStore = create<QueryStoreState>()(
           id: nextId,
           title: title || `Query ${tabCount}`,
           query,
+          isPinned: false,
+          activeView: "table",
+          connection,
         };
-        set({
-          tabs: [...nextTabs, newTab],
-          activeTabId: nextId,
+        set((s) => {
+          const nextRuntimes = { ...s.tabRuntimes };
+          const nextGenerations = { ...s.tabGenerations };
+          for (const id of evictedIds) {
+            abortTabRequest(id);
+            delete nextRuntimes[id];
+            nextGenerations[id] = (nextGenerations[id] ?? 0) + 1;
+          }
+          return {
+            tabs: orderTabs([...nextTabs, newTab]),
+            activeTabId: nextId,
+            tabRuntimes: nextRuntimes,
+            tabGenerations: nextGenerations,
+          };
         });
         return nextId;
       },
 
       closeTab: (id) => {
         const currentTabs = get().tabs;
+        const target = currentTabs.find((t) => t.id === id);
+        if (!target || target.isPinned) {
+          return;
+        }
+
         if (currentTabs.length <= 1) {
-          // Reset single tab
-          set({
-            tabs: [{ id: "tab-1", title: "Query 1", query: "from events | limit 100" }],
-            activeTabId: "tab-1",
+          abortAllTabRequests();
+          // Reset single unpinned tab, advance generation so late results from
+          // the closed tab cannot overwrite the recreated default tab, and clear runtime state.
+          set((s) => {
+            const nextGenerations = { ...s.tabGenerations };
+            nextGenerations[id] = (nextGenerations[id] ?? 0) + 1;
+            if (id !== DEFAULT_TAB.id) {
+              nextGenerations[DEFAULT_TAB.id] = (nextGenerations[DEFAULT_TAB.id] ?? 0) + 1;
+            }
+            return {
+              tabs: [{ ...DEFAULT_TAB }],
+              activeTabId: DEFAULT_TAB.id,
+              tabRuntimes: {},
+              tabGenerations: nextGenerations,
+            };
           });
           return;
         }
@@ -316,9 +536,20 @@ export const useQueryStore = create<QueryStoreState>()(
           nextActiveId = nextTabs[nextTabs.length - 1].id;
         }
 
-        set({
-          tabs: nextTabs,
-          activeTabId: nextActiveId,
+        abortTabRequest(id);
+
+        set((s) => {
+          const nextRuntimes = { ...s.tabRuntimes };
+          delete nextRuntimes[id];
+          return {
+            tabs: nextTabs,
+            activeTabId: nextActiveId,
+            tabRuntimes: nextRuntimes,
+            tabGenerations: {
+              ...s.tabGenerations,
+              [id]: (s.tabGenerations[id] ?? 0) + 1,
+            },
+          };
         });
       },
 
@@ -333,16 +564,303 @@ export const useQueryStore = create<QueryStoreState>()(
         }));
       },
 
-      renameTab: (id, title) => {
+      updateActiveTabView: (activeView) => {
+        const activeId = get().activeTabId;
         set((s) => ({
-          tabs: s.tabs.map((t) => (t.id === id ? { ...t, title } : t)),
+          tabs: s.tabs.map((t) => (t.id === activeId ? { ...t, activeView } : t)),
+        }));
+      },
+
+      updateActiveTabConnection: (connection) => {
+        const activeId = get().activeTabId;
+        set((s) => ({
+          tabs: s.tabs.map((t) => (t.id === activeId ? { ...t, connection } : t)),
+        }));
+      },
+
+      renameTab: (id, title) => {
+        const trimmed = title.trim();
+        if (!trimmed) return;
+        set((s) => ({
+          tabs: s.tabs.map((t) => (t.id === id ? { ...t, title: trimmed } : t)),
         }));
       },
 
       pinTab: (id) => {
         set((s) => ({
-          tabs: s.tabs.map((t) => (t.id === id ? { ...t, isPinned: !t.isPinned } : t)),
+          tabs: orderTabs(
+            s.tabs.map((t) => (t.id === id ? { ...t, isPinned: !t.isPinned } : t))
+          ),
         }));
+      },
+
+      executeTabQuery: async (tabId, query, connection = "", timeRange) => {
+        const trimmedQuery = query.trim();
+        if (!trimmedQuery) return;
+        if (!get().tabs.some((t) => t.id === tabId)) return;
+
+        // Abort any in-flight request for this tab before starting a new execution
+        abortTabRequest(tabId);
+        const controller = new AbortController();
+        tabAbortControllers.set(tabId, controller);
+
+        const normalizedConnection = connection.trim();
+        const requestScopeRevision = useAppStore.getState().queryScopeRevision;
+        const stateBeforeStart = get();
+        const requestGeneration = stateBeforeStart.tabGenerations[tabId] ?? 0;
+        const prevRuntime = getTabRuntime(stateBeforeStart.tabRuntimes, tabId);
+        const prevSubmittedQuery = prevRuntime.submittedQuery;
+        const prevSubmittedConnection = prevRuntime.submittedConnection;
+        const prevError = prevRuntime.error;
+        const requestSeq =
+          prevRuntime.requestScopeRevision === requestScopeRevision &&
+          prevRuntime.requestGeneration === requestGeneration
+            ? prevRuntime.requestSeq + 1
+            : 1;
+        const requestIdentity: TabRequestIdentity = {
+          scopeRevision: requestScopeRevision,
+          generation: requestGeneration,
+          seq: requestSeq,
+        };
+        const isCurrentTabRequest = (state: QueryStoreState): boolean => {
+          if (useAppStore.getState().queryScopeRevision !== requestIdentity.scopeRevision) {
+            return false;
+          }
+          if (!state.tabs.some((t) => t.id === tabId)) return false;
+          const currentGeneration = state.tabGenerations[tabId] ?? 0;
+          if (currentGeneration !== requestIdentity.generation) return false;
+          const currentRuntime = getTabRuntime(state.tabRuntimes, tabId);
+          return isLatestTabRequest(requestIdentity, {
+            scopeRevision: currentRuntime.requestScopeRevision,
+            generation: currentRuntime.requestGeneration,
+            seq: currentRuntime.requestSeq,
+          });
+        };
+        const scopedExecution = timeRange
+          ? applyTimeRangeToLql(trimmedQuery, timeRange)
+          : { query: trimmedQuery, parameters: {} };
+
+        set((s) => ({
+          tabRuntimes: {
+            ...s.tabRuntimes,
+            [tabId]: {
+              ...getTabRuntime(s.tabRuntimes, tabId),
+              submittedQuery: trimmedQuery,
+              submittedConnection: normalizedConnection,
+              isLoading: true,
+              error: null,
+              requestScopeRevision,
+              requestGeneration,
+              requestSeq,
+            },
+          },
+        }));
+
+        const startedAt = performance.now();
+
+        try {
+          let failureCount = 0;
+          let result: Awaited<ReturnType<typeof queryLqlEvents>>;
+
+          while (true) {
+            try {
+              result = await queryLqlEvents(
+                scopedExecution.query,
+                scopedExecution.parameters,
+                MAX_TAB_RESULT_ROWS,
+                normalizedConnection || undefined,
+                controller.signal
+              );
+              break;
+            } catch (attemptErr) {
+              if (
+                controller.signal.aborted ||
+                isAbortError(attemptErr) ||
+                !isCurrentTabRequest(get()) ||
+                !shouldRetryQuery(failureCount, attemptErr)
+              ) {
+                throw attemptErr;
+              }
+              const delayMs = getQueryRetryDelayMs(failureCount);
+              failureCount += 1;
+              await waitForRetryDelay(delayMs, controller.signal);
+              if (!isCurrentTabRequest(get())) return;
+            }
+          }
+
+          const elapsedMs = Math.max(1, Math.round(performance.now() - startedAt));
+          const durationMs =
+            typeof result.duration_ms === "number" && result.duration_ms > 0
+              ? Math.round(result.duration_ms)
+              : elapsedMs;
+
+          if (!isCurrentTabRequest(get())) return;
+
+          const cappedRows = (result.rows ?? []).slice(0, MAX_TAB_RESULT_ROWS);
+          const columns = result.columns ?? [];
+
+          set((s) => ({
+            tabRuntimes: {
+              ...s.tabRuntimes,
+              [tabId]: {
+                ...getTabRuntime(s.tabRuntimes, tabId),
+                submittedQuery: trimmedQuery,
+                submittedConnection: normalizedConnection,
+                isLoading: false,
+                columns,
+                rows: cappedRows,
+                durationMs,
+                error: null,
+                selectedEvent: null,
+                diffEvents: [],
+                requestScopeRevision,
+                requestGeneration,
+                requestSeq,
+              },
+            },
+          }));
+
+          get().addHistoryEntry({
+            query: trimmedQuery,
+            connection: normalizedConnection || undefined,
+            durationMs,
+            rowCount: cappedRows.length,
+          });
+          if (cappedRows.length > 0) {
+            get().cacheAttributesFromRows(cappedRows, requestScopeRevision);
+          }
+        } catch (err) {
+          const elapsedMs = Math.max(1, Math.round(performance.now() - startedAt));
+
+          if (!isCurrentTabRequest(get())) return;
+
+          if (controller.signal.aborted || isAbortError(err)) {
+            set((s) => ({
+              tabRuntimes: {
+                ...s.tabRuntimes,
+                [tabId]: {
+                  ...getTabRuntime(s.tabRuntimes, tabId),
+                  submittedQuery: prevSubmittedQuery,
+                  submittedConnection: prevSubmittedConnection,
+                  isLoading: false,
+                  error: prevError,
+                },
+              },
+            }));
+            return;
+          }
+
+          set((s) => ({
+            tabRuntimes: {
+              ...s.tabRuntimes,
+              [tabId]: {
+                ...getTabRuntime(s.tabRuntimes, tabId),
+                submittedQuery: trimmedQuery,
+                submittedConnection: normalizedConnection,
+                isLoading: false,
+                columns: [],
+                rows: [],
+                durationMs: elapsedMs,
+                error: err,
+                selectedEvent: null,
+                diffEvents: [],
+                requestScopeRevision,
+                requestGeneration,
+                requestSeq,
+              },
+            },
+          }));
+
+          get().addHistoryEntry({
+            query: trimmedQuery,
+            connection: normalizedConnection || undefined,
+            durationMs: elapsedMs,
+            rowCount: 0,
+            error: formatHistoryError(err),
+          });
+        } finally {
+          if (tabAbortControllers.get(tabId) === controller) {
+            tabAbortControllers.delete(tabId);
+          }
+        }
+      },
+
+      cancelTabQuery: (tabId) => {
+        abortTabRequest(tabId);
+        set((s) => {
+          const existing = s.tabRuntimes[tabId];
+          if (!existing || !existing.isLoading) return s;
+          return {
+            tabRuntimes: {
+              ...s.tabRuntimes,
+              [tabId]: {
+                ...existing,
+                isLoading: false,
+              },
+            },
+          };
+        });
+      },
+
+      setTabSelectedEvent: (tabId, event) => {
+        set((s) => ({
+          tabRuntimes: {
+            ...s.tabRuntimes,
+            [tabId]: {
+              ...getTabRuntime(s.tabRuntimes, tabId),
+              selectedEvent: event,
+            },
+          },
+        }));
+      },
+
+      toggleTabDiffEvent: (tabId, event) => {
+        set((s) => {
+          const runtime = getTabRuntime(s.tabRuntimes, tabId);
+          const { nextEvents } = toggleDiffSelection(runtime.diffEvents, event);
+          return {
+            tabRuntimes: {
+              ...s.tabRuntimes,
+              [tabId]: {
+                ...runtime,
+                diffEvents: nextEvents,
+              },
+            },
+          };
+        });
+      },
+
+      clearTabDiffEvents: (tabId) => {
+        set((s) => ({
+          tabRuntimes: {
+            ...s.tabRuntimes,
+            [tabId]: {
+              ...getTabRuntime(s.tabRuntimes, tabId),
+              diffEvents: [],
+            },
+          },
+        }));
+      },
+
+      invalidateQueryScope: () => {
+        abortAllTabRequests();
+        set((s) => {
+          const nextGenerations = { ...s.tabGenerations };
+          const tabIds = new Set<string>([
+            ...s.tabs.map((t) => t.id),
+            ...Object.keys(s.tabRuntimes),
+            ...Object.keys(s.tabGenerations),
+          ]);
+          for (const id of tabIds) {
+            nextGenerations[id] = (nextGenerations[id] ?? 0) + 1;
+          }
+          return {
+            tabRuntimes: {},
+            tabGenerations: nextGenerations,
+            cachedAttributes: [],
+            cachedAttributesRevision: null,
+          };
+        });
       },
 
       togglePinFacet: (facetKey) => {
@@ -464,13 +982,7 @@ export const useQueryStore = create<QueryStoreState>()(
     {
       name: "loza-query-store",
       storage: createJSONStorage(() => queryStorePersistence.storage),
-      partialize: (state) => ({
-        tabs: state.tabs,
-        activeTabId: state.activeTabId,
-        history: state.history,
-        pinnedFacets: state.pinnedFacets,
-        savedQueries: state.savedQueries,
-      }),
+      partialize: selectPersistedQueryState,
       merge: (persistedState, currentState) => {
         const persisted =
           persistedState && typeof persistedState === "object"
@@ -500,6 +1012,8 @@ export const useQueryStore = create<QueryStoreState>()(
         return {
           ...currentState,
           ...persisted,
+          tabRuntimes: currentState.tabRuntimes,
+          tabGenerations: currentState.tabGenerations,
           cachedAttributes: currentState.cachedAttributes,
           cachedAttributesRevision: currentState.cachedAttributesRevision,
           pinnedFacets: Array.isArray(persisted.pinnedFacets)
@@ -511,3 +1025,9 @@ export const useQueryStore = create<QueryStoreState>()(
     }
   )
 );
+
+useAppStore.subscribe((state, prevState) => {
+  if (state.queryScopeRevision !== prevState.queryScopeRevision) {
+    useQueryStore.getState().invalidateQueryScope();
+  }
+});

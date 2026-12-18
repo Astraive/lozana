@@ -129,6 +129,8 @@ describe("Explore LQL query cancellation, rerun, retry, and loading states", () 
       tabs: [{ id: "tab-1", title: "Query 1", query: "from events | limit 100" }],
       activeTabId: "tab-1",
       history: [],
+      tabRuntimes: {},
+      tabGenerations: {},
     });
   });
 

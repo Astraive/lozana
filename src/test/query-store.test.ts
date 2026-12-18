@@ -3,16 +3,26 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_PINNED_FACETS,
   MAX_QUERY_TABS,
+  MAX_TAB_RESULT_ROWS,
   QUERY_STORE_PERSIST_DEBOUNCE_MS,
   flushQueryStorePersistence,
+  getTabRuntime,
+  isLatestTabRequest,
+  isTabResultStale,
+  orderTabs,
+  selectPersistedQueryState,
   useQueryStore,
 } from "@/stores/query.store";
+import { useAppStore } from "@/stores/app.store";
 import { useDashboardStore } from "@/stores/dashboard.store";
+import * as eventsApi from "@/lib/api/events";
 
 const initialState = {
   tabs: [{ id: "tab-1", title: "Query 1", query: "from events", isPinned: false }],
   activeTabId: "tab-1",
   history: [],
+  tabRuntimes: {},
+  tabGenerations: {},
   cachedAttributes: [],
   cachedAttributesRevision: null,
   pinnedFacets: [...DEFAULT_PINNED_FACETS],
@@ -208,6 +218,423 @@ describe("Query store tab titles, bounds, and debounced persistence", () => {
       vi.advanceTimersByTime(QUERY_STORE_PERSIST_DEBOUNCE_MS);
     }).not.toThrow();
     expect(useQueryStore.getState().getActiveQuery()).toBe("from events | limit 500");
+  });
+});
+
+describe("Query store per-tab runtime state and imperative execution", () => {
+  beforeEach(() => {
+    useAppStore.setState({
+      activeEnvironment: "production",
+      activeCollector: "",
+      activeDatabaseConnection: "",
+      queryScopeRevision: 0,
+    });
+    useQueryStore.setState(initialState);
+  });
+
+  afterEach(() => {
+    useAppStore.setState({
+      activeEnvironment: "production",
+      activeCollector: "",
+      activeDatabaseConnection: "",
+      queryScopeRevision: 0,
+    });
+    useQueryStore.setState(initialState);
+    vi.restoreAllMocks();
+  });
+
+  it("excludes tabRuntimes from persisted partialize output", () => {
+    useQueryStore.setState({
+      tabRuntimes: {
+        "tab-1": {
+          ...getTabRuntime({}, "tab-1"),
+          rows: [{ event_id: "evt-1" }],
+          columns: ["event_id"],
+          submittedQuery: "from events",
+        },
+      },
+    });
+
+    const persisted = selectPersistedQueryState(useQueryStore.getState()) as Record<string, unknown>;
+    expect(persisted).toHaveProperty("tabs");
+    expect(persisted).toHaveProperty("activeTabId");
+    expect(persisted).toHaveProperty("history");
+    expect(persisted).toHaveProperty("pinnedFacets");
+    expect(persisted).toHaveProperty("savedQueries");
+    expect(persisted).not.toHaveProperty("tabRuntimes");
+    expect(persisted).not.toHaveProperty("tabGenerations");
+  });
+
+  it("handles legacy tabs where connection, activeView, and isPinned are undefined", () => {
+    const legacyTab = { id: "legacy-1", title: "Legacy", query: "from events | limit 10" };
+    useQueryStore.setState({ tabs: [legacyTab], activeTabId: "legacy-1", tabRuntimes: {} });
+
+    const ordered = orderTabs(useQueryStore.getState().tabs);
+    expect(ordered).toEqual([legacyTab]);
+    const runtime = getTabRuntime(useQueryStore.getState().tabRuntimes, "legacy-1");
+    expect(runtime.submittedQuery).toBeNull();
+    expect(isTabResultStale(legacyTab, runtime)).toBe(false);
+  });
+
+  it("sorts pinned tabs ahead of unpinned tabs and prevents closing pinned tabs", () => {
+    const tab2 = useQueryStore.getState().addTab("from events | limit 5", "Latency P95");
+    const tab3 = useQueryStore.getState().addTab("from events | limit 2", "Error Rate");
+
+    useQueryStore.getState().pinTab(tab3);
+    expect(useQueryStore.getState().tabs.map((t) => t.id)).toEqual([tab3, "tab-1", tab2]);
+
+    // Pinned tab cannot be closed
+    useQueryStore.getState().closeTab(tab3);
+    expect(useQueryStore.getState().tabs.some((t) => t.id === tab3)).toBe(true);
+
+    // Unpinning allows closing
+    useQueryStore.getState().pinTab(tab3);
+    useQueryStore.getState().closeTab(tab3);
+    expect(useQueryStore.getState().tabs.some((t) => t.id === tab3)).toBe(false);
+  });
+
+  it("renames tabs and ignores blank titles", () => {
+    useQueryStore.getState().renameTab("tab-1", "  Checkout 5xx  ");
+    expect(useQueryStore.getState().tabs[0].title).toBe("Checkout 5xx");
+
+    useQueryStore.getState().renameTab("tab-1", "   ");
+    expect(useQueryStore.getState().tabs[0].title).toBe("Checkout 5xx");
+  });
+
+  it("clears runtime entry when closing a tab", async () => {
+    vi.spyOn(eventsApi, "queryLqlEvents").mockResolvedValue({
+      columns: ["event_id"],
+      rows: [{ event_id: "evt-1" }],
+      duration_ms: 19,
+    });
+
+    const tab2 = useQueryStore.getState().addTab("from events | limit 1", "Temp");
+    await useQueryStore.getState().executeTabQuery(tab2, "from events | limit 1", "analytics-pg");
+    expect(useQueryStore.getState().tabRuntimes[tab2]?.rows).toHaveLength(1);
+
+    useQueryStore.getState().closeTab(tab2);
+    expect(useQueryStore.getState().tabRuntimes[tab2]).toBeUndefined();
+  });
+
+  it("records positive wall-clock durationMs, connection, and error message on failed executions", async () => {
+    let now = 1000;
+    vi.spyOn(performance, "now").mockImplementation(() => {
+      now += 148;
+      return now;
+    });
+    vi.spyOn(eventsApi, "queryLqlEvents").mockRejectedValue(
+      new eventsApi.LqlQueryError("compile failed", 400, [
+        { message: "Unknown column 'status_cod' in where clause" },
+      ])
+    );
+
+    await useQueryStore
+      .getState()
+      .executeTabQuery("tab-1", "from events | where status_cod >= 500", "analytics-pg");
+
+    const runtime = getTabRuntime(useQueryStore.getState().tabRuntimes, "tab-1");
+    expect(runtime.isLoading).toBe(false);
+    expect(runtime.durationMs).toBe(148);
+    expect(runtime.error).toBeInstanceOf(eventsApi.LqlQueryError);
+    expect(runtime.rows).toEqual([]);
+
+    const history = useQueryStore.getState().history;
+    expect(history).toHaveLength(1);
+    expect(history[0]).toMatchObject({
+      query: "from events | where status_cod >= 500",
+      connection: "analytics-pg",
+      durationMs: 148,
+      rowCount: 0,
+      error: "Unknown column 'status_cod' in where clause",
+    });
+  });
+
+  it("ignores out-of-order responses from superseded executions in the same tab", async () => {
+    let resolveFirst!: (val: { columns: string[]; rows: Record<string, unknown>[]; duration_ms: number }) => void;
+    let resolveSecond!: (val: { columns: string[]; rows: Record<string, unknown>[]; duration_ms: number }) => void;
+
+    vi.spyOn(eventsApi, "queryLqlEvents")
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveFirst = resolve;
+          })
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveSecond = resolve;
+          })
+      );
+
+    const firstPromise = useQueryStore.getState().executeTabQuery("tab-1", "from events | limit 1");
+    const secondPromise = useQueryStore.getState().executeTabQuery("tab-1", "from events | limit 2");
+
+    // Second finishes first
+    resolveSecond({
+      columns: ["event_id"],
+      rows: [{ event_id: "second-1" }, { event_id: "second-2" }],
+      duration_ms: 12,
+    });
+    await secondPromise;
+
+    // First finishes late and must be ignored
+    resolveFirst({
+      columns: ["event_id"],
+      rows: [{ event_id: "first-stale" }],
+      duration_ms: 99,
+    });
+    await firstPromise;
+
+    const runtime = getTabRuntime(useQueryStore.getState().tabRuntimes, "tab-1");
+    expect(runtime.submittedQuery).toBe("from events | limit 2");
+    expect(runtime.rows).toEqual([{ event_id: "second-1" }, { event_id: "second-2" }]);
+    expect(useQueryStore.getState().history).toHaveLength(1);
+    expect(useQueryStore.getState().history[0].query).toBe("from events | limit 2");
+  });
+
+  it("ignores late results and errors from a closed last tab even after the recreated tab starts a new request", async () => {
+    let resolveClosedTab!: (val: {
+      columns: string[];
+      rows: Record<string, unknown>[];
+      duration_ms: number;
+    }) => void;
+    let resolveNewTab!: (val: {
+      columns: string[];
+      rows: Record<string, unknown>[];
+      duration_ms: number;
+    }) => void;
+    let rejectSecondClosedTab!: (err: Error) => void;
+
+    vi.spyOn(eventsApi, "queryLqlEvents")
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveClosedTab = resolve;
+          })
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveNewTab = resolve;
+          })
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            rejectSecondClosedTab = reject;
+          })
+      )
+      .mockResolvedValueOnce({
+        columns: ["event_id"],
+        rows: [{ event_id: "gen-2-fresh" }],
+        duration_ms: 8,
+      });
+
+    // 1. Start a slow query on the only tab ("tab-1", generation 0, seq 1)
+    const closedTabPromise = useQueryStore
+      .getState()
+      .executeTabQuery("tab-1", "from events | where gen = 0");
+
+    // 2. Close the last tab — recreates "tab-1" and resets tabRuntimes
+    useQueryStore.getState().closeTab("tab-1");
+    expect(useQueryStore.getState().tabs.map((t) => t.id)).toEqual(["tab-1"]);
+    expect(useQueryStore.getState().tabRuntimes["tab-1"]).toBeUndefined();
+
+    // 3. Start a new query on the recreated "tab-1" (generation 1, seq 1)
+    const newTabPromise = useQueryStore
+      .getState()
+      .executeTabQuery("tab-1", "from events | where gen = 1");
+
+    // 4. New tab's query finishes first
+    resolveNewTab({
+      columns: ["event_id"],
+      rows: [{ event_id: "gen-1-fresh" }],
+      duration_ms: 14,
+    });
+    await newTabPromise;
+
+    // 5. Closed tab's slow query finishes late — must NOT overwrite recreated tab or history
+    resolveClosedTab({
+      columns: ["event_id"],
+      rows: [{ event_id: "gen-0-stale" }],
+      duration_ms: 250,
+    });
+    await closedTabPromise;
+
+    const gen1Runtime = getTabRuntime(useQueryStore.getState().tabRuntimes, "tab-1");
+    expect(gen1Runtime.submittedQuery).toBe("from events | where gen = 1");
+    expect(gen1Runtime.rows).toEqual([{ event_id: "gen-1-fresh" }]);
+    expect(gen1Runtime.error).toBeNull();
+    expect(useQueryStore.getState().history).toHaveLength(1);
+    expect(useQueryStore.getState().history[0].query).toBe("from events | where gen = 1");
+
+    // 6. Also verify late rejection from a closed last tab does not overwrite the recreated tab
+    const secondClosedPromise = useQueryStore
+      .getState()
+      .executeTabQuery("tab-1", "from events | where gen = 1-failing");
+    useQueryStore.getState().closeTab("tab-1");
+
+    await useQueryStore.getState().executeTabQuery("tab-1", "from events | where gen = 2");
+
+    rejectSecondClosedTab(new Error("stale network failure"));
+    await secondClosedPromise;
+
+    const gen2Runtime = getTabRuntime(useQueryStore.getState().tabRuntimes, "tab-1");
+    expect(gen2Runtime.submittedQuery).toBe("from events | where gen = 2");
+    expect(gen2Runtime.rows).toEqual([{ event_id: "gen-2-fresh" }]);
+    expect(gen2Runtime.error).toBeNull();
+    expect(useQueryStore.getState().history).toHaveLength(2);
+    expect(useQueryStore.getState().history[0].query).toBe("from events | where gen = 2");
+  });
+
+  it("clears old-scope results and rejects stale in-flight responses on app query-scope change", async () => {
+    expect(
+      isLatestTabRequest(
+        { scopeRevision: 0, generation: 1, seq: 1 },
+        { scopeRevision: 1, generation: 1, seq: 1 }
+      )
+    ).toBe(false);
+
+    let resolveOldScope!: (val: {
+      columns: string[];
+      rows: Record<string, unknown>[];
+      duration_ms: number;
+    }) => void;
+    let rejectOldScope!: (err: Error) => void;
+
+    vi.spyOn(eventsApi, "queryLqlEvents")
+      .mockResolvedValueOnce({
+        columns: ["event_id", "attrs.region"],
+        rows: [{ event_id: "prod-row-1", attrs: { region: "us-east-prod" } }],
+        duration_ms: 15,
+      })
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveOldScope = resolve;
+          })
+      )
+      .mockResolvedValueOnce({
+        columns: ["event_id"],
+        rows: [{ event_id: "staging-row-1" }],
+        duration_ms: 11,
+      })
+      .mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            rejectOldScope = reject;
+          })
+      );
+
+    // Populate tab-1 with completed results and tab-2 with an in-flight request in scope 0
+    const tab2 = useQueryStore.getState().addTab("from events | limit 5", "Tab 2");
+    await useQueryStore.getState().executeTabQuery("tab-1", "from events | where env = 'prod'");
+    expect(getTabRuntime(useQueryStore.getState().tabRuntimes, "tab-1").rows).toHaveLength(1);
+    expect(useQueryStore.getState().cachedAttributes).toContain("attrs.region");
+
+    const inflightOldScopePromise = useQueryStore
+      .getState()
+      .executeTabQuery(tab2, "from events | where env = 'prod-slow'");
+    expect(getTabRuntime(useQueryStore.getState().tabRuntimes, tab2).isLoading).toBe(true);
+
+    // Trigger an app query-scope change (environment switch increments queryScopeRevision)
+    useAppStore.getState().setActiveEnvironment("staging");
+
+    // Old-scope results, loading states, and cached attributes must be cleared immediately
+    expect(useQueryStore.getState().tabRuntimes).toEqual({});
+    expect(useQueryStore.getState().cachedAttributes).toEqual([]);
+    expect(getTabRuntime(useQueryStore.getState().tabRuntimes, "tab-1").rows).toEqual([]);
+    expect(getTabRuntime(useQueryStore.getState().tabRuntimes, tab2).isLoading).toBe(false);
+
+    // Start and complete a new-scope query on tab-2
+    await useQueryStore.getState().executeTabQuery(tab2, "from events | where env = 'staging'");
+    expect(getTabRuntime(useQueryStore.getState().tabRuntimes, tab2).rows).toEqual([
+      { event_id: "staging-row-1" },
+    ]);
+
+    // Old-scope in-flight request resolves late — must be rejected without overwriting or polluting history/cache
+    resolveOldScope({
+      columns: ["event_id"],
+      rows: [{ event_id: "prod-stale-late", attrs: { secret_tenant: "old" } }],
+      duration_ms: 210,
+    });
+    await inflightOldScopePromise;
+
+    const tab2Runtime = getTabRuntime(useQueryStore.getState().tabRuntimes, tab2);
+    expect(tab2Runtime.submittedQuery).toBe("from events | where env = 'staging'");
+    expect(tab2Runtime.rows).toEqual([{ event_id: "staging-row-1" }]);
+    expect(useQueryStore.getState().cachedAttributes).not.toContain("attrs.secret_tenant");
+    expect(useQueryStore.getState().history.map((h) => h.query)).toEqual([
+      "from events | where env = 'staging'",
+      "from events | where env = 'prod'",
+    ]);
+
+    // Also verify late rejection after another scope change is ignored and leaves runtime cleared
+    const failingOldScopePromise = useQueryStore
+      .getState()
+      .executeTabQuery("tab-1", "from events | where env = 'staging-failing'");
+    useAppStore.getState().setActiveCollector("collector-b");
+    expect(useQueryStore.getState().tabRuntimes).toEqual({});
+
+    rejectOldScope(new Error("stale collector error"));
+    await failingOldScopePromise;
+
+    const clearedTab1 = getTabRuntime(useQueryStore.getState().tabRuntimes, "tab-1");
+    expect(clearedTab1.submittedQuery).toBeNull();
+    expect(clearedTab1.error).toBeNull();
+    expect(clearedTab1.rows).toEqual([]);
+    expect(useQueryStore.getState().history).toHaveLength(2);
+  });
+
+  it("caps stored per-tab results to 1000 rows", async () => {
+    const oversizedRows = Array.from({ length: MAX_TAB_RESULT_ROWS + 50 }, (_, i) => ({
+      event_id: `evt-${i}`,
+    }));
+    vi.spyOn(eventsApi, "queryLqlEvents").mockResolvedValue({
+      columns: ["event_id"],
+      rows: oversizedRows,
+      duration_ms: 35,
+    });
+
+    await useQueryStore.getState().executeTabQuery("tab-1", "from events");
+
+    const runtime = getTabRuntime(useQueryStore.getState().tabRuntimes, "tab-1");
+    expect(runtime.rows).toHaveLength(MAX_TAB_RESULT_ROWS);
+    expect(useQueryStore.getState().history[0].rowCount).toBe(MAX_TAB_RESULT_ROWS);
+  });
+
+  it("detects stale results when editor query or connection changes after a run", async () => {
+    vi.spyOn(eventsApi, "queryLqlEvents").mockResolvedValue({
+      columns: ["event_id"],
+      rows: [{ event_id: "evt-1" }],
+      duration_ms: 24,
+    });
+
+    await useQueryStore.getState().executeTabQuery("tab-1", "from events", "");
+    expect(
+      isTabResultStale(
+        useQueryStore.getState().tabs[0],
+        getTabRuntime(useQueryStore.getState().tabRuntimes, "tab-1")
+      )
+    ).toBe(false);
+
+    useQueryStore.getState().updateActiveTabQuery('from events | where level = "error"');
+    expect(
+      isTabResultStale(
+        useQueryStore.getState().tabs[0],
+        getTabRuntime(useQueryStore.getState().tabRuntimes, "tab-1")
+      )
+    ).toBe(true);
+
+    useQueryStore.getState().updateActiveTabQuery("from events");
+    useQueryStore.getState().updateActiveTabConnection("analytics-pg");
+    expect(
+      isTabResultStale(
+        useQueryStore.getState().tabs[0],
+        getTabRuntime(useQueryStore.getState().tabRuntimes, "tab-1")
+      )
+    ).toBe(true);
   });
 });
 

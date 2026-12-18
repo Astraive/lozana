@@ -2,11 +2,23 @@ import { lazy, Suspense, useState, useCallback, useEffect, useMemo, useRef } fro
 import { useSearchParams, useNavigate } from "react-router-dom";
 import type * as MonacoType from "monaco-editor";
 import { listDatabaseConnections } from "@/lib/api/events";
-import { useExploreController } from "@/lib/use-explore-controller";
-import { getExploreRowKey, type ExploreRow } from "@/lib/explore-state";
+import {
+  canExportRows,
+  getExploreResultStatus,
+  getExploreRowKey,
+  isEventInDiff,
+  type ExploreRow,
+} from "@/lib/explore-state";
 import { isAbortError } from "@/lib/api/errors";
+import { shouldSyncUrlQuery, resolveQueryError } from "@/lib/page-logic";
 import { useCollectorSchema } from "@/lib/hooks";
-import { useQueryStore } from "@/stores/query.store";
+import {
+  useQueryStore,
+  orderTabs,
+  getTabRuntime,
+  isTabResultStale,
+  type QueryTab,
+} from "@/stores/query.store";
 import { useAppStore } from "@/stores/app.store";
 import { mergeCustomAttributes } from "@/lib/lql/completion-context";
 import {
@@ -62,6 +74,13 @@ import { ToggleButton } from "@/components/ui/toggle-button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+} from "@/components/ui/dropdown-menu";
+import {
   Terminal,
   History,
   Sparkles,
@@ -77,10 +96,16 @@ import {
   X,
   Pin,
   Split,
+  MoreHorizontal,
   RefreshCw,
   Filter,
+  AlertTriangle,
 } from "lucide-react";
 import { toast } from "sonner";
+
+function buildExportFilename(ext: "csv" | "json"): string {
+  return `loza-query-export-${Date.now()}.${ext}`;
+}
 
 const TimeSeriesChart = lazy(() =>
   import("@/components/charts/TimeSeriesChart").then((mod) => ({
@@ -120,12 +145,12 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const navigate = useNavigate();
   const activeDatabaseConnection = useAppStore((s) => s.activeDatabaseConnection);
   const queryScopeRevision = useAppStore((s) => s.queryScopeRevision);
-  const setActiveDatabaseConnection = useAppStore((s) => s.setActiveDatabaseConnection);
   const timeRange = useAppStore((s) => s.timeRange);
   const setTimeRange = useAppStore((s) => s.setTimeRange);
 
   const tabs = useQueryStore((s) => s.tabs);
   const activeTabId = useQueryStore((s) => s.activeTabId);
+  const tabRuntimes = useQueryStore((s) => s.tabRuntimes);
   const pinnedFacets = useQueryStore((s) => s.pinnedFacets);
   const cachedAttributes = useQueryStore((s) =>
     s.cachedAttributesRevision === queryScopeRevision ? s.cachedAttributes : undefined
@@ -134,15 +159,40 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const closeTab = useQueryStore((s) => s.closeTab);
   const setActiveTabId = useQueryStore((s) => s.setActiveTabId);
   const updateActiveTabQuery = useQueryStore((s) => s.updateActiveTabQuery);
+  const updateActiveTabView = useQueryStore((s) => s.updateActiveTabView);
+  const updateActiveTabConnection = useQueryStore((s) => s.updateActiveTabConnection);
+  const renameTab = useQueryStore((s) => s.renameTab);
+  const pinTab = useQueryStore((s) => s.pinTab);
+  const executeTabQuery = useQueryStore((s) => s.executeTabQuery);
+  const cancelTabQuery = useQueryStore((s) => s.cancelTabQuery);
+  const setTabSelectedEvent = useQueryStore((s) => s.setTabSelectedEvent);
+  const toggleTabDiffEvent = useQueryStore((s) => s.toggleTabDiffEvent);
+  const clearTabDiffEvents = useQueryStore((s) => s.clearTabDiffEvents);
   const togglePinFacet = useQueryStore((s) => s.togglePinFacet);
+  const orderedTabs = useMemo(() => orderTabs(tabs), [tabs]);
+  const activeTab = useMemo(
+    () => tabs.find((t) => t.id === activeTabId) ?? tabs[0],
+    [tabs, activeTabId],
+  );
+  const activeRuntime = getTabRuntime(tabRuntimes, activeTab.id);
+
+  const activeQuery = activeTab.query;
+  const activeView = activeTab.activeView ?? "table";
+  const activeConnection = activeTab.connection ?? activeDatabaseConnection ?? "";
+
   const [isVisualMode, setIsVisualMode] = useState(false);
-  const [activeView, setActiveView] = useState<ExploreViewKey>("table");
+
+  // Inline tab rename state
+  const [editingTabId, setEditingTabId] = useState<string | null>(null);
+  const [editingTitle, setEditingTitle] = useState("");
 
   // Drawers & Modals
   const [snippetsOpen, setSnippetsOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [facetsOpen, setFacetsOpen] = useState(false);
   const [saveDialogOpen, setSaveDialogOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [diffModalOpen, setDiffModalOpen] = useState(false);
   const [isDesktopViewport, setIsDesktopViewport] = useState(() =>
     typeof window !== "undefined" && typeof window.matchMedia === "function"
       ? window.matchMedia("(min-width: 1024px)").matches
@@ -161,7 +211,9 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const editorRef = useRef<MonacoType.editor.IStandaloneCodeEditor | null>(null);
   const monacoRef = useRef<typeof MonacoType | null>(null);
   const [editorReady, setEditorReady] = useState(false);
-  const [markersClearedByEdit, setMarkersClearedByEdit] = useState(false);
+  const [clearedRequestKey, setClearedRequestKey] = useState<string | null>(null);
+  const currentRequestKey = `${activeTab.id}:${activeRuntime.requestScopeRevision}:${activeRuntime.requestGeneration}:${activeRuntime.requestSeq}`;
+  const markersClearedByEdit = clearedRequestKey === currentRequestKey;
 
   const [databaseConnections, setDatabaseConnections] = useState<{ name: string; backend: string }[]>([]);
   useEffect(() => {
@@ -177,7 +229,8 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     return () => {
       controller.abort();
     };
-  }, []);
+  }, [queryScopeRevision]);
+  const lastSyncedUrlQueryRef = useRef<string | null>(null);
 
   // Synchronize global time range with URL search params without remounting Monaco.
   // Reads live store state via getState() so React StrictMode double-effects remain idempotent.
@@ -196,6 +249,42 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     );
   }, [searchParams, setSearchParams, setTimeRange]);
 
+  const handleCancel = useCallback(() => {
+    cancelTabQuery(activeTab.id);
+  }, [cancelTabQuery, activeTab.id]);
+
+  const clearEditorMarkers = useCallback(() => {
+    const monaco = monacoRef.current;
+    const model = editorRef.current?.getModel();
+    if (monaco && model) {
+      monaco.editor.setModelMarkers(model, LQL_MARKER_OWNER, []);
+    }
+  }, []);
+
+  const runTabQueryImperative = useCallback(
+    (
+      tabId: string,
+      queryText: string,
+      connectionName: string,
+      timeRangeOverride?: TimeRange
+    ) => {
+      const trimmed = queryText.trim();
+      if (!trimmed) return;
+      clearEditorMarkers();
+      setDrawerOpen(false);
+      setDiffModalOpen(false);
+      const effectiveTimeRange = timeRangeOverride ?? useAppStore.getState().timeRange;
+      lastSyncedUrlQueryRef.current = trimmed;
+      setSearchParams((prev) => {
+        const next = writeTimeRangeToSearchParams(prev, effectiveTimeRange);
+        next.set("q", trimmed);
+        return next;
+      });
+      void executeTabQuery(tabId, trimmed, connectionName, effectiveTimeRange);
+    },
+    [executeTabQuery, setSearchParams, clearEditorMarkers]
+  );
+
   const handleTimeRangeChange = useCallback(
     (nextRange: TimeRange) => {
       setTimeRange(nextRange);
@@ -207,98 +296,167 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     [setTimeRange, setSearchParams],
   );
 
-
-  const clearEditorMarkers = useCallback(() => {
-    const monaco = monacoRef.current;
-    const model = editorRef.current?.getModel();
-    if (monaco && model) {
-      monaco.editor.setModelMarkers(model, LQL_MARKER_OWNER, []);
+  const prevTimeRangeRef = useRef(timeRange);
+  useEffect(() => {
+    if (timeRangeEquals(prevTimeRangeRef.current, timeRange)) return;
+    prevTimeRangeRef.current = timeRange;
+    const state = useQueryStore.getState();
+    const currentTab = state.tabs.find((t) => t.id === state.activeTabId) ?? state.tabs[0];
+    const currentRuntime = getTabRuntime(state.tabRuntimes, currentTab.id);
+    setDrawerOpen(false);
+    setDiffModalOpen(false);
+    setTabSelectedEvent(currentTab.id, null);
+    clearTabDiffEvents(currentTab.id);
+    if (currentRuntime.submittedQuery !== null) {
+      const effectiveConnection =
+        currentTab.connection ?? useAppStore.getState().activeDatabaseConnection ?? "";
+      void executeTabQuery(
+        currentTab.id,
+        currentRuntime.submittedQuery,
+        effectiveConnection,
+        timeRange
+      );
     }
+  }, [timeRange, executeTabQuery, setTabSelectedEvent, clearTabDiffEvents]);
+
+  const prevQueryScopeRevisionRef = useRef(queryScopeRevision);
+  useEffect(() => {
+    if (prevQueryScopeRevisionRef.current === queryScopeRevision) return;
+    prevQueryScopeRevisionRef.current = queryScopeRevision;
+    setDrawerOpen(false);
+    setDiffModalOpen(false);
+  }, [queryScopeRevision]);
+
+  const handleConnectionChange = useCallback(
+    (nextConnection: string) => {
+      updateActiveTabConnection(nextConnection);
+      const state = useQueryStore.getState();
+      const currentTab = state.tabs.find((t) => t.id === state.activeTabId) ?? state.tabs[0];
+      const currentRuntime = getTabRuntime(state.tabRuntimes, currentTab.id);
+      setDrawerOpen(false);
+      setDiffModalOpen(false);
+      setTabSelectedEvent(currentTab.id, null);
+      clearTabDiffEvents(currentTab.id);
+      if (currentRuntime.submittedQuery !== null) {
+        const effectiveTimeRange = useAppStore.getState().timeRange;
+        void executeTabQuery(
+          currentTab.id,
+          currentRuntime.submittedQuery,
+          nextConnection,
+          effectiveTimeRange
+        );
+      }
+    },
+    [updateActiveTabConnection, executeTabQuery, setTabSelectedEvent, clearTabDiffEvents],
+  );
+
+  // Keep the active tab aligned with a query supplied by navigation, but only
+  // when the URL actually changes. Reacting to activeQuery here clobbers a
+  // newly switched/created tab with the stale URL value.
+  useEffect(() => {
+    if (!shouldSyncUrlQuery(urlQuery, lastSyncedUrlQueryRef.current)) return;
+    lastSyncedUrlQueryRef.current = urlQuery;
+    const state = useQueryStore.getState();
+    const currentTab = state.tabs.find((t) => t.id === state.activeTabId) ?? state.tabs[0];
+    const currentRuntime = getTabRuntime(state.tabRuntimes, currentTab.id);
+    const trimmedUrlQuery = urlQuery.trim();
+    const effectiveConnection =
+      currentTab.connection ?? useAppStore.getState().activeDatabaseConnection ?? "";
+    const effectiveTimeRange =
+      parseTimeRangeFromSearchParams(searchParams) ?? useAppStore.getState().timeRange;
+
+    if (currentTab.query !== urlQuery) {
+      updateActiveTabQuery(urlQuery);
+    }
+    if (
+      currentRuntime.submittedQuery === trimmedUrlQuery &&
+      currentRuntime.submittedConnection === effectiveConnection.trim()
+    ) {
+      return;
+    }
+    clearEditorMarkers();
+    void executeTabQuery(
+      currentTab.id,
+      trimmedUrlQuery,
+      effectiveConnection,
+      effectiveTimeRange
+    );
+  }, [urlQuery, searchParams, updateActiveTabQuery, executeTabQuery, clearEditorMarkers]);
+
+  // Auto-execute the active tab's initial query once on mount when there is no
+  // URL ?q= override and the tab has not yet been executed in this session.
+  // Remounting Explore or switching back to an already-executed tab sees
+  // submittedQuery !== null and skips re-running so results and history are preserved.
+  useEffect(() => {
+    if (urlQuery.trim()) return;
+    const state = useQueryStore.getState();
+    const currentTab = state.tabs.find((t) => t.id === state.activeTabId) ?? state.tabs[0];
+    const currentRuntime = getTabRuntime(state.tabRuntimes, currentTab.id);
+    const trimmedQuery = currentTab.query.trim();
+    if (!trimmedQuery || currentRuntime.submittedQuery !== null || currentRuntime.isLoading) {
+      return;
+    }
+    const effectiveConnection =
+      currentTab.connection ?? useAppStore.getState().activeDatabaseConnection ?? "";
+    const effectiveTimeRange =
+      parseTimeRangeFromSearchParams(searchParams) ?? useAppStore.getState().timeRange;
+    clearEditorMarkers();
+    void executeTabQuery(
+      currentTab.id,
+      trimmedQuery,
+      effectiveConnection,
+      effectiveTimeRange
+    );
+    // Intentionally run on mount only — tab switches and edits remain imperative.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const syncUrlQuery = useCallback(
-    (query: string) => {
-      setSearchParams((prev) => {
-        const next = writeTimeRangeToSearchParams(prev, timeRange);
-        next.set("q", query);
-        return next;
-      });
-    },
-    [setSearchParams, timeRange],
-  );
-
-  const controller = useExploreController({
-    urlQuery,
-    activeDatabaseConnection,
-    timeRange,
-    onSyncUrlQuery: syncUrlQuery,
-  });
-
-  const {
-    activeQuery,
-    submittedQuery,
-    status,
-    isFetching,
-    isLoading,
-    isError,
-    queryErrorDisplay,
-    errorMessage,
-    durationMs,
-    rows,
-    columns,
-    exportDisabled,
-    selectedEvent,
-    selectedEventKey,
-    drawerOpen,
-    diffEvents,
-    diffModalOpen,
-    canOpenDiff,
-    setSelectedEvent,
-    setDrawerOpen,
-    setDiffModalOpen,
-    executeQuery,
-    cancelQuery,
-    retryQuery,
-    refetchQuery,
-    toggleDiffEvent,
-    clearDiffEvents,
-    isSelectedForDiff,
-  } = controller;
-
-  // Execute query handler — accepts an optional query override to avoid
-  // racing Zustand state reads immediately after updateActiveTabQuery().
+  // Execute query handler (reads live store state so Monaco's Ctrl+Enter closure is never stale,
+  // and accepts an optional query override to avoid racing Zustand state reads)
   const handleExecute = useCallback(
-    (explicitQuery?: string) => {
+    (queryOverride?: string) => {
+      const state = useQueryStore.getState();
+      const currentTab = state.tabs.find((t) => t.id === state.activeTabId) ?? state.tabs[0];
       const raw =
-        explicitQuery !== undefined
-          ? explicitQuery
-          : (editorHandleRef.current?.flushDraft() ?? useQueryStore.getState().getActiveQuery());
-      if (explicitQuery !== undefined) {
-        updateActiveTabQuery(explicitQuery);
-        editorHandleRef.current?.setDraft(explicitQuery);
+        queryOverride !== undefined
+          ? queryOverride
+          : (editorHandleRef.current?.flushDraft() ?? currentTab.query);
+      const currentQuery = raw.trim();
+      if (queryOverride !== undefined) {
+        updateActiveTabQuery(queryOverride);
+        editorHandleRef.current?.setDraft(queryOverride);
       }
-      setMarkersClearedByEdit(false);
-      clearEditorMarkers();
-      executeQuery(raw);
+      if (!currentQuery) {
+        clearEditorMarkers();
+        return;
+      }
+      const effectiveConnection =
+        currentTab.connection ?? useAppStore.getState().activeDatabaseConnection ?? "";
+      runTabQueryImperative(currentTab.id, currentQuery, effectiveConnection);
     },
-    [updateActiveTabQuery, clearEditorMarkers, executeQuery],
+    [updateActiveTabQuery, runTabQueryImperative, clearEditorMarkers],
   );
-  const collectorSchema = useCollectorSchema(activeDatabaseConnection || undefined);
-  const availableCustomAttributes = useMemo(
-    () =>
-      mergeCustomAttributes(
-        [...(collectorSchema.data?.custom_attributes ?? []), ...(cachedAttributes ?? [])],
-        rows,
-      ),
-    [collectorSchema.data?.custom_attributes, cachedAttributes, rows],
-  );
-  const getCustomAttributes = useCallback(
-    () =>
-      useAppStore.getState().queryScopeRevision === queryScopeRevision
-        ? availableCustomAttributes
-        : [],
-    [availableCustomAttributes, queryScopeRevision],
-  );
+  const handleRetry = useCallback(() => {
+    handleExecute(activeRuntime.submittedQuery ?? undefined);
+  }, [handleExecute, activeRuntime.submittedQuery]);
+
+  const startRenamingTab = (tab: QueryTab) => {
+    setEditingTabId(tab.id);
+    setEditingTitle(tab.title);
+  };
+
+  const commitRename = () => {
+    if (editingTabId) {
+      renameTab(editingTabId, editingTitle);
+    }
+    setEditingTabId(null);
+    setEditingTitle("");
+  };
+
+  const cancelRename = () => {
+    setEditingTabId(null);
+    setEditingTitle("");
+  };
   // Monaco Editor Mount
   const handleEditorDidMount = useCallback(
     (editor: MonacoType.editor.IStandaloneCodeEditor, monaco: typeof MonacoType) => {
@@ -309,10 +467,36 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     [],
   );
 
+  const [draftDiffersKey, setDraftDiffersKey] = useState<string | null>(null);
   const handleDraftEdit = useCallback(() => {
-    setMarkersClearedByEdit(true);
+    setClearedRequestKey(currentRequestKey);
     clearEditorMarkers();
-  }, [clearEditorMarkers]);
+    const draft = editorHandleRef.current?.getDraft();
+    const submitted = activeRuntime.submittedQuery;
+    const differs = submitted !== null && draft !== undefined && draft.trim() !== submitted;
+    setDraftDiffersKey((prev) => {
+      const next = differs ? currentRequestKey : null;
+      return prev === next ? prev : next;
+    });
+  }, [clearEditorMarkers, currentRequestKey, activeRuntime.submittedQuery]);
+
+  const submittedQuery = activeRuntime.submittedQuery ?? "";
+  const isFetching = activeRuntime.isLoading;
+  const isLoading = activeRuntime.isLoading && activeRuntime.rows.length === 0;
+  const isError = Boolean(activeRuntime.error) && !isAbortError(activeRuntime.error);
+  const queryErrorDisplay = useMemo(
+    () => resolveQueryError(activeRuntime.error),
+    [activeRuntime.error],
+  );
+  const errorMessage = queryErrorDisplay?.messages[0];
+  const durationMs = isError ? undefined : activeRuntime.durationMs;
+  const status = getExploreResultStatus({
+    enabled: activeRuntime.submittedQuery !== null || activeRuntime.isLoading,
+    isLoading,
+    isFetching,
+    isError,
+    hasData: activeRuntime.submittedQuery !== null && !isError && !activeRuntime.isLoading,
+  });
   // Sync server LQL diagnostics to Monaco inline markers and clear stale markers
   useEffect(() => {
     if (!editorReady) return;
@@ -374,6 +558,40 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     });
   }, []);
 
+  const rows = activeRuntime.rows;
+  const columns = activeRuntime.columns;
+  const collectorSchema = useCollectorSchema(activeConnection || undefined);
+  const availableCustomAttributes = useMemo(
+    () =>
+      mergeCustomAttributes(
+        [...(collectorSchema.data?.custom_attributes ?? []), ...(cachedAttributes ?? [])],
+        rows,
+      ),
+    [collectorSchema.data?.custom_attributes, cachedAttributes, rows],
+  );
+  const getCustomAttributes = useCallback(
+    () =>
+      useAppStore.getState().queryScopeRevision === queryScopeRevision
+        ? availableCustomAttributes
+        : [],
+    [availableCustomAttributes, queryScopeRevision],
+  );
+  const exportDisabled = !canExportRows(rows, isError);
+  const selectedEvent = activeRuntime.selectedEvent;
+  const selectedEventKey = selectedEvent ? getExploreRowKey(selectedEvent) : undefined;
+  const diffEvents = activeRuntime.diffEvents;
+  const canOpenDiff = diffEvents.length >= 2;
+  const isSelectedForDiff = useCallback(
+    (event: ExploreRow | null) => (event ? isEventInDiff(diffEvents, event) : false),
+    [diffEvents],
+  );
+  const isDraftDifferent = draftDiffersKey === currentRequestKey;
+  const isStale =
+    isDraftDifferent || isTabResultStale(activeTab, activeRuntime, activeDatabaseConnection);
+  const queryChanged =
+    activeRuntime.submittedQuery !== null &&
+    (isDraftDifferent || activeQuery.trim() !== activeRuntime.submittedQuery);
+
   const selectedEventIndex = useMemo(() => {
     if (!selectedEvent) return -1;
     return rows.findIndex((row) => {
@@ -384,15 +602,15 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
 
   const handleSelectPreviousEvent = useCallback(() => {
     if (selectedEventIndex > 0) {
-      setSelectedEvent(rows[selectedEventIndex - 1]);
+      setTabSelectedEvent(activeTab.id, rows[selectedEventIndex - 1]);
     }
-  }, [rows, selectedEventIndex, setSelectedEvent]);
+  }, [activeTab.id, rows, selectedEventIndex, setTabSelectedEvent]);
 
   const handleSelectNextEvent = useCallback(() => {
     if (selectedEventIndex >= 0 && selectedEventIndex < rows.length - 1) {
-      setSelectedEvent(rows[selectedEventIndex + 1]);
+      setTabSelectedEvent(activeTab.id, rows[selectedEventIndex + 1]);
     }
-  }, [rows, selectedEventIndex, setSelectedEvent]);
+  }, [activeTab.id, rows, selectedEventIndex, setTabSelectedEvent]);
 
   const activeQueryChips = useMemo(() => extractLqlQueryChips(activeQuery), [activeQuery]);
 
@@ -473,7 +691,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `loza-query-export-${Date.now()}.csv`;
+    a.download = buildExportFilename("csv");
     a.click();
     URL.revokeObjectURL(url);
     toast.success("Exported results to CSV");
@@ -488,7 +706,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `loza-query-export-${Date.now()}.json`;
+    a.download = buildExportFilename("json");
     a.click();
     URL.revokeObjectURL(url);
     toast.success("Exported results to JSON");
@@ -502,10 +720,10 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
 
   const handleSelectEvent = useCallback(
     (evt: ExploreRow) => {
-      setSelectedEvent(evt);
+      setTabSelectedEvent(activeTab.id, evt);
       setDrawerOpen(true);
     },
-    [setSelectedEvent, setDrawerOpen],
+    [activeTab.id, setTabSelectedEvent],
   );
 
   const handleViewTrace = useCallback(
@@ -522,12 +740,28 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     [navigate],
   );
 
-  const handleSwitchTab = useCallback(
+  const handleClearDiff = useCallback(() => {
+    clearTabDiffEvents(activeTab.id);
+    setDiffModalOpen(false);
+  }, [activeTab.id, clearTabDiffEvents]);
+
+  const handleToggleDiff = useCallback(
+    (event: ExploreRow) => {
+      toggleTabDiffEvent(activeTab.id, event);
+    },
+    [activeTab.id, toggleTabDiffEvent],
+  );
+
+  const handleSelectTab = useCallback(
     (tabId: string) => {
       editorHandleRef.current?.flushDraft();
+      if (tabId !== activeTab.id) {
+        setDrawerOpen(false);
+        setDiffModalOpen(false);
+      }
       setActiveTabId(tabId);
     },
-    [setActiveTabId],
+    [activeTab.id, setActiveTabId],
   );
 
   const handleCloseTab = useCallback(
@@ -540,8 +774,10 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
 
   const handleAddTab = useCallback(() => {
     editorHandleRef.current?.flushDraft();
-    addTab();
-  }, [addTab]);
+    setDrawerOpen(false);
+    setDiffModalOpen(false);
+    addTab(undefined, undefined, activeDatabaseConnection || "");
+  }, [addTab, activeDatabaseConnection]);
   // Infer result schema and view availability client-side
   const resultSchema = useMemo(
     () => analyzeQueryResultSchema(columns, rows),
@@ -628,45 +864,154 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     <>
       <h1 className="sr-only">Explore</h1>
       <Tabs
-        value={activeTabId}
-        onValueChange={handleSwitchTab}
+        value={activeTab.id}
+        onValueChange={handleSelectTab}
         className="flex flex-col min-h-[calc(100vh-8.75rem)] lg:h-[calc(100vh-8.75rem)] space-y-3 min-w-0"
       >
       {/* Top Header & Tab Bar */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-border pb-2 px-1">
         <div className="flex items-center gap-1.5 overflow-x-auto min-w-0 flex-1">
           <TabsList className="h-auto bg-transparent border-0 p-0 gap-1.5">
-            {tabs.map((t) => (
-              <div
-                key={t.id}
-                role="presentation"
-                className={`flex items-center rounded-t-md border border-b-0 transition-colors shrink-0 ${
-                  t.id === activeTabId
-                    ? "bg-card text-foreground border-border shadow-sm"
-                    : "bg-muted/40 text-muted-foreground border-transparent hover:bg-muted/70"
-                }`}
-              >
-                <TabsTrigger
-                  value={t.id}
-                  className="gap-2 px-3 py-1.5 text-xs font-medium rounded-none rounded-tl-md border-0 shadow-none bg-transparent hover:bg-transparent text-inherit"
+            {orderedTabs.map((t) => {
+              const isActive = t.id === activeTab.id;
+              const isEditing = editingTabId === t.id;
+              return (
+                <div
+                  key={t.id}
+                  role="presentation"
+                  className={`flex items-center gap-1 rounded-t-md border border-b-0 transition-colors shrink-0 ${
+                    isActive
+                      ? "bg-card text-foreground border-border shadow-sm"
+                      : "bg-muted/40 text-muted-foreground border-transparent hover:bg-muted/70"
+                  }`}
                 >
-                  <Terminal className="h-3 w-3 text-primary" aria-hidden="true" />
-                  <span>{t.title}</span>
-                  {t.isPinned && <Pin className="h-2.5 w-2.5 text-primary" aria-hidden="true" />}
-                </TabsTrigger>
-                {tabs.length > 1 && (
-                  <IconButton
-                    label={`Close ${t.title}`}
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => handleCloseTab(t.id)}
-                    className="h-auto w-auto text-muted-foreground hover:text-destructive p-1 mr-1 rounded"
-                  >
-                    <X className="h-3 w-3" />
-                  </IconButton>
-                )}
-              </div>
-            ))}
+                  {isEditing ? (
+                    <div className="flex items-center gap-1.5 px-2.5 py-1">
+                      {t.isPinned ? (
+                        <Pin className="h-3 w-3 text-primary shrink-0" aria-label="Pinned tab" />
+                      ) : (
+                        <Terminal className="h-3 w-3 text-primary shrink-0" aria-hidden="true" />
+                      )}
+                      <input
+                        aria-label="Rename tab"
+                        value={editingTitle}
+                        onChange={(e) => setEditingTitle(e.target.value)}
+                        onClick={(e) => e.stopPropagation()}
+                        onBlur={commitRename}
+                        onKeyDown={(e) => {
+                          e.stopPropagation();
+                          if (e.key === "Enter") {
+                            commitRename();
+                          } else if (e.key === "Escape") {
+                            cancelRename();
+                          }
+                        }}
+                        autoFocus
+                        className="w-28 bg-background border border-primary/50 rounded px-1.5 py-0.5 text-xs text-foreground outline-none"
+                      />
+                    </div>
+                  ) : (
+                    <TabsTrigger
+                      value={t.id}
+                      className="gap-1.5 pl-2.5 pr-1.5 py-1.5 text-xs font-medium rounded-none rounded-tl-md border-0 shadow-none bg-transparent hover:bg-transparent text-inherit"
+                    >
+                      {t.isPinned ? (
+                        <Pin className="h-3 w-3 text-primary shrink-0" aria-label="Pinned tab" />
+                      ) : (
+                        <Terminal className="h-3 w-3 text-primary shrink-0" aria-hidden="true" />
+                      )}
+                      <span
+                        onDoubleClick={(e) => {
+                          e.stopPropagation();
+                          startRenamingTab(t);
+                        }}
+                        title="Double-click to rename"
+                        className="max-w-[140px] truncate select-none"
+                      >
+                        {t.title}
+                      </span>
+                    </TabsTrigger>
+                  )}
+
+                  <DropdownMenu>
+                    <DropdownMenuTrigger
+                      aria-label={`Tab options for ${t.title}`}
+                      onClick={(e) => e.stopPropagation()}
+                      className="p-0.5 mr-0.5 rounded text-muted-foreground hover:text-foreground hover:bg-muted/80 transition-colors"
+                    >
+                      <MoreHorizontal className="h-3 w-3" aria-hidden="true" />
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="start" className="w-36 text-xs">
+                      <DropdownMenuItem
+                        className="text-xs"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          startRenamingTab(t);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.stopPropagation();
+                            startRenamingTab(t);
+                          }
+                        }}
+                      >
+                        Rename tab
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        className="text-xs"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          pinTab(t.id);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.stopPropagation();
+                            pinTab(t.id);
+                          }
+                        }}
+                      >
+                        {t.isPinned ? "Unpin tab" : "Pin tab"}
+                      </DropdownMenuItem>
+                      {!t.isPinned && tabs.length > 1 && (
+                        <>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem
+                            className="text-xs text-destructive hover:text-destructive focus-visible:text-destructive"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleCloseTab(t.id);
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" || e.key === " ") {
+                                e.stopPropagation();
+                                handleCloseTab(t.id);
+                              }
+                            }}
+                          >
+                            Close tab
+                          </DropdownMenuItem>
+                        </>
+                      )}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+
+                  {tabs.length > 1 && !t.isPinned && (
+                    <IconButton
+                      label={`Close ${t.title}`}
+                      variant="ghost"
+                      size="sm"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleCloseTab(t.id);
+                      }}
+                      className="h-auto w-auto text-muted-foreground hover:text-destructive p-0.5 mr-1 rounded"
+                    >
+                      <X className="h-3 w-3" />
+                    </IconButton>
+                  )}
+                </div>
+              );
+            })}
           </TabsList>
 
           <Button
@@ -759,7 +1104,9 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
           <TimeRangePicker value={timeRange} onChange={handleTimeRangeChange} />
 
           <AutoRefreshControl
-            onRefresh={refetchQuery}
+            onRefresh={() => {
+              handleExecute();
+            }}
             isRefreshing={isFetching}
           />
         </div>
@@ -767,7 +1114,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
 
       {/* Query Input Section (Monaco or Visual Builder) */}
       <TabsContent
-        value={activeTabId}
+        value={activeTab.id}
         className="mt-0 flex-1 flex flex-col space-y-3 overflow-hidden"
       >
       {isVisualMode ? (
@@ -783,14 +1130,14 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
       ) : (
         <ExploreQueryEditor
           ref={editorHandleRef}
-          tabId={activeTabId}
+          tabId={activeTab.id}
           storeQuery={activeQuery}
-          activeDatabaseConnection={activeDatabaseConnection}
+          activeDatabaseConnection={activeConnection}
           databaseConnections={databaseConnections}
-          onDatabaseConnectionChange={setActiveDatabaseConnection}
+          onDatabaseConnectionChange={handleConnectionChange}
           onPersistDraft={updateActiveTabQuery}
           onExecute={handleExecute}
-          onCancel={cancelQuery}
+          onCancel={handleCancel}
           onEditorMount={handleEditorDidMount}
           onDraftEdit={handleDraftEdit}
           getCustomAttributes={getCustomAttributes}
@@ -800,6 +1147,39 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
           durationMs={durationMs}
           rowCount={rows.length}
         />
+      )}
+
+      {/* Inline Stale-Result Notice */}
+      {isStale && (
+        <div
+          role="status"
+          className="flex items-center justify-between gap-3 px-3 py-1.5 rounded-md bg-amber-500/10 border border-amber-500/30 text-amber-700 dark:text-amber-200 text-xs flex-shrink-0"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <AlertTriangle className="h-3.5 w-3.5 text-amber-500 dark:text-amber-400 shrink-0" />
+            <span className="truncate">
+              {queryChanged
+                ? "Query edited since last run."
+                : "Connection changed since last run."}{" "}
+              {activeRuntime.error
+                ? `Showing error from previous run${
+                    activeRuntime.durationMs !== undefined ? ` (${activeRuntime.durationMs}ms)` : ""
+                  }.`
+                : `Showing results from previous run (${
+                    activeRuntime.durationMs !== undefined ? `${activeRuntime.durationMs}ms, ` : ""
+                  }${rows.length} rows).`}
+            </span>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => handleExecute()}
+            className="h-6 px-2.5 text-xs bg-amber-500/15 hover:bg-amber-500/25 border-amber-500/40 text-amber-800 dark:text-amber-200 shrink-0"
+          >
+            Re-run
+          </Button>
+        </div>
       )}
 
       {/* Diagnostics / Error Panel (LQL diagnostics and generic/network failures) */}
@@ -823,7 +1203,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
             isLoading={isLoading}
             isError={isError}
             errorMessage={errorMessage}
-            onRetry={retryQuery}
+            onRetry={handleRetry}
             pinnedFacets={pinnedFacets}
             onTogglePinFacet={togglePinFacet}
           />
@@ -911,7 +1291,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                         disabled={isDisabled}
                         aria-disabled={isDisabled}
                         onClick={() => {
-                          if (!isDisabled) setActiveView(key);
+                          if (!isDisabled) updateActiveTabView(key);
                         }}
                         className={`h-auto flex items-center gap-1.5 px-2.5 py-1 text-xs rounded font-medium transition-colors whitespace-nowrap ${
                           isDisabled
@@ -1026,12 +1406,12 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                       selectedEventId={selectedEvent ? String(selectedEvent.event_id || "") : undefined}
                       selectedEventKey={selectedEventKey}
                       selectedForDiff={diffEvents}
-                      onToggleDiffSelect={toggleDiffEvent}
-                      onClearDiff={clearDiffEvents}
+                      onToggleDiffSelect={handleToggleDiff}
+                      onClearDiff={handleClearDiff}
                       isLoading={isLoading}
                       isError={isError}
                       errorMessage={errorMessage}
-                      onRetry={retryQuery}
+                      onRetry={handleRetry}
                     />
                   )}
 
@@ -1116,7 +1496,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
         {isDesktopViewport && (
           <EventDetailDrawer
             event={selectedEvent}
-            open={drawerOpen}
+            open={drawerOpen && Boolean(selectedEvent)}
             onOpenChange={setDrawerOpen}
             mode="docked"
             currentIndex={selectedEventIndex >= 0 ? selectedEventIndex : undefined}
@@ -1127,7 +1507,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
             onGroupBy={handleGroupByFromFacet}
             onViewTrace={handleViewTrace}
             onReconstructCortex={handleReconstructCortex}
-            onAddToDiff={toggleDiffEvent}
+            onAddToDiff={handleToggleDiff}
             isSelectedForDiff={isSelectedForDiff(selectedEvent)}
           />
         )}
@@ -1149,7 +1529,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
             isLoading={isLoading}
             isError={isError}
             errorMessage={errorMessage}
-            onRetry={retryQuery}
+            onRetry={handleRetry}
             pinnedFacets={pinnedFacets}
             onTogglePinFacet={togglePinFacet}
             className="w-full border-r-0 bg-transparent"
@@ -1168,13 +1548,19 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
       <QueryHistoryDrawer
         open={historyOpen}
         onOpenChange={setHistoryOpen}
-        onSelectQuery={handleExecute}
+        onSelectQuery={(q, connection) => {
+          const targetConnection = connection ?? "";
+          updateActiveTabQuery(q);
+          updateActiveTabConnection(targetConnection);
+          editorHandleRef.current?.setDraft(q);
+          runTabQueryImperative(activeTab.id, q, targetConnection);
+        }}
       />
 
       {!isDesktopViewport && (
         <EventDetailDrawer
           event={selectedEvent}
-          open={drawerOpen}
+          open={drawerOpen && Boolean(selectedEvent)}
           onOpenChange={setDrawerOpen}
           mode="sheet"
           currentIndex={selectedEventIndex >= 0 ? selectedEventIndex : undefined}
@@ -1185,16 +1571,16 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
           onGroupBy={handleGroupByFromFacet}
           onViewTrace={handleViewTrace}
           onReconstructCortex={handleReconstructCortex}
-          onAddToDiff={toggleDiffEvent}
+          onAddToDiff={handleToggleDiff}
           isSelectedForDiff={isSelectedForDiff(selectedEvent)}
         />
       )}
 
       <EventDiffModal
         events={diffEvents}
-        open={diffModalOpen}
+        open={diffModalOpen && diffEvents.length >= 2}
         onOpenChange={setDiffModalOpen}
-        onClearDiff={clearDiffEvents}
+        onClearDiff={handleClearDiff}
       />
       <SaveQueryDialog
         open={saveDialogOpen}

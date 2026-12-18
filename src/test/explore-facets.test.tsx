@@ -4,8 +4,8 @@ import { act, cleanup, render, screen, fireEvent, within } from "@testing-librar
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 
-const { mockUseQueryEvents, mockToastSuccess, mockToastError } = vi.hoisted(() => ({
-  mockUseQueryEvents: vi.fn(),
+const { mockQueryLqlEvents, mockToastSuccess, mockToastError } = vi.hoisted(() => ({
+  mockQueryLqlEvents: vi.fn(),
   mockToastSuccess: vi.fn(),
   mockToastError: vi.fn(),
 }));
@@ -18,17 +18,17 @@ vi.mock("@monaco-editor/react", () => ({
 
 vi.mock("@/lib/api/events", () => ({
   listDatabaseConnections: vi.fn().mockResolvedValue([]),
+  queryLqlEvents: (...args: unknown[]) => mockQueryLqlEvents(...args),
+  LqlQueryError: class LqlQueryError extends Error {
+    diagnostics: Array<{ message: string }>;
+    constructor(message: string, diagnostics: Array<{ message: string }> = []) {
+      super(message);
+      this.diagnostics = diagnostics;
+    }
+  },
 }));
 
 vi.mock("@/lib/hooks", () => ({
-  queryEventsKey: (
-    scopeRevision: number,
-    query: string,
-    parameters: Record<string, unknown>,
-    limit: number,
-    connection?: string,
-  ) => ["scope", scopeRevision, "events", "lql", query, parameters, limit, connection],
-  useQueryEvents: (...args: unknown[]) => mockUseQueryEvents(...args),
   useCollectorSchema: () => ({ data: undefined, isLoading: false, isError: false, error: null }),
 }));
 
@@ -40,7 +40,7 @@ vi.mock("sonner", () => ({
 }));
 
 import ExplorePage from "@/pages/explore";
-import { useQueryStore } from "@/stores/query.store";
+import { EMPTY_TAB_RUNTIME, useQueryStore } from "@/stores/query.store";
 
 const SAMPLE_ROWS = [
   {
@@ -56,6 +56,8 @@ const SAMPLE_ROWS = [
   },
 ];
 
+const SAMPLE_COLUMNS = ["timestamp", "service", "level", "event"];
+
 describe("ExplorePage instant facet execution", () => {
   afterEach(() => {
     cleanup();
@@ -63,23 +65,24 @@ describe("ExplorePage instant facet execution", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    mockQueryLqlEvents.mockResolvedValue({
+      rows: SAMPLE_ROWS,
+      columns: SAMPLE_COLUMNS,
+      duration_ms: 18,
+    });
     useQueryStore.setState({
       tabs: [{ id: "tab-1", title: "Query 1", query: "from events | limit 100", isPinned: false }],
       activeTabId: "tab-1",
       history: [],
-    });
-    mockUseQueryEvents.mockReturnValue({
-      data: {
-        rows: SAMPLE_ROWS,
-        columns: ["timestamp", "service", "level", "event"],
-        duration_ms: 18,
+      tabRuntimes: {
+        "tab-1": {
+          ...EMPTY_TAB_RUNTIME,
+          submittedQuery: "from events | limit 100",
+          columns: SAMPLE_COLUMNS,
+          rows: SAMPLE_ROWS,
+          durationMs: 18,
+        },
       },
-      isLoading: false,
-      isFetching: false,
-      isSuccess: true,
-      isError: false,
-      error: null,
-      refetch: vi.fn(),
     });
   });
 
@@ -101,12 +104,12 @@ describe("ExplorePage instant facet execution", () => {
 
     const expectedQuery = 'from events | where service = "checkout" | limit 100';
     expect(useQueryStore.getState().getActiveQuery()).toBe(expectedQuery);
-    expect(mockUseQueryEvents).toHaveBeenLastCalledWith(
+    expect(mockQueryLqlEvents).toHaveBeenLastCalledWith(
       'from events | where timestamp >= ago(1h) | where service = "checkout" | limit 100',
       {},
       1000,
-      true,
       undefined,
+      expect.any(AbortSignal),
     );
 
     // Active filter chip should be visible
@@ -118,12 +121,12 @@ describe("ExplorePage instant facet execution", () => {
     fireEvent.click(removeChipBtn);
 
     expect(useQueryStore.getState().getActiveQuery()).toBe("from events | limit 100");
-    expect(mockUseQueryEvents).toHaveBeenLastCalledWith(
+    expect(mockQueryLqlEvents).toHaveBeenLastCalledWith(
       "from events | where timestamp >= ago(1h) | limit 100",
       {},
       1000,
-      true,
       undefined,
+      expect.any(AbortSignal),
     );
   });
 
@@ -133,6 +136,15 @@ describe("ExplorePage instant facet execution", () => {
       tabs: [{ id: "tab-1", title: "Query 1", query: initialAggQuery, isPinned: false }],
       activeTabId: "tab-1",
       history: [],
+      tabRuntimes: {
+        "tab-1": {
+          ...EMPTY_TAB_RUNTIME,
+          submittedQuery: initialAggQuery,
+          columns: SAMPLE_COLUMNS,
+          rows: SAMPLE_ROWS,
+          durationMs: 18,
+        },
+      },
     });
 
     const queryClient = new QueryClient();
@@ -150,12 +162,12 @@ describe("ExplorePage instant facet execution", () => {
 
     const replacedQuery = "from events | summarize count() by service | limit 50";
     expect(useQueryStore.getState().getActiveQuery()).toBe(replacedQuery);
-    expect(mockUseQueryEvents).toHaveBeenLastCalledWith(
+    expect(mockQueryLqlEvents).toHaveBeenLastCalledWith(
       "from events | where timestamp >= ago(1h) | summarize count() by service | limit 50",
       {},
       1000,
-      true,
       undefined,
+      expect.any(AbortSignal),
     );
 
     // Toast should offer an Undo action that restores the previous query
@@ -168,12 +180,12 @@ describe("ExplorePage instant facet execution", () => {
       toastOptions.action!.onClick();
     });
     expect(useQueryStore.getState().getActiveQuery()).toBe(initialAggQuery);
-    expect(mockUseQueryEvents).toHaveBeenLastCalledWith(
+    expect(mockQueryLqlEvents).toHaveBeenLastCalledWith(
       "from events | where timestamp >= ago(1h) | summarize count() by level | sort level asc | limit 50",
       {},
       1000,
-      true,
       undefined,
+      expect.any(AbortSignal),
     );
   });
 

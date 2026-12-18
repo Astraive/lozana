@@ -4,11 +4,13 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act } from "@testing-library/react";
 import OverviewPage from "@/pages/overview";
 import ExplorePage from "@/pages/explore";
 import TracesPage from "@/pages/traces";
 import ServicesPage from "@/pages/services";
 import IncidentsPage from "@/pages/incidents";
+import { EMPTY_TAB_RUNTIME, useQueryStore } from "@/stores/query.store";
 
 const mockUseCollectorHealth = vi.fn();
 const mockUseTopServices = vi.fn();
@@ -134,16 +136,25 @@ describe("Async status and alert regions across pages", () => {
   });
 
   it("ExplorePage exposes role=status for query metrics/loading and role=alert on query error", () => {
-    mockUseQueryEvents.mockReturnValue({
-      data: { rows: [{ event_id: "1" }], duration_ms: 25 },
-      isLoading: false,
-      isError: false,
-      error: null,
-      refetch: vi.fn(),
+    const activeTab = useQueryStore.getState().tabs[0];
+    useQueryStore.setState({
+      activeTabId: activeTab.id,
+      tabRuntimes: {
+        [activeTab.id]: {
+          ...EMPTY_TAB_RUNTIME,
+          submittedQuery: activeTab.query,
+          submittedConnection: "",
+          isLoading: false,
+          columns: ["event_id"],
+          rows: [{ event_id: "1" }],
+          durationMs: 25,
+          error: null,
+        },
+      },
     });
 
     const queryClient = new QueryClient();
-    const { rerender } = render(
+    render(
       <QueryClientProvider client={queryClient}>
         <MemoryRouter initialEntries={["/explore"]}>
           <ExplorePage />
@@ -157,21 +168,23 @@ describe("Async status and alert regions across pages", () => {
     );
     expect(metricsStatus).toBeDefined();
 
-    mockUseQueryEvents.mockReturnValue({
-      data: undefined,
-      isLoading: false,
-      isError: true,
-      error: new Error("Query timed out"),
-      refetch: vi.fn(),
+    act(() => {
+      useQueryStore.setState({
+        tabRuntimes: {
+          [activeTab.id]: {
+            ...EMPTY_TAB_RUNTIME,
+            submittedQuery: activeTab.query,
+            submittedConnection: "",
+            isLoading: false,
+            columns: [],
+            rows: [],
+            error: new Error("Query timed out"),
+          },
+        },
+      });
     });
-    rerender(
-      <QueryClientProvider client={queryClient}>
-        <MemoryRouter initialEntries={["/explore"]}>
-          <ExplorePage />
-        </MemoryRouter>
-      </QueryClientProvider>
-    );
     expect(screen.getByRole("alert").textContent).toContain("Query timed out");
+    useQueryStore.setState({ tabRuntimes: {} });
   });
 
   it("TracesPage exposes role=status while loading and role=alert on trace error", () => {
