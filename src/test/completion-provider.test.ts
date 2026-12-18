@@ -155,14 +155,18 @@ describe("LQL completion provider registration", () => {
 
     registerLqlCompletionProvider(monaco);
 
+    const query = "from events | where ";
     const model = {
-      getWordUntilPosition: () => ({ word: "", startColumn: 1, endColumn: 1 }),
-      getWordAtPosition: () => ({ word: "", startColumn: 1, endColumn: 1 }),
+      getValueInRange: () => query,
+      getLineContent: () => query,
+      getWordUntilPosition: () => ({ word: "", startColumn: query.length + 1, endColumn: query.length + 1 }),
+      getWordAtPosition: () => ({ word: "", startColumn: query.length + 1, endColumn: query.length + 1 }),
     } as unknown as MonacoType.editor.ITextModel;
+    const position = { lineNumber: 1, column: query.length + 1 } as MonacoType.Position;
 
     const result = await getCompletionProvider().provideCompletionItems(
       model,
-      { lineNumber: 1, column: 1 } as MonacoType.Position,
+      position,
       {} as MonacoType.languages.CompletionContext,
       {} as MonacoType.CancellationToken
     );

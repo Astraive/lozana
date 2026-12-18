@@ -6,9 +6,11 @@ import { listDatabaseConnections } from "@/lib/api/events";
 import { useExploreController } from "@/lib/use-explore-controller";
 import { getExploreRowKey, type ExploreRow } from "@/lib/explore-state";
 import { isAbortError } from "@/lib/api/errors";
+import { useCollectorSchema } from "@/lib/hooks";
 import { useQueryStore } from "@/stores/query.store";
 import type { ExploreViewMode } from "@/stores/saved-queries.store";
 import { useAppStore } from "@/stores/app.store";
+import { mergeCustomAttributes } from "@/lib/lql/completion-context";
 import {
   analyzeQueryResultSchema,
   buildExploreBarData,
@@ -21,7 +23,6 @@ import {
   type ExploreViewKey,
 } from "@/lib/explore-schema";
 import { initializeLqlMonaco } from "@/lib/lql/setup";
-import { extractCustomAttributes } from "@/lib/lql/completion-provider";
 import {
   LQL_MARKER_OWNER,
   computeLeadingTrimByteOffset,
@@ -123,6 +124,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const navigate = useNavigate();
   const location = useLocation();
   const activeDatabaseConnection = useAppStore((s) => s.activeDatabaseConnection);
+  const queryScopeRevision = useAppStore((s) => s.queryScopeRevision);
   const setActiveDatabaseConnection = useAppStore((s) => s.setActiveDatabaseConnection);
   const collectorUrl = useAppStore((s) => s.collectorUrl);
   const apiKey = useAppStore((s) => s.apiKey);
@@ -137,6 +139,9 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const tabExecution = useQueryStore((s) => s.tabExecution);
   const tabVisualState = useQueryStore((s) => s.tabVisualState);
   const pinnedFacets = useQueryStore((s) => s.pinnedFacets);
+  const cachedAttributes = useQueryStore((s) =>
+    s.cachedAttributesRevision === queryScopeRevision ? s.cachedAttributes : undefined
+  );
   const addTab = useQueryStore((s) => s.addTab);
   const closeTab = useQueryStore((s) => s.closeTab);
   const setActiveTabId = useQueryStore((s) => s.setActiveTabId);
@@ -227,6 +232,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     [setTimeRange, setSearchParams],
   );
 
+
   const clearEditorMarkers = useCallback(() => {
     const monaco = monacoRef.current;
     const model = editorRef.current?.getModel?.();
@@ -297,13 +303,6 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     isSelectedForDiff,
   } = controller;
 
-  // Extract valid dynamic attrs.* keys from the active tab's loaded events
-  const customAttributes = useMemo(() => extractCustomAttributes(rows), [rows]);
-  const customAttributesRef = useRef<string[]>(customAttributes);
-  useEffect(() => {
-    customAttributesRef.current = customAttributes;
-  }, [customAttributes]);
-
   // Execute query handler — always forces a fresh /lql/query request for the active tab
   const handleExecute = useCallback(
     (explicitQuery?: string) => {
@@ -348,15 +347,33 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, []);
+
+  const collectorSchema = useCollectorSchema(activeDatabaseConnection || undefined);
+  const availableCustomAttributes = useMemo(
+    () =>
+      mergeCustomAttributes(
+        [...(collectorSchema.data?.custom_attributes ?? []), ...(cachedAttributes ?? [])],
+        rows,
+      ),
+    [collectorSchema.data?.custom_attributes, cachedAttributes, rows],
+  );
+  const getCustomAttributes = useCallback(
+    () =>
+      useAppStore.getState().queryScopeRevision === queryScopeRevision
+        ? availableCustomAttributes
+        : [],
+    [availableCustomAttributes, queryScopeRevision],
+  );
+  const getCustomAttributesRef = useRef(getCustomAttributes);
+  useEffect(() => {
+    getCustomAttributesRef.current = getCustomAttributes;
+  }, [getCustomAttributes]);
+
   // Monaco Editor Mount
   const handleEditorDidMount: OnMount = useCallback((editor, monaco) => {
     editorRef.current = editor;
     monacoRef.current = monaco;
-    initializeLqlMonaco(monaco, () =>
-      customAttributesRef.current.length > 0
-        ? customAttributesRef.current
-        : useQueryStore.getState().cachedAttributes
-    );
+    initializeLqlMonaco(monaco, () => getCustomAttributesRef.current());
     setEditorReady(true);
 
     // Keyboard shortcut: Ctrl+S or Cmd+S to save query
@@ -856,7 +873,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
           initialQuery={activeQuery}
           savedState={tabVisualState[resolvedTabId]}
           onStateChange={(state) => setTabVisualState(resolvedTabId, state)}
-          availableCustomAttributes={customAttributes}
+          availableCustomAttributes={availableCustomAttributes}
           onApply={(lql) => {
             setTabVisualMode(resolvedTabId, false);
             handleExecute(lql);
@@ -876,6 +893,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
           onCancel={cancelQuery}
           onEditorMount={handleEditorDidMount}
           onDraftEdit={handleDraftEdit}
+          getCustomAttributes={getCustomAttributes}
           isLoading={isLoading}
           isFetching={isFetching}
           status={status}

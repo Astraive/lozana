@@ -63,6 +63,12 @@ vi.mock("@/lib/hooks", () => ({
     error: null,
     data: { rows: [{ bin: "2026-01-01T00:00:00Z", event_count: 100 }] },
   }),
+  useCollectorSchema: () => ({
+    isLoading: false,
+    isError: false,
+    error: null,
+    data: undefined,
+  }),
   useQueryEvents: () => MOCK_QUERY_RESULT,
   useTraceEvents: (traceId: string) => ({
     isLoading: false,

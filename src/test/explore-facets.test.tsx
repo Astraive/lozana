@@ -25,6 +25,19 @@ vi.mock("@/lib/api/events", async (importOriginal) => {
   };
 });
 
+vi.mock("@/lib/hooks", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/hooks")>();
+  return {
+    ...actual,
+    useCollectorSchema: () => ({
+      data: undefined,
+      isLoading: false,
+      isError: false,
+      error: null,
+    }),
+  };
+});
+
 vi.mock("sonner", () => ({
   toast: {
     success: mockToastSuccess,

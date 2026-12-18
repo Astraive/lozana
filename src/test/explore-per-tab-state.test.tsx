@@ -24,6 +24,20 @@ vi.mock("@/lib/api/events", async (importOriginal) => {
   };
 });
 
+vi.mock("@/lib/hooks", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/hooks")>();
+  return {
+    ...actual,
+    useCollectorSchema: () => ({
+      data: undefined,
+      isLoading: false,
+      isSuccess: false,
+      isError: false,
+      error: null,
+    }),
+  };
+});
+
 // Lightweight Monaco mock that fires onMount with a stub editor + monaco object
 let lastRegisteredCompletionProvider: {
   provideCompletionItems: (model: unknown, position: unknown) => { suggestions: Array<{ label: string }> };

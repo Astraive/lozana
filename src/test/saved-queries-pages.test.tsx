@@ -22,6 +22,12 @@ vi.mock("@/lib/api/events", () => ({
     rows: [],
     duration_ms: 4,
   }),
+  useCollectorSchema: () => ({
+    data: undefined,
+    isLoading: false,
+    isError: false,
+    error: null,
+  }),
 }));
 
 vi.mock("@monaco-editor/react", () => ({

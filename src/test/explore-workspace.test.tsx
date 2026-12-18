@@ -1,13 +1,21 @@
 // @vitest-environment jsdom
+import type { ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import ExplorePage from "@/pages/explore";
 import { DEFAULT_PINNED_FACETS, useQueryStore } from "@/stores/query.store";
+import { useAppStore } from "@/stores/app.store";
+
+const completionInputs = vi.hoisted(() => ({
+  editor: undefined as (() => string[]) | undefined,
+  visual: [] as string[],
+}));
 
 const mockQueryLqlEvents = vi.fn();
 const mockSetValue = vi.fn();
+const mockUseCollectorSchema = vi.fn();
 
 vi.mock("@/lib/api/events", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api/events")>();
@@ -15,6 +23,36 @@ vi.mock("@/lib/api/events", async (importOriginal) => {
     ...actual,
     listDatabaseConnections: vi.fn().mockResolvedValue([]),
     queryLqlEvents: (...args: unknown[]) => mockQueryLqlEvents(...args),
+  };
+});
+
+vi.mock("@/lib/hooks", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/hooks")>();
+  return {
+    ...actual,
+    useCollectorSchema: () => mockUseCollectorSchema(),
+  };
+});
+
+vi.mock("@/components/lql/ExploreQueryEditor", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/components/lql/ExploreQueryEditor")>();
+  return {
+    ...actual,
+    ExploreQueryEditor: (props: ComponentProps<typeof actual.ExploreQueryEditor>) => {
+      completionInputs.editor = props.getCustomAttributes;
+      return <actual.ExploreQueryEditor {...props} />;
+    },
+  };
+});
+
+vi.mock("@/components/lql/VisualQueryBuilder", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/components/lql/VisualQueryBuilder")>();
+  return {
+    ...actual,
+    VisualQueryBuilder: (props: ComponentProps<typeof actual.VisualQueryBuilder>) => {
+      completionInputs.visual = props.availableCustomAttributes ?? [];
+      return <actual.VisualQueryBuilder {...props} />;
+    },
   };
 });
 
@@ -92,6 +130,9 @@ describe("ExploreWorkspace stage-aware rewriter & docked inspector", () => {
       tabVisualState: {},
     });
 
+    mockUseCollectorSchema.mockReturnValue({ data: undefined });
+    completionInputs.editor = undefined;
+    completionInputs.visual = [];
     mockQueryLqlEvents.mockResolvedValue({
       columns: ["timestamp", "service", "level", "event", "duration_ms", "status_code", "route"],
       rows: sampleRows,
@@ -140,6 +181,65 @@ describe("ExploreWorkspace stage-aware rewriter & docked inspector", () => {
         expect.any(AbortSignal),
       );
     });
+  });
+
+  it("never carries synthetic completion names across Collector query scopes", async () => {
+    const original = useAppStore.getState();
+    try {
+      const scopeA = "synthetic-completion-a";
+      const scopeB = "synthetic-completion-b";
+      original.setActiveDatabaseConnection(scopeA);
+      mockQueryLqlEvents.mockResolvedValueOnce({
+        rows: [{ attrs: { synthetic_scope_a: true } }],
+        columns: [],
+        duration_ms: 1,
+      });
+      mockUseCollectorSchema.mockReturnValue({ data: { custom_attributes: ["attrs.synthetic_schema_a"] } });
+      renderExplore();
+
+      await waitFor(() => {
+        expect(completionInputs.editor?.()).toEqual([
+          "attrs.synthetic_schema_a",
+          "attrs.synthetic_scope_a",
+        ]);
+      });
+      const oldGetter = completionInputs.editor;
+
+      mockQueryLqlEvents.mockImplementationOnce(() => new Promise(() => {}));
+      mockUseCollectorSchema.mockReturnValue({ data: undefined });
+      act(() => {
+        original.setActiveDatabaseConnection(scopeB);
+        expect(oldGetter?.()).toEqual([]);
+      });
+      expect(completionInputs.editor?.()).toEqual([]);
+
+      mockQueryLqlEvents.mockResolvedValueOnce({
+        rows: [{ attrs: { synthetic_scope_b: true } }],
+        columns: [],
+        duration_ms: 1,
+      });
+      mockUseCollectorSchema.mockReturnValue({ data: { custom_attributes: ["attrs.synthetic_schema_b"] } });
+      act(() => {
+        void useQueryStore.getState().executeTabQuery("tab-1", "from events | limit 100", scopeB);
+      });
+      await waitFor(() => {
+        expect(completionInputs.editor?.()).toEqual([
+          "attrs.synthetic_schema_b",
+          "attrs.synthetic_scope_b",
+        ]);
+      });
+
+      fireEvent.click(screen.getByRole("button", { name: "Visual Builder" }));
+      expect(completionInputs.visual).toEqual(["attrs.synthetic_schema_b", "attrs.synthetic_scope_b"]);
+
+      mockQueryLqlEvents.mockImplementationOnce(() => new Promise(() => {}));
+      mockUseCollectorSchema.mockReturnValue({ data: undefined });
+      act(() => original.setActiveDatabaseConnection(scopeA));
+      expect(completionInputs.visual).toEqual([]);
+    } finally {
+      cleanup();
+      original.setActiveDatabaseConnection(original.activeDatabaseConnection);
+    }
   });
 
   it("pins and unpins facets via query store", async () => {

@@ -338,8 +338,24 @@ export async function getCollectorReady(signal?: AbortSignal): Promise<Collector
   }
 }
 
-export async function getCollectorSchema(signal?: AbortSignal): Promise<CollectorSchema> {
-  const raw = await fetchJSON<RawCollectorSchema>("/schema", signal ? { signal } : undefined);
+export async function getCollectorSchema(
+  connection?: string,
+  signal?: AbortSignal
+): Promise<CollectorSchema>;
+export async function getCollectorSchema(signal?: AbortSignal): Promise<CollectorSchema>;
+export async function getCollectorSchema(
+  connectionOrSignal?: string | AbortSignal,
+  maybeSignal?: AbortSignal
+): Promise<CollectorSchema> {
+  const connection = typeof connectionOrSignal === "string" ? connectionOrSignal : undefined;
+  const signal =
+    typeof connectionOrSignal === "string" || connectionOrSignal === undefined
+      ? maybeSignal
+      : connectionOrSignal;
+  const path = connection
+    ? `/schema/fields?connection=${encodeURIComponent(connection)}`
+    : "/schema/fields";
+  const raw = await fetchJSON<RawCollectorSchema>(path, signal ? { signal } : undefined);
   return normalizeCollectorSchema(raw);
 }
 
