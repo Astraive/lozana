@@ -2,9 +2,11 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useState,
   type ReactNode,
 } from "react";
+import { isCommandPaletteShortcut } from "@/lib/ui-utils";
 
 interface CommandMenuContextValue {
   open: boolean;
@@ -26,6 +28,17 @@ export function CommandMenuProvider({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const openMenu = useCallback(() => setOpen(true), []);
   const toggleMenu = useCallback(() => setOpen((value) => !value), []);
+
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if (isCommandPaletteShortcut(e)) {
+        e.preventDefault();
+        toggleMenu();
+      }
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [toggleMenu]);
 
   return (
     <CommandMenuContext.Provider value={{ open, setOpen, openMenu, toggleMenu }}>

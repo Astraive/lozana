@@ -417,8 +417,13 @@ describe("Page heading outlines and dynamic titles", () => {
 
     for (const label of ["Time Series", "Bar", "Pie"]) {
       fireEvent.click(screen.getByRole("button", { name: label }));
+      await waitFor(
+        () => {
+          expect(container.querySelector("h2")).not.toBeNull();
+        },
+        { timeout: 5000 },
+      );
       assertValidHeadingOutline(container);
-      expect(container.querySelector("h2")).not.toBeNull();
     }
 
     fireEvent.click(screen.getByRole("button", { name: /Visual Builder/i }));
