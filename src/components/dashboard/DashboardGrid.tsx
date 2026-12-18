@@ -1,13 +1,18 @@
-import { useCallback, useState, type DragEvent } from "react";
+import { lazy, Suspense, useCallback, useState, type DragEvent } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useDashboardStore } from "@/stores/dashboard.store";
 import { PanelRenderer } from "@/components/panels/PanelRenderer";
 import { PanelLayoutProvider } from "@/components/panels/PanelLayoutContext";
-import { PanelEditorModal } from "./PanelEditorModal";
 import { Button } from "@/components/ui/button";
 import { Plus, LayoutGrid } from "lucide-react";
 import type { Dashboard, Panel } from "@/types/dashboard";
 import { createDraftPanel } from "./new-panel";
+
+const PanelEditorModal = lazy(() =>
+  import("./PanelEditorModal").then((mod) => ({
+    default: mod.PanelEditorModal,
+  }))
+);
 
 interface DashboardGridProps {
   dashboard: Dashboard;
@@ -210,18 +215,22 @@ export function DashboardGrid({ dashboard, onEditPanel }: DashboardGridProps) {
       )}
 
       {/* Panel Editor Modal */}
-      <PanelEditorModal
-        panel={editingPanel}
-        open={editorModalOpen}
-        onOpenChange={(open) => {
-          setEditorModalOpen(open);
-          if (!open) {
-            setIsCreatingDraft(false);
-            setEditingPanel(null);
-          }
-        }}
-        onSave={handleSavePanel}
-      />
+      {editorModalOpen && (
+        <Suspense fallback={null}>
+          <PanelEditorModal
+            panel={editingPanel}
+            open={editorModalOpen}
+            onOpenChange={(open) => {
+              setEditorModalOpen(open);
+              if (!open) {
+                setIsCreatingDraft(false);
+                setEditingPanel(null);
+              }
+            }}
+            onSave={handleSavePanel}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }
