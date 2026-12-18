@@ -19,9 +19,9 @@ import { VariableBar } from "@/components/dashboard/VariableBar";
 import { createDraftPanel } from "@/components/dashboard/new-panel";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { FormField } from "@/components/ui/form-field";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
-import { FormField } from "@/components/ui/form-field";
 import {
   Dialog,
   DialogContent,
@@ -261,6 +261,7 @@ export default function DashboardsPage() {
           {/* Active Dashboard Switcher Dropdown */}
           <DropdownMenu>
             <DropdownMenuTrigger
+              // eslint-disable-next-line jsx-a11y/control-has-associated-label -- Base UI render prop receives text children from DropdownMenuTrigger
               render={<Button variant="outline" size="sm" className="h-9 gap-2 text-sm font-semibold" />}
             >
               <span className="truncate max-w-[200px]">{activeDashboard?.title || "Dashboards"}</span>
@@ -349,6 +350,7 @@ export default function DashboardsPage() {
           </Button>
           <DropdownMenu>
             <DropdownMenuTrigger
+              // eslint-disable-next-line jsx-a11y/control-has-associated-label -- Base UI render prop receives text children from DropdownMenuTrigger
               render={<Button variant="outline" size="sm" className="h-8 text-xs gap-1" />}
             >
               Actions <ChevronDown className="h-3 w-3 opacity-60" />
@@ -418,7 +420,7 @@ export default function DashboardsPage() {
               error={titleError}
               required
               className="space-y-1"
-              labelClassName="font-semibold"
+              labelClassName="text-xs font-semibold text-muted-foreground uppercase"
             >
               <Input
                 value={newTitle}
@@ -433,7 +435,7 @@ export default function DashboardsPage() {
             <FormField
               label="Description"
               className="space-y-1"
-              labelClassName="font-semibold"
+              labelClassName="text-xs font-semibold text-muted-foreground uppercase"
             >
               <Input
                 value={newDescription}

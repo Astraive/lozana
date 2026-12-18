@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen, fireEvent } from "@testing-library/react";
+import { act, cleanup, render, screen, fireEvent, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 
@@ -174,5 +174,47 @@ describe("ExplorePage instant facet execution", () => {
       true,
       undefined,
     );
+  });
+
+  it("uses action names without a pressed state when switching editor modes", () => {
+    const queryClient = new QueryClient();
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/explore"]}>
+          <ExplorePage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    const openBuilder = screen.getByRole("button", { name: "Visual Builder" });
+    expect(openBuilder.getAttribute("aria-pressed")).toBeNull();
+    fireEvent.click(openBuilder);
+
+    const returnToMonaco = screen.getByRole("button", { name: "Monaco Mode" });
+    expect(returnToMonaco.getAttribute("aria-pressed")).toBeNull();
+    fireEvent.click(returnToMonaco);
+    expect(screen.getByRole("button", { name: "Visual Builder" })).toBeTruthy();
+  });
+
+  it("reports the active result view through each button's pressed state only", () => {
+    const queryClient = new QueryClient();
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/explore"]}>
+          <ExplorePage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    const resultViews = screen.getByRole("group", { name: "Result view" });
+    const table = within(resultViews).getByRole("button", { name: "Table" });
+    const json = within(resultViews).getByRole("button", { name: "JSON" });
+    expect(table.getAttribute("aria-pressed")).toBe("true");
+    expect(json.getAttribute("aria-pressed")).toBe("false");
+    expect(table.getAttribute("aria-selected")).toBeNull();
+    expect(json.getAttribute("aria-selected")).toBeNull();
+    fireEvent.click(json);
+    expect(table.getAttribute("aria-pressed")).toBe("false");
+    expect(json.getAttribute("aria-pressed")).toBe("true");
   });
 });
