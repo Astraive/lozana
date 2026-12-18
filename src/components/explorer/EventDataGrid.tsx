@@ -468,6 +468,17 @@ export function EventDataGrid({
     );
   };
 
+  const getFilterableScalarValue = (col: string, val: unknown): string | null => {
+    if (!onFilterByValue || !isLqlIdentifier(col)) return null;
+    if (val === undefined || val === null || typeof val === "object") return null;
+    if (col === "status_code" || col === "http_status") {
+      const code = Number(val);
+      if (Number.isNaN(code) || code === 0) return null;
+    }
+    const str = String(val);
+    return str.trim() === "" ? null : str;
+  };
+
   const copyCellValue = (value: string) => {
     void writeTextWithFeedback(value, value, navigator.clipboard, {
       onSuccess: () => toast.success("Value copied to clipboard"),
@@ -568,25 +579,30 @@ export function EventDataGrid({
 
     if (col === "level") {
       const level = String(val).toLowerCase();
-      let colorClass = "bg-muted text-muted-foreground";
-      if (level === "error" || level === "fatal") colorClass = "bg-red-500/15 text-red-400 border-red-500/30";
-      else if (level === "warn") colorClass = "bg-amber-500/15 text-amber-400 border-amber-500/30";
-      else if (level === "info") colorClass = "bg-blue-500/15 text-blue-400 border-blue-500/30";
-      else if (level === "debug") colorClass = "bg-purple-500/15 text-purple-400 border-purple-500/30";
+      const variant =
+        level === "error" || level === "fatal"
+          ? "error"
+          : level === "warn"
+          ? "warning"
+          : level === "info"
+          ? "info"
+          : level === "debug"
+          ? "accent"
+          : "secondary";
 
       return wrapFilterableCell(
         col,
         String(val),
-        <Badge variant="outline" className={`font-mono text-[10px] uppercase px-1.5 py-0 ${colorClass}`}>
+        <Badge variant={variant} className="font-mono text-[10px] uppercase px-1.5 py-0">
           {level}
         </Badge>,
       );
     }
 
     if ((col === "duration_ms" || col.endsWith("_duration_ms")) && typeof val === "number") {
-      let colorClass = "text-emerald-400";
-      if (val >= 1000) colorClass = "text-red-400 font-semibold";
-      else if (val >= 300) colorClass = "text-amber-400";
+      let colorClass = "text-status-success";
+      if (val >= 1000) colorClass = "text-status-error font-semibold";
+      else if (val >= 300) colorClass = "text-status-warning";
 
       const formatted =
         val < 10 ? val.toFixed(2) : Number.isInteger(val) ? val.toFixed(0) : val.toFixed(1);
@@ -603,15 +619,19 @@ export function EventDataGrid({
     if (col === "status_code" || col === "http.status_code" || col === "http_status") {
       const code = Number(val);
       if (isNaN(code) || code === 0) return <span className="text-muted-foreground/40">—</span>;
-      let badgeClass = "bg-emerald-500/15 text-emerald-400 border-emerald-500/30";
-      if (code >= 500) badgeClass = "bg-red-500/15 text-red-400 border-red-500/30";
-      else if (code >= 400) badgeClass = "bg-amber-500/15 text-amber-400 border-amber-500/30";
-      else if (code >= 300) badgeClass = "bg-blue-500/15 text-blue-400 border-blue-500/30";
+      const variant =
+        code >= 500
+          ? "error"
+          : code >= 400
+          ? "warning"
+          : code >= 300
+          ? "info"
+          : "success";
 
       return wrapFilterableCell(
         col,
         String(code),
-        <Badge variant="outline" className={`font-mono text-[10px] px-1.5 py-0 ${badgeClass}`}>
+        <Badge variant={variant} className="font-mono text-[10px] px-1.5 py-0">
           {code}
         </Badge>,
       );
@@ -679,7 +699,7 @@ export function EventDataGrid({
             Data Grid ({events.length} rows)
           </span>
           {selectedForDiff.length > 0 && (
-            <Badge variant="secondary" className="text-xs gap-1 bg-purple-500/15 text-purple-400 border border-purple-500/30">
+            <Badge variant="accent" className="text-xs gap-1">
               <Split className="h-3 w-3" />
               {selectedForDiff.length} selected for Diff
             </Badge>
@@ -850,7 +870,7 @@ export function EventDataGrid({
                       }}
                       className={`h-9 cursor-pointer transition-colors border-b border-border/40 focus:outline-none focus:ring-1 focus:ring-inset focus:ring-primary focus:bg-primary/10 ${
                         isSelected
-                          ? "bg-primary/10 hover:bg-primary/15"
+                          ? "bg-primary/15 border-l-2 border-l-primary hover:bg-primary/20"
                           : isDiffSelected
                           ? "bg-purple-500/10 hover:bg-purple-500/15"
                           : "hover:bg-accent/40"
@@ -868,11 +888,47 @@ export function EventDataGrid({
                         </TableCell>
                       )}
 
-                      {visibleColumns.map((col) => (
-                        <TableCell key={col} className="py-1.5 px-3">
-                          {renderCellContent(col, (evt as Record<string, unknown>)[col])}
-                        </TableCell>
-                      ))}
+                      {visibleColumns.map((col) => {
+                        const rawValue = (evt as Record<string, unknown>)[col];
+                        const filterValue = getFilterableScalarValue(col, rawValue);
+                        return (
+                          <TableCell key={col} className="py-1.5 px-3 group/cell">
+                            <div className="inline-flex items-center gap-1.5 max-w-full">
+                              <div className="min-w-0">
+                                {renderCellContent(col, rawValue)}
+                              </div>
+                              {filterValue !== null && onFilterByValue && (
+                                <span className="opacity-0 group-hover/cell:opacity-100 focus-within:opacity-100 inline-flex items-center gap-0.5 shrink-0 transition-opacity">
+                                  <button
+                                    type="button"
+                                    title={`Include ${col} = ${filterValue}`}
+                                    aria-label={`Include ${col} = ${filterValue}`}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onFilterByValue(col, "=", filterValue);
+                                    }}
+                                    className="h-4 w-4 rounded bg-background/90 border border-border hover:border-status-success-border hover:bg-status-success-surface text-status-success flex items-center justify-center transition-colors"
+                                  >
+                                    <Plus className="h-2.5 w-2.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    title={`Exclude ${col} != ${filterValue}`}
+                                    aria-label={`Exclude ${col} != ${filterValue}`}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onFilterByValue(col, "!=", filterValue);
+                                    }}
+                                    className="h-4 w-4 rounded bg-background/90 border border-border hover:border-status-error-border hover:bg-status-error-surface text-status-error flex items-center justify-center transition-colors"
+                                  >
+                                    <Minus className="h-2.5 w-2.5" />
+                                  </button>
+                                </span>
+                              )}
+                            </div>
+                          </TableCell>
+                        );
+                      })}
 
                       <TableCell className="py-1.5 px-2 text-right" onClick={(e) => e.stopPropagation()}>
                         <div className="flex items-center justify-end gap-1">

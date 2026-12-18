@@ -63,7 +63,7 @@ export function TraceListPanel({ panel, onEdit, onDelete, onDuplicate }: TraceLi
                     <span className="text-[10px] text-muted-foreground font-mono">
                       {count} spans
                     </span>
-                    <Badge variant="outline" className="font-mono text-[10px] text-emerald-400 border-emerald-500/30">
+                    <Badge variant="success" className="font-mono text-[10px]">
                       {duration > 0 ? `${duration.toFixed(0)}ms` : "<1ms"}
                     </Badge>
                     <ArrowRight className="h-3 w-3 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity" />
