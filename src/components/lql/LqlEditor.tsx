@@ -4,6 +4,7 @@ import type * as MonacoType from "monaco-editor";
 import { useTheme } from "@/components/layout/theme-provider";
 import { LQL_LANGUAGE_ID } from "@/lib/lql/monaco-lql";
 import { initializeLqlMonaco } from "@/lib/lql/setup";
+import { attachLqlCustomAttributes } from "@/lib/lql/completion-scope";
 import { attachLqlDiagnostics } from "@/lib/lql/diagnostics";
 
 export interface LqlEditorProps {
@@ -62,20 +63,51 @@ export function LqlEditor({
     onExecuteRef.current = onExecute;
   }, [onExecute]);
 
+  const editorRef = useRef<MonacoType.editor.IStandaloneCodeEditor | null>(null);
+  const getCustomAttributesRef = useRef(getCustomAttributes);
+  const customAttributesDisposableRef = useRef<{ dispose: () => void } | null>(null);
+
+  useEffect(() => {
+    getCustomAttributesRef.current = getCustomAttributes;
+    customAttributesDisposableRef.current?.dispose();
+    customAttributesDisposableRef.current = null;
+
+    const editor = editorRef.current;
+    if (editor && getCustomAttributes) {
+      customAttributesDisposableRef.current = attachLqlCustomAttributes(
+        editor,
+        getCustomAttributes
+      );
+    }
+
+    return () => {
+      customAttributesDisposableRef.current?.dispose();
+      customAttributesDisposableRef.current = null;
+    };
+  }, [getCustomAttributes]);
+
   const diagnosticsDisposableRef = useRef<{ dispose: () => void } | null>(null);
   useEffect(() => {
     return () => {
       diagnosticsDisposableRef.current?.dispose();
       diagnosticsDisposableRef.current = null;
+      customAttributesDisposableRef.current?.dispose();
+      customAttributesDisposableRef.current = null;
+      editorRef.current = null;
     };
   }, []);
 
   const handleBeforeMount: BeforeMount = (monaco) => {
-    initializeLqlMonaco(monaco, getCustomAttributes);
+    initializeLqlMonaco(monaco);
   };
 
   const handleMount: OnMount = (editor, monaco) => {
-    initializeLqlMonaco(monaco, getCustomAttributes);
+    editorRef.current = editor;
+    initializeLqlMonaco(monaco);
+    customAttributesDisposableRef.current?.dispose();
+    customAttributesDisposableRef.current = getCustomAttributesRef.current
+      ? attachLqlCustomAttributes(editor, getCustomAttributesRef.current)
+      : null;
     diagnosticsDisposableRef.current?.dispose();
     diagnosticsDisposableRef.current = disableDiagnostics
       ? null

@@ -21,7 +21,6 @@ import {
   type ResolvedLqlDiagnostic,
 } from "@/lib/lql/diagnostics";
 import { validateLqlWithWasm } from "@/lib/lql/wasm-validator";
-import { useQueryStore } from "@/stores/query.store";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
@@ -64,8 +63,6 @@ const EMPTY_DIAGNOSTICS: LqlDiagnostic[] = [];
 const EXPLORE_EDITOR_OPTIONS: MonacoType.editor.IStandaloneEditorConstructionOptions = {
   fixedOverflowWidgets: true,
 };
-
-const getCachedAttributes = () => useQueryStore.getState().cachedAttributes;
 
 export const ExploreQueryEditor = memo(
   forwardRef<ExploreQueryEditorHandle, ExploreQueryEditorProps>(function ExploreQueryEditor(
@@ -386,7 +383,7 @@ export const ExploreQueryEditor = memo(
             onMount={handleEditorDidMount}
             onExecute={handleRunClick}
             options={EXPLORE_EDITOR_OPTIONS}
-            getCustomAttributes={getCustomAttributes ?? getCachedAttributes}
+            getCustomAttributes={getCustomAttributes}
             disableDiagnostics
             renderFooter={({ tabFocusToggle }) => (
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
