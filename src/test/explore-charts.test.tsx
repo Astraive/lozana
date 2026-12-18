@@ -120,7 +120,7 @@ describe("Explore page schema gating and interactive chart selectors", () => {
     expect(tooltips.length).toBeGreaterThanOrEqual(3);
   });
 
-  it("plots latency-timeseries with 3 labeled lines and interactive metric toggles", () => {
+  it("plots latency-timeseries with 3 labeled lines and interactive metric toggles", async () => {
     mockState.queryData = {
       columns: ["bin", "p50_duration_ms", "p95_duration_ms", "p99_duration_ms"],
       rows: [
@@ -136,7 +136,7 @@ describe("Explore page schema gating and interactive chart selectors", () => {
     expect((screen.getByRole("button", { name: "Pie" }) as HTMLButtonElement).disabled).toBe(true);
 
     fireEvent.click(screen.getByRole("button", { name: "Time Series" }));
-    expect(screen.getByTestId("mock-timeseries-chart")).toBeTruthy();
+    expect(await screen.findByTestId("mock-timeseries-chart")).toBeTruthy();
     expect(mockState.timeSeriesProps?.xField).toBe("bin");
     expect(mockState.timeSeriesProps?.series?.map((s) => s.key)).toEqual([
       "p50_duration_ms",
@@ -152,7 +152,7 @@ describe("Explore page schema gating and interactive chart selectors", () => {
     ]);
   });
 
-  it("pivots http-status-breakdown into one series per status_code", () => {
+  it("pivots http-status-breakdown into one series per status_code", async () => {
     mockState.queryData = {
       columns: ["status_code", "bin", "event_count"],
       rows: [
@@ -165,6 +165,7 @@ describe("Explore page schema gating and interactive chart selectors", () => {
 
     renderExplore();
     fireEvent.click(screen.getByRole("button", { name: "Time Series" }));
+    expect(await screen.findByTestId("mock-timeseries-chart")).toBeTruthy();
 
     expect(mockState.timeSeriesProps?.series?.map((s) => s.key)).toEqual(["200", "404", "500"]);
     expect(mockState.timeSeriesProps?.data).toEqual([
@@ -172,7 +173,7 @@ describe("Explore page schema gating and interactive chart selectors", () => {
     ]);
   });
 
-  it("enables Bar and Pie for slow-endpoints and lets users switch metrics from the toolbar", () => {
+  it("enables Bar and Pie for slow-endpoints and lets users switch metrics from the toolbar", async () => {
     mockState.queryData = {
       columns: ["route", "event_count", "p50_duration_ms", "p95_duration_ms", "p99_duration_ms"],
       rows: [
@@ -184,6 +185,7 @@ describe("Explore page schema gating and interactive chart selectors", () => {
 
     renderExplore();
     fireEvent.click(screen.getByRole("button", { name: "Bar" }));
+    expect(await screen.findByTestId("mock-bar-chart")).toBeTruthy();
 
     expect(mockState.barProps?.xField).toBe("route");
     expect(mockState.barProps?.series?.map((s) => s.key)).toEqual(["event_count"]);
@@ -194,7 +196,7 @@ describe("Explore page schema gating and interactive chart selectors", () => {
     expect(mockState.barProps?.series?.map((s) => s.key)).toEqual(["p95_duration_ms"]);
   });
 
-  it("falls back to Table automatically when a new result invalidates the active chart view", () => {
+  it("falls back to Table automatically when a new result invalidates the active chart view", async () => {
     mockState.queryData = {
       columns: ["bin", "p50_duration_ms"],
       rows: [{ bin: "14:00", p50_duration_ms: 42 }],
@@ -203,7 +205,7 @@ describe("Explore page schema gating and interactive chart selectors", () => {
 
     const { rerender } = renderExplore();
     fireEvent.click(screen.getByRole("button", { name: "Time Series" }));
-    expect(screen.getByTestId("mock-timeseries-chart")).toBeTruthy();
+    expect(await screen.findByTestId("mock-timeseries-chart")).toBeTruthy();
 
     // Update query result to raw events
     mockState.queryData = {
@@ -222,7 +224,7 @@ describe("Explore page schema gating and interactive chart selectors", () => {
     expect(screen.getByRole("button", { name: "Table" }).getAttribute("aria-selected")).toBe("true");
   });
 
-  it("caps high-cardinality series at 10 and displays an overflow notice", () => {
+  it("caps high-cardinality series at 10 and displays an overflow notice", async () => {
     mockState.queryData = {
       columns: ["bin", "trace_id", "event_count"],
       rows: Array.from({ length: 15 }, (_, idx) => ({
@@ -235,6 +237,7 @@ describe("Explore page schema gating and interactive chart selectors", () => {
 
     renderExplore();
     fireEvent.click(screen.getByRole("button", { name: "Time Series" }));
+    expect(await screen.findByTestId("mock-timeseries-chart")).toBeTruthy();
 
     expect(mockState.timeSeriesProps?.series).toHaveLength(10);
     expect(screen.getByTestId("series-overflow-notice").textContent).toContain(
