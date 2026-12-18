@@ -5,6 +5,7 @@ import { isAbortError } from "@/lib/api/errors";
 import { errorMessage, isSinkHealthy } from "@/lib/page-logic";
 import { useAppStore } from "@/stores/app.store";
 import { LiveTailView } from "@/components/live/LiveTailView";
+import { ErrorRecoveryActions } from "@/components/common/error-recovery-actions";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { formatMetricValue } from "@/lib/format";
 import { Badge } from "@/components/ui/badge";
@@ -124,12 +125,18 @@ export default function CollectorPage() {
       ) : (
         <div className="space-y-6">
           {health.isError && (
-            <div role="alert" className="flex items-center gap-3 rounded-lg border border-destructive/30 bg-destructive/[0.05] p-4">
-              <AlertTriangle className="h-5 w-5 text-destructive shrink-0" />
-              <div>
-                <p className="text-sm font-medium text-destructive">Failed to load collector health</p>
-                <p className="text-xs text-muted-foreground mt-0.5">{errorMessage(health.error)}</p>
+            <div
+              role="alert"
+              className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-lg border border-destructive/30 border-l-2 border-l-destructive bg-destructive/[0.05] p-4"
+            >
+              <div className="flex items-start sm:items-center gap-3">
+                <AlertTriangle className="h-5 w-5 text-destructive shrink-0 mt-0.5 sm:mt-0" />
+                <div>
+                  <p className="text-sm font-medium text-destructive">Failed to load collector health</p>
+                  <p className="text-xs text-muted-foreground mt-0.5">{errorMessage(health.error)}</p>
+                </div>
               </div>
+              <ErrorRecoveryActions onRetry={() => void health.refetch?.()} />
             </div>
           )}
 
@@ -166,8 +173,11 @@ export default function CollectorPage() {
                   Quarantined
                 </span>
                 <div className="text-2xl font-bold font-mono text-amber-400">
-                  {formatMetricValue(d?.events_quarantined, "0")}
+                  {formatMetricValue(d?.events_quarantined, "—")}
                 </div>
+                {d && d.events_quarantined == null && (
+                  <p className="text-[11px] text-muted-foreground">Not reported by collector</p>
+                )}
               </CardContent>
             </Card>
 
@@ -178,8 +188,15 @@ export default function CollectorPage() {
                   DLQ Size
                 </span>
                 <div className="text-2xl font-bold font-mono text-red-400">
-                  {formatMetricValue(d?.dlq_size, "0")}
+                  {formatMetricValue(d?.dlq_size, "—")}
                 </div>
+                {d && d.dlq_size == null && (
+                  <p className="text-[11px] text-muted-foreground">
+                    {d.queue_depth != null
+                      ? `Not reported · Queue depth ${formatMetricValue(d.queue_depth)}`
+                      : "Not reported by collector"}
+                  </p>
+                )}
               </CardContent>
             </Card>
           </div>
@@ -253,18 +270,12 @@ export default function CollectorPage() {
                   Loading configured connections…
                 </p>
               ) : connectionsError ? (
-                <div role="alert" className="flex items-center justify-between gap-3 py-3">
+                <div role="alert" className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 py-3">
                   <div>
                     <p className="text-sm font-medium text-destructive">Failed to load database connections</p>
                     <p className="text-xs text-muted-foreground">{errorMessage(connectionsError)}</p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setConnectionsRetry((retry) => retry + 1)}
-                    className="rounded border border-border px-3 py-1.5 text-xs font-medium hover:bg-muted"
-                  >
-                    Retry
-                  </button>
+                  <ErrorRecoveryActions onRetry={() => setConnectionsRetry((retry) => retry + 1)} />
                 </div>
               ) : connections.length === 0 ? (
                 <p className="py-4 text-center text-xs text-muted-foreground">No configured connections.</p>
