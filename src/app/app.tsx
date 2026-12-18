@@ -14,13 +14,13 @@ const LazyToaster = lazy(() =>
   import("@/components/ui/sonner").then((mod) => ({ default: mod.Toaster }))
 );
 
-function DeferredToaster() {
+export function DeferredToaster() {
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
     if ("requestIdleCallback" in window) {
-      const id = window.requestIdleCallback(() => setMounted(true));
+      const id = window.requestIdleCallback(() => setMounted(true), { timeout: 250 });
       return () => window.cancelIdleCallback(id);
     }
     const id = globalThis.setTimeout(() => setMounted(true), 0);
