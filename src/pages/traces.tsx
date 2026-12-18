@@ -27,6 +27,7 @@ import {
   ArrowLeft,
   RefreshCw,
   AlertTriangle,
+  Server,
   X,
 } from "lucide-react";
 
@@ -723,10 +724,11 @@ export default function TracesPage() {
                   variant="secondary"
                   className="text-xs font-mono gap-1.5 py-1 px-2.5"
                 >
+                  <Server className="h-3 w-3 text-primary" />
                   <span>service: {serviceFilter}</span>
                   <button
                     type="button"
-                    aria-label={`Remove service filter ${serviceFilter}`}
+                    aria-label="Clear service filter"
                     onClick={handleClearServiceFilter}
                     className="rounded-sm hover:bg-muted-foreground/20 p-0.5 transition-colors cursor-pointer"
                   >
