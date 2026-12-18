@@ -1,4 +1,4 @@
-import { postJSON, fetchJSON } from "./client";
+import { postJSON, putJSON, fetchJSON } from "./client";
 import {
   ApiError,
   LqlQueryError,
@@ -13,11 +13,9 @@ import type {
   DatabaseQueryResult,
 } from "@/types/api";
 import { lqlStringLiteral, requireLqlDuration } from "@/lib/lql/query-contract";
-import {
-  buildErrorGroupsLql,
-  buildErrorOccurrencesLql,
-  type ErrorGroupQueryParams,
-  type NormalizedErrorGroup,
+import type {
+  ErrorGroupTriageRecord,
+  ErrorGroupTriageStatus,
 } from "@/lib/errors/error-groups";
 import { normalizeLozaEvent, normalizeQueryRow } from "@/lib/events/normalize";
 import {
@@ -303,24 +301,153 @@ export async function getErrorEvents(
   );
 }
 
-export async function getErrorGroups(
-  params: ErrorGroupQueryParams = {},
-  signal?: AbortSignal,
-): Promise<QueryResult> {
-  const limit = normalizePositive(params.limit ?? 200, 200, 1000);
-  const query = buildErrorGroupsLql({ ...params, limit });
-  return queryLqlEvents(query, {}, limit, undefined, signal);
+function buildErrorTimeRangeFilter(timeRange: TimeRange = DEFAULT_TIME_RANGE): string {
+  if (timeRange.type === "absolute") {
+    return `where timestamp >= ${lqlStringLiteral(timeRange.from)} and timestamp <= ${lqlStringLiteral(timeRange.to)}`;
+  }
+  return `where timestamp >= ago(${timeRange.preset})`;
 }
 
-export async function getErrorOccurrences(
-  group: Pick<NormalizedErrorGroup, "service" | "raw_error_type" | "raw_error_code">,
-  params: Pick<ErrorGroupQueryParams, "environment" | "timeWindow"> = {},
-  limit = 50,
+function resolveTrendBucketInterval(timeRange: TimeRange = DEFAULT_TIME_RANGE): string {
+  if (timeRange.type === "relative") {
+    switch (timeRange.preset) {
+      case "5m":
+        return "1m";
+      case "15m":
+        return "2m";
+      case "1h":
+        return "5m";
+      case "6h":
+        return "30m";
+      case "24h":
+        return "2h";
+      case "7d":
+        return "12h";
+      case "30d":
+        return "2d";
+      default:
+        return "1h";
+    }
+  }
+  const spanMs = Math.max(0, Date.parse(timeRange.to) - Date.parse(timeRange.from));
+  const bucketMinutes = Math.max(1, Math.round(spanMs / (12 * 60 * 1000)));
+  if (bucketMinutes < 60) return `${bucketMinutes}m`;
+  const bucketHours = Math.max(1, Math.round(bucketMinutes / 60));
+  if (bucketHours < 24) return `${bucketHours}h`;
+  return `${Math.max(1, Math.round(bucketHours / 24))}d`;
+}
+
+export function buildErrorGroupsQuery(
+  timeRange: TimeRange = DEFAULT_TIME_RANGE,
+  limit = 200,
+): string {
+  const normalized = normalizePositive(limit, 200, 1000);
+  return [
+    "from events",
+    'where level = "error" or level = "fatal"',
+    buildErrorTimeRangeFilter(timeRange),
+    "summarize event_count = count() by service, error.type",
+    "sort event_count desc",
+    `take ${normalized}`,
+  ].join(" | ");
+}
+
+export function buildErrorTrendsQuery(
+  timeRange: TimeRange = DEFAULT_TIME_RANGE,
+): string {
+  const interval = resolveTrendBucketInterval(timeRange);
+  return [
+    "from events",
+    'where level = "error" or level = "fatal"',
+    buildErrorTimeRangeFilter(timeRange),
+    `summarize event_count = count() by service, error.type, bin(timestamp, ${interval})`,
+    "sort bin asc",
+    "take 1000",
+  ].join(" | ");
+}
+
+export interface ErrorGroupSampleFilter {
+  service: string;
+  errorType?: string | null;
+  errorCode?: string | null;
+}
+
+export function buildErrorGroupSamplesQuery(
+  filter: ErrorGroupSampleFilter,
+  timeRange: TimeRange = DEFAULT_TIME_RANGE,
+  limit = 10,
+): string {
+  const normalized = normalizePositive(limit, 10, 50);
+  const predicates: string[] = [
+    `service = ${lqlStringLiteral(filter.service)}`,
+    '(level = "error" or level = "fatal")',
+  ];
+  const errorType = filter.errorType?.trim();
+  if (errorType) {
+    predicates.push(`error.type = ${lqlStringLiteral(errorType)}`);
+  }
+  const errorCode = filter.errorCode?.trim();
+  if (errorCode) {
+    predicates.push(`error.code = ${lqlStringLiteral(errorCode)}`);
+  }
+  return [
+    "from events",
+    `where ${predicates.join(" and ")}`,
+    buildErrorTimeRangeFilter(timeRange),
+    "sort timestamp desc",
+    `take ${normalized}`,
+  ].join(" | ");
+}
+
+export async function getErrorGroups(
+  timeRange: TimeRange = DEFAULT_TIME_RANGE,
+  limit = 200,
   signal?: AbortSignal,
 ): Promise<QueryResult> {
-  const normalized = normalizePositive(limit, 50, 50);
-  const query = buildErrorOccurrencesLql(group, params, normalized);
-  return queryLqlEvents(query, {}, normalized, undefined, signal);
+  const normalized = normalizePositive(limit, 200, 1000);
+  return queryLqlEvents(buildErrorGroupsQuery(timeRange, normalized), {}, normalized, undefined, signal);
+}
+
+export async function getErrorTrends(
+  timeRange: TimeRange = DEFAULT_TIME_RANGE,
+  signal?: AbortSignal,
+): Promise<QueryResult> {
+  return queryLqlEvents(buildErrorTrendsQuery(timeRange), {}, 1000, undefined, signal);
+}
+
+export async function getErrorGroupSamples(
+  filter: ErrorGroupSampleFilter,
+  timeRange: TimeRange = DEFAULT_TIME_RANGE,
+  limit = 10,
+  signal?: AbortSignal,
+): Promise<QueryResult> {
+  const normalized = normalizePositive(limit, 10, 50);
+  return queryLqlEvents(buildErrorGroupSamplesQuery(filter, timeRange, normalized), {}, normalized, undefined, signal);
+}
+
+export async function getErrorGroupTriage(
+  signal?: AbortSignal,
+): Promise<Record<string, ErrorGroupTriageRecord>> {
+  const result = await fetchJSON<{ triage?: Record<string, ErrorGroupTriageRecord> }>(
+    "/error-groups/triage",
+    signal ? { signal } : undefined,
+  );
+  return result.triage ?? {};
+}
+
+export interface UpdateErrorGroupTriagePayload {
+  status?: ErrorGroupTriageStatus;
+  assignee?: string;
+}
+
+export async function updateErrorGroupTriage(
+  fingerprint: string,
+  payload: UpdateErrorGroupTriagePayload,
+): Promise<ErrorGroupTriageRecord> {
+  return putJSON<ErrorGroupTriageRecord>(
+    `/error-groups/${encodeURIComponent(fingerprint)}/triage`,
+    payload,
+  );
 }
 
 export async function getEventById(eventId: string, signal?: AbortSignal): Promise<QueryResult> {
@@ -419,13 +546,19 @@ export async function getTopErrors(
   );
 }
 
-export async function getErrorSummary(signal?: AbortSignal): Promise<QueryResult> {
+export async function getErrorSummary(
+  timeRangeOrSignal?: TimeRange | string | AbortSignal,
+  signal?: AbortSignal,
+): Promise<QueryResult> {
+  const resolvedSignal = isAbortSignal(timeRangeOrSignal) ? timeRangeOrSignal : signal;
+  const timeRange = isAbortSignal(timeRangeOrSignal) ? undefined : timeRangeOrSignal;
+  const { clause, parameters } = buildTimeRangeClause(timeRange);
   return queryLqlEvents(
-    `from events | where level = "error" or level = "fatal" | summarize event_count = count()`,
-    {},
+    `from events${clause} | where level = "error" or level = "fatal" | summarize event_count = count()`,
+    parameters,
     1,
     undefined,
-    signal
+    resolvedSignal
   );
 }
 

@@ -58,6 +58,12 @@ vi.mock("@/lib/hooks", async (importOriginal) => {
       isError: false,
       error: null,
     }),
+    useErrorSummary: () => ({
+      data: { rows: [{ event_count: 3 }] },
+      isLoading: false,
+      isError: false,
+      error: null,
+    }),
     useErrorOccurrences: () => ({
       data: { rows: [] },
       isLoading: false,
@@ -468,6 +474,7 @@ describe("Migrated Lozana views accessibility", () => {
     expect(screen.getByLabelText("Search error signatures").tagName).toBe("INPUT");
     const disclosureBtn = await screen.findByRole("button", {
       name: /TimeoutError/,
+      expanded: false,
     });
     expect(disclosureBtn.getAttribute("aria-expanded")).toBe("false");
 

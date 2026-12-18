@@ -1,4 +1,4 @@
-import { useQuery, useMutation } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   queryLqlEvents,
   getTraceEvents,
@@ -9,19 +9,29 @@ import {
   getErrorSummary,
   getErrorEvents,
   getErrorGroups,
-  getErrorOccurrences,
+  getErrorTrends,
+  getErrorGroupSamples,
+  getErrorGroupTriage,
+  updateErrorGroupTriage,
   getEventById,
   getDistinctServices,
   getDistinctEnvironments,
+  type ErrorGroupSampleFilter,
+  type UpdateErrorGroupTriagePayload,
 } from "@/lib/api/events";
-import type { ErrorGroupQueryParams, NormalizedErrorGroup } from "@/lib/errors/error-groups";
+import type { ErrorGroupTriageRecord } from "@/lib/errors/error-groups";
 import { getCollectorHealth, getCollectorSchema, getCollectorVersion } from "@/lib/api/collector";
 import { getIncidentsList, getServiceGraph, type ListIncidentsOptions } from "@/lib/api/cortex";
 import { isAbortError } from "@/lib/api/errors";
 import type { CollectorSchema, CortexIncidentsListResponse, ServiceGraph } from "@/types/cortex";
 import type { QueryResult, CollectorHealth, CollectorVersion } from "@/types/event";
 import { scopedQueryKey, shouldRetryQuery } from "@/lib/query-client";
-import { resolveAutoRefreshInterval, toRefetchInterval, type TimeRange } from "@/lib/time-range";
+import {
+  DEFAULT_TIME_RANGE,
+  resolveAutoRefreshInterval,
+  toRefetchInterval,
+  type TimeRange,
+} from "@/lib/time-range";
 import { useAppStore } from "@/stores/app.store";
 
 function useScopedQueryKey(...parts: readonly unknown[]): readonly unknown[] {
@@ -153,12 +163,25 @@ export function useTopErrors(
   });
 }
 
-export function useErrorSummary(refetchInterval?: number | false) {
-  const queryKey = useScopedQueryKey("events", "error-summary");
-  const effectiveRefetchInterval = useAutoRefreshInterval(refetchInterval);
+export function useErrorSummary(
+  timeRangeOrRefetch?: TimeRange | string | number | false,
+  refetchInterval?: number | false,
+) {
+  const isRefetchOnly =
+    timeRangeOrRefetch === undefined ||
+    typeof timeRangeOrRefetch === "number" ||
+    typeof timeRangeOrRefetch === "boolean";
+  const timeRange = isRefetchOnly ? undefined : timeRangeOrRefetch;
+  const effectiveOverride = isRefetchOnly ? timeRangeOrRefetch : refetchInterval;
+  const queryKey = useScopedQueryKey(
+    "events",
+    "error-summary",
+    ...(timeRange !== undefined ? [timeRange] : []),
+  );
+  const effectiveRefetchInterval = useAutoRefreshInterval(effectiveOverride);
   return useQuery<QueryResult>({
     queryKey,
-    queryFn: ({ signal }) => getErrorSummary(signal),
+    queryFn: ({ signal }) => getErrorSummary(timeRange, signal),
     refetchInterval: effectiveRefetchInterval,
     staleTime: 15_000,
   });
@@ -184,46 +207,84 @@ export function useErrorEvents(
   });
 }
 
-export function useErrorGroups(params: ErrorGroupQueryParams = {}) {
-  const queryKey = useScopedQueryKey(
-    "events",
-    "error-groups",
-    params.service ?? "",
-    params.environment ?? "",
-    params.timeWindow ?? "24h",
-    params.sortBy ?? "count",
-    params.limit ?? 200,
-  );
+export function useErrorGroups(timeRange: TimeRange = DEFAULT_TIME_RANGE, limit = 200) {
+  const queryKey = useScopedQueryKey("events", "error-groups", timeRange, limit);
   const refetchInterval = useAutoRefreshInterval();
   return useQuery<QueryResult>({
     queryKey,
-    queryFn: ({ signal }) => getErrorGroups(params, signal),
+    queryFn: ({ signal }) => getErrorGroups(timeRange, limit, signal),
     refetchInterval,
     staleTime: 10_000,
   });
 }
 
-export function useErrorOccurrences(
-  group: Pick<NormalizedErrorGroup, "fingerprint" | "service" | "raw_error_type" | "raw_error_code"> | null,
-  params: Pick<ErrorGroupQueryParams, "environment" | "timeWindow"> = {},
-  limit = 50,
+export function useErrorTrends(timeRange: TimeRange = DEFAULT_TIME_RANGE) {
+  const queryKey = useScopedQueryKey("events", "error-trends", timeRange);
+  const refetchInterval = useAutoRefreshInterval();
+  return useQuery<QueryResult>({
+    queryKey,
+    queryFn: ({ signal }) => getErrorTrends(timeRange, signal),
+    refetchInterval,
+    staleTime: 15_000,
+  });
+}
+
+export function useErrorGroupSamples(
+  filter: ErrorGroupSampleFilter | null,
+  timeRange: TimeRange = DEFAULT_TIME_RANGE,
+  limit = 10,
 ) {
   const queryKey = useScopedQueryKey(
     "events",
-    "error-occurrences",
-    group?.fingerprint ?? "",
-    params.environment ?? "",
-    params.timeWindow ?? "24h",
+    "error-group-samples",
+    filter?.service ?? "",
+    filter?.errorType ?? "",
+    filter?.errorCode ?? "",
+    timeRange,
     limit,
   );
   return useQuery<QueryResult>({
     queryKey,
-    queryFn: ({ signal }) => getErrorOccurrences(group!, params, limit, signal),
-    enabled: Boolean(group),
+    queryFn: ({ signal }) => getErrorGroupSamples(filter!, timeRange, limit, signal),
+    enabled: filter !== null,
+    staleTime: 15_000,
+  });
+}
+
+export function useErrorGroupTriage() {
+  const queryKey = useScopedQueryKey("error-groups", "triage");
+  const refetchInterval = useAutoRefreshInterval();
+  return useQuery<Record<string, ErrorGroupTriageRecord>>({
+    queryKey,
+    queryFn: ({ signal }) => getErrorGroupTriage(signal),
+    refetchInterval,
     staleTime: 10_000,
   });
 }
 
+export function useUpdateErrorGroupTriage() {
+  const queryClient = useQueryClient();
+  const queryKey = useScopedQueryKey("error-groups", "triage");
+  return useMutation({
+    mutationFn: ({
+      fingerprint,
+      payload,
+    }: {
+      fingerprint: string;
+      payload: UpdateErrorGroupTriagePayload;
+    }) => updateErrorGroupTriage(fingerprint, payload),
+    onSuccess: (updatedRecord) => {
+      queryClient.setQueryData<Record<string, ErrorGroupTriageRecord>>(
+        queryKey,
+        (previous) => ({
+          ...(previous ?? {}),
+          [updatedRecord.fingerprint]: updatedRecord,
+        }),
+      );
+      void queryClient.invalidateQueries({ queryKey });
+    },
+  });
+}
 export function useEventById(eventId: string) {
   const queryKey = useScopedQueryKey("events", "by-id", eventId);
   return useQuery<QueryResult>({

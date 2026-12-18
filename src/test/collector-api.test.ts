@@ -151,4 +151,21 @@ describe("Collector API contract normalization", () => {
     });
     expect(result.rows).toEqual([{ event_count: 14 }]);
   });
+
+  it("scopes getErrorSummary by timeRange when provided", async () => {
+    mocks.postJSON.mockResolvedValueOnce({
+      columns: ["event_count"],
+      rows: [{ event_count: 42 }],
+    });
+
+    const result = await getErrorSummary({ type: "relative", preset: "24h" });
+
+    expect(mocks.postJSON).toHaveBeenCalledWith("/lql/query", {
+      query:
+        'from events | where timestamp >= ago(24h) | where level = "error" or level = "fatal" | summarize event_count = count()',
+      parameters: {},
+      limit: 1,
+    });
+    expect(result.rows).toEqual([{ event_count: 42 }]);
+  });
 });
