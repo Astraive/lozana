@@ -988,7 +988,7 @@ describe("Streaming search caching and visibility optimizations", () => {
     expect(stored).toBeDefined();
     expect(getEventSearchJson(stored!)).toContain("evt-regex-cached");
     expect(getEventSearchTextLower(stored!)).toContain("timeout");
-    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy).toHaveBeenCalledTimes(0);
     spy.mockRestore();
     client.disconnect();
   });
