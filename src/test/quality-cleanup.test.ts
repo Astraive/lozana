@@ -166,7 +166,6 @@ describe("codebase quality cleanup", () => {
       "src/components/data/LoadingState.tsx",
       "src/components/dashboard/stat-card.tsx",
       "src/components/ui/scroll-area.tsx",
-      "src/components/ui/select.tsx",
       "src/components/ui/separator.tsx",
       "src/components/ui/tooltip.tsx",
     ];
