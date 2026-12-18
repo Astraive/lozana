@@ -10,7 +10,10 @@ import {
   ChevronDown,
   ChevronRight,
   Filter,
+  AlertTriangle,
+  RefreshCw,
 } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import type { LozaEvent } from "@/types/event";
 import { getServiceName, normalizeLozaEvent } from "@/lib/events/normalize";
 import { LQL_CANONICAL_FIELDS } from "@/lib/lql/monaco-lql";
@@ -36,6 +39,10 @@ interface FacetSidebarProps {
   onGroupBy?: (field: string) => void;
   pinnedFacets?: string[];
   onTogglePinFacet?: (facetKey: string) => void;
+  isLoading?: boolean;
+  isError?: boolean;
+  errorMessage?: string;
+  onRetry?: () => void;
   className?: string;
 }
 
@@ -153,6 +160,10 @@ export const FacetSidebar = memo(function FacetSidebar({
   onGroupBy,
   pinnedFacets = DEFAULT_PINNED_FACETS,
   onTogglePinFacet,
+  isLoading = false,
+  isError = false,
+  errorMessage,
+  onRetry,
   className,
 }: FacetSidebarProps) {
   const accordionId = useId();
@@ -287,9 +298,19 @@ export const FacetSidebar = memo(function FacetSidebar({
             <Filter className="h-3.5 w-3.5 text-primary" />
             <span>Facets & Dimensions</span>
           </div>
-          <Badge variant="outline" className="text-[10px] font-mono">
-            {events.length} rows
-          </Badge>
+          {isError ? (
+            <Badge variant="error" className="text-[10px] font-mono">
+              Error
+            </Badge>
+          ) : isLoading && events.length === 0 ? (
+            <Badge variant="outline" className="text-[10px] font-mono">
+              Loading
+            </Badge>
+          ) : (
+            <Badge variant="outline" className="text-[10px] font-mono">
+              {events.length} rows
+            </Badge>
+          )}
         </div>
 
         <div className="relative">
@@ -305,7 +326,28 @@ export const FacetSidebar = memo(function FacetSidebar({
 
       {/* Facets List */}
       <div className="flex-1 overflow-y-auto p-2 space-y-2">
-        {filteredGroups.length === 0 ? (
+        {isError ? (
+          <div className="rounded-md border border-status-error-border bg-status-error-surface p-3 text-center space-y-2">
+            <div className="flex items-center justify-center gap-1.5 text-xs font-semibold text-status-error">
+              <AlertTriangle className="h-3.5 w-3.5" />
+              <span>Facets unavailable</span>
+            </div>
+            <p className="text-[11px] font-mono text-muted-foreground break-words">
+              {errorMessage || "Query failed. Fix the query or retry."}
+            </p>
+            {onRetry && (
+              <Button variant="outline" size="sm" onClick={onRetry} className="h-7 text-xs gap-1">
+                <RefreshCw className="h-3 w-3" />
+                Retry
+              </Button>
+            )}
+          </div>
+        ) : isLoading && events.length === 0 ? (
+          <div className="text-center py-8 text-xs text-muted-foreground flex items-center justify-center gap-2">
+            <RefreshCw className="h-3.5 w-3.5 animate-spin text-primary" />
+            <span>Loading facets...</span>
+          </div>
+        ) : filteredGroups.length === 0 ? (
           <div className="text-center py-8 text-xs text-muted-foreground italic">
             No facets discovered from current results.
           </div>
