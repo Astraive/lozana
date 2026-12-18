@@ -9,7 +9,9 @@ import {
 import { errorMessage, formatHealthMetric } from "@/lib/page-logic";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { StatusBanner } from "@/components/ui/status-banner";
 import { AlertTriangle, Bug, Search } from "lucide-react";
 import { buildErrorExploreQuery } from "@/lib/lql/explore-query";
@@ -225,22 +227,33 @@ export default function ErrorsPage() {
         aria-label="Error filters and sorting"
         className="flex flex-wrap items-center gap-2.5 rounded-lg border border-border bg-card/60 px-3 py-2.5"
       >
-        <div className="relative flex-1 min-w-[200px] max-w-xs">
-          <Search className="absolute left-2.5 top-2 h-3.5 w-3.5 text-muted-foreground pointer-events-none" />
-          <Input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search error signatures..."
-            aria-label="Search error signatures"
-            className="pl-8 text-xs h-8"
-          />
-        </div>
+        <FormField
+          label="Search error signatures"
+          srOnly
+          className="relative flex-1 min-w-[200px] max-w-xs"
+        >
+          {({ id }) => (
+            <>
+              <Search
+                className="absolute left-2.5 top-2 h-3.5 w-3.5 text-muted-foreground pointer-events-none"
+                aria-hidden="true"
+              />
+              <Input
+                id={id}
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search error signatures..."
+                className="pl-8 text-xs h-8"
+              />
+            </>
+          )}
+        </FormField>
 
-        <select
+        <Select
           aria-label="Filter by service"
           value={serviceFilter}
           onChange={(e) => setServiceFilter(e.target.value)}
-          className="h-8 rounded-md border border-input bg-background px-2.5 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="h-8 rounded-md border border-input bg-background px-2.5 text-xs text-foreground"
         >
           <option value="">All Services</option>
           {serviceOptions.map((svc) => (
@@ -248,13 +261,13 @@ export default function ErrorsPage() {
               {svc}
             </option>
           ))}
-        </select>
+        </Select>
 
-        <select
+        <Select
           aria-label="Filter by environment"
           value={environmentFilter}
           onChange={(e) => setEnvironmentFilter(e.target.value)}
-          className="h-8 rounded-md border border-input bg-background px-2.5 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="h-8 rounded-md border border-input bg-background px-2.5 text-xs text-foreground"
         >
           <option value="">All Environments</option>
           {environmentOptions.map((env) => (
@@ -262,33 +275,33 @@ export default function ErrorsPage() {
               {env}
             </option>
           ))}
-        </select>
+        </Select>
 
-        <select
+        <Select
           aria-label="Time window"
           value={timeWindow}
           onChange={(e) => setTimeWindow(e.target.value as ErrorTimeWindow)}
-          className="h-8 rounded-md border border-input bg-background px-2.5 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="h-8 rounded-md border border-input bg-background px-2.5 text-xs text-foreground"
         >
           {TIME_WINDOW_OPTIONS.map((opt) => (
             <option key={opt.value} value={opt.value}>
               {opt.label}
             </option>
           ))}
-        </select>
+        </Select>
 
-        <select
+        <Select
           aria-label="Sort error groups"
           value={sortBy}
           onChange={(e) => setSortBy(e.target.value as ErrorSortBy)}
-          className="sm:ml-auto h-8 rounded-md border border-input bg-background px-2.5 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="sm:ml-auto h-8 rounded-md border border-input bg-background px-2.5 text-xs text-foreground"
         >
           {SORT_OPTIONS.map((opt) => (
             <option key={opt.value} value={opt.value}>
               {opt.label}
             </option>
           ))}
-        </select>
+        </Select>
       </section>
 
       {/* Summary KPI Cards (server-aggregated totals via LQL summarize) */}

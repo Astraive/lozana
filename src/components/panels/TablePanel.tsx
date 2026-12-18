@@ -103,6 +103,7 @@ function TablePanelContent({
           {hasHiddenColumns && (
             <DropdownMenu>
               <DropdownMenuTrigger
+                // eslint-disable-next-line jsx-a11y/control-has-associated-label -- Base UI render prop receives text children from DropdownMenuTrigger
                 render={<Button variant="outline" size="sm" className="h-6 text-[11px] gap-1 px-2" />}
               >
                 <Columns className="h-3 w-3" />

@@ -759,6 +759,7 @@ export const EventDataGrid = memo(function EventDataGrid({
           <DropdownMenu>
             <DropdownMenuTrigger
               render={
+                // eslint-disable-next-line jsx-a11y/control-has-associated-label -- Base UI render prop receives text children from DropdownMenuTrigger
                 <Button
                   variant="outline"
                   size="sm"
@@ -874,6 +875,7 @@ export const EventDataGrid = memo(function EventDataGrid({
                 {topSpacerHeight > 0 && (
                   <tr aria-hidden="true" data-spacer="top">
                     <td
+                      aria-hidden="true"
                       colSpan={totalColSpan}
                       style={{ height: topSpacerHeight, padding: 0, border: 0 }}
                     />
@@ -1003,6 +1005,7 @@ export const EventDataGrid = memo(function EventDataGrid({
                 {bottomSpacerHeight > 0 && (
                   <tr aria-hidden="true" data-spacer="bottom">
                     <td
+                      aria-hidden="true"
                       colSpan={totalColSpan}
                       style={{ height: bottomSpacerHeight, padding: 0, border: 0 }}
                     />
