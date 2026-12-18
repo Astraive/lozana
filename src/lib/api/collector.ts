@@ -348,7 +348,10 @@ export async function getCollectorSchema(
   maybeSignal?: AbortSignal
 ): Promise<CollectorSchema> {
   const connection = typeof connectionOrSignal === "string" ? connectionOrSignal : undefined;
-  const signal = typeof connectionOrSignal === "string" ? maybeSignal : connectionOrSignal;
+  const signal =
+    typeof connectionOrSignal === "string" || connectionOrSignal === undefined
+      ? maybeSignal
+      : connectionOrSignal;
   const path = connection
     ? `/schema/fields?connection=${encodeURIComponent(connection)}`
     : "/schema/fields";

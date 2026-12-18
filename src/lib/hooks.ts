@@ -273,7 +273,7 @@ export function useCollectorSchema(connection?: string) {
     queryKey,
     queryFn: ({ signal }) => getCollectorSchema(connection || undefined, signal),
     staleTime: 30_000,
-    retry: 1,
+    retry: (failureCount, error) => !isAbortError(error) && failureCount < 1,
   });
 }
 
