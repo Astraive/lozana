@@ -15,7 +15,11 @@ import {
   getDistinctServices,
   getDistinctEnvironments,
 } from "@/lib/api/events";
-import type { ErrorGroupQueryParams, NormalizedErrorGroup } from "@/lib/errors/error-groups";
+import type {
+  ErrorGroupQueryParams,
+  ErrorKpiQueryParams,
+  NormalizedErrorGroup,
+} from "@/lib/errors/error-groups";
 import { getCollectorHealth, getCollectorVersion } from "@/lib/api/collector";
 import { getIncidentsList, getServiceGraph, type ListIncidentsOptions } from "@/lib/api/cortex";
 import { isAbortError } from "@/lib/api/errors";
@@ -218,20 +222,19 @@ export function useInfiniteErrorEvents(
   });
 }
 
-export function useErrorKpiSummary(
-  timeRange?: TimeRange | string,
-  refetchInterval?: number | false,
-) {
+export function useErrorKpiSummary(params: ErrorKpiQueryParams = {}) {
   const queryKey = useScopedQueryKey(
     "events",
     "errors-kpi-summary",
-    ...(timeRange !== undefined ? [timeRange] : []),
+    params.service ?? "",
+    params.environment ?? "",
+    params.timeWindow ?? "24h",
   );
-  const effectiveRefetchInterval = useAutoRefreshInterval(refetchInterval);
-  return useQuery<QueryResult>({
+  const refetchInterval = useAutoRefreshInterval();
+  return useQuery({
     queryKey,
-    queryFn: ({ signal }) => getErrorKpiSummary(timeRange, signal),
-    refetchInterval: effectiveRefetchInterval,
+    queryFn: ({ signal }) => getErrorKpiSummary(params, signal),
+    refetchInterval,
     staleTime: 5_000,
   });
 }
@@ -247,12 +250,14 @@ export function useErrorGroups(params: ErrorGroupQueryParams = {}) {
     params.limit ?? 200,
   );
   const refetchInterval = useAutoRefreshInterval();
-  return useQuery<QueryResult>({
+  const { data, isLoading, isError, error } = useQuery<QueryResult>({
     queryKey,
     queryFn: ({ signal }) => getErrorGroups(params, signal),
     refetchInterval,
     staleTime: 10_000,
   });
+  const kpiQuery = useErrorKpiSummary(params);
+  return { data, isLoading, isError, error, kpiSummary: kpiQuery.isError ? undefined : kpiQuery.data };
 }
 
 export function useErrorOccurrences(

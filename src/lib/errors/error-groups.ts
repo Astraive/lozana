@@ -12,6 +12,51 @@ export interface ErrorGroupQueryParams {
   limit?: number;
 }
 
+export type ErrorKpiQueryParams = Pick<ErrorGroupQueryParams, "service" | "environment" | "timeWindow">;
+
+export interface ErrorKpiSummary {
+  totalErrors: number;
+  distinctErrorTypes: number;
+  failingServices: number;
+}
+
+export function parseErrorKpiSummary(row?: Record<string, unknown>): ErrorKpiSummary | undefined {
+  function count(value: unknown): number | undefined {
+    const parsed = typeof value === "string" && /^[0-9]+$/.test(value) ? Number(value) : value;
+    return typeof parsed === "number" && Number.isSafeInteger(parsed) && parsed >= 0
+      ? parsed
+      : undefined;
+  }
+
+  const totalErrors = count(row?.total_errors);
+  const distinctErrorTypes = count(row?.distinct_error_types);
+  const failingServices = count(row?.failing_services);
+  if (
+    totalErrors === undefined ||
+    distinctErrorTypes === undefined ||
+    failingServices === undefined ||
+    distinctErrorTypes > totalErrors ||
+    failingServices > totalErrors
+  ) {
+    return undefined;
+  }
+  return { totalErrors, distinctErrorTypes, failingServices };
+}
+
+// Grouped queries return these canonical columns. COUNT(DISTINCT) ignores SQL NULL,
+// but does not trim values or turn missing types/services into display placeholders.
+export function countLoadedErrorKpiValues(
+  rows: Record<string, unknown>[],
+  column: "error.type" | "service",
+): number {
+  const values = new Set<string>();
+  for (const row of rows) {
+    const value = row[column];
+    if (typeof value === "string") values.add(value);
+  }
+  return values.size;
+}
+
 export interface NormalizedErrorGroup {
   fingerprint: string;
   service: string;
@@ -258,11 +303,7 @@ export function normalizeErrorOccurrence(row: Record<string, unknown>): Normaliz
   };
 }
 
-/**
- * Builds the server-side LQL summarize query for error groups.
- * All dynamic filter values are escaped with `lqlStringLiteral`.
- */
-export function buildErrorGroupsLql(params: ErrorGroupQueryParams = {}): string {
+function errorFilterPredicates(params: ErrorKpiQueryParams): string[] {
   const predicates: string[] = ['(level = "error" or level = "fatal")'];
 
   const timeWindow = params.timeWindow ?? "24h";
@@ -280,11 +321,22 @@ export function buildErrorGroupsLql(params: ErrorGroupQueryParams = {}): string 
     predicates.push(`environment = ${lqlStringLiteral(environment)}`);
   }
 
+  return predicates;
+}
+
+/** Builds the grouped query using the same escaped predicates as the KPI query. */
+export function buildErrorGroupsLql(params: ErrorGroupQueryParams = {}): string {
   return (
-    `from events` +
-    ` | where ${predicates.join(" and ")}` +
+    `from events | where ${errorFilterPredicates(params).join(" and ")}` +
     ` | summarize event_count = count() by service, error.type` +
     ` | sort event_count desc`
+  );
+}
+
+export function buildErrorKpiSummaryLql(params: ErrorKpiQueryParams = {}): string {
+  return (
+    `from events | where ${errorFilterPredicates(params).join(" and ")}` +
+    ` | summarize total_errors = count(), distinct_error_types = dcount(error.type), failing_services = dcount(service)`
   );
 }
 

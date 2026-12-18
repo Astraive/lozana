@@ -9,8 +9,12 @@ import type {
 import { lqlStringLiteral, requireLqlDuration } from "@/lib/lql/query-contract";
 import {
   buildErrorGroupsLql,
+  buildErrorKpiSummaryLql,
   buildErrorOccurrencesLql,
+  parseErrorKpiSummary,
   type ErrorGroupQueryParams,
+  type ErrorKpiQueryParams,
+  type ErrorKpiSummary,
   type NormalizedErrorGroup,
 } from "@/lib/errors/error-groups";
 import { normalizeLozaEvent, normalizeQueryRow } from "@/lib/events/normalize";
@@ -379,19 +383,34 @@ export async function getErrorEvents(
 }
 
 export async function getErrorKpiSummary(
-  timeRangeOrSignal?: TimeRange | string | AbortSignal,
+  params: ErrorKpiQueryParams = {},
   signal?: AbortSignal,
-): Promise<QueryResult> {
-  const resolvedSignal = isAbortSignal(timeRangeOrSignal) ? timeRangeOrSignal : signal;
-  const timeRange = isAbortSignal(timeRangeOrSignal) ? undefined : timeRangeOrSignal;
-  const { clause, parameters } = buildTimeRangeClause(timeRange);
-  return queryLqlEvents(
-    `from events${clause} | where level = "error" or level = "fatal" | summarize total_errors = count(), distinct_signatures = dcount(error.type), failing_services = dcount(service)`,
-    parameters,
-    1,
-    undefined,
-    { signal: resolvedSignal },
+): Promise<ErrorKpiSummary | null> {
+  // Unlike general query rows, a summary must prove it is a complete single result.
+  // Check raw metadata before the general query helper supplies backward-compatible defaults.
+  const result = await postJSON<RawLqlQueryResponse>(
+    "/lql/query",
+    { query: buildErrorKpiSummaryLql(params), parameters: {}, limit: 1 },
+    signal ? { signal } : undefined,
   );
+  if (
+    !result ||
+    !Array.isArray(result.rows) ||
+    result.rows.length !== 1 ||
+    result.row_count !== 1 ||
+    result.has_more !== false ||
+    result.truncated !== false ||
+    result.next_cursor !== "" ||
+    (result.total_count !== undefined && result.total_count !== 1) ||
+    !Array.isArray(result.columns) ||
+    result.columns.length !== 3 ||
+    !["total_errors", "distinct_error_types", "failing_services"].every((column) =>
+      result.columns?.includes(column),
+    )
+  ) {
+    return null;
+  }
+  return parseErrorKpiSummary(result.rows[0]) ?? null;
 }
 
 export async function getErrorGroups(

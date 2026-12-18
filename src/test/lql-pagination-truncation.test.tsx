@@ -111,15 +111,26 @@ describe("queryLqlEvents cursor pagination & AbortSignal contract", () => {
     expect(res.rows[0]?.event_count).toBe(1450);
   });
 
-  it("queries server-side count() and dcount() in getErrorKpiSummary", async () => {
+  it.each([
+    { next_cursor: "" },
+    { next_cursor: "unexpected-cursor" },
+    { next_cursor: "", total_count: 2 },
+    { next_cursor: "", row_count: undefined },
+    { next_cursor: "", truncated: true },
+    { next_cursor: "", has_more: true },
+    { next_cursor: "", columns: ["total_errors", "failing_services"] },
+    { next_cursor: "", rows: [{ total_errors: 2450, distinct_error_types: -1, failing_services: 6 }] },
+    { next_cursor: "", rows: [{ total_errors: 2450, distinct_error_types: 18, failing_services: 6 }, {}] },
+  ])("accepts only a complete server-side aggregate: %j", async (metadata) => {
     const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue({
       ok: true,
       json: async () => ({
-        columns: ["total_errors", "distinct_signatures", "failing_services"],
-        rows: [{ total_errors: 2450, distinct_signatures: 18, failing_services: 6 }],
+        columns: ["total_errors", "distinct_error_types", "failing_services"],
+        rows: [{ total_errors: 2450, distinct_error_types: 18, failing_services: 6 }],
+        row_count: 1,
         has_more: false,
         truncated: false,
-        next_cursor: "",
+        ...metadata,
       }),
     } as Response);
 
@@ -128,7 +139,11 @@ describe("queryLqlEvents cursor pagination & AbortSignal contract", () => {
     expect(body.query).toContain("summarize");
     expect(body.query).toContain("count()");
     expect(body.query).toContain("dcount(");
-    expect(summary.rows[0]?.total_errors).toBe(2450);
+
+    const complete = metadata.next_cursor === "" && Object.keys(metadata).length === 1;
+    expect(summary).toEqual(
+      complete ? { totalErrors: 2450, distinctErrorTypes: 18, failingServices: 6 } : null,
+    );
   });
 });
 
@@ -290,10 +305,31 @@ describe("ExploreWorkspace cursor pagination and truncation banner", () => {
 });
 
 describe("ErrorsPage server-aggregated KPIs and truncation disclosure", () => {
-  it("displays server-aggregated error group totals exceeding 100 and surfaces Partial sample when truncated", async () => {
+  it("uses scoped server KPIs and labels the group sample when a summary is incomplete", async () => {
+    const aggregateQueries: string[] = [];
+    const groupQueries: string[] = [];
     vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
       const body = JSON.parse(String(init?.body ?? "{}"));
       const q = String(body.query ?? "");
+      if (q.includes("summarize total_errors")) {
+        aggregateQueries.push(q);
+        const scoped = q.includes('service = "checkout"') && q.includes('environment = "production"');
+        const invalid = q.includes("ago(1h)");
+        const row = invalid
+          ? { total_errors: 9999, distinct_error_types: 1, failing_services: 2 }
+          : { total_errors: scoped ? 101 : 3201, distinct_error_types: 1, failing_services: 2 };
+        return {
+          ok: true,
+          json: async () => ({
+            columns: Object.keys(row),
+            rows: [row],
+            row_count: 1,
+            has_more: false,
+            truncated: false,
+            next_cursor: invalid ? "contradictory-cursor" : "",
+          }),
+        } as Response;
+      }
       if (q.includes("distinct service")) {
         return {
           ok: true,
@@ -318,6 +354,7 @@ describe("ErrorsPage server-aggregated KPIs and truncation disclosure", () => {
           }),
         } as Response;
       }
+      groupQueries.push(q);
       return {
         ok: true,
         json: async () => ({
@@ -334,7 +371,7 @@ describe("ErrorsPage server-aggregated KPIs and truncation disclosure", () => {
             },
             {
               service: "payments",
-              "error.type": "StripeDeclinedError",
+              "error.type": "TimeoutError",
               "error.code": "ERR_402",
               event_count: 1000,
               first_seen: "2026-12-11T09:00:00.000Z",
@@ -353,13 +390,39 @@ describe("ErrorsPage server-aggregated KPIs and truncation disclosure", () => {
 
     renderWithProviders(<ErrorsPage />);
 
-    // Server-aggregated KPIs reflect totals (> 100) and append '+' when truncated
-    await waitFor(() => {
-      expect(screen.getByText("2,450+")).toBeTruthy();
-      expect(screen.getByText("Partial sample")).toBeTruthy();
-    });
+    await waitFor(() => expect(screen.getByText("3,201")).toBeTruthy());
+    expect(screen.queryByText("2,450+")).toBeNull();
+    const typeCard = screen.getByText("Distinct Error Types").parentElement;
+    expect(typeCard?.textContent).toBe("Distinct Error Types1");
+    expect(screen.getByText("Server counts; distinct counts may be approximate.")).toBeTruthy();
+    expect(screen.getByText("Partial sample")).toBeTruthy();
 
-    expect(screen.getByText("TimeoutError")).toBeTruthy();
-    expect(screen.getByText("StripeDeclinedError")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Filter by service"), { target: { value: "checkout" } });
+    await waitFor(() =>
+      expect(aggregateQueries.some((q) => q.includes('service = "checkout"'))).toBe(true),
+    );
+    fireEvent.change(screen.getByLabelText("Filter by environment"), { target: { value: "production" } });
+    await waitFor(() => expect(screen.getByText("101")).toBeTruthy());
+
+    const scopedWhere = '(level = "error" or level = "fatal") and timestamp >= ago(24h) and service = "checkout" and environment = "production"';
+    expect(aggregateQueries.some((q) => q.includes(`where ${scopedWhere} | summarize`))).toBe(true);
+    expect(groupQueries.some((q) => q.includes(`where ${scopedWhere} | summarize`))).toBe(true);
+
+    fireEvent.change(screen.getByLabelText("Time window"), { target: { value: "1h" } });
+    await waitFor(() => {
+      expect(aggregateQueries.some((q) => q.includes("ago(1h)"))).toBe(true);
+      expect(screen.getByText("2,450+")).toBeTruthy();
+      expect(screen.getByText("KPI totals based on loaded error groups.")).toBeTruthy();
+      expect(typeCard?.textContent).toBe("Distinct Error Types1+");
+    });
+    expect(screen.queryByText("9,999")).toBeNull();
+    expect(screen.queryByText("Server counts; distinct counts may be approximate.")).toBeNull();
+
+    const requests = aggregateQueries.length;
+    fireEvent.change(screen.getByLabelText("Time window"), { target: { value: "24h" } });
+    await waitFor(() => expect(screen.getByText("101")).toBeTruthy());
+    expect(aggregateQueries).toHaveLength(requests);
+
+    expect(screen.getAllByText("TimeoutError")).toHaveLength(2);
   });
 });

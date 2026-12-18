@@ -53,7 +53,7 @@ describe("ErrorsPage honest KPI states", () => {
     );
 
     expect(screen.getByLabelText("Loading total error events")).toBeTruthy();
-    expect(screen.getByLabelText("Loading distinct error signatures")).toBeTruthy();
+    expect(screen.getByLabelText("Loading distinct error types")).toBeTruthy();
     expect(screen.getByLabelText("Loading failing services")).toBeTruthy();
     expect(screen.queryByText("0")).toBeNull();
   });
