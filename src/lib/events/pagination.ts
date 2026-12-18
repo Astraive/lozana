@@ -23,6 +23,42 @@ function extractEventId(row: Record<string, unknown>): string | null {
   return null;
 }
 
+function canonicalizeValue(
+  value: unknown,
+  seen: WeakSet<object> = new WeakSet(),
+): string {
+  if (value === null) return "null";
+  if (value === undefined) return "undefined";
+  const valueType = typeof value;
+  if (valueType === "string" || valueType === "boolean") {
+    return JSON.stringify(value);
+  }
+  if (valueType === "number") {
+    if (Number.isNaN(value)) return "number:NaN";
+    if (!Number.isFinite(value)) return `number:${String(value)}`;
+    return Object.is(value, -0) ? "0" : String(value);
+  }
+  if (valueType === "object") {
+    const obj = value as object;
+    if (seen.has(obj)) return '"[Circular]"';
+    seen.add(obj);
+    try {
+      if (Array.isArray(obj)) {
+        return `[${obj.map((item) => canonicalizeValue(item, seen)).join(",")}]`;
+      }
+      const record = obj as Record<string, unknown>;
+      const keys = Object.keys(record).sort();
+      const entries = keys.map(
+        (key) => `${JSON.stringify(key)}:${canonicalizeValue(record[key], seen)}`,
+      );
+      return `{${entries.join(",")}}`;
+    } finally {
+      seen.delete(obj);
+    }
+  }
+  return `${valueType}:${String(value)}`;
+}
+
 /**
  * Merges rows from offset-based LQL pagination pages.
  *
@@ -30,7 +66,10 @@ function extractEventId(row: Record<string, unknown>): string | null {
  * newly ingested events arriving between page requests can shift offsets and
  * cause rows from earlier pages to reappear on later pages (while newer rows at
  * the head are missed). This helper:
- * 1. Deduplicates cross-page overlapping rows by `event_id` when present.
+ * 1. Deduplicates cross-page overlapping rows only when `event_id` is present
+ *    AND the full canonical row content matches a row from an earlier page, so
+ *    arbitrary LQL queries that emit valid distinct result rows sharing an
+ *    `event_id` (e.g. joins, expansions, or grouped projections) never lose rows.
  * 2. Counts skipped cross-page duplicates (`duplicateRowCount`).
  * 3. Keeps `isIncomplete` true whenever `hasMore` is true OR multiple offset
  *    pages were stitched together (`pages.length > 1`), so the UI never signals
@@ -65,24 +104,25 @@ export function mergePaginatedQueryRows(
   }
 
   const mergedRows: Record<string, unknown>[] = [];
-  const seenFromPreviousPages = new Set<string>();
+  const seenRowsFromPreviousPages = new Set<string>();
   let duplicateRowCount = 0;
 
   for (const page of pages) {
-    const pageEventIds = new Set<string>();
+    const pageRowKeys = new Set<string>();
     for (const row of page.rows) {
       const eventId = extractEventId(row);
       if (eventId !== null) {
-        if (seenFromPreviousPages.has(eventId)) {
+        const rowKey = canonicalizeValue(row);
+        if (seenRowsFromPreviousPages.has(rowKey)) {
           duplicateRowCount += 1;
           continue;
         }
-        pageEventIds.add(eventId);
+        pageRowKeys.add(rowKey);
       }
       mergedRows.push(row);
     }
-    for (const id of pageEventIds) {
-      seenFromPreviousPages.add(id);
+    for (const rowKey of pageRowKeys) {
+      seenRowsFromPreviousPages.add(rowKey);
     }
   }
 

@@ -379,6 +379,71 @@ describe("ExploreWorkspace cursor pagination and truncation banner", () => {
     ).toBeTruthy();
     expect(screen.getByText(/New events arrived between pages, so this view may be incomplete\./)).toBeTruthy();
   });
+
+  it("preserves distinct arbitrary query result rows that share an event_id across pages", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes("/database/connections")) {
+        return { ok: true, json: async () => ({ connections: [] }) } as Response;
+      }
+      const body = JSON.parse(String(init?.body ?? "{}"));
+      if (!body.cursor) {
+        return {
+          ok: true,
+          json: async () => ({
+            columns: ["event_id", "tag", "occurrences"],
+            rows: [
+              { event_id: "evt-shared", tag: "alpha", occurrences: 3 },
+            ],
+            duration_ms: 21,
+            row_count: 1,
+            has_more: true,
+            truncated: true,
+            limit_applied: 1000,
+            next_cursor: "cursor_arbitrary_2",
+          }),
+        } as Response;
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          columns: ["event_id", "tag", "occurrences"],
+          rows: [
+            { event_id: "evt-shared", tag: "beta", occurrences: 7 },
+          ],
+          duration_ms: 19,
+          row_count: 1,
+          has_more: false,
+          truncated: false,
+          limit_applied: 1000,
+          next_cursor: "",
+        }),
+      } as Response;
+    });
+
+    renderWithProviders(
+      <ExplorePage />,
+      ["/explore?q=from%20events%20%7C%20summarize%20occurrences%20%3D%20count()%20by%20event_id%2C%20tag"],
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("alpha")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+
+    await waitFor(() => {
+      expect(screen.getByText("beta")).toBeTruthy();
+    });
+
+    // Both distinct rows sharing event_id "evt-shared" must remain visible
+    expect(screen.getByText("alpha")).toBeTruthy();
+    expect(screen.getByText("beta")).toBeTruthy();
+    expect(screen.getAllByText("evt-shared")).toHaveLength(2);
+    expect(screen.getAllByText("2 rows").length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByText(/duplicate row/i)).toBeNull();
+    expect(screen.getByText(/Offset pagination is not snapshot-isolated/)).toBeTruthy();
+  });
 });
 
 describe("mergePaginatedQueryRows", () => {
@@ -398,15 +463,21 @@ describe("mergePaginatedQueryRows", () => {
 
     const shiftedMultiPage = mergePaginatedQueryRows([
       {
-        columns: ["event_id"],
-        rows: [{ event_id: "e1" }, { event_id: "e2" }],
+        columns: ["event_id", "service"],
+        rows: [
+          { event_id: "e1", service: "checkout" },
+          { event_id: "e2", service: "checkout" },
+        ],
         has_more: true,
         truncated: true,
         next_cursor: "c2",
       },
       {
-        columns: ["event_id"],
-        rows: [{ event_id: "e2" }, { event_id: "e3" }],
+        columns: ["event_id", "service"],
+        rows: [
+          { service: "checkout", event_id: "e2" },
+          { event_id: "e3", service: "payments" },
+        ],
         has_more: false,
         truncated: false,
         next_cursor: "",
@@ -417,6 +488,68 @@ describe("mergePaginatedQueryRows", () => {
     expect(shiftedMultiPage.isOffsetPaginated).toBe(true);
     expect(shiftedMultiPage.hasMore).toBe(false);
     expect(shiftedMultiPage.isIncomplete).toBe(true);
+  });
+
+  it("does not drop valid distinct result rows merely because their event_id matches across pages", () => {
+    const arbitraryQueryPages = mergePaginatedQueryRows([
+      {
+        columns: ["event_id", "tag", "meta"],
+        rows: [
+          { event_id: "evt-1", tag: "alpha", meta: { step: 1, flags: ["a", "b"] } },
+          { event_id: "evt-2", tag: "alpha", meta: { step: 1, flags: ["a"] } },
+        ],
+        has_more: true,
+        truncated: true,
+        next_cursor: "c2",
+      },
+      {
+        columns: ["event_id", "tag", "meta"],
+        rows: [
+          // Identical shifted row should still be deduplicated
+          { event_id: "evt-2", tag: "alpha", meta: { flags: ["a"], step: 1 } },
+          // Distinct rows sharing event_id "evt-1" / "evt-2" must be preserved
+          { event_id: "evt-1", tag: "beta", meta: { step: 1, flags: ["a", "b"] } },
+          { event_id: "evt-1", tag: "alpha", meta: { step: 2, flags: ["a", "b"] } },
+          { event_id: "evt-2", tag: "alpha", meta: { step: 1, flags: ["b"] } },
+        ],
+        has_more: false,
+        truncated: false,
+        next_cursor: "",
+      },
+    ]);
+
+    expect(arbitraryQueryPages.duplicateRowCount).toBe(1);
+    expect(arbitraryQueryPages.rows).toEqual([
+      { event_id: "evt-1", tag: "alpha", meta: { step: 1, flags: ["a", "b"] } },
+      { event_id: "evt-2", tag: "alpha", meta: { step: 1, flags: ["a"] } },
+      { event_id: "evt-1", tag: "beta", meta: { step: 1, flags: ["a", "b"] } },
+      { event_id: "evt-1", tag: "alpha", meta: { step: 2, flags: ["a", "b"] } },
+      { event_id: "evt-2", tag: "alpha", meta: { step: 1, flags: ["b"] } },
+    ]);
+    expect(arbitraryQueryPages.isIncomplete).toBe(true);
+  });
+
+  it("preserves repeated rows across pages when arbitrary query output omits event_id", () => {
+    const projectedPages = mergePaginatedQueryRows([
+      {
+        columns: ["service", "level"],
+        rows: [{ service: "checkout", level: "info" }],
+        has_more: true,
+        truncated: true,
+        next_cursor: "c2",
+      },
+      {
+        columns: ["service", "level"],
+        rows: [{ service: "checkout", level: "info" }],
+        has_more: false,
+        truncated: false,
+        next_cursor: "",
+      },
+    ]);
+
+    expect(projectedPages.rows).toHaveLength(2);
+    expect(projectedPages.duplicateRowCount).toBe(0);
+    expect(projectedPages.isIncomplete).toBe(true);
   });
 });
 
