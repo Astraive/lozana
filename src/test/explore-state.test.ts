@@ -10,6 +10,7 @@ import {
   resolveSortColumn,
   resolveVisibleColumnsForSchema,
   scopeDiffSelectionToRows,
+  scopeSelectedEventToRows,
   toggleDiffSelection,
 } from "@/lib/explore-state";
 
@@ -184,5 +185,10 @@ describe("explore-state pure controller helpers", () => {
 
     expect(scopeDiffSelectionToRows([rowA, rowB], [rowBFresh, rowC])).toEqual([rowBFresh]);
     expect(scopeDiffSelectionToRows([rowA, rowB], [])).toEqual([]);
+
+    expect(scopeSelectedEventToRows(rowB, [rowBFresh, rowC])).toBe(rowBFresh);
+    expect(scopeSelectedEventToRows(rowA, [rowBFresh, rowC])).toBeNull();
+    expect(scopeSelectedEventToRows(null, [rowBFresh, rowC])).toBeNull();
+    expect(scopeSelectedEventToRows(rowB, [])).toBeNull();
   });
 });

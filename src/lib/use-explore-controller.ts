@@ -12,6 +12,7 @@ import {
   getExploreRowKey,
   isEventInDiff,
   scopeDiffSelectionToRows,
+  scopeSelectedEventToRows,
   toggleDiffSelection,
   type DiffToggleAction,
   type ExploreResultStatus,
@@ -73,8 +74,15 @@ export function useExploreController({
   const [queryEnabled, setQueryEnabled] = useState(Boolean(initialQuery));
   const [executionRevision, setExecutionRevision] = useState(initialQuery ? 1 : 0);
 
-  const [selectedEvent, setSelectedEvent] = useState<ExploreRow | null>(null);
-  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [selectionState, setSelectionState] = useState<{
+    scopeRevision: number;
+    event: ExploreRow | null;
+    drawerOpen: boolean;
+  }>({
+    scopeRevision: 0,
+    event: null,
+    drawerOpen: false,
+  });
   const [diffState, setDiffState] = useState<{
     scopeRevision: number;
     events: ExploreRow[];
@@ -232,7 +240,7 @@ export function useExploreController({
   );
 
   // Track a monotonic revision across all scope transitions so A -> B -> A
-  // scope changes always invalidate and clear previous comparison selections.
+  // scope changes always invalidate and clear previous comparison and drawer selections.
   const [scopeTracker, setScopeTracker] = useState<{
     scopeKey: string;
     revision: number;
@@ -248,18 +256,83 @@ export function useExploreController({
       scopeKey: resultScopeKey,
       revision: activeScopeRevision,
     });
+    setSelectionState({
+      scopeRevision: activeScopeRevision,
+      event: null,
+      drawerOpen: false,
+    });
     setDiffState({
       scopeRevision: activeScopeRevision,
       events: [],
       modalOpen: false,
     });
-  } else if (isError && (diffState.events.length > 0 || diffState.modalOpen)) {
-    setDiffState({
-      scopeRevision: activeScopeRevision,
-      events: [],
-      modalOpen: false,
-    });
+  } else if (isError) {
+    if (selectionState.event !== null || selectionState.drawerOpen) {
+      setSelectionState({
+        scopeRevision: activeScopeRevision,
+        event: null,
+        drawerOpen: false,
+      });
+    }
+    if (diffState.events.length > 0 || diffState.modalOpen) {
+      setDiffState({
+        scopeRevision: activeScopeRevision,
+        events: [],
+        modalOpen: false,
+      });
+    }
   }
+
+  const selectedEvent = useMemo(() => {
+    if (
+      selectionState.scopeRevision !== activeScopeRevision ||
+      !selectionState.event ||
+      isError ||
+      !queryEnabled
+    ) {
+      return null;
+    }
+    return scopeSelectedEventToRows(selectionState.event, rows);
+  }, [
+    activeScopeRevision,
+    isError,
+    queryEnabled,
+    rows,
+    selectionState.event,
+    selectionState.scopeRevision,
+  ]);
+
+  const drawerOpen =
+    selectionState.scopeRevision === activeScopeRevision &&
+    selectionState.drawerOpen &&
+    selectedEvent !== null;
+
+  const setSelectedEvent = useCallback(
+    (event: ExploreRow | null) => {
+      setSelectionState((prev) => ({
+        scopeRevision: activeScopeRevision,
+        event,
+        drawerOpen:
+          event === null
+            ? false
+            : prev.scopeRevision === activeScopeRevision
+              ? prev.drawerOpen
+              : false,
+      }));
+    },
+    [activeScopeRevision],
+  );
+
+  const setDrawerOpen = useCallback(
+    (open: boolean) => {
+      setSelectionState((prev) => ({
+        scopeRevision: activeScopeRevision,
+        event: prev.scopeRevision === activeScopeRevision ? prev.event : null,
+        drawerOpen: open,
+      }));
+    },
+    [activeScopeRevision],
+  );
 
   const diffEvents = useMemo(() => {
     if (diffState.scopeRevision !== activeScopeRevision || isError || !queryEnabled) {

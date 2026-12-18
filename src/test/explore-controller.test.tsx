@@ -518,4 +518,183 @@ describe("Explore unified query controller & UI regressions", () => {
     })) as HTMLInputElement[];
     expect(returnedCheckboxes.every((checkbox) => !checkbox.checked)).toBe(true);
   });
+
+  it("clears the docked EventDetailDrawer selection across query, timeRange A -> B -> A, and queryScopeRevision changes", async () => {
+    const originalMatchMedia = window.matchMedia;
+    Object.defineProperty(window, "matchMedia", {
+      writable: true,
+      configurable: true,
+      value: vi.fn().mockImplementation((query: string) => ({
+        matches: query === "(min-width: 1024px)",
+        media: query,
+        onchange: null,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    });
+
+    try {
+      const scopeARows = [
+        { event_id: "evt-1", timestamp: "2026-12-11T10:00:00Z", service: "checkout-api", level: "info" },
+        { event_id: "evt-2", timestamp: "2026-12-11T10:01:00Z", service: "auth-service", level: "error" },
+      ];
+      const scopeBRows = [
+        { event_id: "evt-9", timestamp: "2026-12-10T10:00:00Z", service: "billing-sync", level: "warn" },
+      ];
+      queryLqlEventsMock
+        .mockResolvedValueOnce({
+          columns: ["event_id", "timestamp", "service", "level"],
+          rows: scopeARows,
+          duration_ms: 12,
+        })
+        .mockResolvedValueOnce({
+          columns: ["event_id", "timestamp", "service", "level"],
+          rows: scopeBRows,
+          duration_ms: 15,
+        })
+        .mockResolvedValueOnce({
+          columns: ["event_id", "timestamp", "service", "level"],
+          rows: scopeARows,
+          duration_ms: 11,
+        })
+        .mockResolvedValueOnce({
+          columns: ["event_id", "timestamp", "service", "level"],
+          rows: scopeARows,
+          duration_ms: 10,
+        });
+
+      renderExplore();
+
+      await screen.findAllByRole("checkbox", { name: "Select event for diff" });
+      const firstRow = document.querySelector('tr[data-row-index="0"]');
+      expect(firstRow).toBeTruthy();
+      fireEvent.click(firstRow!);
+      expect(await screen.findByTestId("docked-event-inspector")).toBeTruthy();
+
+      // Scope A (1h) -> Scope B (24h): docked drawer closes and clears selection
+      act(() => {
+        useAppStore.getState().setTimeRange({ type: "relative", preset: "24h" });
+      });
+
+      await waitFor(() => {
+        expect(queryLqlEventsMock).toHaveBeenCalledTimes(2);
+        expect(screen.queryByTestId("docked-event-inspector")).toBeNull();
+      });
+
+      // Scope B (24h) -> Scope A (1h): old selection must not resurrect
+      act(() => {
+        useAppStore.getState().setTimeRange({ type: "relative", preset: "1h" });
+      });
+
+      await waitFor(() => {
+        expect(screen.getAllByText("checkout-api").length).toBeGreaterThan(0);
+        expect(screen.queryByTestId("docked-event-inspector")).toBeNull();
+      });
+
+      // Re-open docked drawer, then bump queryScopeRevision -> closes and clears selection
+      const refreshedRow = document.querySelector('tr[data-row-index="0"]');
+      expect(refreshedRow).toBeTruthy();
+      fireEvent.click(refreshedRow!);
+      expect(await screen.findByTestId("docked-event-inspector")).toBeTruthy();
+
+      act(() => {
+        useAppStore.setState((state) => ({ queryScopeRevision: state.queryScopeRevision + 1 }));
+      });
+
+      await waitFor(() => {
+        expect(screen.queryByTestId("docked-event-inspector")).toBeNull();
+      });
+    } finally {
+      Object.defineProperty(window, "matchMedia", {
+        writable: true,
+        configurable: true,
+        value: originalMatchMedia,
+      });
+    }
+  });
+
+  it("clears the sheet EventDetailDrawer selection across query and connection A -> B -> A scope changes", async () => {
+    const originalMatchMedia = window.matchMedia;
+    Object.defineProperty(window, "matchMedia", {
+      writable: true,
+      configurable: true,
+      value: vi.fn().mockImplementation((query: string) => ({
+        matches: false,
+        media: query,
+        onchange: null,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    });
+
+    try {
+      listDatabaseConnectionsMock.mockResolvedValue([
+        { name: "analytics-ch", backend: "clickhouse" },
+      ]);
+      const rows = [
+        { event_id: "evt-1", timestamp: "2026-12-11T10:00:00Z", service: "checkout-api", level: "info" },
+        { event_id: "evt-2", timestamp: "2026-12-11T10:01:00Z", service: "auth-service", level: "error" },
+      ];
+      queryLqlEventsMock.mockResolvedValue({
+        columns: ["event_id", "timestamp", "service", "level"],
+        rows,
+        duration_ms: 14,
+      });
+
+      renderExplore();
+
+      await screen.findByRole("option", { name: "analytics-ch (clickhouse)" });
+      await screen.findAllByRole("checkbox", { name: "Select event for diff" });
+      const firstRow = document.querySelector('tr[data-row-index="0"]');
+      expect(firstRow).toBeTruthy();
+      fireEvent.click(firstRow!);
+
+      expect(await screen.findByRole("dialog")).toBeTruthy();
+      expect(screen.queryByTestId("docked-event-inspector")).toBeNull();
+
+      // Scope A ("") -> Scope B ("analytics-ch"): sheet drawer closes and clears selection
+      const connectionSelect = screen.getByLabelText("Database connection");
+      fireEvent.change(connectionSelect, { target: { value: "analytics-ch" } });
+
+      await waitFor(() => {
+        expect(queryLqlEventsMock).toHaveBeenCalledTimes(2);
+        expect(screen.queryByRole("dialog")).toBeNull();
+      });
+
+      // Scope B ("analytics-ch") -> Scope A (""): sheet drawer must not resurrect
+      fireEvent.change(connectionSelect, { target: { value: "" } });
+
+      await waitFor(() => {
+        expect(queryLqlEventsMock).toHaveBeenCalledTimes(3);
+        expect(screen.queryByRole("dialog")).toBeNull();
+      });
+
+      // Re-open sheet drawer, then change query -> closes and clears selection
+      const refreshedRow = document.querySelector('tr[data-row-index="0"]');
+      expect(refreshedRow).toBeTruthy();
+      fireEvent.click(refreshedRow!);
+      expect(await screen.findByRole("dialog")).toBeTruthy();
+
+      const editor = screen.getByLabelText("LQL Editor");
+      fireEvent.change(editor, { target: { value: 'from events | where level = "error" | limit 100' } });
+      fireEvent.click(screen.getByRole("button", { name: /Run LQL/i, hidden: true }));
+
+      await waitFor(() => {
+        expect(queryLqlEventsMock).toHaveBeenCalledTimes(4);
+        expect(screen.queryByRole("dialog")).toBeNull();
+      });
+    } finally {
+      Object.defineProperty(window, "matchMedia", {
+        writable: true,
+        configurable: true,
+        value: originalMatchMedia,
+      });
+    }
+  });
 });

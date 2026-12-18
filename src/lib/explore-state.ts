@@ -182,6 +182,26 @@ export function scopeDiffSelectionToRows(
 }
 
 /**
+ * Scope a selected event row to the active result set, returning the current
+ * active row instance rather than a stale snapshot.
+ */
+export function scopeSelectedEventToRows(
+  selected: ExploreRow | null,
+  activeRows: readonly ExploreRow[],
+): ExploreRow | null {
+  if (!selected || activeRows.length === 0) {
+    return null;
+  }
+  const targetKey = getExploreRowKey(selected);
+  for (const row of activeRows) {
+    if (row === selected || getExploreRowKey(row) === targetKey) {
+      return row;
+    }
+  }
+  return null;
+}
+
+/**
  * Compute an order-sensitive schema signature from the result columns.
  */
 export function computeColumnSchemaSignature(columns: readonly string[]): string {
