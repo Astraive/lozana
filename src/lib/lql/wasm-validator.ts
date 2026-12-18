@@ -1,7 +1,17 @@
 import type { LqlDiagnostic, LqlDiagnosticLabel, LqlSpan } from "@/lib/api/events";
+import wasmUrl from "../../../vendor/lql-wasm/lql_bg.wasm?url";
+import { validateLqlQuery } from "./wasm-client";
 
 interface RawLqlWasmModule {
-  default: (moduleOrPath?: string | URL | Request | Response | BufferSource) => Promise<unknown>;
+  default: (
+    moduleOrPath?:
+      | string
+      | URL
+      | Request
+      | Response
+      | BufferSource
+      | { module_or_path: string | URL | BufferSource | WebAssembly.Module }
+  ) => Promise<unknown>;
   validate: (input: string) => string;
 }
 
@@ -90,19 +100,8 @@ export function parseWasmDiagnostics(rawError: unknown): LqlDiagnostic[] {
   ];
 }
 
-function defaultWasmUrl(): string {
-  const base = (import.meta.env?.BASE_URL ?? "/").replace(/\/?$/, "/");
-  const path = `${base}wasm/lql.js`;
-  if (typeof window !== "undefined" && window.location?.origin) {
-    return new URL(path, window.location.origin).href;
-  }
-  return path;
-}
-
-const defaultModuleLoader: WasmModuleLoader = async () => {
-  const url = defaultWasmUrl();
-  return (await import(/* @vite-ignore */ url)) as RawLqlWasmModule;
-};
+const defaultModuleLoader: WasmModuleLoader = async () =>
+  (await import("../../../vendor/lql-wasm/lql.js")) as unknown as RawLqlWasmModule;
 
 /**
  * Lazily load and initialize the `lql` WASM validator module.
@@ -118,17 +117,18 @@ export function loadLqlWasmValidator(
   }
 
   if (loader !== defaultModuleLoader) {
-    return initValidator(loader);
+    return initValidator(loader, false);
   }
 
   if (!validatorPromise) {
-    validatorPromise = initValidator(defaultModuleLoader);
+    validatorPromise = initValidator(defaultModuleLoader, true);
   }
   return validatorPromise;
 }
 
 async function initValidator(
-  loader: WasmModuleLoader
+  loader: WasmModuleLoader,
+  useBundledWasmUrl: boolean
 ): Promise<LqlWasmValidator | null> {
   if (typeof WebAssembly === "undefined") {
     return null;
@@ -138,7 +138,7 @@ async function initValidator(
     if (typeof mod?.default !== "function" || typeof mod?.validate !== "function") {
       return null;
     }
-    await mod.default();
+    await (useBundledWasmUrl ? mod.default({ module_or_path: wasmUrl }) : mod.default());
     return {
       validate(query: string): LqlDiagnostic[] {
         if (!query.trim()) return [];
@@ -156,7 +156,7 @@ async function initValidator(
 }
 
 /**
- * Validate an LQL query client-side using the `lql` WASM module.
+ * Validate an LQL query client-side using the reviewed vendored `lql` WASM module.
  *
  * Returns `null` when WASM is unavailable, `[]` when the query is empty or
  * valid, or the structured `LqlDiagnostic[]` array when validation fails.
@@ -164,10 +164,13 @@ async function initValidator(
 export async function validateLqlWithWasm(
   query: string
 ): Promise<LqlDiagnostic[] | null> {
-  const validator = await loadLqlWasmValidator();
-  if (!validator) return null;
+  if (overrideValidator !== undefined) {
+    if (!overrideValidator) return null;
+    if (!query.trim()) return [];
+    return overrideValidator.validate(query);
+  }
   if (!query.trim()) return [];
-  return validator.validate(query);
+  return validateLqlQuery(query);
 }
 
 /** Test-only hook to inject or reset the WASM validator without network I/O. */
