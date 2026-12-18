@@ -33,6 +33,28 @@ let isCompletionProviderRegistered = false;
 let isHoverProviderRegistered = false;
 let fallbackCustomAttributesAccessor: LqlCustomAttributesAccessor | null = null;
 
+/**
+ * Extract valid `attrs.<key>` identifiers from loaded event rows.
+ * Applies the same `isLqlIdentifier` filter used by `FacetSidebar` so invalid
+ * attribute keys never enter autocomplete suggestions.
+ */
+export function extractCustomAttributes(
+  events: readonly Record<string, unknown>[]
+): string[] {
+  const found = new Set<string>();
+  for (const evt of events) {
+    const attrs = evt?.attrs;
+    if (!attrs || typeof attrs !== "object" || Array.isArray(attrs)) continue;
+    for (const attrKey of Object.keys(attrs as Record<string, unknown>)) {
+      const fullKey = attrKey.startsWith("attrs.") ? attrKey : `attrs.${attrKey}`;
+      if (isLqlIdentifier(fullKey)) {
+        found.add(fullKey);
+      }
+    }
+  }
+  return Array.from(found).sort();
+}
+
 const LQL_SYMBOL_OPERATORS = LQL_MANIFEST.operators.comparison.filter(
   (op) => op === "=~" || op === "!~"
 );
@@ -846,7 +868,6 @@ export function registerLqlCompletionProvider(
             break;
           }
         }
-
         return { suggestions };
       },
     });

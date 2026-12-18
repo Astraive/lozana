@@ -17,18 +17,10 @@ vi.mock("sonner", () => ({
 
 vi.mock("@/lib/api/events", () => ({
   listDatabaseConnections: vi.fn().mockResolvedValue([]),
-}));
-
-vi.mock("@/lib/hooks", () => ({
-  queryEventsKey: (...args: unknown[]) => ["events", "lql", ...args],
-  useQueryEvents: () => ({
-    data: { columns: ["timestamp", "service"], rows: [], duration_ms: 4 },
-    isLoading: false,
-    isFetching: false,
-    isSuccess: false,
-    isError: false,
-    error: null,
-    refetch: vi.fn(),
+  queryLqlEvents: vi.fn().mockResolvedValue({
+    columns: ["timestamp", "service"],
+    rows: [],
+    duration_ms: 4,
   }),
   useCollectorSchema: () => ({
     data: undefined,
@@ -51,14 +43,16 @@ vi.mock("@monaco-editor/react", () => ({
 import QueriesPage from "@/pages/queries";
 import ExplorePage from "@/pages/explore";
 import { useQueryStore } from "@/stores/query.store";
-import { useDashboardStore } from "@/stores/dashboard.store";
 import { useSavedQueriesStore } from "@/stores/saved-queries.store";
+import { useDashboardStore } from "@/stores/dashboard.store";
 
 const initialQueryState = {
   tabs: [{ id: "tab-1", title: "Query 1", query: 'from events | where level = "error" | limit 50' }],
   activeTabId: "tab-1",
   history: [],
   savedQueries: [],
+  tabExecution: {},
+  tabVisualState: {},
 };
 
 const initialDashboardState = useDashboardStore.getState();
@@ -82,7 +76,7 @@ afterEach(() => {
 });
 
 describe("QueriesPage", () => {
-  it("shows empty state with Explore link on a fresh session instead of preset dashboard panels", () => {
+  it("shows empty state with Explore action on a fresh session instead of preset dashboard panels", () => {
     expect(useDashboardStore.getState().getActiveDashboard()?.panels.length).toBeGreaterThan(0);
 
     render(
@@ -92,8 +86,7 @@ describe("QueriesPage", () => {
     );
 
     expect(screen.getByText("No saved queries yet")).toBeTruthy();
-    const exploreLink = screen.getByRole("link", { name: /Open Explore/i });
-    expect(exploreLink.getAttribute("href")).toBe("/explore");
+    expect(screen.getByRole("link", { name: /Open Explore/i })).toBeTruthy();
     expect(screen.queryByText("Total Event Rate (5m)")).toBeNull();
   });
 

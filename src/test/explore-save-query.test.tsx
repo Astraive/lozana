@@ -15,9 +15,14 @@ vi.mock("sonner", () => ({
   },
 }));
 
-vi.mock("@/lib/api/events", () => ({
-  listDatabaseConnections: () => Promise.resolve([]),
-}));
+vi.mock("@/lib/api/events", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api/events")>();
+  return {
+    ...actual,
+    listDatabaseConnections: () => Promise.resolve([]),
+    queryLqlEvents: () => Promise.resolve({ columns: [], rows: [], duration_ms: 0 }),
+  };
+});
 
 vi.mock("@/lib/hooks", () => ({
   useCollectorSchema: () => ({

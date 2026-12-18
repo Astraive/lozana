@@ -1,12 +1,10 @@
 import { useState, useCallback, useEffect, useMemo, useRef } from "react";
-import { useQueryClient } from "@tanstack/react-query";
-import { queryEventsKey, useQueryEvents } from "@/lib/hooks";
 import { isAbortError } from "@/lib/api/errors";
 import { useAppStore } from "@/stores/app.store";
-import { useQueryStore } from "@/stores/query.store";
+import { EMPTY_TAB_EXECUTION, useQueryStore } from "@/stores/query.store";
 import { applyTimeRangeToLql } from "@/lib/lql/query-contract";
 import { shouldSyncUrlQuery, resolveQueryError, type QueryErrorDisplay } from "@/lib/page-logic";
-import type { TimeRange } from "@/lib/time-range";
+import { timeRangeEquals, type TimeRange } from "@/lib/time-range";
 import {
   canExportRows,
   computeExploreResultScopeKey,
@@ -21,14 +19,22 @@ import {
   type ExploreRow,
 } from "@/lib/explore-state";
 
+const EMPTY_ROWS: Record<string, unknown>[] = [];
+const EMPTY_COLUMNS: string[] = [];
+
 export interface UseExploreControllerOptions {
   urlQuery: string;
   activeDatabaseConnection: string;
   timeRange?: TimeRange;
+  initialTimeRange?: TimeRange;
+  runTabId?: string;
+  getDraftQuery?: () => string;
   onSyncUrlQuery: (query: string) => void;
+  onScopeReset?: () => void;
 }
 
 export interface ExploreController {
+  resolvedTabId: string;
   activeQuery: string;
   submittedQuery: string;
   queryEnabled: boolean;
@@ -52,7 +58,7 @@ export interface ExploreController {
   setSelectedEvent: (event: ExploreRow | null) => void;
   setDrawerOpen: (open: boolean) => void;
   setDiffModalOpen: (open: boolean) => void;
-  executeQuery: (overrideQuery?: string) => void;
+  executeQuery: (overrideQuery?: string, rangeOverride?: TimeRange) => void;
   cancelQuery: () => void;
   retryQuery: () => void;
   refetchQuery: () => void;
@@ -65,18 +71,26 @@ export function useExploreController({
   urlQuery,
   activeDatabaseConnection,
   timeRange,
+  initialTimeRange,
+  runTabId,
+  getDraftQuery,
   onSyncUrlQuery,
+  onScopeReset,
 }: UseExploreControllerOptions): ExploreController {
-  const queryClient = useQueryClient();
   const queryScopeRevision = useAppStore((state) => state.queryScopeRevision);
-  const { updateActiveTabQuery, addHistoryEntry, cacheAttributesFromRows, getActiveQuery } =
-    useQueryStore();
-  const activeQuery = getActiveQuery();
+  const tabs = useQueryStore((state) => state.tabs);
+  const activeTabId = useQueryStore((state) => state.activeTabId);
+  const tabExecution = useQueryStore((state) => state.tabExecution);
+  const updateActiveTabQuery = useQueryStore((state) => state.updateActiveTabQuery);
 
-  const initialQuery = (urlQuery || activeQuery).trim();
-  const [submittedQuery, setSubmittedQuery] = useState(initialQuery);
-  const [queryEnabled, setQueryEnabled] = useState(Boolean(initialQuery));
-  const [executionRevision, setExecutionRevision] = useState(initialQuery ? 1 : 0);
+  const activeTab = useMemo(
+    () => tabs.find((t) => t.id === activeTabId) ?? tabs[0],
+    [tabs, activeTabId],
+  );
+  const resolvedTabId = activeTab?.id ?? activeTabId;
+  const activeQuery = activeTab?.query ?? "from events | limit 100";
+  const currentExecution = tabExecution[resolvedTabId] ?? EMPTY_TAB_EXECUTION;
+  const executionRevision = currentExecution.requestSeq;
 
   const [selectionState, setSelectionState] = useState<{
     scopeRevision: number;
@@ -97,164 +111,162 @@ export function useExploreController({
     modalOpen: false,
   });
 
-  // Scope LQL with the active global time range at execution time without
-  // mutating the raw query text inside the Monaco editor.
-  const scopedExecution = useMemo(
-    () =>
-      timeRange
-        ? applyTimeRangeToLql(submittedQuery, timeRange)
-        : { query: submittedQuery, parameters: {} },
-    [submittedQuery, timeRange],
+  const getDraftQueryRef = useRef(getDraftQuery);
+  const onScopeResetRef = useRef(onScopeReset);
+  const onSyncUrlQueryRef = useRef(onSyncUrlQuery);
+  useEffect(() => {
+    getDraftQueryRef.current = getDraftQuery;
+    onScopeResetRef.current = onScopeReset;
+    onSyncUrlQueryRef.current = onSyncUrlQuery;
+  }, [getDraftQuery, onScopeReset, onSyncUrlQuery]);
+
+  const executeScopedTabQuery = useCallback(
+    (tabId: string, rawQuery: string, rangeOverride?: TimeRange) => {
+      const store = useQueryStore.getState();
+      const trimmed = rawQuery.trim();
+      const connection = useAppStore.getState().activeDatabaseConnection || undefined;
+      if (!trimmed) {
+        void store.executeTabQuery(tabId, "", connection);
+        return;
+      }
+      const effectiveRange = rangeOverride ?? timeRange ?? useAppStore.getState().timeRange;
+      const scoped = effectiveRange
+        ? applyTimeRangeToLql(trimmed, effectiveRange)
+        : { query: trimmed, parameters: {} };
+      void store.executeTabQuery(tabId, scoped.query, connection, 1000, scoped.parameters);
+    },
+    [timeRange],
   );
 
-  const activeConnection = activeDatabaseConnection || undefined;
-
-  const queryResult = useQueryEvents(
-    scopedExecution.query,
-    scopedExecution.parameters,
-    1000,
-    queryEnabled,
-    activeConnection,
-  );
-
-  // Keep the active tab aligned with a query supplied by navigation, but only
-  // when the URL actually changes. Reacting to activeQuery here clobbers a
-  // newly switched/created tab with the stale URL value.
+  // Keep the active tab aligned with navigation state (?q= or runTabId) and run
+  // the initial active tab once on mount if it has not been executed yet.
   const lastSyncedUrlQueryRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (!shouldSyncUrlQuery(urlQuery, lastSyncedUrlQueryRef.current)) return;
-    lastSyncedUrlQueryRef.current = urlQuery;
-    updateActiveTabQuery(urlQuery);
-    setSubmittedQuery(urlQuery.trim());
-    setQueryEnabled(true);
-    setExecutionRevision((rev) => rev + 1);
-  }, [urlQuery, updateActiveTabQuery]);
+  const handledRunTabIdRef = useRef<string | null>(null);
+  const hasAutoRunInitialRef = useRef(false);
 
-  const refetchRef = useRef(queryResult.refetch);
-  const submittedQueryRef = useRef(submittedQuery);
-  const queryEnabledRef = useRef(queryEnabled);
-  const scopedExecutionRef = useRef(scopedExecution);
-  const queryScopeRevisionRef = useRef(queryScopeRevision);
-  const activeConnectionRef = useRef(activeConnection);
   useEffect(() => {
-    refetchRef.current = queryResult.refetch;
-    submittedQueryRef.current = submittedQuery;
-    queryEnabledRef.current = queryEnabled;
-    scopedExecutionRef.current = scopedExecution;
-    queryScopeRevisionRef.current = queryScopeRevision;
-    activeConnectionRef.current = activeConnection;
-  }, [
-    queryResult.refetch,
-    submittedQuery,
-    queryEnabled,
-    scopedExecution,
-    queryScopeRevision,
-    activeConnection,
-  ]);
+    const effectiveRange = initialTimeRange ?? timeRange ?? useAppStore.getState().timeRange;
+    if (runTabId && runTabId !== handledRunTabIdRef.current) {
+      handledRunTabIdRef.current = runTabId;
+      hasAutoRunInitialRef.current = true;
+      const store = useQueryStore.getState();
+      const targetTab = store.tabs.find((t) => t.id === runTabId);
+      if (targetTab) {
+        store.setActiveTabId(targetTab.id);
+        executeScopedTabQuery(targetTab.id, targetTab.query, effectiveRange);
+      }
+      return;
+    }
+
+    if (shouldSyncUrlQuery(urlQuery, lastSyncedUrlQueryRef.current)) {
+      lastSyncedUrlQueryRef.current = urlQuery;
+      hasAutoRunInitialRef.current = true;
+      updateActiveTabQuery(urlQuery);
+      const store = useQueryStore.getState();
+      executeScopedTabQuery(store.activeTabId, urlQuery, effectiveRange);
+      return;
+    }
+
+    if (!hasAutoRunInitialRef.current) {
+      hasAutoRunInitialRef.current = true;
+      const store = useQueryStore.getState();
+      const tabId = store.activeTabId;
+      const exec = store.getTabExecution(tabId);
+      const initial = store.getActiveQuery().trim();
+      if (exec.status === "idle" && initial) {
+        executeScopedTabQuery(tabId, initial, effectiveRange);
+      }
+    }
+  }, [urlQuery, runTabId, initialTimeRange, timeRange, updateActiveTabQuery, executeScopedTabQuery]);
+
+  // Re-run only the active tab when connection/query scope changes while mounted.
+  // All tabs' cached results and in-flight requests are already cleared by useQueryStore.
+  const lastQueryScopeRevisionRef = useRef(queryScopeRevision);
+  useEffect(() => {
+    if (lastQueryScopeRevisionRef.current === queryScopeRevision) return;
+    lastQueryScopeRevisionRef.current = queryScopeRevision;
+
+    onScopeResetRef.current?.();
+
+    const store = useQueryStore.getState();
+    const tabId = store.activeTabId;
+    const current = (getDraftQueryRef.current?.() ?? store.getActiveQuery()).trim();
+    if (current) {
+      executeScopedTabQuery(tabId, current);
+    }
+  }, [queryScopeRevision, executeScopedTabQuery]);
+
+  // Re-run only the active tab when global timeRange changes while mounted.
+  const lastTimeRangeRef = useRef<TimeRange | undefined>(initialTimeRange ?? timeRange);
+  useEffect(() => {
+    if (!timeRange) return;
+    if (lastTimeRangeRef.current && timeRangeEquals(lastTimeRangeRef.current, timeRange)) {
+      return;
+    }
+    lastTimeRangeRef.current = timeRange;
+
+    const store = useQueryStore.getState();
+    const tabId = store.activeTabId;
+    const current = (getDraftQueryRef.current?.() ?? store.getActiveQuery()).trim();
+    if (current) {
+      executeScopedTabQuery(tabId, current, timeRange);
+    }
+  }, [timeRange, executeScopedTabQuery]);
 
   const cancelQuery = useCallback(() => {
-    const activeScoped = scopedExecutionRef.current;
-    if (!activeScoped.query.trim()) return;
-    void queryClient.cancelQueries({
-      queryKey: queryEventsKey(
-        queryScopeRevisionRef.current,
-        activeScoped.query,
-        activeScoped.parameters,
-        1000,
-        activeConnectionRef.current,
-      ),
-      exact: true,
-    });
-  }, [queryClient]);
+    useQueryStore.getState().cancelTabExecution(resolvedTabId);
+  }, [resolvedTabId]);
 
   const executeQuery = useCallback(
-    (overrideQuery?: string) => {
-      const current = (overrideQuery ?? getActiveQuery()).trim();
+    (overrideQuery?: string, rangeOverride?: TimeRange) => {
+      const store = useQueryStore.getState();
+      const tabId = store.activeTabId;
+      const current = (overrideQuery ?? store.getActiveQuery()).trim();
       if (!current) {
-        queryEnabledRef.current = false;
-        setQueryEnabled(false);
+        executeScopedTabQuery(tabId, "", rangeOverride);
         return;
       }
 
-      setExecutionRevision((rev) => rev + 1);
       lastSyncedUrlQueryRef.current = current;
-      onSyncUrlQuery(current);
-
-      if (current === submittedQueryRef.current && queryEnabledRef.current) {
-        void refetchRef.current?.({ cancelRefetch: true });
-        return;
-      }
-
-      cancelQuery();
-      submittedQueryRef.current = current;
-      queryEnabledRef.current = true;
-      setSubmittedQuery(current);
-      setQueryEnabled(true);
+      onSyncUrlQueryRef.current(current);
+      executeScopedTabQuery(tabId, current, rangeOverride);
     },
-    [cancelQuery, getActiveQuery, onSyncUrlQuery],
+    [executeScopedTabQuery],
   );
 
   const retryQuery = useCallback(() => {
-    executeQuery(submittedQuery || getActiveQuery());
-  }, [executeQuery, getActiveQuery, submittedQuery]);
+    const store = useQueryStore.getState();
+    const current = (getDraftQueryRef.current?.() ?? store.getActiveQuery()).trim();
+    executeQuery(current);
+  }, [executeQuery]);
 
   const refetchQuery = useCallback(() => {
-    void refetchRef.current?.();
-  }, []);
+    const store = useQueryStore.getState();
+    const current = (getDraftQueryRef.current?.() ?? store.getActiveQuery()).trim();
+    executeQuery(current);
+  }, [executeQuery]);
 
-  // Record history once per completed query execution (including refetches).
-  const lastRecordedTimestampRef = useRef<string>("");
-  useEffect(() => {
-    if (!queryEnabled || !submittedQuery) return;
-    if (queryResult.isSuccess && queryResult.data && queryResult.dataUpdatedAt > 0) {
-      const stamp = `ok:${submittedQuery}:${queryResult.dataUpdatedAt}`;
-      if (lastRecordedTimestampRef.current === stamp) return;
-      lastRecordedTimestampRef.current = stamp;
-      addHistoryEntry({
-        query: submittedQuery,
-        durationMs: queryResult.data.duration_ms || 0,
-        rowCount: queryResult.data.rows?.length || 0,
-      });
-      if (
-        queryResult.data.rows?.length &&
-        useAppStore.getState().queryScopeRevision === queryScopeRevision
-      ) {
-        cacheAttributesFromRows(queryResult.data.rows, queryScopeRevision);
-      }
-    } else if (
-      queryResult.isError &&
-      !isAbortError(queryResult.error) &&
-      queryResult.errorUpdatedAt > 0
-    ) {
-      const stamp = `err:${submittedQuery}:${queryResult.errorUpdatedAt}`;
-      if (lastRecordedTimestampRef.current === stamp) return;
-      lastRecordedTimestampRef.current = stamp;
-      addHistoryEntry({
-        query: submittedQuery,
-        durationMs: 0,
-        rowCount: 0,
-        error: queryResult.error?.message || "Execution error",
-      });
-    }
-  }, [
-    addHistoryEntry,
-    cacheAttributesFromRows,
-    queryEnabled,
-    queryScopeRevision,
-    queryResult.data,
-    queryResult.dataUpdatedAt,
-    queryResult.error,
-    queryResult.errorUpdatedAt,
-    queryResult.isError,
-    queryResult.isSuccess,
-    submittedQuery,
-  ]);
+  const submittedQuery = currentExecution.submittedQuery;
+  const isFetching = currentExecution.status === "running";
+  const isLoading = currentExecution.status === "running" && !currentExecution.data;
+  const isError =
+    currentExecution.status === "error" && !isAbortError(currentExecution.error);
+  const hasData = Boolean(currentExecution.data);
+  const queryEnabled = Boolean(submittedQuery) || currentExecution.status !== "idle";
+
+  const rows: Record<string, unknown>[] = useMemo(
+    () => (isError ? EMPTY_ROWS : (currentExecution.data?.rows ?? EMPTY_ROWS)),
+    [isError, currentExecution.data?.rows],
+  );
+  const columns: string[] = useMemo(
+    () => (isError ? EMPTY_COLUMNS : (currentExecution.data?.columns ?? EMPTY_COLUMNS)),
+    [isError, currentExecution.data?.columns],
+  );
 
   const resultScopeKey = useMemo(
     () =>
       computeExploreResultScopeKey({
-        query: scopedExecution.query,
-        parameters: scopedExecution.parameters,
+        query: `${resolvedTabId}:${submittedQuery}`,
         connection: activeDatabaseConnection,
         timeRange,
         queryScopeRevision,
@@ -262,24 +274,14 @@ export function useExploreController({
         queryEnabled,
       }),
     [
-      scopedExecution.query,
-      scopedExecution.parameters,
+      resolvedTabId,
+      submittedQuery,
       activeDatabaseConnection,
       timeRange,
       queryScopeRevision,
       executionRevision,
       queryEnabled,
     ],
-  );
-
-  const isError = queryResult.isError && !isAbortError(queryResult.error);
-  const rows: Record<string, unknown>[] = useMemo(
-    () => (isError ? [] : (queryResult.data?.rows ?? [])),
-    [isError, queryResult.data?.rows],
-  );
-  const columns: string[] = useMemo(
-    () => (isError ? [] : (queryResult.data?.columns ?? [])),
-    [isError, queryResult.data?.columns],
   );
 
   // Track a monotonic revision across all scope transitions so A -> B -> A
@@ -428,31 +430,33 @@ export function useExploreController({
     (event: ExploreRow | null) => (event ? isEventInDiff(diffEvents, event) : false),
     [diffEvents],
   );
+
   const queryErrorDisplay = useMemo(
-    () => resolveQueryError(queryResult.error),
-    [queryResult.error],
+    () => resolveQueryError(isError ? currentExecution.error : null),
+    [isError, currentExecution.error],
   );
   const errorMessage = queryErrorDisplay?.messages[0];
   const status = getExploreResultStatus({
     enabled: queryEnabled,
-    isLoading: queryResult.isLoading,
-    isFetching: queryResult.isFetching,
+    isLoading,
+    isFetching,
     isError,
-    hasData: Boolean(queryResult.data),
+    hasData,
   });
 
   return {
+    resolvedTabId,
     activeQuery,
     submittedQuery,
     queryEnabled,
     executionRevision,
     status,
-    isFetching: queryResult.isFetching,
-    isLoading: queryResult.isLoading,
+    isFetching,
+    isLoading,
     isError,
     queryErrorDisplay,
     errorMessage,
-    durationMs: isError ? undefined : queryResult.data?.duration_ms,
+    durationMs: isError ? undefined : currentExecution.data?.duration_ms,
     rows,
     columns,
     exportDisabled: !canExportRows(rows, isError),

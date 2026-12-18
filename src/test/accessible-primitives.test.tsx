@@ -354,9 +354,11 @@ describe("Migrated Lozana views accessibility", () => {
         {
           id: "sq-1",
           name: "Recent Errors",
+          title: "Recent Errors",
           description: "",
           query: 'from events | where level = "error" | limit 10',
           tags: [],
+          viewMode: "table",
           createdAt: "2026-01-01T12:00:00Z",
           updatedAt: "2026-01-01T12:00:00Z",
         },
