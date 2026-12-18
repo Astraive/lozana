@@ -27,6 +27,8 @@ import {
   ArrowUpDown,
   Split,
   Eye,
+  AlertTriangle,
+  RefreshCw,
   Plus,
   Minus,
   LayoutGrid,
@@ -34,6 +36,12 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { writeTextWithFeedback } from "@/lib/clipboard";
+import {
+  computeColumnSchemaSignature,
+  getExploreRowKey,
+  isAggregateColumnSchema,
+  resolveSortColumn,
+} from "@/lib/explore-state";
 import { isLqlIdentifier } from "@/lib/lql/query-contract";
 import type { LozaEvent } from "@/types/event";
 
@@ -45,8 +53,14 @@ interface EventDataGridProps {
   onFilterByValue?: (field: string, operator: "=" | "!=", value: string) => void;
   onGroupBy?: (field: string) => void;
   selectedEventId?: string;
+  selectedEventKey?: string;
   selectedForDiff?: (LozaEvent | Record<string, unknown>)[];
   onToggleDiffSelect?: (event: LozaEvent | Record<string, unknown>) => void;
+  onClearDiff?: () => void;
+  isLoading?: boolean;
+  isError?: boolean;
+  errorMessage?: string;
+  onRetry?: () => void;
 }
 
 const DEFAULT_VISIBLE_COLUMNS = [
@@ -113,21 +127,6 @@ const CANONICAL_COLUMN_SET = new Set([
   "resource",
 ]);
 
-function serializeStableValue(val: unknown, seen = new WeakSet<object>()): string {
-  if (val === null) return "null";
-  if (val === undefined) return "undefined";
-  if (typeof val !== "object") return JSON.stringify(val);
-  if (seen.has(val)) return '"[Circular]"';
-  seen.add(val);
-  if (Array.isArray(val)) {
-    return `[${val.map((item) => serializeStableValue(item, seen)).join(",")}]`;
-  }
-  const entries = Object.entries(val as Record<string, unknown>).sort(([a], [b]) =>
-    a.localeCompare(b),
-  );
-  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${serializeStableValue(v, seen)}`).join(",")}}`;
-}
-
 /**
  * Stable identifier for a grid row. Both the row's rendered identity and the
  * copy-success feedback use this so they always agree, including for events
@@ -153,7 +152,7 @@ export function getStableRowKey(
   if (rawId !== undefined && rawId !== null && String(rawId).trim() !== "") {
     return String(rawId);
   }
-  return `row:${serializeStableValue(event)}`;
+  return getExploreRowKey(event);
 }
 
 function resolveDefaultVisibleColumns(allColumns: string[]): string[] {
@@ -183,8 +182,14 @@ export const EventDataGrid = memo(function EventDataGrid({
   onFilterByValue,
   onGroupBy,
   selectedEventId,
+  selectedEventKey,
   selectedForDiff = EMPTY_DIFF_EVENTS,
   onToggleDiffSelect,
+  onClearDiff,
+  isLoading = false,
+  isError = false,
+  errorMessage,
+  onRetry,
 }: EventDataGridProps) {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const copiedResetTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -242,7 +247,10 @@ export const EventDataGrid = memo(function EventDataGrid({
     return Array.from(cols);
   }, [events, providedColumns]);
 
-  const schemaSignature = useMemo(() => allColumns.join("\0"), [allColumns]);
+  const schemaSignature = useMemo(
+    () => computeColumnSchemaSignature(allColumns),
+    [allColumns],
+  );
 
   const defaultVisibleColumns = useMemo(
     () => resolveDefaultVisibleColumns(allColumns),
@@ -288,12 +296,15 @@ export const EventDataGrid = memo(function EventDataGrid({
     });
   };
 
-  const effectiveSortColumn = useMemo(() => {
-    if (allColumns.length === 0) return sortColumn;
-    if (sortColumn && allColumns.includes(sortColumn)) return sortColumn;
-    if (allColumns.includes("timestamp")) return "timestamp";
-    return allColumns[0] ?? "";
-  }, [allColumns, sortColumn]);
+  const effectiveSortColumn = useMemo(
+    () => resolveSortColumn(sortColumn, allColumns),
+    [sortColumn, allColumns],
+  );
+
+  const isAggregateResult = useMemo(
+    () => !isError && isAggregateColumnSchema(allColumns),
+    [allColumns, isError],
+  );
 
   // Sort events
   const sortedEvents = useMemo(() => {
@@ -323,7 +334,7 @@ export const EventDataGrid = memo(function EventDataGrid({
     (evt: LozaEvent | Record<string, unknown>) => {
       const cached = rowKeyCache.get(evt);
       if (cached !== undefined) return cached;
-      const key = getStableRowKey(evt);
+      const key = getExploreRowKey(evt);
       rowKeyCache.set(evt, key);
       return key;
     },
@@ -736,19 +747,44 @@ export const EventDataGrid = memo(function EventDataGrid({
     <div className="flex flex-col h-full overflow-hidden bg-card border border-border rounded-lg shadow-sm">
       {/* Table Action Bar */}
       <div className="flex items-center justify-between p-2.5 border-b border-border bg-card/70">
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
           <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-            Data Grid ({events.length} rows)
+            {isError
+              ? "Data Grid (Query failed)"
+              : isLoading && events.length === 0
+              ? "Data Grid (Loading...)"
+              : `Data Grid (${events.length} rows)`}
           </span>
           {selectedForDiff.length > 0 && (
-            <Badge variant="accent" className="text-xs gap-1">
-              <Split className="h-3 w-3" />
-              {selectedForDiff.length} selected for Diff
-            </Badge>
+            <div className="flex items-center gap-2">
+              <Badge variant="accent" className="text-xs gap-1">
+                <Split className="h-3 w-3" />
+                {selectedForDiff.length}/2 selected for diff
+              </Badge>
+              {selectedForDiff.length === 1 && (
+                <span className="text-[11px] text-muted-foreground">
+                  Select 1 more row to compare
+                </span>
+              )}
+              {onClearDiff && (
+                <button
+                  type="button"
+                  onClick={onClearDiff}
+                  className="text-[11px] text-muted-foreground hover:text-foreground underline underline-offset-2"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
           )}
         </div>
 
         <div className="flex items-center gap-3">
+          {isAggregateResult && (
+            <Badge variant="secondary" className="text-[11px] font-medium px-2 py-0.5">
+              Aggregate
+            </Badge>
+          )}
           {/* Compact Keyboard Navigation Hint */}
           <div className="hidden sm:flex items-center gap-1.5 text-[11px] text-muted-foreground">
             <kbd className="px-1.5 py-0.5 rounded bg-background/60 border border-border font-mono text-[10px] text-foreground/80">
@@ -861,7 +897,42 @@ export const EventDataGrid = memo(function EventDataGrid({
             </TableRow>
           </TableHeader>
           <TableBody>
-            {totalRows === 0 ? (
+            {isError ? (
+              <TableRow>
+                <TableCell
+                  colSpan={totalColSpan}
+                  className="text-center py-12"
+                >
+                  <div className="flex flex-col items-center gap-2 text-xs">
+                    <div className="flex items-center gap-1.5 text-status-error font-semibold">
+                      <AlertTriangle className="h-4 w-4" />
+                      <span>Query failed</span>
+                    </div>
+                    <p className="font-mono text-muted-foreground max-w-lg">
+                      {errorMessage || "Unable to load query results. Check the query and retry."}
+                    </p>
+                    {onRetry && (
+                      <Button variant="outline" size="sm" onClick={onRetry} className="h-7 text-xs gap-1.5 mt-1">
+                        <RefreshCw className="h-3 w-3" />
+                        Retry query
+                      </Button>
+                    )}
+                  </div>
+                </TableCell>
+              </TableRow>
+            ) : isLoading && totalRows === 0 ? (
+              <TableRow>
+                <TableCell
+                  colSpan={totalColSpan}
+                  className="text-center py-12 text-xs text-muted-foreground"
+                >
+                  <div className="inline-flex items-center gap-2">
+                    <RefreshCw className="h-3.5 w-3.5 animate-spin text-primary" />
+                    <span>Running query...</span>
+                  </div>
+                </TableCell>
+              </TableRow>
+            ) : totalRows === 0 ? (
               <TableRow>
                 <TableCell
                   colSpan={totalColSpan}
@@ -885,7 +956,13 @@ export const EventDataGrid = memo(function EventDataGrid({
                   const idx = startIndex + offset;
                   const eventId = getEventRowId(evt, idx);
                   const rowKey = getCachedRowKey(evt);
-                  const isSelected = Boolean(selectedEventId) && selectedEventId === rowKey;
+                  const stableKey = rowKey.startsWith("id:") ? String(evt.event_id) : rowKey;
+                  const isSelected = selectedEventKey
+                    ? selectedEventKey === rowKey
+                    : Boolean(
+                        selectedEventId &&
+                          (selectedEventId === stableKey || selectedEventId === eventId),
+                      );
                   const isFocused = idx === activeFocusedIndex;
                   const isDiffSelected = selectedDiffKeys.has(rowKey);
 

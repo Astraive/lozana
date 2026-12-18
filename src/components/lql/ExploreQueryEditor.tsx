@@ -15,7 +15,8 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { LiveStatus } from "@/components/ui/live-status";
-import { AlignLeft, Play, RefreshCw, Square, Zap } from "lucide-react";
+import type { ExploreResultStatus } from "@/lib/explore-state";
+import { AlertTriangle, AlignLeft, Play, RefreshCw, Square, Zap } from "lucide-react";
 
 export interface ExploreQueryEditorHandle {
   getDraft: () => string;
@@ -35,6 +36,8 @@ interface ExploreQueryEditorProps {
   onEditorMount?: OnMount;
   onDraftEdit?: () => void;
   isLoading: boolean;
+  isFetching?: boolean;
+  status?: ExploreResultStatus;
   durationMs?: number;
   rowCount: number;
   debounceMs?: number;
@@ -58,12 +61,15 @@ export const ExploreQueryEditor = memo(
       onEditorMount,
       onDraftEdit,
       isLoading,
+      isFetching,
+      status,
       durationMs,
       rowCount,
       debounceMs = DEFAULT_DEBOUNCE_MS,
     },
     ref,
   ) {
+    const isRunning = isFetching ?? isLoading;
     const [draftState, setDraftState] = useState({
       tabId,
       baseQuery: storeQuery,
@@ -73,7 +79,6 @@ export const ExploreQueryEditor = memo(
       draftState.tabId === tabId && draftState.baseQuery === storeQuery
         ? draftState.value
         : storeQuery;
-
     const editorRef = useRef<MonacoType.editor.IStandaloneCodeEditor | null>(null);
     const draftRef = useRef<string>(draftValue);
     const lastPersistedRef = useRef<string>(storeQuery);
@@ -283,19 +288,19 @@ export const ExploreQueryEditor = memo(
                   </Select>
                   <Button
                     onClick={handleRunClick}
-                    disabled={isLoading}
+                    disabled={isRunning}
                     size="sm"
                     className="h-8 gap-1.5 bg-primary text-primary-foreground font-semibold shrink-0"
                   >
-                    {isLoading ? (
+                    {isRunning ? (
                       <RefreshCw aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
                     ) : (
                       <Play aria-hidden="true" className="h-3.5 w-3.5 fill-current" />
                     )}
-                    {isLoading ? "Running..." : "Run LQL"}
+                    {isRunning ? "Running..." : "Run LQL"}
                   </Button>
 
-                  {isLoading && onCancel && (
+                  {isRunning && onCancel && (
                     <Button
                       type="button"
                       variant="outline"
@@ -333,17 +338,31 @@ export const ExploreQueryEditor = memo(
                 </div>
 
                 <LiveStatus
-                  busy={isLoading}
+                  busy={status === "loading" || isRunning}
                   className="flex items-center gap-3 text-xs text-muted-foreground shrink-0"
                 >
-                  {isLoading && <span className="sr-only">Running LQL query...</span>}
-                  {durationMs !== undefined && (
-                    <div className="flex items-center gap-1 font-mono">
-                      <Zap aria-hidden="true" className="h-3.5 w-3.5 text-status-warning" />
-                      <span>{durationMs}ms</span>
-                    </div>
+                  {status === "error" ? (
+                    <span className="font-mono text-status-error flex items-center gap-1">
+                      <AlertTriangle aria-hidden="true" className="h-3.5 w-3.5" />
+                      Query failed
+                    </span>
+                  ) : status === "loading" ? (
+                    <span className="font-mono flex items-center gap-1">
+                      <RefreshCw aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
+                      Running...
+                    </span>
+                  ) : (
+                    <>
+                      {isRunning && <span className="sr-only">Running LQL query...</span>}
+                      {durationMs !== undefined && (
+                        <div className="flex items-center gap-1 font-mono">
+                          <Zap aria-hidden="true" className="h-3.5 w-3.5 text-status-warning" />
+                          <span>{durationMs}ms</span>
+                        </div>
+                      )}
+                      <span className="font-mono">{rowCount} rows</span>
+                    </>
                   )}
-                  <span className="font-mono">{rowCount} rows</span>
                 </LiveStatus>
               </div>
             )}
