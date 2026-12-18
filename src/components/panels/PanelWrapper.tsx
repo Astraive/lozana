@@ -275,7 +275,7 @@ export function PanelWrapper({
             </LiveStatus>
 
             <IconButton
-              label={isFullscreen ? `Exit fullscreen ${panel.title}` : `Fullscreen ${panel.title}`}
+              label={`Fullscreen ${panel.title}`}
               pressed={isFullscreen}
               variant="ghost"
               size="sm"

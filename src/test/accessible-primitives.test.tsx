@@ -294,10 +294,9 @@ describe("Migrated Lozana views accessibility", () => {
     expect(fullscreenBtn.getAttribute("aria-pressed")).toBe("false");
 
     fireEvent.click(fullscreenBtn);
-    const exitFullscreenBtn = screen.getByRole("button", {
-      name: "Exit fullscreen Request Latency",
-    });
-    expect(exitFullscreenBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(
+      screen.getByRole("button", { name: "Fullscreen Request Latency" }).getAttribute("aria-pressed")
+    ).toBe("true");
 
     const actionsBtn = screen.getByRole("button", {
       name: "Request Latency actions",
@@ -332,10 +331,15 @@ describe("Migrated Lozana views accessibility", () => {
     );
 
     const pauseBtn = screen.getByRole("button", { name: "Pause Stream" });
-    expect(pauseBtn.getAttribute("aria-pressed")).toBe("false");
+    expect(pauseBtn.getAttribute("aria-pressed")).toBeNull();
+    fireEvent.click(pauseBtn);
+    const resumeBtn = screen.getByRole("button", { name: "Resume Stream" });
+    expect(resumeBtn.getAttribute("aria-pressed")).toBeNull();
 
     const autoScrollBtn = screen.getByRole("button", { name: "Auto-Scroll" });
     expect(autoScrollBtn.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(autoScrollBtn);
+    expect(autoScrollBtn.getAttribute("aria-pressed")).toBe("false");
 
     expect(screen.getByLabelText("Buffer capacity").tagName).toBe("SELECT");
     expect(screen.getByLabelText("Regex search filter").tagName).toBe("INPUT");

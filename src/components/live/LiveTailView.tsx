@@ -373,8 +373,8 @@ export function LiveTailView() {
               </Button>
             )}
 
-            <ToggleButton
-              pressed={isPaused}
+            <Button
+              type="button"
               variant={isPaused ? "default" : "outline"}
               size="sm"
               onClick={togglePlayPause}
@@ -382,7 +382,7 @@ export function LiveTailView() {
             >
               {isPaused ? <Play className="h-3 w-3" aria-hidden="true" /> : <Pause className="h-3 w-3" aria-hidden="true" />}
               {isPaused ? "Resume Stream" : "Pause Stream"}
-            </ToggleButton>
+            </Button>
 
             <Button
               variant="outline"
