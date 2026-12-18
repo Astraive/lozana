@@ -307,7 +307,7 @@ describe("ExploreWorkspace cursor pagination and truncation banner", () => {
     expect(lqlCalls[1]?.cursor).toBe("cursor_page_2");
   });
 
-  it("deduplicates overlapping rows when a new event arrives between offset pages and keeps incompleteness visible", async () => {
+  it("preserves legitimate identical rows across offset pages even when event_id matches and keeps incompleteness visible", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);
       if (url.includes("/database/connections")) {
@@ -332,7 +332,7 @@ describe("ExploreWorkspace cursor pagination and truncation banner", () => {
           }),
         } as Response;
       }
-      // Simulate a new event arriving before page 2: evt-9 shifts into offset 2
+      // Identical row across page boundary (e.g., arbitrary projection without result identity guarantee)
       return {
         ok: true,
         json: async () => ({
@@ -353,7 +353,7 @@ describe("ExploreWorkspace cursor pagination and truncation banner", () => {
 
     renderWithProviders(
       <ExplorePage />,
-      ['/explore?q=from%20events%20%7C%20where%20service%20%3D%20%22checkout%22'],
+      ['/explore?q=from%20events%20%7C%20project%20event_id%2C%20service%2C%20level'],
     );
 
     await waitFor(() => {
@@ -366,18 +366,18 @@ describe("ExploreWorkspace cursor pagination and truncation banner", () => {
       expect(screen.getByText("evt-8")).toBeTruthy();
     });
 
-    // Duplicate evt-9 is deduplicated instead of rendered twice
-    expect(screen.getAllByText("evt-9")).toHaveLength(1);
-    expect(screen.getAllByText("3 rows").length).toBeGreaterThanOrEqual(1);
-    expect(screen.queryByText("4 rows")).toBeNull();
+    // Identical row across pages is preserved rather than deleted without a result identity guarantee
+    expect(screen.getAllByText("evt-9")).toHaveLength(2);
+    expect(screen.getAllByText("4 rows").length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByText("3 rows")).toBeNull();
 
     // Load more is gone, but incompleteness remains visible
     expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
     expect(screen.getByText("Incomplete")).toBeTruthy();
     expect(
-      screen.getByText(/Loaded 3 unique rows across 2 offset-based pages \(1 duplicate row skipped\)/),
+      screen.getByText(/Loaded 4 rows across 2 offset-based pages\. Offset pagination is not snapshot-isolated/),
     ).toBeTruthy();
-    expect(screen.getByText(/New events arrived between pages, so this view may be incomplete\./)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Refresh" })).toBeTruthy();
   });
 
   it("preserves distinct arbitrary query result rows that share an event_id across pages", async () => {
@@ -441,13 +441,12 @@ describe("ExploreWorkspace cursor pagination and truncation banner", () => {
     expect(screen.getByText("beta")).toBeTruthy();
     expect(screen.getAllByText("evt-shared")).toHaveLength(2);
     expect(screen.getAllByText("2 rows").length).toBeGreaterThanOrEqual(1);
-    expect(screen.queryByText(/duplicate row/i)).toBeNull();
     expect(screen.getByText(/Offset pagination is not snapshot-isolated/)).toBeTruthy();
   });
 });
 
 describe("mergePaginatedQueryRows", () => {
-  it("reports complete for a single non-truncated page and incomplete for multi-page offset views", () => {
+  it("reports complete for a single non-truncated page and incomplete for multi-page offset views without deleting identical rows", () => {
     const singleComplete = mergePaginatedQueryRows([
       {
         columns: ["event_id"],
@@ -459,9 +458,9 @@ describe("mergePaginatedQueryRows", () => {
     ]);
     expect(singleComplete.isIncomplete).toBe(false);
     expect(singleComplete.isOffsetPaginated).toBe(false);
-    expect(singleComplete.duplicateRowCount).toBe(0);
+    expect(singleComplete.rows).toEqual([{ event_id: "e1" }]);
 
-    const shiftedMultiPage = mergePaginatedQueryRows([
+    const multiPageWithIdenticalRow = mergePaginatedQueryRows([
       {
         columns: ["event_id", "service"],
         rows: [
@@ -483,14 +482,13 @@ describe("mergePaginatedQueryRows", () => {
         next_cursor: "",
       },
     ]);
-    expect(shiftedMultiPage.rows.map((r) => r.event_id)).toEqual(["e1", "e2", "e3"]);
-    expect(shiftedMultiPage.duplicateRowCount).toBe(1);
-    expect(shiftedMultiPage.isOffsetPaginated).toBe(true);
-    expect(shiftedMultiPage.hasMore).toBe(false);
-    expect(shiftedMultiPage.isIncomplete).toBe(true);
+    expect(multiPageWithIdenticalRow.rows.map((r) => r.event_id)).toEqual(["e1", "e2", "e2", "e3"]);
+    expect(multiPageWithIdenticalRow.isOffsetPaginated).toBe(true);
+    expect(multiPageWithIdenticalRow.hasMore).toBe(false);
+    expect(multiPageWithIdenticalRow.isIncomplete).toBe(true);
   });
 
-  it("does not drop valid distinct result rows merely because their event_id matches across pages", () => {
+  it("preserves both identical and distinct arbitrary query result rows sharing event_id across pages", () => {
     const arbitraryQueryPages = mergePaginatedQueryRows([
       {
         columns: ["event_id", "tag", "meta"],
@@ -505,9 +503,9 @@ describe("mergePaginatedQueryRows", () => {
       {
         columns: ["event_id", "tag", "meta"],
         rows: [
-          // Identical shifted row should still be deduplicated
+          // Legitimate identical projected row must NOT be deleted without a result identity guarantee
           { event_id: "evt-2", tag: "alpha", meta: { flags: ["a"], step: 1 } },
-          // Distinct rows sharing event_id "evt-1" / "evt-2" must be preserved
+          // Distinct rows sharing event_id "evt-1" / "evt-2" must also be preserved
           { event_id: "evt-1", tag: "beta", meta: { step: 1, flags: ["a", "b"] } },
           { event_id: "evt-1", tag: "alpha", meta: { step: 2, flags: ["a", "b"] } },
           { event_id: "evt-2", tag: "alpha", meta: { step: 1, flags: ["b"] } },
@@ -518,10 +516,10 @@ describe("mergePaginatedQueryRows", () => {
       },
     ]);
 
-    expect(arbitraryQueryPages.duplicateRowCount).toBe(1);
     expect(arbitraryQueryPages.rows).toEqual([
       { event_id: "evt-1", tag: "alpha", meta: { step: 1, flags: ["a", "b"] } },
       { event_id: "evt-2", tag: "alpha", meta: { step: 1, flags: ["a"] } },
+      { event_id: "evt-2", tag: "alpha", meta: { flags: ["a"], step: 1 } },
       { event_id: "evt-1", tag: "beta", meta: { step: 1, flags: ["a", "b"] } },
       { event_id: "evt-1", tag: "alpha", meta: { step: 2, flags: ["a", "b"] } },
       { event_id: "evt-2", tag: "alpha", meta: { step: 1, flags: ["b"] } },
@@ -548,7 +546,6 @@ describe("mergePaginatedQueryRows", () => {
     ]);
 
     expect(projectedPages.rows).toHaveLength(2);
-    expect(projectedPages.duplicateRowCount).toBe(0);
     expect(projectedPages.isIncomplete).toBe(true);
   });
 });

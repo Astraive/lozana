@@ -44,7 +44,6 @@ export interface ExploreController {
   rows: Record<string, unknown>[];
   columns: string[];
   pageCount: number;
-  duplicateRowCount: number;
   isOffsetPaginated: boolean;
   hasMore: boolean;
   isIncomplete: boolean;
@@ -483,7 +482,6 @@ export function useExploreController({
     rows,
     columns,
     pageCount: merged.pageCount,
-    duplicateRowCount: merged.duplicateRowCount,
     isOffsetPaginated: merged.isOffsetPaginated,
     hasMore: merged.hasMore,
     isIncomplete: merged.isIncomplete,

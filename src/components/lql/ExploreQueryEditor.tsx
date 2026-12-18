@@ -321,7 +321,7 @@ export const ExploreQueryEditor = memo(
                           title={
                             isTruncated
                               ? "More matching events exist on the server."
-                              : "Offset-paginated across multiple requests; events arriving between pages may be missing or shifted."
+                              : "Offset-paginated across multiple requests; events arriving between pages may be missing, shifted, or duplicated."
                           }
                           className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-status-warning-surface border border-status-warning-border text-status-warning text-[10px] font-medium"
                         >

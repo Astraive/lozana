@@ -241,7 +241,6 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     rows,
     columns,
     pageCount,
-    duplicateRowCount,
     isOffsetPaginated,
     hasMore,
     isIncomplete,
@@ -809,27 +808,20 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
             <AlertTriangle className="h-4 w-4 shrink-0" />
             <span>
               {hasMore ? (
-                <>
-                  Showing first {rows.length.toLocaleString()} rows. More matching events exist on the server.
-                  {duplicateRowCount > 0 && (
-                    <>
-                      {" "}
-                      ({duplicateRowCount.toLocaleString()} duplicate{" "}
-                      {duplicateRowCount === 1 ? "row" : "rows"} skipped due to live updates between pages.)
-                    </>
-                  )}
-                </>
-              ) : duplicateRowCount > 0 ? (
-                <>
-                  Loaded {rows.length.toLocaleString()} unique rows across {pageCount} offset-based pages (
-                  {duplicateRowCount.toLocaleString()} duplicate{" "}
-                  {duplicateRowCount === 1 ? "row" : "rows"} skipped). New events arrived between pages, so this
-                  view may be incomplete.
-                </>
+                isOffsetPaginated ? (
+                  <>
+                    Showing first {rows.length.toLocaleString()} rows across {pageCount} offset-based pages. More
+                    matching events exist on the server, and events arriving between pages may be missing, shifted, or
+                    duplicated.
+                  </>
+                ) : (
+                  <>Showing first {rows.length.toLocaleString()} rows. More matching events exist on the server.</>
+                )
               ) : (
                 <>
                   Loaded {rows.length.toLocaleString()} rows across {pageCount} offset-based pages. Offset
-                  pagination is not snapshot-isolated — events arriving between pages may be missing or shifted.
+                  pagination is not snapshot-isolated — events arriving between pages may be missing, shifted, or
+                  duplicated.
                 </>
               )}
             </span>
@@ -1164,9 +1156,6 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
             <div className="flex items-center justify-between px-4 py-2 border-t border-border bg-card/80 flex-shrink-0">
               <span className="font-mono text-xs text-muted-foreground tabular-nums">
                 Loaded {rows.length.toLocaleString()} rows · {canLoadMore ? "Cursor ready" : "More rows on server"}
-                {duplicateRowCount > 0
-                  ? ` · ${duplicateRowCount.toLocaleString()} duplicate${duplicateRowCount === 1 ? "" : "s"} skipped`
-                  : ""}
               </span>
               {canLoadMore && (
                 <Button
