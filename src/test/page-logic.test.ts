@@ -8,6 +8,7 @@ import {
   formatHealthMetric,
   isLatestRequest,
 } from "@/lib/page-logic";
+import { ApiError } from "@/lib/api/errors";
 import { LqlQueryError } from "@/lib/api/events";
 import { shouldRetryQuery } from "@/lib/query-client";
 import { testCollectorConnection, testCortexConnection } from "@/lib/api/client";
@@ -83,29 +84,43 @@ describe("Query failures are user-visible (LOZ-BUG-003)", () => {
     expect(resolveQueryError(abortErr)).toBeNull();
   });
 
-  it("disables automatic retries for permanent 4xx LqlQueryError and AbortError while retrying transient 408, rate-limit 429, 5xx, and network errors", () => {
-    // Permanent 4xx client/query errors: 0 retries
+  it("disables automatic retries for permanent 4xx LqlQueryError, permanent non-JSON 4xx ApiError, and AbortError while retrying transient 408, rate-limit 429, 5xx, and network errors", () => {
+    // Permanent 4xx structured LQL errors: 0 retries
     expect(shouldRetryQuery(0, new LqlQueryError("bad syntax", 400))).toBe(false);
     expect(shouldRetryQuery(0, new LqlQueryError("unauthorized", 401))).toBe(false);
     expect(shouldRetryQuery(0, new LqlQueryError("forbidden", 403))).toBe(false);
     expect(shouldRetryQuery(0, new LqlQueryError("not found", 404))).toBe(false);
     expect(shouldRetryQuery(0, new LqlQueryError("unprocessable", 422))).toBe(false);
 
+    // Permanent 4xx non-JSON HTTP ApiErrors (e.g. plain-text or HTML proxy responses): 0 retries
+    expect(shouldRetryQuery(0, new ApiError("HTTP 400: Bad Request", 400, "Bad Request"))).toBe(false);
+    expect(shouldRetryQuery(0, new ApiError("HTTP 401: Unauthorized", 401, "Unauthorized"))).toBe(false);
+    expect(shouldRetryQuery(0, new ApiError("HTTP 403: Forbidden", 403, "<html>403 Forbidden</html>"))).toBe(false);
+    expect(shouldRetryQuery(0, new ApiError("HTTP 404: Not Found", 404, "Not Found"))).toBe(false);
+    expect(shouldRetryQuery(0, new ApiError("HTTP 422: Unprocessable Entity", 422, "Unprocessable Entity"))).toBe(false);
+
     // User-initiated cancellations: 0 retries
     expect(shouldRetryQuery(0, new DOMException("Aborted", "AbortError"))).toBe(false);
 
-    // Transient 408 Request Timeout: retry up to 2 times (3 total attempts)
+    // Transient 408 Request Timeout (structured & non-JSON): retry up to 2 times (3 total attempts)
     expect(shouldRetryQuery(0, new LqlQueryError("request timeout", 408))).toBe(true);
     expect(shouldRetryQuery(1, new LqlQueryError("request timeout", 408))).toBe(true);
     expect(shouldRetryQuery(2, new LqlQueryError("request timeout", 408))).toBe(false);
+    expect(shouldRetryQuery(0, new ApiError("HTTP 408: Request Timeout", 408, "Request Timeout"))).toBe(true);
+    expect(shouldRetryQuery(1, new ApiError("HTTP 408: Request Timeout", 408, "Request Timeout"))).toBe(true);
+    expect(shouldRetryQuery(2, new ApiError("HTTP 408: Request Timeout", 408, "Request Timeout"))).toBe(false);
 
-    // Rate-limit 429 Too Many Requests: retry up to 2 times (3 total attempts)
+    // Rate-limit 429 Too Many Requests (structured & non-JSON): retry up to 2 times (3 total attempts)
     expect(shouldRetryQuery(0, new LqlQueryError("rate limit exceeded", 429))).toBe(true);
     expect(shouldRetryQuery(1, new LqlQueryError("rate limit exceeded", 429))).toBe(true);
     expect(shouldRetryQuery(2, new LqlQueryError("rate limit exceeded", 429))).toBe(false);
+    expect(shouldRetryQuery(0, new ApiError("HTTP 429: Too Many Requests", 429, "Too Many Requests"))).toBe(true);
+    expect(shouldRetryQuery(1, new ApiError("HTTP 429: Too Many Requests", 429, "Too Many Requests"))).toBe(true);
+    expect(shouldRetryQuery(2, new ApiError("HTTP 429: Too Many Requests", 429, "Too Many Requests"))).toBe(false);
 
     // 5xx and network errors: retry up to 2 times
     expect(shouldRetryQuery(0, new LqlQueryError("server error", 500))).toBe(true);
+    expect(shouldRetryQuery(0, new ApiError("HTTP 502: Bad Gateway", 502, "<html>502 Bad Gateway</html>"))).toBe(true);
     expect(shouldRetryQuery(1, new Error("network failure"))).toBe(true);
     expect(shouldRetryQuery(2, new Error("network failure"))).toBe(false);
   });

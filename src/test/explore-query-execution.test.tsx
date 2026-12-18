@@ -100,6 +100,17 @@ function jsonResponse(payload: unknown, status = 200): Response {
   } as Response;
 }
 
+function textResponse(body: string, status: number): Response {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async (): Promise<unknown> => {
+      throw new SyntaxError("Unexpected token");
+    },
+    text: async () => body,
+  } as Response;
+}
+
 describe("Explore LQL query cancellation, rerun, retry, and loading states", () => {
   beforeEach(() => {
     capturedEnterCommand = null;
@@ -367,5 +378,27 @@ describe("Explore LQL query cancellation, rerun, retry, and loading states", () 
     await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
     expect(screen.getByText(/Rate limit exceeded; retry shortly/)).toBeTruthy();
     expect(lqlCallCount).toBe(3);
+  });
+
+  it("fails fast with zero retries on permanent non-JSON HTTP 4xx errors", async () => {
+    let lqlCallCount = 0;
+
+    vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+      const url = String(input);
+      if (url.includes("/database/connections")) {
+        return Promise.resolve(jsonResponse({ connections: [] }));
+      }
+      if (url.includes("/lql/query")) {
+        lqlCallCount += 1;
+        return Promise.resolve(textResponse("<html>403 Forbidden</html>", 403));
+      }
+      return Promise.resolve(jsonResponse({}));
+    });
+
+    renderExplore();
+
+    await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
+    expect(screen.getByText(/HTTP 403: <html>403 Forbidden<\/html>/)).toBeTruthy();
+    expect(lqlCallCount).toBe(1);
   });
 });
