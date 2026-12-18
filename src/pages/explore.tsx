@@ -5,9 +5,11 @@ import { listDatabaseConnections } from "@/lib/api/events";
 import { useExploreController } from "@/lib/use-explore-controller";
 import { getExploreRowKey, type ExploreRow } from "@/lib/explore-state";
 import { isAbortError } from "@/lib/api/errors";
+import { useCollectorSchema } from "@/lib/hooks";
 import { useQueryStore } from "@/stores/query.store";
 import { useAppStore } from "@/stores/app.store";
 import { discoverCustomAttributes } from "@/lib/lql/custom-attributes";
+import { mergeCustomAttributes } from "@/lib/lql/completion-context";
 import {
   analyzeQueryResultSchema,
   buildExploreBarData,
@@ -208,6 +210,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     [setTimeRange, setSearchParams],
   );
 
+
   const clearEditorMarkers = useCallback(() => {
     const monaco = monacoRef.current;
     const model = editorRef.current?.getModel();
@@ -285,6 +288,31 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     },
     [updateActiveTabQuery, clearEditorMarkers, executeQuery],
   );
+  const collectorSchema = useCollectorSchema(activeDatabaseConnection || undefined);
+  const availableCustomAttributes = useMemo(
+    () =>
+      mergeCustomAttributes(
+        [
+          ...(collectorSchema.data?.custom_attributes ?? []),
+          ...cachedAttributes,
+          ...discoverCustomAttributes(rows),
+        ],
+        rows,
+      ),
+    [collectorSchema.data?.custom_attributes, cachedAttributes, rows],
+  );
+  const getCustomAttributes = useCallback(
+    () =>
+      useAppStore.getState().queryScopeRevision === queryScopeRevision
+        ? availableCustomAttributes
+        : [],
+    [availableCustomAttributes, queryScopeRevision],
+  );
+
+  useEffect(() => {
+    if (useAppStore.getState().queryScopeRevision !== queryScopeRevision) return;
+    setDiscoveredAttributes(availableCustomAttributes, queryScopeRevision);
+  }, [availableCustomAttributes, queryScopeRevision, setDiscoveredAttributes]);
   // Monaco Editor Mount
   const handleEditorDidMount = useCallback(
     (editor: MonacoType.editor.IStandaloneCodeEditor, monaco: typeof MonacoType) => {
@@ -321,24 +349,6 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
       endColumn: range.endColumn,
     });
   }, []);
-
-  const discoveredCustomAttributes = useMemo(() => {
-    const merged = new Set([...cachedAttributes, ...discoverCustomAttributes(rows)]);
-    return Array.from(merged).sort();
-  }, [cachedAttributes, rows]);
-
-  const getCustomAttributes = useCallback(
-    () =>
-      useAppStore.getState().queryScopeRevision === queryScopeRevision
-        ? discoveredCustomAttributes
-        : [],
-    [discoveredCustomAttributes, queryScopeRevision],
-  );
-
-  useEffect(() => {
-    if (useAppStore.getState().queryScopeRevision !== queryScopeRevision) return;
-    setDiscoveredAttributes(discoveredCustomAttributes, queryScopeRevision);
-  }, [discoveredCustomAttributes, queryScopeRevision, setDiscoveredAttributes]);
 
   const activeEditorDiagnostics = useMemo(() => {
     if (
@@ -755,7 +765,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
       {isVisualMode ? (
         <VisualQueryBuilder
           initialQuery={activeQuery}
-          availableCustomAttributes={discoveredCustomAttributes}
+          availableCustomAttributes={availableCustomAttributes}
           onApply={(lql) => {
             setIsVisualMode(false);
             handleExecute(lql);
@@ -775,7 +785,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
           onCancel={cancelQuery}
           onEditorMount={handleEditorDidMount}
           onDraftEdit={handleDraftEdit}
-          customAttributes={discoveredCustomAttributes}
+          customAttributes={availableCustomAttributes}
           getCustomAttributes={getCustomAttributes}
           diagnostics={activeEditorDiagnostics}
           executedQuery={executedQuery}
@@ -1185,7 +1195,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
         open={saveDialogOpen}
         onOpenChange={setSaveDialogOpen}
         initialQuery={activeQuery}
-        customAttributes={discoveredCustomAttributes}
+        customAttributes={availableCustomAttributes}
       />
       </Tabs>
     </>

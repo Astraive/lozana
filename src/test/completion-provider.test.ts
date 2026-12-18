@@ -155,14 +155,18 @@ describe("LQL completion provider registration", () => {
 
     registerLqlCompletionProvider(monaco);
 
+    const query = "from events | where ";
     const model = {
-      getWordUntilPosition: () => ({ word: "", startColumn: 1, endColumn: 1 }),
-      getWordAtPosition: () => ({ word: "", startColumn: 1, endColumn: 1 }),
+      getValueInRange: () => query,
+      getLineContent: () => query,
+      getWordUntilPosition: () => ({ word: "", startColumn: query.length + 1, endColumn: query.length + 1 }),
+      getWordAtPosition: () => ({ word: "", startColumn: query.length + 1, endColumn: query.length + 1 }),
     } as unknown as MonacoType.editor.ITextModel;
+    const position = { lineNumber: 1, column: query.length + 1 } as MonacoType.Position;
 
     const result = await getCompletionProvider().provideCompletionItems(
       model,
-      { lineNumber: 1, column: 1 } as MonacoType.Position,
+      position,
       {} as MonacoType.languages.CompletionContext,
       {} as MonacoType.CancellationToken
     );
@@ -171,10 +175,28 @@ describe("LQL completion provider registration", () => {
     const labels = suggestions.map((s) => String(s.label));
     const byLabel = new Map(suggestions.map((item) => [String(item.label), item]));
 
-    expect(labels).toContain("=~");
-    expect(labels).toContain("!~");
-    expect(byLabel.get("=~")?.kind).toBe(monaco.languages.CompletionItemKind.Operator);
-    expect(byLabel.get("!~")?.kind).toBe(monaco.languages.CompletionItemKind.Operator);
+    const opQuery = "from events | where service ";
+    const opModel = {
+      getValueInRange: () => opQuery,
+      getLineContent: () => opQuery,
+      getWordUntilPosition: () => ({ word: "", startColumn: opQuery.length + 1, endColumn: opQuery.length + 1 }),
+      getWordAtPosition: () => ({ word: "", startColumn: opQuery.length + 1, endColumn: opQuery.length + 1 }),
+    } as unknown as MonacoType.editor.ITextModel;
+    const opPosition = { lineNumber: 1, column: opQuery.length + 1 } as MonacoType.Position;
+    const opResult = await getCompletionProvider().provideCompletionItems(
+      opModel,
+      opPosition,
+      {} as MonacoType.languages.CompletionContext,
+      {} as MonacoType.CancellationToken
+    );
+    const opSuggestions = opResult?.suggestions ?? [];
+    const opLabels = opSuggestions.map((s) => String(s.label));
+    const opByLabel = new Map(opSuggestions.map((item) => [String(item.label), item]));
+
+    expect(opLabels).toContain("=~");
+    expect(opLabels).toContain("!~");
+    expect(opByLabel.get("=~")?.kind).toBe(monaco.languages.CompletionItemKind.Operator);
+    expect(opByLabel.get("!~")?.kind).toBe(monaco.languages.CompletionItemKind.Operator);
 
     expect(LQL_CATALOG.functions).toHaveLength(25);
     for (const fn of LQL_CATALOG.functions) {
