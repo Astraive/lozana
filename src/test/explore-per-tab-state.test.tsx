@@ -204,6 +204,8 @@ describe("ExplorePage per-tab execution state, forced refresh, Save Query, and d
     // Switch back to Tab 1 — must restore Tab 1's results and JSON view WITHOUT refetching
     fireEvent.click(screen.getByRole("tab", { name: /Error Rate/i }));
     expect(queryLqlEventsMock).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId("virtualized-json-scroll")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /^\[0\]/ }));
     expect(screen.getByText(/"stripe_timeout"/)).toBeTruthy();
     expect(screen.queryByText(/ledger_settled/)).toBeNull();
 

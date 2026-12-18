@@ -401,12 +401,14 @@ export const useQueryStore = create<QueryStoreState>()(
       setActiveTabId: (activeTabId) => set({ activeTabId }),
 
       updateActiveTabQuery: (query) => {
-        const activeId = get().activeTabId;
+        const { activeTabId, tabs } = get();
+        const activeTab = tabs.find((t) => t.id === activeTabId);
+        if (activeTab && activeTab.query === query) return;
         set((s) => {
           const nextVisual = { ...s.tabVisualState };
-          delete nextVisual[activeId];
+          delete nextVisual[activeTabId];
           return {
-            tabs: s.tabs.map((t) => (t.id === activeId ? { ...t, query } : t)),
+            tabs: s.tabs.map((t) => (t.id === activeTabId ? { ...t, query } : t)),
             tabVisualState: nextVisual,
           };
         });

@@ -38,8 +38,11 @@ import {
   removeLqlStageAt,
   clearLqlFilterAndGroupStages,
 } from "@/lib/lql/query-contract";
+import {
+  ExploreQueryEditor,
+  type ExploreQueryEditorHandle,
+} from "@/components/lql/ExploreQueryEditor";
 import { DiagnosticsPanel } from "@/components/lql/DiagnosticsPanel";
-import { LqlCodeEditor } from "@/components/lql/LqlCodeEditor";
 import { SaveQueryDialog } from "@/components/lql/SaveQueryDialog";
 import {
   parseTimeRangeFromSearchParams,
@@ -57,19 +60,15 @@ import { ExploreChartToolbar } from "@/components/explorer/ExploreChartToolbar";
 import { EventDataGrid, getStableRowKey } from "@/components/explorer/EventDataGrid";
 import { EventDetailDrawer } from "@/components/explorer/EventDetailDrawer";
 import { EventDiffModal } from "@/components/explorer/EventDiffModal";
+import { VirtualizedJsonView } from "@/components/explorer/VirtualizedJsonView";
 import { TimeSeriesChart } from "@/components/charts/TimeSeriesChart";
 import { BarChart } from "@/components/charts/BarChart";
 import { PieChart } from "@/components/charts/PieChart";
-import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { LiveStatus } from "@/components/ui/live-status";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import {
-  Play,
-  AlignLeft,
   Terminal,
-  Zap,
   History,
   Sparkles,
   Table as TableIcon,
@@ -91,6 +90,9 @@ import {
 import { toast } from "sonner";
 import type { LozaEvent } from "@/types/event";
 
+const EMPTY_ROWS: Record<string, unknown>[] = [];
+const EMPTY_COLUMNS: string[] = [];
+
 export default function ExplorePage() {
   const [searchParams] = useSearchParams();
   const urlQuery = searchParams.get("q") ?? "";
@@ -104,34 +106,32 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const location = useLocation();
-  const {
-    activeDatabaseConnection,
-    setActiveDatabaseConnection,
-    timeRange,
-    setTimeRange,
-    autoRefreshInterval,
-  } = useAppStore();
+  const activeDatabaseConnection = useAppStore((s) => s.activeDatabaseConnection);
+  const setActiveDatabaseConnection = useAppStore((s) => s.setActiveDatabaseConnection);
+  const timeRange = useAppStore((s) => s.timeRange);
+  const setTimeRange = useAppStore((s) => s.setTimeRange);
+  const autoRefreshInterval = useAppStore((s) => s.autoRefreshInterval);
 
-  const {
-    tabs,
-    activeTabId,
-    tabExecution,
-    tabVisualState,
-    pinnedFacets,
-    addTab,
-    closeTab,
-    setActiveTabId,
-    updateActiveTabQuery,
-    setTabActiveView,
-    setTabVisualMode,
-    setTabVisualState,
-    togglePinFacet,
-    getActiveQuery,
-  } = useQueryStore();
+  const tabs = useQueryStore((s) => s.tabs);
+  const activeTabId = useQueryStore((s) => s.activeTabId);
+  const tabExecution = useQueryStore((s) => s.tabExecution);
+  const tabVisualState = useQueryStore((s) => s.tabVisualState);
+  const pinnedFacets = useQueryStore((s) => s.pinnedFacets);
+  const addTab = useQueryStore((s) => s.addTab);
+  const closeTab = useQueryStore((s) => s.closeTab);
+  const setActiveTabId = useQueryStore((s) => s.setActiveTabId);
+  const updateActiveTabQuery = useQueryStore((s) => s.updateActiveTabQuery);
+  const setTabActiveView = useQueryStore((s) => s.setTabActiveView);
+  const setTabVisualMode = useQueryStore((s) => s.setTabVisualMode);
+  const setTabVisualState = useQueryStore((s) => s.setTabVisualState);
+  const togglePinFacet = useQueryStore((s) => s.togglePinFacet);
 
-  const activeTab = tabs.find((t) => t.id === activeTabId) ?? tabs[0];
+  const activeTab = useMemo(
+    () => tabs.find((t) => t.id === activeTabId) ?? tabs[0],
+    [tabs, activeTabId],
+  );
   const resolvedTabId = activeTab?.id ?? activeTabId;
-  const activeQuery = activeTab?.query ?? getActiveQuery();
+  const activeQuery = activeTab?.query ?? "from events | limit 100";
   const activeView: ExploreViewMode = activeTab?.activeView ?? "table";
   const isVisualMode = Boolean(activeTab?.isVisualMode);
   const currentExecution = tabExecution[resolvedTabId] ?? EMPTY_TAB_EXECUTION;
@@ -166,13 +166,17 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     open: boolean;
   }>({ query: diffScopeKey, open: false });
 
-  const diffEvents = diffState.query === diffScopeKey ? diffState.events : [];
+  const diffEvents = useMemo(
+    () => (diffState.query === diffScopeKey ? diffState.events : EMPTY_ROWS),
+    [diffState, diffScopeKey],
+  );
   const diffModalOpen = diffModalState.query === diffScopeKey && diffModalState.open;
   const setDiffModalOpen = useCallback(
     (open: boolean) => setDiffModalState({ query: diffScopeKey, open }),
     [diffScopeKey],
   );
 
+  const editorHandleRef = useRef<ExploreQueryEditorHandle | null>(null);
   const editorRef = useRef<MonacoType.editor.IStandaloneCodeEditor | null>(null);
   const monacoRef = useRef<typeof MonacoType | null>(null);
   const lastSyncedUrlQueryRef = useRef<string | null>(null);
@@ -248,14 +252,8 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     [setTimeRange, setSearchParams, executeScopedTabQuery],
   );
 
-  const rows = useMemo(
-    () => currentExecution.data?.rows ?? [],
-    [currentExecution.data]
-  );
-  const columns = useMemo(
-    () => currentExecution.data?.columns ?? [],
-    [currentExecution.data]
-  );
+  const rows = currentExecution.data?.rows ?? EMPTY_ROWS;
+  const columns = currentExecution.data?.columns ?? EMPTY_COLUMNS;
   const isRunning = currentExecution.status === "running";
 
   // Extract valid dynamic attrs.* keys from the active tab's loaded events
@@ -275,10 +273,18 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
 
   // Execute query handler — always forces a fresh /lql/query request for the active tab
   const handleExecute = useCallback(
-    (queryOverride?: string) => {
+    (explicitQuery?: string) => {
       const store = useQueryStore.getState();
       const tabId = store.activeTabId;
-      const current = (queryOverride ?? store.getActiveQuery()).trim();
+      const raw =
+        explicitQuery !== undefined
+          ? explicitQuery
+          : (editorHandleRef.current?.flushDraft() ?? store.getActiveQuery());
+      const current = raw.trim();
+      if (explicitQuery !== undefined) {
+        updateActiveTabQuery(explicitQuery);
+        editorHandleRef.current?.setDraft(explicitQuery);
+      }
       if (!current) {
         void store.executeTabQuery(tabId, "", activeDatabaseConnection || undefined);
         clearEditorMarkers();
@@ -295,7 +301,13 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
       });
       executeScopedTabQuery(tabId, current, effectiveRange);
     },
-    [activeDatabaseConnection, setSearchParams, executeScopedTabQuery, clearEditorMarkers]
+    [
+      activeDatabaseConnection,
+      setSearchParams,
+      updateActiveTabQuery,
+      executeScopedTabQuery,
+      clearEditorMarkers,
+    ],
   );
 
   const handleExecuteRef = useRef(handleExecute);
@@ -317,6 +329,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     const handleKeyDown = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
         event.preventDefault();
+        editorHandleRef.current?.flushDraft();
         setSaveDialogOpen(true);
       }
     };
@@ -366,11 +379,6 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     }
   }, [urlQuery, searchParams, location.state, updateActiveTabQuery, executeScopedTabQuery]);
 
-  // Format query handler (triggers Monaco DocumentFormattingEditProvider)
-  const handleFormat = useCallback(() => {
-    void editorRef.current?.getAction("editor.action.formatDocument")?.run();
-  }, []);
-
   // Monaco Editor Mount
   const handleEditorDidMount: OnMount = useCallback((editor, monaco) => {
     editorRef.current = editor;
@@ -385,14 +393,20 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     // Keyboard shortcut: Ctrl+S or Cmd+S to save query
     if (typeof editor?.addCommand === "function" && monaco?.KeyMod && monaco?.KeyCode) {
       editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
+        editorHandleRef.current?.flushDraft();
         setSaveDialogOpen(true);
       });
     }
   }, []);
 
+  const handleDraftEdit = useCallback(() => {
+    setMarkersClearedByEdit(true);
+    clearEditorMarkers();
+  }, [clearEditorMarkers]);
+
   const queryErrorDisplay = useMemo(
     () => resolveQueryError(currentExecution.error),
-    [currentExecution.error]
+    [currentExecution.error],
   );
 
   // Sync server LQL diagnostics to Monaco inline markers and clear stale markers
@@ -421,7 +435,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
       modelValue,
       diagnostics,
       monaco.MarkerSeverity,
-      byteDelta
+      byteDelta,
     );
     monaco.editor.setModelMarkers(model, LQL_MARKER_OWNER, markers);
   }, [
@@ -474,37 +488,29 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
       setSelectedEvent(rows[selectedEventIndex + 1]);
     }
   }, [rows, selectedEventIndex]);
-  const applyAndExecuteQuery = useCallback(
-    (nextQuery: string) => {
-      updateActiveTabQuery(nextQuery);
-      if (editorRef.current && editorRef.current.getValue() !== nextQuery) {
-        editorRef.current.setValue(nextQuery);
-      }
-      handleExecute(nextQuery);
-    },
-    [updateActiveTabQuery, handleExecute]
-  );
-
   const activeQueryChips = useMemo(() => extractLqlQueryChips(activeQuery), [activeQuery]);
   // Stage-aware filter & group-by injection (FacetSidebar, EventDataGrid, EventDetailDrawer)
   const handleAddFilterFromFacet = useCallback(
     (field: string, operator: "=" | "!=", value: string) => {
+      const baseQuery =
+        editorHandleRef.current?.getDraft() ?? useQueryStore.getState().getActiveQuery();
       let newQuery: string;
       try {
-        newQuery = insertLqlFilter(getActiveQuery(), field, operator, value);
+        newQuery = insertLqlFilter(baseQuery, field, operator, value);
       } catch (error) {
         toast.error(`Cannot add filter: ${error instanceof Error ? error.message : "invalid field"}`);
         return;
       }
-      applyAndExecuteQuery(newQuery);
+      handleExecute(newQuery);
       toast.success(`Filter applied: ${field} ${operator} ${value}`);
     },
-    [getActiveQuery, applyAndExecuteQuery]
+    [handleExecute],
   );
 
   const handleGroupByFromFacet = useCallback(
     (field: string) => {
-      const previousQuery = getActiveQuery();
+      const previousQuery =
+        editorHandleRef.current?.getDraft() ?? useQueryStore.getState().getActiveQuery();
       let rewritten: { query: string; replacedSummarize: boolean };
       try {
         rewritten = applyLqlGroupByStage(previousQuery, field);
@@ -512,14 +518,14 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
         toast.error(`Cannot group by: ${error instanceof Error ? error.message : "invalid field"}`);
         return;
       }
-      applyAndExecuteQuery(rewritten.query);
+      handleExecute(rewritten.query);
       if (rewritten.replacedSummarize) {
         toast.success(`Grouped by ${field}`, {
           description: "Replaced existing aggregation stage.",
           action: {
             label: "Undo",
             onClick: () => {
-              applyAndExecuteQuery(previousQuery);
+              handleExecute(previousQuery);
             },
           },
         });
@@ -527,20 +533,27 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
         toast.success(`Grouped by ${field}`);
       }
     },
-    [getActiveQuery, applyAndExecuteQuery]
+    [handleExecute],
   );
 
-  const handleRemoveQueryChip = (stageIndex: number) => {
-    const nextQuery = removeLqlStageAt(getActiveQuery(), stageIndex);
-    applyAndExecuteQuery(nextQuery);
-  };
+  const handleRemoveQueryChip = useCallback(
+    (stageIndex: number) => {
+      const baseQuery =
+        editorHandleRef.current?.getDraft() ?? useQueryStore.getState().getActiveQuery();
+      const nextQuery = removeLqlStageAt(baseQuery, stageIndex);
+      handleExecute(nextQuery);
+    },
+    [handleExecute],
+  );
 
-  const handleClearAllQueryChips = () => {
-    const nextQuery = clearLqlFilterAndGroupStages(getActiveQuery());
-    applyAndExecuteQuery(nextQuery);
-  };
+  const handleClearAllQueryChips = useCallback(() => {
+    const baseQuery =
+      editorHandleRef.current?.getDraft() ?? useQueryStore.getState().getActiveQuery();
+    const nextQuery = clearLqlFilterAndGroupStages(baseQuery);
+    handleExecute(nextQuery);
+  }, [handleExecute]);
 
-  const handleExportCsv = () => {
+  const handleExportCsv = useCallback(() => {
     if (rows.length === 0) return;
     const header = columns.join(",");
     const csvRows = rows.map((r) =>
@@ -554,9 +567,9 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     a.click();
     URL.revokeObjectURL(url);
     toast.success("Exported results to CSV");
-  };
+  }, [rows, columns]);
 
-  const handleExportJson = () => {
+  const handleExportJson = useCallback(() => {
     if (rows.length === 0) return;
     const blob = new Blob([JSON.stringify(rows, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
@@ -566,37 +579,84 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     a.click();
     URL.revokeObjectURL(url);
     toast.success("Exported results to JSON");
-  };
+  }, [rows]);
 
-  const handleShareQuery = () => {
+  const handleShareQuery = useCallback(() => {
     const url = window.location.href;
     navigator.clipboard.writeText(url);
     toast.success("Share link copied to clipboard");
-  };
+  }, []);
 
-  const handleToggleDiff = (event: LozaEvent | Record<string, unknown>) => {
-    const rowKey = getStableRowKey(event);
-    setDiffState((prev) => {
-      const current = prev.query === diffScopeKey ? prev.events : [];
-      const exists = current.some((e) => getStableRowKey(e) === rowKey);
-      if (exists) {
+  const handleSelectEvent = useCallback((evt: LozaEvent | Record<string, unknown>) => {
+    setSelectedEvent(evt);
+    setDrawerOpen(true);
+  }, []);
+
+  const handleViewTrace = useCallback(
+    (traceId: string) => {
+      navigate(`/traces?trace_id=${encodeURIComponent(traceId)}`);
+    },
+    [navigate],
+  );
+
+  const handleReconstructCortex = useCallback(
+    (id: string) => {
+      navigate(`/incidents?incident_id=${encodeURIComponent(id)}`);
+    },
+    [navigate],
+  );
+
+  const handleClearDiff = useCallback(() => {
+    setDiffState({ query: diffScopeKey, events: [] });
+  }, [diffScopeKey]);
+
+  const handleToggleDiff = useCallback(
+    (event: LozaEvent | Record<string, unknown>) => {
+      const rowKey = getStableRowKey(event);
+      setDiffState((prev) => {
+        const current = prev.query === diffScopeKey ? prev.events : [];
+        const exists = current.some((e) => getStableRowKey(e) === rowKey);
+        if (exists) {
+          return {
+            query: diffScopeKey,
+            events: current.filter((e) => getStableRowKey(e) !== rowKey),
+          };
+        }
+        if (current.length >= 2) {
+          return {
+            query: diffScopeKey,
+            events: [current[1], event],
+          };
+        }
         return {
           query: diffScopeKey,
-          events: current.filter((e) => getStableRowKey(e) !== rowKey),
+          events: [...current, event],
         };
-      }
-      if (current.length >= 2) {
-        return {
-          query: diffScopeKey,
-          events: [current[1], event],
-        };
-      }
-      return {
-        query: diffScopeKey,
-        events: [...current, event],
-      };
-    });
-  };
+      });
+    },
+    [diffScopeKey],
+  );
+
+  const handleSwitchTab = useCallback(
+    (tabId: string) => {
+      editorHandleRef.current?.flushDraft();
+      setActiveTabId(tabId);
+    },
+    [setActiveTabId],
+  );
+
+  const handleCloseTab = useCallback(
+    (tabId: string) => {
+      editorHandleRef.current?.flushDraft();
+      closeTab(tabId);
+    },
+    [closeTab],
+  );
+
+  const handleAddTab = useCallback(() => {
+    editorHandleRef.current?.flushDraft();
+    addTab();
+  }, [addTab]);
 
   // Infer result schema and view availability client-side
   const resultSchema = useMemo(
@@ -634,34 +694,38 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     ? activeView
     : "table";
 
-  const timeSeriesResult = useMemo(
-    () =>
-      buildExploreTimeSeriesData(rows, {
-        xField: chartConfig.timeseries.xField,
-        yFields: chartConfig.timeseries.yFields,
-        seriesField: chartConfig.timeseries.seriesField || undefined,
-      }),
-    [rows, chartConfig.timeseries]
-  );
+  // Build chart data lazily only when the corresponding view is active
+  const timeSeriesResult = useMemo(() => {
+    if (effectiveView !== "timeseries") {
+      return { data: [], series: [], totalSeriesCount: 0, truncatedSeriesCount: 0 };
+    }
+    return buildExploreTimeSeriesData(rows, {
+      xField: chartConfig.timeseries.xField,
+      yFields: chartConfig.timeseries.yFields,
+      seriesField: chartConfig.timeseries.seriesField || undefined,
+    });
+  }, [effectiveView, rows, chartConfig.timeseries]);
 
-  const barResult = useMemo(
-    () =>
-      buildExploreBarData(rows, {
-        xField: chartConfig.bar.xField,
-        yFields: chartConfig.bar.yFields,
-      }),
-    [rows, chartConfig.bar]
-  );
+  const barResult = useMemo(() => {
+    if (effectiveView !== "bar") {
+      return { data: [], series: [] };
+    }
+    return buildExploreBarData(rows, {
+      xField: chartConfig.bar.xField,
+      yFields: chartConfig.bar.yFields,
+    });
+  }, [effectiveView, rows, chartConfig.bar]);
 
-  const pieResult = useMemo(
-    () =>
-      buildExplorePieData(rows, {
-        categoryField: chartConfig.pie.categoryField,
-        valueField: chartConfig.pie.valueField,
-        topN: chartConfig.pie.topN,
-      }),
-    [rows, chartConfig.pie]
-  );
+  const pieResult = useMemo(() => {
+    if (effectiveView !== "pie") {
+      return { data: [], otherCount: 0 };
+    }
+    return buildExplorePieData(rows, {
+      categoryField: chartConfig.pie.categoryField,
+      valueField: chartConfig.pie.valueField,
+      topN: chartConfig.pie.topN,
+    });
+  }, [effectiveView, rows, chartConfig.pie]);
 
   const diagnosticsSourceQuery =
     activeQuery.trim() === currentExecution.submittedQuery
@@ -677,7 +741,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
       <h1 className="sr-only">Explore</h1>
       <Tabs
         value={activeTabId}
-        onValueChange={setActiveTabId}
+        onValueChange={handleSwitchTab}
         className="flex flex-col min-h-[calc(100vh-8.75rem)] lg:h-[calc(100vh-8.75rem)] space-y-3 min-w-0"
       >
       {/* Top Header & Tab Bar */}
@@ -728,7 +792,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                     <button
                       type="button"
                       aria-label={`Close ${t.title}`}
-                      onClick={() => closeTab(t.id)}
+                      onClick={() => handleCloseTab(t.id)}
                       className="text-muted-foreground hover:text-destructive p-1 mr-1 rounded cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <X className="h-3 w-3" aria-hidden="true" />
@@ -742,7 +806,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
           <Button
             variant="ghost"
             size="sm"
-            onClick={() => addTab()}
+            onClick={handleAddTab}
             className="h-7 text-xs px-2 gap-1 text-muted-foreground hover:text-foreground shrink-0"
           >
             <Plus className="h-3.5 w-3.5" />
@@ -755,6 +819,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
             variant="outline"
             size="sm"
             onClick={() => {
+              editorHandleRef.current?.flushDraft();
               const next = !isVisualMode;
               if (next) setEditorReady(false);
               setTabVisualMode(resolvedTabId, next);
@@ -768,7 +833,10 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
           <Button
             variant="outline"
             size="sm"
-            onClick={() => setSaveDialogOpen(true)}
+            onClick={() => {
+              editorHandleRef.current?.flushDraft();
+              setSaveDialogOpen(true);
+            }}
             className="h-7 text-xs gap-1.5"
           >
             <Bookmark className="h-3.5 w-3.5 text-primary" />
@@ -834,103 +902,26 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
           availableCustomAttributes={customAttributes}
           onApply={(lql) => {
             setTabVisualMode(resolvedTabId, false);
-            applyAndExecuteQuery(lql);
+            handleExecute(lql);
           }}
           onCancel={() => setTabVisualMode(resolvedTabId, false)}
         />
       ) : (
-        <Card className="bg-card border-border shadow-sm flex-shrink-0">
-          <CardContent className="p-3">
-            <LqlCodeEditor
-              value={activeQuery}
-              onChange={(val) => {
-                updateActiveTabQuery(val);
-                setMarkersClearedByEdit(true);
-                clearEditorMarkers();
-              }}
-              ariaLabel="LQL query editor"
-              editorClassName="h-28"
-              onMount={handleEditorDidMount}
-              onExecute={() => handleExecute()}
-              renderFooter={({ tabFocusToggle }) => (
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                  <div className="flex flex-wrap items-center gap-2 min-w-0">
-                    <select
-                      aria-label="Database connection"
-                      value={activeDatabaseConnection}
-                      onChange={(event) => setActiveDatabaseConnection(event.target.value)}
-                      className="h-8 max-w-full rounded-md border border-border bg-background px-2 text-xs"
-                    >
-                      <option value="">Primary connection</option>
-                      {databaseConnections.map((connection) => (
-                        <option key={connection.name} value={connection.name}>
-                          {connection.name} ({connection.backend})
-                        </option>
-                      ))}
-                    </select>
-                    <Button
-                      onClick={() => handleExecute()}
-                      disabled={isRunning}
-                      size="sm"
-                      className="h-8 gap-1.5 bg-primary text-primary-foreground font-semibold shrink-0"
-                    >
-                      {isRunning ? (
-                        <RefreshCw aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <Play aria-hidden="true" className="h-3.5 w-3.5 fill-current" />
-                      )}
-                      {isRunning ? "Running..." : "Run LQL"}
-                    </Button>
-
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={handleFormat}
-                      title="Format LQL (Shift+Alt+F)"
-                      className="h-8 gap-1.5 text-xs shrink-0"
-                    >
-                      <AlignLeft className="h-3.5 w-3.5" />
-                      Format
-                    </Button>
-
-                    <span className="hidden sm:flex text-[11px] text-muted-foreground items-center gap-1">
-                      <kbd className="px-1.5 py-0.5 rounded border border-border bg-muted/60 text-[10px] font-mono">
-                        Ctrl
-                      </kbd>
-                      <span>+</span>
-                      <kbd className="px-1.5 py-0.5 rounded border border-border bg-muted/60 text-[10px] font-mono">
-                        Enter
-                      </kbd>
-                    </span>
-
-                    {tabFocusToggle}
-                  </div>
-
-                  <LiveStatus
-                    busy={isRunning}
-                    className="flex items-center gap-3 text-xs text-muted-foreground shrink-0"
-                  >
-                    {isRunning && (
-                      <span className="sr-only">Running LQL query...</span>
-                    )}
-                    {currentExecution.data?.duration_ms !== undefined && (
-                      <div className="flex items-center gap-1 font-mono">
-                        <Zap aria-hidden="true" className="h-3.5 w-3.5 text-status-warning" />
-                        <span>{currentExecution.data.duration_ms}ms</span>
-                      </div>
-                    )}
-                    <span className="font-mono text-foreground">{rows.length} rows</span>
-                    {currentExecution.lastExecutedAt !== null && !isRunning && (
-                      <span className="text-[11px] text-muted-foreground hidden sm:inline">
-                        • Updated
-                      </span>
-                    )}
-                  </LiveStatus>
-                </div>
-              )}
-            />
-          </CardContent>
-        </Card>
+        <ExploreQueryEditor
+          ref={editorHandleRef}
+          tabId={resolvedTabId}
+          storeQuery={activeQuery}
+          activeDatabaseConnection={activeDatabaseConnection}
+          databaseConnections={databaseConnections}
+          onDatabaseConnectionChange={setActiveDatabaseConnection}
+          onPersistDraft={updateActiveTabQuery}
+          onExecute={handleExecute}
+          onEditorMount={handleEditorDidMount}
+          onDraftEdit={handleDraftEdit}
+          isLoading={isRunning}
+          durationMs={currentExecution.data?.duration_ms}
+          rowCount={rows.length}
+        />
       )}
 
       {/* Diagnostics / Error Panel (LQL diagnostics and generic/network failures) */}
@@ -1092,16 +1083,15 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
           )}
 
           {/* View Content Area */}
-          <div className="flex-1 overflow-auto p-2 min-w-0">
+          <div
+            className={`flex-1 ${effectiveView === "table" || effectiveView === "json" ? "overflow-hidden" : "overflow-auto"} p-2 min-w-0`}
+          >
             {effectiveView === "table" && (
               <EventDataGrid
                 events={rows}
                 columns={columns}
-                onSelectEvent={(evt) => {
-                  setSelectedEvent(evt);
-                  setDrawerOpen(true);
-                }}
-                onViewTrace={(traceId) => navigate(`/traces?trace_id=${encodeURIComponent(traceId)}`)}
+                onSelectEvent={handleSelectEvent}
+                onViewTrace={handleViewTrace}
                 onFilterByValue={handleAddFilterFromFacet}
                 onGroupBy={handleGroupByFromFacet}
                 selectedEventId={selectedEvent ? getStableRowKey(selectedEvent) : undefined}
@@ -1158,11 +1148,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
               </div>
             )}
 
-            {effectiveView === "json" && (
-              <pre className="p-4 rounded-lg bg-muted/40 font-mono text-xs text-foreground overflow-auto h-full leading-relaxed border border-border">
-                {JSON.stringify(rows, null, 2)}
-              </pre>
-            )}
+            {effectiveView === "json" && <VirtualizedJsonView rows={rows} />}
           </div>
         </div>
 
@@ -1179,8 +1165,8 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
             onNext={handleSelectNextEvent}
             onFilterByField={handleAddFilterFromFacet}
             onGroupBy={handleGroupByFromFacet}
-            onViewTrace={(traceId) => navigate(`/traces?trace_id=${encodeURIComponent(traceId)}`)}
-            onReconstructCortex={(id) => navigate(`/incidents?incident_id=${encodeURIComponent(id)}`)}
+            onViewTrace={handleViewTrace}
+            onReconstructCortex={handleReconstructCortex}
             onAddToDiff={handleToggleDiff}
           />
         )}
@@ -1212,17 +1198,13 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
       <QuerySnippetsDrawer
         open={snippetsOpen}
         onOpenChange={setSnippetsOpen}
-        onSelectSnippet={(q) => {
-          applyAndExecuteQuery(q);
-        }}
+        onSelectSnippet={handleExecute}
       />
 
       <QueryHistoryDrawer
         open={historyOpen}
         onOpenChange={setHistoryOpen}
-        onSelectQuery={(q) => {
-          applyAndExecuteQuery(q);
-        }}
+        onSelectQuery={handleExecute}
       />
 
       {!isDesktopViewport && (
@@ -1237,8 +1219,8 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
           onNext={handleSelectNextEvent}
           onFilterByField={handleAddFilterFromFacet}
           onGroupBy={handleGroupByFromFacet}
-          onViewTrace={(traceId) => navigate(`/traces?trace_id=${encodeURIComponent(traceId)}`)}
-          onReconstructCortex={(id) => navigate(`/incidents?incident_id=${encodeURIComponent(id)}`)}
+          onViewTrace={handleViewTrace}
+          onReconstructCortex={handleReconstructCortex}
           onAddToDiff={handleToggleDiff}
         />
       )}
@@ -1247,7 +1229,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
         events={diffEvents}
         open={diffModalOpen}
         onOpenChange={setDiffModalOpen}
-        onClearDiff={() => setDiffState({ query: diffScopeKey, events: [] })}
+        onClearDiff={handleClearDiff}
       />
 
       <SaveQueryDialog
