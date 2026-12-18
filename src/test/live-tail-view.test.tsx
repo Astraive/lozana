@@ -340,14 +340,14 @@ describe("LiveTailView batching, caching, and virtualization", () => {
     expect(view.queryByText("panic-at-checkout")).not.toBeNull();
     expect(view.queryByText("normal-op-598")).toBeNull();
 
-    // Keyword highlight applies semantic highlight styling
+    // Keyword highlight applies semantic warning highlight styling
     const highlightInput = view.getByPlaceholderText("Highlight keyword (e.g. panic, 500)...");
     act(() => {
       fireEvent.change(highlightInput, { target: { value: "PANIC" } });
     });
     const highlightedRow = view.getByText("panic-at-checkout").closest(".cursor-pointer");
-    expect(highlightedRow?.className).toContain("bg-log-highlight-bg");
-    expect(highlightedRow?.className).toContain("border-warning");
+    expect(highlightedRow?.className).toContain("bg-status-warning-surface");
+    expect(highlightedRow?.className).toContain("border-status-warning-border");
     stream.close();
   });
 });

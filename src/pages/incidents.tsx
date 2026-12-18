@@ -360,7 +360,7 @@ function IncidentWorkbenchPage({
       {/* Top RCA Header Bar */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-border pb-4 mb-4">
         <div className="flex items-center gap-3">
-          <div className="h-8 w-8 rounded-lg bg-purple-500/10 border border-purple-500/25 flex items-center justify-center text-purple-400 shrink-0">
+          <div className="h-8 w-8 rounded-lg bg-status-accent-surface border border-status-accent-border flex items-center justify-center text-status-accent shrink-0">
             <BrainCircuit className="h-4 w-4" />
           </div>
           <div>
