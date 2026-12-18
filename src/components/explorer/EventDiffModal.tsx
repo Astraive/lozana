@@ -62,7 +62,7 @@ export function EventDiffModal({
   const [swapped, setSwapped] = useState(false);
   const [onlyDifferences, setOnlyDifferences] = useState(false);
 
-  if (events.length < 2) return null;
+  if (!open || events.length < 2) return null;
 
   const left = swapped ? events[1] : events[0];
   const right = swapped ? events[0] : events[1];
