@@ -20,6 +20,7 @@ const initialState = {
   activeTabId: "tab-1",
   history: [],
   tabRuntimes: {},
+  tabGenerations: {},
   cachedAttributes: [],
   pinnedFacets: [...DEFAULT_PINNED_FACETS],
   savedQueries: [],
@@ -237,6 +238,7 @@ describe("Query store per-tab runtime state and imperative execution", () => {
     expect(persisted).toHaveProperty("pinnedFacets");
     expect(persisted).toHaveProperty("savedQueries");
     expect(persisted).not.toHaveProperty("tabRuntimes");
+    expect(persisted).not.toHaveProperty("tabGenerations");
   });
 
   it("handles legacy tabs where connection, activeView, and isPinned are undefined", () => {
@@ -365,6 +367,101 @@ describe("Query store per-tab runtime state and imperative execution", () => {
     expect(runtime.rows).toEqual([{ event_id: "second-1" }, { event_id: "second-2" }]);
     expect(useQueryStore.getState().history).toHaveLength(1);
     expect(useQueryStore.getState().history[0].query).toBe("from events | limit 2");
+  });
+
+  it("ignores late results and errors from a closed last tab even after the recreated tab starts a new request", async () => {
+    let resolveClosedTab!: (val: {
+      columns: string[];
+      rows: Record<string, unknown>[];
+      duration_ms: number;
+    }) => void;
+    let resolveNewTab!: (val: {
+      columns: string[];
+      rows: Record<string, unknown>[];
+      duration_ms: number;
+    }) => void;
+    let rejectSecondClosedTab!: (err: Error) => void;
+
+    vi.spyOn(eventsApi, "queryLqlEvents")
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveClosedTab = resolve;
+          })
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveNewTab = resolve;
+          })
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            rejectSecondClosedTab = reject;
+          })
+      )
+      .mockResolvedValueOnce({
+        columns: ["event_id"],
+        rows: [{ event_id: "gen-2-fresh" }],
+        duration_ms: 8,
+      });
+
+    // 1. Start a slow query on the only tab ("tab-1", generation 0, seq 1)
+    const closedTabPromise = useQueryStore
+      .getState()
+      .executeTabQuery("tab-1", "from events | where gen = 0");
+
+    // 2. Close the last tab — recreates "tab-1" and resets tabRuntimes
+    useQueryStore.getState().closeTab("tab-1");
+    expect(useQueryStore.getState().tabs.map((t) => t.id)).toEqual(["tab-1"]);
+    expect(useQueryStore.getState().tabRuntimes["tab-1"]).toBeUndefined();
+
+    // 3. Start a new query on the recreated "tab-1" (generation 1, seq 1)
+    const newTabPromise = useQueryStore
+      .getState()
+      .executeTabQuery("tab-1", "from events | where gen = 1");
+
+    // 4. New tab's query finishes first
+    resolveNewTab({
+      columns: ["event_id"],
+      rows: [{ event_id: "gen-1-fresh" }],
+      duration_ms: 14,
+    });
+    await newTabPromise;
+
+    // 5. Closed tab's slow query finishes late — must NOT overwrite recreated tab or history
+    resolveClosedTab({
+      columns: ["event_id"],
+      rows: [{ event_id: "gen-0-stale" }],
+      duration_ms: 250,
+    });
+    await closedTabPromise;
+
+    const gen1Runtime = getTabRuntime(useQueryStore.getState().tabRuntimes, "tab-1");
+    expect(gen1Runtime.submittedQuery).toBe("from events | where gen = 1");
+    expect(gen1Runtime.rows).toEqual([{ event_id: "gen-1-fresh" }]);
+    expect(gen1Runtime.error).toBeNull();
+    expect(useQueryStore.getState().history).toHaveLength(1);
+    expect(useQueryStore.getState().history[0].query).toBe("from events | where gen = 1");
+
+    // 6. Also verify late rejection from a closed last tab does not overwrite the recreated tab
+    const secondClosedPromise = useQueryStore
+      .getState()
+      .executeTabQuery("tab-1", "from events | where gen = 1-failing");
+    useQueryStore.getState().closeTab("tab-1");
+
+    await useQueryStore.getState().executeTabQuery("tab-1", "from events | where gen = 2");
+
+    rejectSecondClosedTab(new Error("stale network failure"));
+    await secondClosedPromise;
+
+    const gen2Runtime = getTabRuntime(useQueryStore.getState().tabRuntimes, "tab-1");
+    expect(gen2Runtime.submittedQuery).toBe("from events | where gen = 2");
+    expect(gen2Runtime.rows).toEqual([{ event_id: "gen-2-fresh" }]);
+    expect(gen2Runtime.error).toBeNull();
+    expect(useQueryStore.getState().history).toHaveLength(2);
+    expect(useQueryStore.getState().history[0].query).toBe("from events | where gen = 2");
   });
 
   it("caps stored per-tab results to 1000 rows", async () => {

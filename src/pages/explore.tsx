@@ -180,7 +180,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const monacoRef = useRef<typeof MonacoType | null>(null);
   const [editorReady, setEditorReady] = useState(false);
   const [clearedRequestKey, setClearedRequestKey] = useState<string | null>(null);
-  const currentRequestKey = `${activeTab.id}:${activeRuntime.requestSeq}`;
+  const currentRequestKey = `${activeTab.id}:${activeRuntime.requestGeneration}:${activeRuntime.requestSeq}`;
   const markersClearedByEdit = clearedRequestKey === currentRequestKey;
 
   const [databaseConnections, setDatabaseConnections] = useState<{ name: string; backend: string }[]>([]);
