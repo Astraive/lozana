@@ -301,10 +301,26 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
         editorHandleRef.current?.setDraft(explicitQuery);
       }
       setMarkersClearedByEdit(false);
-      clearEditorMarkers();
+      const hasMatchingLiveDiagnostics =
+        liveCheckState.tabId === activeTabId &&
+        liveCheckState.connection === activeDatabaseConnection &&
+        liveCheckState.scopeRevision === queryScopeRevision &&
+        liveCheckState.query === raw &&
+        liveCheckState.diagnostics.length > 0;
+      if (!hasMatchingLiveDiagnostics) {
+        clearEditorMarkers();
+      }
       executeQuery(raw);
     },
-    [updateActiveTabQuery, clearEditorMarkers, executeQuery],
+    [
+      updateActiveTabQuery,
+      clearEditorMarkers,
+      executeQuery,
+      liveCheckState,
+      activeTabId,
+      activeDatabaseConnection,
+      queryScopeRevision,
+    ],
   );
 
   // Debounced live dry-run validation via POST /lql/check
@@ -362,7 +378,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
           })
           .catch((error: unknown) => {
             if (!isCurrentCheck()) return;
-            if (error instanceof DOMException && error.name === "AbortError") {
+            if (isAbortError(error)) {
               return;
             }
             if (

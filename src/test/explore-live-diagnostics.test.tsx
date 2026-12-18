@@ -439,4 +439,42 @@ describe("ExplorePage live check diagnostic binding", () => {
     expect(mockCheckLqlQuery).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId("live-check-status").textContent).toContain("Live check: valid");
   });
+
+  it("preserves active live diagnostic markers when clicking Run LQL on the same invalid query", async () => {
+    const invalidDiag = {
+      code: "LQL003",
+      severity: "error",
+      message: "unexpected token '=='",
+      primary_span: { start: 28, end: 30 },
+    };
+    mockCheckLqlQuery.mockResolvedValueOnce({ ok: false, diagnostics: [invalidDiag] });
+
+    renderExplore();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(350);
+    });
+
+    expect(mockSetModelMarkers).toHaveBeenLastCalledWith(
+      mockModel,
+      LQL_MARKER_OWNER,
+      expect.arrayContaining([expect.objectContaining({ code: "LQL003" })]),
+    );
+
+    mockSetModelMarkers.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Run LQL" }));
+
+    expect(mockSetModelMarkers).not.toHaveBeenCalledWith(mockModel, LQL_MARKER_OWNER, []);
+    expect(screen.getByTestId("live-check-status").textContent).toContain("Live check: 1 error");
+  });
+
+  it("renders Live check: error when /lql/check returns ok: false with no diagnostics", async () => {
+    mockCheckLqlQuery.mockResolvedValueOnce({ ok: false, diagnostics: [] });
+
+    renderExplore();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(350);
+    });
+
+    expect(screen.getByTestId("live-check-status").textContent).toContain("Live check: error");
+  });
 });

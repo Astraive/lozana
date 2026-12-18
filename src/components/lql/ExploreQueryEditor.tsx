@@ -305,15 +305,16 @@ export const ExploreQueryEditor = memo(
                   busy={status === "loading" || isRunning}
                   className="flex items-center gap-3 text-xs text-muted-foreground shrink-0"
                 >
-                  {liveDiagnosticCount > 0 ? (
+                  {liveDiagnosticCount > 0 || liveCheckStatus === "error" ? (
                     <div
                       data-testid="live-check-status"
                       className="flex items-center gap-1.5 text-red-400 font-medium"
                     >
                       <span className="w-1.5 h-1.5 rounded-full bg-red-400" />
                       <span>
-                        Live check: {liveDiagnosticCount}{" "}
-                        {liveDiagnosticCount === 1 ? "error" : "errors"}
+                        {liveDiagnosticCount > 0
+                          ? `Live check: ${liveDiagnosticCount} ${liveDiagnosticCount === 1 ? "error" : "errors"}`
+                          : "Live check: error"}
                       </span>
                     </div>
                   ) : liveCheckStatus === "checking" ? (

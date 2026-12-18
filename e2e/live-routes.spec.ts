@@ -17,6 +17,7 @@ const SCREENSHOT_DIR = process.env.LOZANA_E2E_SCREENSHOT_DIR || "";
 const API_PATH_PREFIXES = [
   "/status",
   "/lql/query",
+  "/lql/check",
   "/query",
   "/database/",
   "/sinks",
