@@ -3,12 +3,10 @@ import { useSearchParams, useNavigate, useLocation } from "react-router-dom";
 import type { OnMount } from "@monaco-editor/react";
 import type * as MonacoType from "monaco-editor";
 import { listDatabaseConnections } from "@/lib/api/events";
+import { useExploreController } from "@/lib/use-explore-controller";
+import { getExploreRowKey, type ExploreRow } from "@/lib/explore-state";
 import { isAbortError } from "@/lib/api/errors";
-import { shouldSyncUrlQuery, resolveQueryError } from "@/lib/page-logic";
-import {
-  useQueryStore,
-  EMPTY_TAB_EXECUTION,
-} from "@/stores/query.store";
+import { useQueryStore } from "@/stores/query.store";
 import type { ExploreViewMode } from "@/stores/saved-queries.store";
 import { useAppStore } from "@/stores/app.store";
 import {
@@ -31,7 +29,6 @@ import {
   type LqlMonacoRange,
 } from "@/lib/lql/diagnostics";
 import {
-  applyTimeRangeToLql,
   insertLqlFilter,
   applyLqlGroupByStage,
   extractLqlQueryChips,
@@ -57,7 +54,7 @@ import { QuerySnippetsDrawer } from "@/components/lql/QuerySnippetsDrawer";
 import { QueryHistoryDrawer } from "@/components/lql/QueryHistoryDrawer";
 import { FacetSidebar } from "@/components/explorer/FacetSidebar";
 import { ExploreChartToolbar } from "@/components/explorer/ExploreChartToolbar";
-import { EventDataGrid, getStableRowKey } from "@/components/explorer/EventDataGrid";
+import { EventDataGrid } from "@/components/explorer/EventDataGrid";
 import { EventDetailDrawer } from "@/components/explorer/EventDetailDrawer";
 import { EventDiffModal } from "@/components/explorer/EventDiffModal";
 import { VirtualizedJsonView } from "@/components/explorer/VirtualizedJsonView";
@@ -87,7 +84,6 @@ import {
   AlertTriangle,
 } from "lucide-react";
 import { toast } from "sonner";
-import type { LozaEvent } from "@/types/event";
 
 const TimeSeriesChart = lazy(() =>
   import("@/components/charts/TimeSeriesChart").then((mod) => ({
@@ -113,9 +109,6 @@ function ChartLoadingFallback() {
   );
 }
 
-const EMPTY_ROWS: Record<string, unknown>[] = [];
-const EMPTY_COLUMNS: string[] = [];
-
 export default function ExplorePage() {
   const [searchParams] = useSearchParams();
   const urlQuery = searchParams.get("q") ?? "";
@@ -131,7 +124,6 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const location = useLocation();
   const activeDatabaseConnection = useAppStore((s) => s.activeDatabaseConnection);
   const setActiveDatabaseConnection = useAppStore((s) => s.setActiveDatabaseConnection);
-  const queryScopeRevision = useAppStore((s) => s.queryScopeRevision);
   const collectorUrl = useAppStore((s) => s.collectorUrl);
   const apiKey = useAppStore((s) => s.apiKey);
   const activeCollector = useAppStore((s) => s.activeCollector);
@@ -153,25 +145,18 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const setTabVisualMode = useQueryStore((s) => s.setTabVisualMode);
   const setTabVisualState = useQueryStore((s) => s.setTabVisualState);
   const togglePinFacet = useQueryStore((s) => s.togglePinFacet);
-
   const activeTab = useMemo(
     () => tabs.find((t) => t.id === activeTabId) ?? tabs[0],
     [tabs, activeTabId],
   );
-  const resolvedTabId = activeTab?.id ?? activeTabId;
-  const activeQuery = activeTab?.query ?? "from events | limit 100";
   const activeView: ExploreViewMode = activeTab?.activeView ?? "table";
   const isVisualMode = Boolean(activeTab?.isVisualMode);
-  const currentExecution = tabExecution[resolvedTabId] ?? EMPTY_TAB_EXECUTION;
 
   // Drawers & Modals
   const [snippetsOpen, setSnippetsOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [facetsOpen, setFacetsOpen] = useState(false);
   const [saveDialogOpen, setSaveDialogOpen] = useState(false);
-  const [selectedEvent, setSelectedEvent] = useState<LozaEvent | Record<string, unknown> | null>(null);
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  const diffScopeKey = `${queryScopeRevision}:${resolvedTabId}:${currentExecution.submittedQuery}`;
   const [isDesktopViewport, setIsDesktopViewport] = useState(() =>
     typeof window !== "undefined" && typeof window.matchMedia === "function"
       ? window.matchMedia("(min-width: 1024px)").matches
@@ -185,29 +170,10 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     mediaQuery.addEventListener("change", updateViewport);
     return () => mediaQuery.removeEventListener("change", updateViewport);
   }, []);
-  const [diffState, setDiffState] = useState<{
-    query: string;
-    events: (LozaEvent | Record<string, unknown>)[];
-  }>({ query: diffScopeKey, events: [] });
-  const [diffModalState, setDiffModalState] = useState<{
-    query: string;
-    open: boolean;
-  }>({ query: diffScopeKey, open: false });
-
-  const diffEvents = useMemo(
-    () => (diffState.query === diffScopeKey ? diffState.events : EMPTY_ROWS),
-    [diffState, diffScopeKey],
-  );
-  const diffModalOpen = diffModalState.query === diffScopeKey && diffModalState.open;
-  const setDiffModalOpen = useCallback(
-    (open: boolean) => setDiffModalState({ query: diffScopeKey, open }),
-    [diffScopeKey],
-  );
 
   const editorHandleRef = useRef<ExploreQueryEditorHandle | null>(null);
   const editorRef = useRef<MonacoType.editor.IStandaloneCodeEditor | null>(null);
   const monacoRef = useRef<typeof MonacoType | null>(null);
-  const lastSyncedUrlQueryRef = useRef<string | null>(null);
   const [editorReady, setEditorReady] = useState(false);
   const [markersClearedByEdit, setMarkersClearedByEdit] = useState(false);
 
@@ -226,8 +192,15 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
       controller.abort();
     };
   }, [collectorUrl, apiKey, activeCollector, activeEnvironment]);
+
   // Synchronize global time range with URL search params without remounting Monaco.
   // Reads live store state via getState() so React StrictMode double-effects remain idempotent.
+  const initialTimeRange = useMemo(
+    () => parseTimeRangeFromSearchParams(searchParams) ?? useAppStore.getState().timeRange,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+
   useEffect(() => {
     const urlRange = parseTimeRangeFromSearchParams(searchParams);
     const current = useAppStore.getState().timeRange;
@@ -243,28 +216,6 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     );
   }, [searchParams, setSearchParams, setTimeRange]);
 
-  const executeScopedTabQuery = useCallback(
-    (tabId: string, rawQuery: string, rangeOverride?: TimeRange) => {
-      const store = useQueryStore.getState();
-      const trimmed = rawQuery.trim();
-      const connection = useAppStore.getState().activeDatabaseConnection || undefined;
-      if (!trimmed) {
-        void store.executeTabQuery(tabId, "", connection);
-        return;
-      }
-      const effectiveRange = rangeOverride ?? useAppStore.getState().timeRange;
-      const scoped = applyTimeRangeToLql(trimmed, effectiveRange);
-      void store.executeTabQuery(
-        tabId,
-        scoped.query,
-        connection,
-        1000,
-        scoped.parameters,
-      );
-    },
-    [],
-  );
-
   const handleTimeRangeChange = useCallback(
     (nextRange: TimeRange) => {
       setTimeRange(nextRange);
@@ -272,29 +223,9 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
         (prev) => writeTimeRangeToSearchParams(prev, nextRange),
         { replace: true },
       );
-      const store = useQueryStore.getState();
-      const current = store.getActiveQuery().trim();
-      if (current) {
-        executeScopedTabQuery(store.activeTabId, current, nextRange);
-      }
     },
-    [setTimeRange, setSearchParams, executeScopedTabQuery],
+    [setTimeRange, setSearchParams],
   );
-
-  const rows = currentExecution.data?.rows ?? EMPTY_ROWS;
-  const columns = currentExecution.data?.columns ?? EMPTY_COLUMNS;
-  const isRunning = currentExecution.status === "running";
-
-  // Extract valid dynamic attrs.* keys from the active tab's loaded events
-  const customAttributes = useMemo(() => extractCustomAttributes(rows), [rows]);
-  const customAttributesRef = useRef<string[]>(customAttributes);
-  useEffect(() => {
-    customAttributesRef.current = customAttributes;
-  }, [customAttributes]);
-
-  const handleCancel = useCallback(() => {
-    useQueryStore.getState().cancelTabExecution(resolvedTabId);
-  }, [resolvedTabId]);
 
   const clearEditorMarkers = useCallback(() => {
     const monaco = monacoRef.current;
@@ -304,68 +235,97 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     }
   }, []);
 
+  const syncUrlQuery = useCallback(
+    (query: string) => {
+      const effectiveRange = useAppStore.getState().timeRange;
+      setSearchParams((prev) => {
+        const next = writeTimeRangeToSearchParams(prev, effectiveRange);
+        next.set("q", query);
+        return next;
+      });
+    },
+    [setSearchParams],
+  );
+
+  const getDraftQuery = useCallback(
+    () => editorHandleRef.current?.getDraft() ?? useQueryStore.getState().getActiveQuery(),
+    [],
+  );
+
+  const navState = location.state as { runTabId?: string } | null;
+
+  const controller = useExploreController({
+    urlQuery,
+    activeDatabaseConnection,
+    timeRange,
+    initialTimeRange,
+    runTabId: navState?.runTabId,
+    getDraftQuery,
+    onSyncUrlQuery: syncUrlQuery,
+    onScopeReset: clearEditorMarkers,
+  });
+
+  const {
+    resolvedTabId,
+    activeQuery,
+    submittedQuery,
+    status,
+    isFetching,
+    isLoading,
+    isError,
+    queryErrorDisplay,
+    errorMessage,
+    durationMs,
+    rows,
+    columns,
+    exportDisabled,
+    selectedEvent,
+    selectedEventKey,
+    drawerOpen,
+    diffEvents,
+    diffModalOpen,
+    canOpenDiff,
+    setSelectedEvent,
+    setDrawerOpen,
+    setDiffModalOpen,
+    executeQuery,
+    cancelQuery,
+    retryQuery,
+    refetchQuery,
+    toggleDiffEvent,
+    clearDiffEvents,
+    isSelectedForDiff,
+  } = controller;
+
+  // Extract valid dynamic attrs.* keys from the active tab's loaded events
+  const customAttributes = useMemo(() => extractCustomAttributes(rows), [rows]);
+  const customAttributesRef = useRef<string[]>(customAttributes);
+  useEffect(() => {
+    customAttributesRef.current = customAttributes;
+  }, [customAttributes]);
+
   // Execute query handler — always forces a fresh /lql/query request for the active tab
   const handleExecute = useCallback(
     (explicitQuery?: string) => {
-      const store = useQueryStore.getState();
-      const tabId = store.activeTabId;
       const raw =
         explicitQuery !== undefined
           ? explicitQuery
-          : (editorHandleRef.current?.flushDraft() ?? store.getActiveQuery());
-      const current = raw.trim();
+          : (editorHandleRef.current?.flushDraft() ?? useQueryStore.getState().getActiveQuery());
       if (explicitQuery !== undefined) {
         updateActiveTabQuery(explicitQuery);
         editorHandleRef.current?.setDraft(explicitQuery);
       }
-      if (!current) {
-        void store.executeTabQuery(tabId, "", activeDatabaseConnection || undefined);
-        clearEditorMarkers();
-        return;
-      }
       setMarkersClearedByEdit(false);
       clearEditorMarkers();
-      lastSyncedUrlQueryRef.current = current;
-      const effectiveRange = useAppStore.getState().timeRange;
-      setSearchParams((prev) => {
-        const next = writeTimeRangeToSearchParams(prev, effectiveRange);
-        next.set("q", current);
-        return next;
-      });
-      executeScopedTabQuery(tabId, current, effectiveRange);
+      executeQuery(raw);
     },
-    [
-      activeDatabaseConnection,
-      setSearchParams,
-      updateActiveTabQuery,
-      executeScopedTabQuery,
-      clearEditorMarkers,
-    ],
+    [updateActiveTabQuery, clearEditorMarkers, executeQuery],
   );
 
   const handleExecuteRef = useRef(handleExecute);
   useEffect(() => {
     handleExecuteRef.current = handleExecute;
   }, [handleExecute]);
-
-  // Re-run only the active tab when connection/query scope changes while mounted.
-  // All tabs' cached results and in-flight requests are already cleared by useQueryStore.
-  const lastQueryScopeRevisionRef = useRef(queryScopeRevision);
-  useEffect(() => {
-    if (lastQueryScopeRevisionRef.current === queryScopeRevision) return;
-    lastQueryScopeRevisionRef.current = queryScopeRevision;
-
-    setSelectedEvent(null);
-    setDrawerOpen(false);
-    clearEditorMarkers();
-
-    const store = useQueryStore.getState();
-    const tabId = store.activeTabId;
-    const current = (editorHandleRef.current?.getDraft() ?? store.getActiveQuery()).trim();
-    if (current) {
-      executeScopedTabQuery(tabId, current);
-    }
-  }, [queryScopeRevision, clearEditorMarkers, executeScopedTabQuery]);
 
   // Auto-refresh polling for the active tab when a relative time range is active
   useEffect(() => {
@@ -388,49 +348,6 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, []);
-
-  // Keep the active tab aligned with a query supplied by navigation, but only
-  // when the URL actually changes. Reacting to activeQuery here clobbers a
-  // newly switched/created tab with the stale URL value.
-  const handledRunTabIdRef = useRef<string | null>(null);
-  const hasAutoRunInitialRef = useRef(false);
-
-  useEffect(() => {
-    const urlRange = parseTimeRangeFromSearchParams(searchParams) ?? useAppStore.getState().timeRange;
-    const navState = location.state as { runTabId?: string } | null;
-    if (navState?.runTabId && navState.runTabId !== handledRunTabIdRef.current) {
-      handledRunTabIdRef.current = navState.runTabId;
-      hasAutoRunInitialRef.current = true;
-      const store = useQueryStore.getState();
-      const targetTab = store.tabs.find((t) => t.id === navState.runTabId);
-      if (targetTab) {
-        store.setActiveTabId(targetTab.id);
-        executeScopedTabQuery(targetTab.id, targetTab.query, urlRange);
-      }
-      return;
-    }
-
-    if (shouldSyncUrlQuery(urlQuery, lastSyncedUrlQueryRef.current)) {
-      lastSyncedUrlQueryRef.current = urlQuery;
-      hasAutoRunInitialRef.current = true;
-      updateActiveTabQuery(urlQuery);
-      const store = useQueryStore.getState();
-      executeScopedTabQuery(store.activeTabId, urlQuery, urlRange);
-      return;
-    }
-
-    if (!hasAutoRunInitialRef.current) {
-      hasAutoRunInitialRef.current = true;
-      const store = useQueryStore.getState();
-      const tabId = store.activeTabId;
-      const exec = store.getTabExecution(tabId);
-      const initial = store.getActiveQuery().trim();
-      if (exec.status === "idle" && initial) {
-        executeScopedTabQuery(tabId, initial, urlRange);
-      }
-    }
-  }, [urlQuery, searchParams, location.state, updateActiveTabQuery, executeScopedTabQuery]);
-
   // Monaco Editor Mount
   const handleEditorDidMount: OnMount = useCallback((editor, monaco) => {
     editorRef.current = editor;
@@ -455,12 +372,6 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     setMarkersClearedByEdit(true);
     clearEditorMarkers();
   }, [clearEditorMarkers]);
-
-  const queryErrorDisplay = useMemo(
-    () => resolveQueryError(currentExecution.error),
-    [currentExecution.error],
-  );
-
   // Sync server LQL diagnostics to Monaco inline markers and clear stale markers
   useEffect(() => {
     if (!editorReady) return;
@@ -472,17 +383,17 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     const modelValue = model.getValue();
     if (
       markersClearedByEdit ||
-      isRunning ||
-      currentExecution.status !== "error" ||
+      isFetching ||
+      !isError ||
       !diagnostics ||
       diagnostics.length === 0 ||
-      modelValue.trim() !== currentExecution.submittedQuery
+      modelValue.trim() !== submittedQuery
     ) {
       monaco.editor.setModelMarkers(model, LQL_MARKER_OWNER, []);
       return;
     }
 
-    const byteDelta = computeLeadingTrimByteOffset(modelValue, currentExecution.submittedQuery);
+    const byteDelta = computeLeadingTrimByteOffset(modelValue, submittedQuery);
     const markers = diagnosticsToMonacoMarkers(
       modelValue,
       diagnostics,
@@ -493,9 +404,9 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   }, [
     editorReady,
     markersClearedByEdit,
-    isRunning,
-    currentExecution.status,
-    currentExecution.submittedQuery,
+    isFetching,
+    isError,
+    submittedQuery,
     queryErrorDisplay,
   ]);
 
@@ -522,24 +433,25 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     });
   }, []);
 
-  const selectedEventIndex = selectedEvent
-    ? rows.findIndex((row) => {
-        if (row === selectedEvent) return true;
-        return getStableRowKey(row) === getStableRowKey(selectedEvent);
-      })
-    : -1;
+  const selectedEventIndex = useMemo(() => {
+    if (!selectedEvent) return -1;
+    return rows.findIndex((row) => {
+      if (row === selectedEvent) return true;
+      return getExploreRowKey(row) === selectedEventKey;
+    });
+  }, [rows, selectedEvent, selectedEventKey]);
 
   const handleSelectPreviousEvent = useCallback(() => {
     if (selectedEventIndex > 0) {
       setSelectedEvent(rows[selectedEventIndex - 1]);
     }
-  }, [rows, selectedEventIndex]);
+  }, [rows, selectedEventIndex, setSelectedEvent]);
 
   const handleSelectNextEvent = useCallback(() => {
     if (selectedEventIndex >= 0 && selectedEventIndex < rows.length - 1) {
       setSelectedEvent(rows[selectedEventIndex + 1]);
     }
-  }, [rows, selectedEventIndex]);
+  }, [rows, selectedEventIndex, setSelectedEvent]);
   const activeQueryChips = useMemo(() => extractLqlQueryChips(activeQuery), [activeQuery]);
   // Stage-aware filter & group-by injection (FacetSidebar, EventDataGrid, EventDetailDrawer)
   const handleAddFilterFromFacet = useCallback(
@@ -606,7 +518,10 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   }, [handleExecute]);
 
   const handleExportCsv = useCallback(() => {
-    if (rows.length === 0) return;
+    if (exportDisabled) {
+      toast.info(isError ? "Cannot export while the query has errors" : "No rows available to export");
+      return;
+    }
     const header = columns.join(",");
     const csvRows = rows.map((r) =>
       columns.map((c) => JSON.stringify(r[c] ?? "")).join(",")
@@ -619,10 +534,13 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     a.click();
     URL.revokeObjectURL(url);
     toast.success("Exported results to CSV");
-  }, [rows, columns]);
+  }, [exportDisabled, isError, rows, columns]);
 
   const handleExportJson = useCallback(() => {
-    if (rows.length === 0) return;
+    if (exportDisabled) {
+      toast.info(isError ? "Cannot export while the query has errors" : "No rows available to export");
+      return;
+    }
     const blob = new Blob([JSON.stringify(rows, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -631,7 +549,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     a.click();
     URL.revokeObjectURL(url);
     toast.success("Exported results to JSON");
-  }, [rows]);
+  }, [exportDisabled, isError, rows]);
 
   const handleShareQuery = useCallback(() => {
     const url = window.location.href;
@@ -639,10 +557,13 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     toast.success("Share link copied to clipboard");
   }, []);
 
-  const handleSelectEvent = useCallback((evt: LozaEvent | Record<string, unknown>) => {
-    setSelectedEvent(evt);
-    setDrawerOpen(true);
-  }, []);
+  const handleSelectEvent = useCallback(
+    (evt: ExploreRow) => {
+      setSelectedEvent(evt);
+      setDrawerOpen(true);
+    },
+    [setSelectedEvent, setDrawerOpen],
+  );
 
   const handleViewTrace = useCallback(
     (traceId: string) => {
@@ -656,37 +577,6 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
       navigate(`/incidents?incident_id=${encodeURIComponent(id)}`);
     },
     [navigate],
-  );
-
-  const handleClearDiff = useCallback(() => {
-    setDiffState({ query: diffScopeKey, events: [] });
-  }, [diffScopeKey]);
-
-  const handleToggleDiff = useCallback(
-    (event: LozaEvent | Record<string, unknown>) => {
-      const rowKey = getStableRowKey(event);
-      setDiffState((prev) => {
-        const current = prev.query === diffScopeKey ? prev.events : [];
-        const exists = current.some((e) => getStableRowKey(e) === rowKey);
-        if (exists) {
-          return {
-            query: diffScopeKey,
-            events: current.filter((e) => getStableRowKey(e) !== rowKey),
-          };
-        }
-        if (current.length >= 2) {
-          return {
-            query: diffScopeKey,
-            events: [current[1], event],
-          };
-        }
-        return {
-          query: diffScopeKey,
-          events: [...current, event],
-        };
-      });
-    },
-    [diffScopeKey],
   );
 
   const handleSwitchTab = useCallback(
@@ -709,7 +599,6 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     editorHandleRef.current?.flushDraft();
     addTab();
   }, [addTab]);
-
   // Infer result schema and view availability client-side
   const resultSchema = useMemo(
     () => analyzeQueryResultSchema(columns, rows),
@@ -779,13 +668,19 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     });
   }, [effectiveView, rows, chartConfig.pie]);
 
+  const exportTooltip = isError
+    ? "Export unavailable while query has errors"
+    : rows.length === 0
+    ? "No rows available to export"
+    : undefined;
+
   const diagnosticsSourceQuery =
-    activeQuery.trim() === currentExecution.submittedQuery
+    activeQuery.trim() === submittedQuery
       ? activeQuery
-      : currentExecution.submittedQuery;
+      : submittedQuery;
   const diagnosticsByteDelta =
-    activeQuery.trim() === currentExecution.submittedQuery
-      ? computeLeadingTrimByteOffset(activeQuery, currentExecution.submittedQuery)
+    activeQuery.trim() === submittedQuery
+      ? computeLeadingTrimByteOffset(activeQuery, submittedQuery)
       : 0;
 
   return (
@@ -921,11 +816,21 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
             <Button
               variant="default"
               size="sm"
-              onClick={() => setDiffModalOpen(true)}
-              className="h-7 text-xs gap-1.5 bg-purple-600 hover:bg-purple-700 text-white"
+              disabled={!canOpenDiff}
+              title={
+                canOpenDiff
+                  ? "Open side-by-side comparison diff"
+                  : "Select 1 more row to compare (2 required)"
+              }
+              onClick={() => {
+                if (canOpenDiff) {
+                  setDiffModalOpen(true);
+                }
+              }}
+              className="h-7 text-xs gap-1.5 bg-purple-600 hover:bg-purple-700 text-white disabled:opacity-50"
             >
               <Split className="h-3.5 w-3.5" />
-              Compare ({diffEvents.length})
+              Compare ({diffEvents.length}/2)
             </Button>
           )}
 
@@ -934,10 +839,8 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
           <TimeRangePicker value={timeRange} onChange={handleTimeRangeChange} />
 
           <AutoRefreshControl
-            onRefresh={() => {
-              handleExecute();
-            }}
-            isRefreshing={isRunning}
+            onRefresh={refetchQuery}
+            isRefreshing={isFetching}
           />
         </div>
       </div>
@@ -970,11 +873,13 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
           onDatabaseConnectionChange={setActiveDatabaseConnection}
           onPersistDraft={updateActiveTabQuery}
           onExecute={handleExecute}
-          onCancel={handleCancel}
+          onCancel={cancelQuery}
           onEditorMount={handleEditorDidMount}
           onDraftEdit={handleDraftEdit}
-          isLoading={isRunning}
-          durationMs={currentExecution.data?.duration_ms}
+          isLoading={isLoading}
+          isFetching={isFetching}
+          status={status}
+          durationMs={durationMs}
           rowCount={rows.length}
         />
       )}
@@ -998,6 +903,10 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
             events={rows}
             onAddFilter={handleAddFilterFromFacet}
             onGroupBy={handleGroupByFromFacet}
+            isLoading={isLoading}
+            isError={isError}
+            errorMessage={errorMessage}
+            onRetry={retryQuery}
             pinnedFacets={pinnedFacets}
             onTogglePinFacet={togglePinFacet}
           />
@@ -1114,11 +1023,25 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
 
             {/* Export & Actions */}
             <div className="flex items-center justify-end gap-1.5 flex-wrap shrink-0">
-              <Button variant="outline" size="sm" onClick={handleExportCsv} className="h-7 text-xs gap-1">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleExportCsv}
+                disabled={exportDisabled}
+                title={exportTooltip ?? "Export results as CSV"}
+                className="h-7 text-xs gap-1"
+              >
                 <Download className="h-3 w-3" />
                 CSV
               </Button>
-              <Button variant="outline" size="sm" onClick={handleExportJson} className="h-7 text-xs gap-1">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleExportJson}
+                disabled={exportDisabled}
+                title={exportTooltip ?? "Export results as JSON"}
+                className="h-7 text-xs gap-1"
+              >
                 <Download className="h-3 w-3" />
                 JSON
               </Button>
@@ -1144,7 +1067,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
 
           {/* View Content Area */}
           <div className="relative flex-1 min-h-0 min-w-0 overflow-hidden">
-            {isRunning && (
+            {isFetching && (
               <div
                 role="progressbar"
                 aria-label="Running LQL query"
@@ -1154,7 +1077,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
               </div>
             )}
 
-            {isRunning && rows.length === 0 ? (
+            {isFetching && rows.length === 0 ? (
               <div
                 role="status"
                 aria-live="polite"
@@ -1172,7 +1095,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
               <>
                 <div
                   className={`h-full ${effectiveView === "table" || effectiveView === "json" ? "overflow-hidden" : "overflow-auto"} p-2 min-w-0 transition-opacity duration-200 ${
-                    isRunning ? "opacity-45 select-none" : ""
+                    isFetching ? "opacity-45 select-none" : ""
                   }`}
                 >
                   {effectiveView === "table" && (
@@ -1183,9 +1106,15 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                       onViewTrace={handleViewTrace}
                       onFilterByValue={handleAddFilterFromFacet}
                       onGroupBy={handleGroupByFromFacet}
-                      selectedEventId={selectedEvent ? getStableRowKey(selectedEvent) : undefined}
+                      selectedEventId={selectedEvent ? String(selectedEvent.event_id || "") : undefined}
+                      selectedEventKey={selectedEventKey}
                       selectedForDiff={diffEvents}
-                      onToggleDiffSelect={handleToggleDiff}
+                      onToggleDiffSelect={toggleDiffEvent}
+                      onClearDiff={clearDiffEvents}
+                      isLoading={isLoading}
+                      isError={isError}
+                      errorMessage={errorMessage}
+                      onRetry={retryQuery}
                     />
                   )}
 
@@ -1246,7 +1175,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                   {effectiveView === "json" && <VirtualizedJsonView rows={rows} />}
                 </div>
 
-                {isRunning && (
+                {isFetching && (
                   <div
                     role="status"
                     aria-live="polite"
@@ -1281,7 +1210,8 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
             onGroupBy={handleGroupByFromFacet}
             onViewTrace={handleViewTrace}
             onReconstructCortex={handleReconstructCortex}
-            onAddToDiff={handleToggleDiff}
+            onAddToDiff={toggleDiffEvent}
+            isSelectedForDiff={isSelectedForDiff(selectedEvent)}
           />
         )}
       </div>
@@ -1300,6 +1230,10 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
               handleGroupByFromFacet(field);
               setFacetsOpen(false);
             }}
+            isLoading={isLoading}
+            isError={isError}
+            errorMessage={errorMessage}
+            onRetry={retryQuery}
             pinnedFacets={pinnedFacets}
             onTogglePinFacet={togglePinFacet}
             className="w-full border-r-0 bg-transparent"
@@ -1335,7 +1269,8 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
           onGroupBy={handleGroupByFromFacet}
           onViewTrace={handleViewTrace}
           onReconstructCortex={handleReconstructCortex}
-          onAddToDiff={handleToggleDiff}
+          onAddToDiff={toggleDiffEvent}
+          isSelectedForDiff={isSelectedForDiff(selectedEvent)}
         />
       )}
 
@@ -1343,7 +1278,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
         events={diffEvents}
         open={diffModalOpen}
         onOpenChange={setDiffModalOpen}
-        onClearDiff={handleClearDiff}
+        onClearDiff={clearDiffEvents}
       />
 
       <SaveQueryDialog

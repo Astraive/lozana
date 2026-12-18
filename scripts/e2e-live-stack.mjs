@@ -381,6 +381,8 @@ duckdb:
     event_state: event_state
     environment: environment
     error_type: error.type
+    error_code: error.code
+    error_message: error.message
     error_stack: error.stack
     incident_id: incident_id
   column_types:
