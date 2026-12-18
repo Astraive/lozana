@@ -74,16 +74,18 @@ jobs:
         run: |
           if [ -n "$HEAD_REF" ] && git ls-remote --exit-code --heads https://github.com/Astraive/loza.git "$HEAD_REF" >/dev/null 2>&1; then
             tmp_dir="$(mktemp -d)"
+            trap 'rm -rf "$tmp_dir"' EXIT
             git init -q "$tmp_dir"
             git -C "$tmp_dir" fetch -q --filter=blob:none https://github.com/Astraive/loza.git \
               "refs/heads/main:refs/heads/main" \
               "refs/heads/$HEAD_REF:refs/heads/head_ref"
             if git -C "$tmp_dir" merge-base --is-ancestor refs/heads/head_ref refs/heads/main; then
+              echo "Astraive/loza branch '$HEAD_REF' is already merged into main; using main"
               echo "ref=main" >> "$GITHUB_OUTPUT"
             else
+              echo "Using paired Astraive/loza branch '$HEAD_REF'"
               echo "ref=$HEAD_REF" >> "$GITHUB_OUTPUT"
             fi
-            rm -rf "$tmp_dir"
           else
             echo "ref=main" >> "$GITHUB_OUTPUT"
           fi

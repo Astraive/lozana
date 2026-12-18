@@ -401,7 +401,7 @@ test.describe(`Lozana live E2E suite (${MODE} mode)`, () => {
         return false;
       }
       const postData = res.request().postData() ?? "";
-      return !postData.includes("summarize") && (postData.includes("error.type") || postData.includes("level"));
+      return postData.includes("error.type") || postData.includes("level");
     });
     await page.goto("/errors");
     await expect(page).toHaveURL(/\/errors/);

@@ -8,6 +8,7 @@ import type {
 } from "@/types/api";
 import { lqlStringLiteral, requireLqlDuration } from "@/lib/lql/query-contract";
 import {
+  buildErrorGroupsLql,
   buildErrorOccurrencesLql,
   type ErrorGroupQueryParams,
   type NormalizedErrorGroup,
@@ -393,34 +394,12 @@ export async function getErrorKpiSummary(
   );
 }
 
-const VALID_ERROR_TIME_WINDOWS = new Set(["1h", "6h", "24h", "7d", "30d"]);
-
 export async function getErrorGroups(
   params: ErrorGroupQueryParams = {},
   signal?: AbortSignal,
 ): Promise<QueryResult> {
   const limit = normalizePositive(params.limit ?? 200, 200, 1000);
-  const predicates: string[] = ['(level = "error" or level = "fatal")'];
-
-  const timeWindow = params.timeWindow ?? "24h";
-  if (timeWindow !== "all" && VALID_ERROR_TIME_WINDOWS.has(timeWindow)) {
-    predicates.push(`timestamp >= ago(${timeWindow})`);
-  }
-
-  const service = params.service?.trim();
-  if (service) {
-    predicates.push(`service = ${lqlStringLiteral(service)}`);
-  }
-
-  const environment = params.environment?.trim();
-  if (environment) {
-    predicates.push(`environment = ${lqlStringLiteral(environment)}`);
-  }
-
-  // LQL v0.5.1 compiles first()/last() to FIRST_VALUE/LAST_VALUE which DuckDB
-  // rejects in GROUP BY queries, and does not map unprojected error.code.
-  // Fetch filtered error events directly; normalizeErrorGroups aggregates them.
-  const query = `from events | where ${predicates.join(" and ")} | sort timestamp desc | take ${limit}`;
+  const query = buildErrorGroupsLql({ ...params, limit });
   return queryLqlEvents(query, {}, limit, undefined, signal);
 }
 

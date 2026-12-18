@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { queryLqlEvents, getErrorKpiSummary } from "@/lib/api/events";
+import { queryLqlEvents, getErrorGroups, getErrorKpiSummary } from "@/lib/api/events";
 import { EventDataGrid } from "@/components/explorer/EventDataGrid";
 import { TablePanel } from "@/components/panels/TablePanel";
 import ExplorePage from "@/pages/explore";
@@ -87,6 +87,28 @@ describe("queryLqlEvents cursor pagination & AbortSignal contract", () => {
     expect(result.limit_applied).toBe(500);
     expect(result.next_cursor).toBe("cur_page_2");
     expect(result.row_count).toBe(1);
+  });
+
+  it("queries server-side summarize aggregation in getErrorGroups without capping raw events", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        columns: ["service", "error.type", "event_count"],
+        rows: [{ service: "checkout", "error.type": "TimeoutError", event_count: 1450 }],
+        row_count: 1,
+        has_more: false,
+        truncated: false,
+        next_cursor: "",
+      }),
+    } as Response);
+
+    const res = await getErrorGroups({ service: "checkout", timeWindow: "24h", limit: 200 });
+    const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body));
+    expect(body.query).toContain("summarize event_count = count() by service, error.type");
+    expect(body.query).toContain("sort event_count desc");
+    expect(body.query).not.toContain("| take ");
+    expect(body.limit).toBe(200);
+    expect(res.rows[0]?.event_count).toBe(1450);
   });
 
   it("queries server-side count() and dcount() in getErrorKpiSummary", async () => {

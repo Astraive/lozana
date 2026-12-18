@@ -280,14 +280,11 @@ export function buildErrorGroupsLql(params: ErrorGroupQueryParams = {}): string 
     predicates.push(`environment = ${lqlStringLiteral(environment)}`);
   }
 
-  const limit = Math.min(Math.max(1, Math.trunc(params.limit ?? 200)), 1000);
-
   return (
     `from events` +
     ` | where ${predicates.join(" and ")}` +
     ` | summarize event_count = count() by service, error.type` +
-    ` | sort event_count desc` +
-    ` | take ${limit}`
+    ` | sort event_count desc`
   );
 }
 
