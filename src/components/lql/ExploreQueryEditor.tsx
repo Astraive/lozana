@@ -24,6 +24,7 @@ import { validateLqlWithWasm } from "@/lib/lql/wasm-validator";
 import { useQueryStore } from "@/stores/query.store";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { Select } from "@/components/ui/select";
 import { LiveStatus } from "@/components/ui/live-status";
 import { AlertCircle, AlignLeft, Play, RefreshCw, Zap } from "lucide-react";
 
@@ -381,7 +382,7 @@ export const ExploreQueryEditor = memo(
             renderFooter={({ tabFocusToggle }) => (
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                 <div className="flex flex-wrap items-center gap-2 min-w-0">
-                  <select
+                  <Select
                     aria-label="Database connection"
                     value={activeDatabaseConnection}
                     onChange={(event) => onDatabaseConnectionChange(event.target.value)}
@@ -393,7 +394,7 @@ export const ExploreQueryEditor = memo(
                         {connection.name} ({connection.backend})
                       </option>
                     ))}
-                  </select>
+                  </Select>
                   <Button
                     onClick={handleRunClick}
                     disabled={isLoading}
@@ -415,7 +416,7 @@ export const ExploreQueryEditor = memo(
                     title="Format LQL (Shift+Alt+F)"
                     className="h-8 gap-1.5 text-xs shrink-0"
                   >
-                    <AlignLeft className="h-3.5 w-3.5" />
+                    <AlignLeft className="h-3.5 w-3.5" aria-hidden="true" />
                     Format
                   </Button>
 

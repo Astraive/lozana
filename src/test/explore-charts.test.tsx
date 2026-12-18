@@ -220,7 +220,7 @@ describe("Explore page schema gating and interactive chart selectors", () => {
     );
 
     expect(screen.queryByTestId("mock-timeseries-chart")).toBeNull();
-    expect(screen.getByRole("button", { name: "Table" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("button", { name: "Table" }).getAttribute("aria-pressed")).toBe("true");
   });
 
   it("caps high-cardinality series at 10 and displays an overflow notice", async () => {
