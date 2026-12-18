@@ -38,8 +38,10 @@ export interface ExploreController {
   isFetching: boolean;
   isLoading: boolean;
   isError: boolean;
+  isNextPageError: boolean;
   queryErrorDisplay: QueryErrorDisplay | null;
   errorMessage: string | undefined;
+  nextPageErrorMessage: string | undefined;
   durationMs: number | undefined;
   rows: Record<string, unknown>[];
   columns: string[];
@@ -51,6 +53,7 @@ export interface ExploreController {
   limitApplied: number;
   isFetchingNextPage: boolean;
   fetchNextPage: () => Promise<unknown>;
+  retryNextPage: () => Promise<unknown>;
   exportDisabled: boolean;
   selectedEvent: ExploreRow | null;
   selectedEventKey: string | undefined;
@@ -218,8 +221,17 @@ export function useExploreController({
     return fetchNextPageRef.current?.() ?? Promise.resolve();
   }, []);
 
+  const retryNextPage = useCallback(() => {
+    return fetchNextPageRef.current?.() ?? Promise.resolve();
+  }, []);
+
   const pages = queryResult.data?.pages;
-  const latestPage = pages && pages.length > 0 ? pages[pages.length - 1] : undefined;
+  const hasLoadedPages = Boolean(pages && pages.length > 0);
+  const latestPage = hasLoadedPages && pages ? pages[pages.length - 1] : undefined;
+  const isNextPageError = Boolean(
+    queryResult.isFetchNextPageError && hasLoadedPages && !isAbortError(queryResult.error),
+  );
+  const isError = queryResult.isError && !isAbortError(queryResult.error) && !isNextPageError;
 
   // Record history once per completed query execution (including refetches).
   const lastRecordedTimestampRef = useRef<string>("");
@@ -244,8 +256,7 @@ export function useExploreController({
         cacheAttributesFromRows(latestPage.rows, queryScopeRevision);
       }
     } else if (
-      queryResult.isError &&
-      !isAbortError(queryResult.error) &&
+      isError &&
       queryResult.errorUpdatedAt > 0
     ) {
       const stamp = `err:${submittedQuery}:${queryResult.errorUpdatedAt}`;
@@ -261,6 +272,7 @@ export function useExploreController({
   }, [
     addHistoryEntry,
     cacheAttributesFromRows,
+    isError,
     latestPage,
     pages,
     queryEnabled,
@@ -268,7 +280,6 @@ export function useExploreController({
     queryResult.dataUpdatedAt,
     queryResult.error,
     queryResult.errorUpdatedAt,
-    queryResult.isError,
     queryResult.isSuccess,
     submittedQuery,
   ]);
@@ -295,7 +306,6 @@ export function useExploreController({
     ],
   );
 
-  const isError = queryResult.isError && !isAbortError(queryResult.error);
   const merged = useMemo(
     () => mergePaginatedQueryRows(isError ? undefined : pages),
     [isError, pages],
@@ -458,17 +468,21 @@ export function useExploreController({
     (event: ExploreRow | null) => (event ? isEventInDiff(diffEvents, event) : false),
     [diffEvents],
   );
-  const queryErrorDisplay = useMemo(
+  const rawErrorDisplay = useMemo(
     () => resolveQueryError(queryResult.error),
     [queryResult.error],
   );
+  const queryErrorDisplay = isError ? rawErrorDisplay : null;
   const errorMessage = queryErrorDisplay?.messages[0];
+  const nextPageErrorMessage = isNextPageError
+    ? (rawErrorDisplay?.messages[0] ?? "Failed to load next page")
+    : undefined;
   const status = getExploreResultStatus({
     enabled: queryEnabled,
     isLoading: queryResult.isLoading,
     isFetching: queryResult.isFetching,
     isError,
-    hasData: Boolean(pages && pages.length > 0),
+    hasData: hasLoadedPages,
   });
 
   return {
@@ -480,19 +494,22 @@ export function useExploreController({
     isFetching: queryResult.isFetching,
     isLoading: queryResult.isLoading,
     isError,
+    isNextPageError,
     queryErrorDisplay,
     errorMessage,
+    nextPageErrorMessage,
     durationMs: isError ? undefined : latestPage?.duration_ms,
     rows,
     columns,
     pageCount: merged.pageCount,
     isOffsetPaginated: merged.isOffsetPaginated,
     hasMore: merged.hasMore,
-    isIncomplete: merged.isIncomplete,
+    isIncomplete: merged.isIncomplete || isNextPageError,
     canLoadMore: !isError && Boolean(queryResult.hasNextPage),
     limitApplied: latestPage?.limit_applied ?? 1000,
     isFetchingNextPage: queryResult.isFetchingNextPage,
     fetchNextPage,
+    retryNextPage,
     exportDisabled: !canExportRows(rows, isError),
     selectedEvent,
     selectedEventKey: selectedEvent ? getExploreRowKey(selectedEvent) : undefined,

@@ -25,7 +25,7 @@ vi.mock("@monaco-editor/react", () => ({
 
 function renderWithProviders(ui: React.ReactElement, initialEntries = ["/"]) {
   const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
+    defaultOptions: { queries: { retry: false, retryDelay: 0 } },
   });
   return render(
     <QueryClientProvider client={client}>
@@ -442,6 +442,116 @@ describe("ExploreWorkspace cursor pagination and truncation banner", () => {
     expect(screen.getAllByText("evt-shared")).toHaveLength(2);
     expect(screen.getAllByText("2 rows").length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText(/Offset pagination is not snapshot-isolated/)).toBeTruthy();
+  });
+
+  it("preserves loaded rows, columns, and incomplete indicator on a failed second page and retries the failed page", async () => {
+    let failPage2 = true;
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes("/database/connections")) {
+        return { ok: true, json: async () => ({ connections: [] }) } as Response;
+      }
+      const body = JSON.parse(String(init?.body ?? "{}"));
+      if (!body.cursor) {
+        return {
+          ok: true,
+          json: async () => ({
+            columns: ["event_id", "service", "custom_col"],
+            rows: [
+              { event_id: "evt-p1-a", service: "checkout", custom_col: "val-a" },
+              { event_id: "evt-p1-b", service: "checkout", custom_col: "val-b" },
+            ],
+            duration_ms: 25,
+            row_count: 2,
+            has_more: true,
+            truncated: true,
+            limit_applied: 1000,
+            next_cursor: "cursor_page_2",
+          }),
+        } as Response;
+      }
+
+      if (failPage2) {
+        return {
+          ok: false,
+          status: 500,
+          statusText: "Internal Server Error",
+          text: async () => JSON.stringify({ error: "Backend timeout while loading page 2" }),
+          json: async () => ({ error: "Backend timeout while loading page 2" }),
+        } as Response;
+      }
+
+      return {
+        ok: true,
+        json: async () => ({
+          columns: ["event_id", "service", "custom_col"],
+          rows: [{ event_id: "evt-p2-c", service: "checkout", custom_col: "val-c" }],
+          duration_ms: 17,
+          row_count: 1,
+          has_more: false,
+          truncated: false,
+          limit_applied: 1000,
+          next_cursor: "",
+        }),
+      } as Response;
+    });
+
+    renderWithProviders(
+      <ExplorePage />,
+      ['/explore?q=from%20events%20%7C%20where%20service%20%3D%20%22checkout%22'],
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("evt-p1-a")).toBeTruthy();
+      expect(screen.getByText("evt-p1-b")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+
+    // Page 2 fails: error is surfaced and retry is exposed while page 1 rows, columns, and incomplete indicator remain
+    await waitFor(() => {
+      expect(screen.getByRole("alert").textContent).toContain("Backend timeout while loading page 2");
+    });
+
+    expect(screen.getByText("evt-p1-a")).toBeTruthy();
+    expect(screen.getByText("evt-p1-b")).toBeTruthy();
+    expect(screen.getByText("val-a")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Columns \(3 of 3\)/ })).toBeTruthy();
+    expect(screen.getByText("Truncated")).toBeTruthy();
+    expect(
+      screen.getByText(/Showing first 2 rows\. More matching events exist on the server\./),
+    ).toBeTruthy();
+    expect(screen.queryByText("Data Grid (Query failed)")).toBeNull();
+    expect(screen.queryByText("Facets unavailable")).toBeNull();
+    expect(screen.queryByText("Query failed")).toBeNull();
+
+    const retryNextPageBtn = screen.getByRole("button", { name: "Retry next page" });
+    expect(retryNextPageBtn).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Retry next 1,000" })).toBeTruthy();
+
+    const lqlCallsBeforeRetry = fetchMock.mock.calls.filter(([url]) =>
+      String(url).includes("/lql/query"),
+    ).length;
+
+    // Retry the failed page using the same cursor
+    failPage2 = false;
+    fireEvent.click(retryNextPageBtn);
+
+    await waitFor(() => {
+      expect(screen.getByText("evt-p2-c")).toBeTruthy();
+    });
+
+    expect(screen.getByText("evt-p1-a")).toBeTruthy();
+    expect(screen.getByText("evt-p1-b")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText("Incomplete")).toBeTruthy();
+
+    const lqlCalls = fetchMock.mock.calls
+      .filter(([url]) => String(url).includes("/lql/query"))
+      .map(([, init]) => JSON.parse(String(init?.body ?? "{}")));
+    expect(lqlCalls.length).toBe(lqlCallsBeforeRetry + 1);
+    expect(lqlCalls[0]?.cursor).toBeUndefined();
+    expect(lqlCalls[lqlCalls.length - 1]?.cursor).toBe("cursor_page_2");
   });
 });
 

@@ -242,8 +242,10 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     isFetching,
     isLoading,
     isError,
+    isNextPageError,
     queryErrorDisplay,
     errorMessage,
+    nextPageErrorMessage,
     durationMs,
     rows,
     columns,
@@ -255,6 +257,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     limitApplied,
     isFetchingNextPage,
     fetchNextPage,
+    retryNextPage,
     exportDisabled,
     selectedEvent,
     selectedEventKey,
@@ -849,19 +852,26 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                   duplicated.
                 </>
               )}
+              {isNextPageError && (
+                <span className="ml-1.5 font-medium text-status-error">
+                  Failed to load next page{nextPageErrorMessage ? `: ${nextPageErrorMessage}` : "."}
+                </span>
+              )}
             </span>
           </div>
           {hasMore && canLoadMore ? (
             <Button
               variant="outline"
               size="sm"
-              onClick={() => void fetchNextPage()}
+              onClick={() => void (isNextPageError ? retryNextPage() : fetchNextPage())}
               disabled={isFetchingNextPage}
               className="h-7 text-xs border-status-warning-border bg-transparent text-status-warning hover:bg-status-warning-surface shrink-0"
             >
               {isFetchingNextPage
                 ? "Loading..."
-                : `Load next ${limitApplied.toLocaleString()}`}
+                : isNextPageError
+                  ? `Retry next ${limitApplied.toLocaleString()}`
+                  : `Load next ${limitApplied.toLocaleString()}`}
             </Button>
           ) : !hasMore && isOffsetPaginated ? (
             <Button
@@ -1180,16 +1190,29 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
           {rows.length > 0 && hasMore && (
             <div className="flex items-center justify-between px-4 py-2 border-t border-border bg-card/80 flex-shrink-0">
               <span className="font-mono text-xs text-muted-foreground tabular-nums">
-                Loaded {rows.length.toLocaleString()} rows · {canLoadMore ? "Cursor ready" : "More rows on server"}
+                {isNextPageError ? (
+                  <span role="alert" className="text-status-error">
+                    Loaded {rows.length.toLocaleString()} rows · Failed to load next page
+                    {nextPageErrorMessage ? `: ${nextPageErrorMessage}` : ""}
+                  </span>
+                ) : (
+                  <>
+                    Loaded {rows.length.toLocaleString()} rows · {canLoadMore ? "Cursor ready" : "More rows on server"}
+                  </>
+                )}
               </span>
               {canLoadMore && (
                 <Button
                   size="sm"
-                  onClick={() => void fetchNextPage()}
+                  onClick={() => void (isNextPageError ? retryNextPage() : fetchNextPage())}
                   disabled={isFetchingNextPage}
                   className="h-7 text-xs bg-primary text-primary-foreground font-medium"
                 >
-                  {isFetchingNextPage ? "Loading..." : "Load more"}
+                  {isFetchingNextPage
+                    ? "Loading..."
+                    : isNextPageError
+                      ? "Retry next page"
+                      : "Load more"}
                 </Button>
               )}
             </div>
