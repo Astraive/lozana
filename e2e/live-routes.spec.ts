@@ -91,11 +91,6 @@ function attachStrictGuards(
     if (MODE === "proxy" && msg.location().url.endsWith("/lql/query") && text.includes("503")) {
       return;
     }
-    // lql v0.5.1 compiles first()/last() in getErrorGroups() to DuckDB window functions
-    // (HTTP 422) before getErrorGroups() falls back to raw error events.
-    if (msg.location().url.endsWith("/lql/query") && text.includes("422")) {
-      return;
-    }
     report.consoleErrors.push(text);
   });
 
@@ -113,14 +108,6 @@ function attachStrictGuards(
     }
 
     if (MODE === "proxy" && url.pathname === "/lql/query" && status === 503) {
-      return;
-    }
-
-    if (
-      (url.pathname === "/lql/query" || url.pathname === "/api/collector/lql/query") &&
-      status === 422 &&
-      (res.request().postData() ?? "").includes("first(timestamp)")
-    ) {
       return;
     }
 

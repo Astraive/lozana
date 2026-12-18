@@ -51,12 +51,6 @@ export interface NormalizedErrorOccurrence {
 
 const VALID_TIME_WINDOWS = new Set<ErrorTimeWindow>(["1h", "6h", "24h", "7d", "30d", "all"]);
 
-const SORT_COLUMN_MAP: Record<ErrorSortBy, string> = {
-  count: "event_count",
-  last_seen: "last_seen",
-  first_seen: "first_seen",
-};
-
 function asNonEmptyString(value: unknown): string {
   if (value === undefined || value === null) return "";
   if (typeof value === "string") return value.trim();
@@ -293,14 +287,13 @@ function buildErrorFilterPredicates(
  */
 export function buildErrorGroupsLql(params: ErrorGroupQueryParams = {}): string {
   const predicates = buildErrorFilterPredicates(params);
-  const sortCol = SORT_COLUMN_MAP[params.sortBy ?? "count"] ?? "event_count";
   const limit = Math.min(Math.max(1, Math.trunc(params.limit ?? 200)), 1000);
 
   return (
     `from events` +
     ` | where ${predicates.join(" and ")}` +
-    ` | summarize event_count = count(), first_seen = first(timestamp), last_seen = last(timestamp), sample_message = last(error.message), fallback_message = last(message) by service, error.type, error.code` +
-    ` | sort ${sortCol} desc` +
+    ` | summarize event_count = count() by service, error.type` +
+    ` | sort event_count desc` +
     ` | take ${limit}`
   );
 }
