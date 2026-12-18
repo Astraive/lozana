@@ -292,6 +292,12 @@ interface QueryStoreState {
 }
 
 const MAX_CACHED_ATTRIBUTES = 500;
+let nextExecutionRequestSeq = 0;
+
+function allocateExecutionRequestSeq(currentSeq = 0): number {
+  nextExecutionRequestSeq = Math.max(nextExecutionRequestSeq, currentSeq) + 1;
+  return nextExecutionRequestSeq;
+}
 
 const DEFAULT_TAB: QueryTab = {
   id: "tab-1",
@@ -443,19 +449,21 @@ export const useQueryStore = create<QueryStoreState>()(
       },
 
       executeTabQuery: async (tabId, query, connection, limit = 1000, parameters = {}) => {
+        const prev = get().tabExecution[tabId] ?? EMPTY_TAB_EXECUTION;
+        const requestSeq = allocateExecutionRequestSeq(prev.requestSeq);
         const trimmed = query.trim();
         if (!trimmed) {
           set((s) => ({
             tabExecution: {
               ...s.tabExecution,
-              [tabId]: { ...EMPTY_TAB_EXECUTION },
+              [tabId]: {
+                ...EMPTY_TAB_EXECUTION,
+                requestSeq,
+              },
             },
           }));
           return;
         }
-
-        const prev = get().tabExecution[tabId] ?? EMPTY_TAB_EXECUTION;
-        const requestSeq = prev.requestSeq + 1;
 
         set((s) => ({
           tabExecution: {

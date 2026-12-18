@@ -8,6 +8,18 @@ import {
   useQueryStore,
 } from "@/stores/query.store";
 import { useDashboardStore } from "@/stores/dashboard.store";
+import * as eventsApi from "@/lib/api/events";
+import type { QueryResult } from "@/types/event";
+
+function createDeferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
 
 const initialState = {
   tabs: [{ id: "tab-1", title: "Query 1", query: "from events", isPinned: false }],
@@ -406,5 +418,162 @@ describe("Query store savedQueries", () => {
     useQueryStore.getState().deleteSavedQuery(id);
 
     expect(useDashboardStore.getState().dashboards).toEqual(dashboardsBefore);
+  });
+});
+
+describe("Query store monotonic request identity and out-of-order execution", () => {
+  beforeEach(() => {
+    useQueryStore.setState({
+      ...initialState,
+      tabExecution: {},
+      tabVisualState: {},
+    });
+    flushQueryStorePersistence();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    useQueryStore.setState({
+      ...initialState,
+      tabExecution: {},
+      tabVisualState: {},
+    });
+    flushQueryStorePersistence();
+  });
+
+  it("preserves monotonic requestSeq across blank tab resets and ignores delayed older results", async () => {
+    const slowOldQuery = createDeferred<QueryResult>();
+    const fastNewQuery = createDeferred<QueryResult>();
+    const querySpy = vi
+      .spyOn(eventsApi, "queryLqlEvents")
+      .mockReturnValueOnce(slowOldQuery.promise)
+      .mockReturnValueOnce(fastNewQuery.promise);
+
+    // 1. Start slow older query
+    const oldPromise = useQueryStore
+      .getState()
+      .executeTabQuery("tab-1", 'from events | where service = "old"');
+    const oldSeq = useQueryStore.getState().getTabExecution("tab-1").requestSeq;
+    expect(oldSeq).toBeGreaterThan(0);
+
+    // 2. Reset the tab with a blank query — must advance requestSeq monotonically
+    await useQueryStore.getState().executeTabQuery("tab-1", "   ");
+    const blankExec = useQueryStore.getState().getTabExecution("tab-1");
+    expect(blankExec.status).toBe("idle");
+    expect(blankExec.data).toBeNull();
+    expect(blankExec.requestSeq).toBeGreaterThan(oldSeq);
+
+    // 3. Start a newer query on the same tab — must NOT reuse oldSeq
+    const newPromise = useQueryStore
+      .getState()
+      .executeTabQuery("tab-1", 'from events | where service = "new"');
+    const newSeq = useQueryStore.getState().getTabExecution("tab-1").requestSeq;
+    expect(newSeq).toBeGreaterThan(blankExec.requestSeq);
+
+    // 4. Newer query resolves first
+    const newerResult: QueryResult = {
+      columns: ["event"],
+      rows: [{ event_id: "new-1", event: "newer_result" }],
+      duration_ms: 14,
+    };
+    fastNewQuery.resolve(newerResult);
+    await newPromise;
+
+    expect(useQueryStore.getState().getTabExecution("tab-1").data).toEqual(newerResult);
+    expect(useQueryStore.getState().history).toHaveLength(1);
+
+    // 5. Delayed older query resolves out of order — must be discarded
+    slowOldQuery.resolve({
+      columns: ["event"],
+      rows: [{ event_id: "old-1", event: "stale_old_result" }],
+      duration_ms: 99,
+    });
+    await oldPromise;
+
+    const finalExec = useQueryStore.getState().getTabExecution("tab-1");
+    expect(finalExec.status).toBe("success");
+    expect(finalExec.requestSeq).toBe(newSeq);
+    expect(finalExec.submittedQuery).toBe('from events | where service = "new"');
+    expect(finalExec.data).toEqual(newerResult);
+    expect(useQueryStore.getState().history).toHaveLength(1);
+    expect(querySpy).toHaveBeenCalledTimes(2);
+  });
+
+  it("ignores delayed older query failures after a blank tab reset and newer query completion", async () => {
+    const slowOldQuery = createDeferred<QueryResult>();
+    const fastNewQuery = createDeferred<QueryResult>();
+    vi.spyOn(eventsApi, "queryLqlEvents")
+      .mockReturnValueOnce(slowOldQuery.promise)
+      .mockReturnValueOnce(fastNewQuery.promise);
+
+    const oldPromise = useQueryStore
+      .getState()
+      .executeTabQuery("tab-1", 'from events | where service = "old-err"');
+
+    await useQueryStore.getState().executeTabQuery("tab-1", "");
+
+    const newPromise = useQueryStore
+      .getState()
+      .executeTabQuery("tab-1", 'from events | where service = "fresh-ok"');
+
+    const freshResult: QueryResult = {
+      columns: ["event"],
+      rows: [{ event_id: "fresh-1", event: "fresh_ok" }],
+      duration_ms: 8,
+    };
+    fastNewQuery.resolve(freshResult);
+    await newPromise;
+
+    slowOldQuery.reject(new Error("delayed timeout"));
+    await oldPromise;
+
+    const finalExec = useQueryStore.getState().getTabExecution("tab-1");
+    expect(finalExec.status).toBe("success");
+    expect(finalExec.error).toBeNull();
+    expect(finalExec.data).toEqual(freshResult);
+    expect(useQueryStore.getState().history).toHaveLength(1);
+  });
+
+  it("ignores a delayed older query that finishes after closing/resetting the single tab", async () => {
+    const slowOldQuery = createDeferred<QueryResult>();
+    const fastNewQuery = createDeferred<QueryResult>();
+    vi.spyOn(eventsApi, "queryLqlEvents")
+      .mockReturnValueOnce(slowOldQuery.promise)
+      .mockReturnValueOnce(fastNewQuery.promise);
+
+    const oldPromise = useQueryStore
+      .getState()
+      .executeTabQuery("tab-1", 'from events | where service = "before-close"');
+    const oldSeq = useQueryStore.getState().getTabExecution("tab-1").requestSeq;
+
+    // Closing the only tab resets back to default tab-1
+    useQueryStore.getState().closeTab("tab-1");
+
+    const newPromise = useQueryStore
+      .getState()
+      .executeTabQuery("tab-1", 'from events | where service = "after-close"');
+    const newSeq = useQueryStore.getState().getTabExecution("tab-1").requestSeq;
+    expect(newSeq).toBeGreaterThan(oldSeq);
+
+    const freshResult: QueryResult = {
+      columns: ["event"],
+      rows: [{ event_id: "after-1", event: "after_close_result" }],
+      duration_ms: 11,
+    };
+    fastNewQuery.resolve(freshResult);
+    await newPromise;
+
+    slowOldQuery.resolve({
+      columns: ["event"],
+      rows: [{ event_id: "before-1", event: "stale_before_close" }],
+      duration_ms: 120,
+    });
+    await oldPromise;
+
+    const finalExec = useQueryStore.getState().getTabExecution("tab-1");
+    expect(finalExec.status).toBe("success");
+    expect(finalExec.requestSeq).toBe(newSeq);
+    expect(finalExec.data).toEqual(freshResult);
+    expect(useQueryStore.getState().history).toHaveLength(1);
   });
 });
