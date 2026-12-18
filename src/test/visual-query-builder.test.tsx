@@ -86,4 +86,70 @@ describe("VisualQueryBuilder initialQuery", () => {
       'from events | extend latency_s = duration_ms / 1000 | where latency_s > 1 | where attrs.zip = "09876" | take 50',
     );
   });
+  it("keeps two definitions of a field in their own stages and locks field edits", () => {
+    const onApply = vi.fn();
+    const query =
+      "from events | extend duration_ms = duration_ms + 10 | where duration_ms > 5 | extend duration_ms = duration_ms + 20 | where duration_ms < 100";
+    render(<VisualQueryBuilder initialQuery={query} onApply={onApply} />);
+
+    const select = screen.getByRole<HTMLSelectElement>("combobox", { name: "Filter 1 field" });
+    expect(select.disabled).toBe(true);
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Add Filter" }).disabled).toBe(true);
+    const value = screen.getByLabelText("Filter 1 value");
+    fireEvent.change(value, { target: { value: "oops" } });
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: /Apply & Run LQL/i }).disabled).toBe(true);
+    fireEvent.change(value, { target: { value: "7" } });
+    fireEvent.click(screen.getByRole("button", { name: /Apply & Run LQL/i }));
+
+    expect(onApply).toHaveBeenCalledWith(
+      "from events | extend duration_ms = duration_ms + 10 | where duration_ms > 7 | extend duration_ms = duration_ms + 20 | where duration_ms < 100",
+    );
+  });
+
+  it("locks changes to aggregates used by later raw clauses", () => {
+    const onApply = vi.fn();
+    const query = "from events | summarize failures = count(), max_duration = max(duration_ms) by service | where failures > 2 | sort failures desc";
+    render(<VisualQueryBuilder initialQuery={query} onApply={onApply} />);
+
+    const remove = screen.getByRole("button", { name: /Remove metric 1/i });
+    expect(remove.closest("fieldset")?.disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: /Apply & Run LQL/i }));
+    expect(onApply).toHaveBeenCalledWith(query);
+  });
+
+  it("only runs protected numeric filter values supported by the LQL compiler", () => {
+    const onApply = vi.fn();
+    const query = "from events | extend elapsed = duration_ms + 1 | where elapsed > 5";
+    render(<VisualQueryBuilder initialQuery={query} onApply={onApply} />);
+
+    const value = screen.getByLabelText("Filter 1 value");
+    const run = screen.getByRole<HTMLButtonElement>("button", { name: /Apply & Run LQL/i });
+    for (const invalid of [".5", "-.5", "9223372036854775808", "-9223372036854775808", "1e3", `${"9".repeat(310)}.0`, `0.${"0".repeat(329)}1`]) {
+      fireEvent.change(value, { target: { value: invalid } });
+      expect(run.disabled).toBe(true);
+      fireEvent.click(run);
+    }
+    expect(onApply).not.toHaveBeenCalled();
+
+    for (const accepted of ["0.5", "-0.5", "1.", "9007199254740993", "9223372036854775807", "-9223372036854775807"]) {
+      fireEvent.change(value, { target: { value: accepted } });
+      expect(run.disabled).toBe(false);
+      fireEvent.click(run);
+      expect(onApply).toHaveBeenLastCalledWith(`from events | extend elapsed = duration_ms + 1 | where elapsed > ${accepted}`);
+    }
+  });
+
+  it("keeps a numeric-looking string quoted even when it exceeds the integer range", () => {
+    const onApply = vi.fn();
+    render(<VisualQueryBuilder
+      initialQuery={'from events | extend elapsed = duration_ms + 1 | where service = "api"'}
+      onApply={onApply}
+    />);
+    fireEvent.change(screen.getByLabelText("Filter 1 value"), { target: { value: "9223372036854775808" } });
+    fireEvent.click(screen.getByRole("button", { name: /Apply & Run LQL/i }));
+    expect(onApply).toHaveBeenCalledWith(
+      'from events | extend elapsed = duration_ms + 1 | where service = "9223372036854775808"',
+    );
+  });
+
 });

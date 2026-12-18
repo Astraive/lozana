@@ -8,6 +8,7 @@ import { Select } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { LQL_CANONICAL_FIELDS } from "@/lib/lql/monaco-lql";
+import { splitTopLevelByDelimiter } from "@/lib/lql/scanner";
 import {
   buildVisualLql,
   isLqlIdentifier,
@@ -27,6 +28,38 @@ import {
   Sparkles,
   AlertTriangle,
 } from "lucide-react";
+
+// This check is intentionally conservative: it only normalizes pipe spacing
+// and the grammar's equivalent limit/take spelling, not arbitrary LQL syntax.
+function sameVisualPipeline(original: string, rebuilt: string): boolean {
+  const stages = (query: string) => splitTopLevelByDelimiter(query, "|")
+    .map((stage) => stage.trim().replace(/^limit\b/i, "take"));
+  return JSON.stringify(stages(original)) === JSON.stringify(stages(rebuilt));
+}
+
+const VISUAL_NUMBER = /^-?(?:\d+(?:\.\d*)?|\.\d+)$/;
+const isNumericFilter = (filter: VisualQueryFilter) =>
+  filter.operator !== "contains" && !filter.quoted && VISUAL_NUMBER.test(filter.value.trim());
+
+const LQL_MAX_INTEGER_MAGNITUDE = "9223372036854775807";
+
+function isSupportedVisualNumber(value: string): boolean {
+  const literal = value.trim();
+  // The LQL lexer requires a leading digit and reads '-' as a unary operator.
+  if (!/^-?\d+(?:\.\d*)?$/.test(literal)) return false;
+  if (literal.includes(".")) {
+    // Decimal syntax is parsed as IEEE-754 by LQL. Check the domain without
+    // changing the emitted text, and reject overflow or a nonzero value lost to zero.
+    const parsed = Number(literal);
+    return Number.isFinite(parsed) && (parsed !== 0 || !/[1-9]/.test(literal));
+  }
+
+  const magnitude = literal.replace(/^-/, "").replace(/^0+(?=\d)/, "");
+  // The positive magnitude must fit i64, even for a negative literal. Do not
+  // round integers to a JavaScript number to check this boundary.
+  return magnitude.length < LQL_MAX_INTEGER_MAGNITUDE.length ||
+    (magnitude.length === LQL_MAX_INTEGER_MAGNITUDE.length && magnitude <= LQL_MAX_INTEGER_MAGNITUDE);
+}
 
 export type QueryFilter = VisualQueryFilter;
 export type QueryAggregate = VisualQueryAggregate;
@@ -48,7 +81,10 @@ export function VisualQueryBuilder({
   // Hydrate once on mount from the query that was active when the builder was
   // opened; previously initialQuery was declared but never read, so switching
   // to GUI mode silently replaced the active query with hardcoded defaults.
-  const [initialState] = useState(() => parseVisualLql(initialQuery));
+  const [{ initialState, originalQuery }] = useState(() => ({
+    initialState: parseVisualLql(initialQuery),
+    originalQuery: initialQuery?.trim() ?? "",
+  }));
   const [source] = useState(initialState.source);
   const [timePreset, setTimePreset] = useState<string>(initialState.timePreset);
   const [filters, setFilters] = useState<QueryFilter[]>(initialState.filters);
@@ -64,6 +100,17 @@ export function VisualQueryBuilder({
   const [sortTouched, setSortTouched] = useState(false);
   const [limitTouched, setLimitTouched] = useState(false);
   const preservedClauses = initialState.preservedClauses;
+  const protectStructure = preservedClauses.some(
+    (clause) => clause.placement !== "where" || !/^where\b/i.test(clause.raw),
+  ) || (initialState.isAggregate && Boolean(initialState.stageOrder?.some((slot) => slot.kind === "sort")));
+  // Without a typed scope graph, new/renamed fields may refer to another
+  // definition after an extend. Aggregate shape can also orphan raw aliases.
+  const canEditValues = !protectStructure || sameVisualPipeline(originalQuery, buildVisualLql(initialState));
+  const initialFilters = new Map(initialState.filters.map((filter) => [filter.id, filter]));
+  const numericValueInvalid = protectStructure && filters.some((filter) => {
+    const initial = initialFilters.get(filter.id);
+    return initial && isNumericFilter(initial) && !isSupportedVisualNumber(filter.value);
+  });
   const queryModeLabelId = useId();
   const timeBucketCheckboxId = useId();
   const timeBucketSelectId = useId();
@@ -81,6 +128,7 @@ export function VisualQueryBuilder({
   ).filter(isLqlIdentifier);
 
   const addFilter = () => {
+    if (protectStructure) return;
     setHasEdits(true);
     setFilters((prev) => [
       ...prev,
@@ -94,11 +142,23 @@ export function VisualQueryBuilder({
   };
 
   const removeFilter = (id: string) => {
+    if (protectStructure) return;
     setHasEdits(true);
     setFilters((prev) => prev.filter((f) => f.id !== id));
   };
 
   const updateFilter = (id: string, updates: Partial<QueryFilter>) => {
+    if (protectStructure) {
+      const initial = initialFilters.get(id);
+      if (!canEditValues || !initial || updates.value === undefined) return;
+      setHasEdits(true);
+      const value = updates.value;
+      const stringValue = !isNumericFilter(initial);
+      setFilters((prev) => prev.map((filter) => filter.id === id
+        ? { ...filter, value, ...(stringValue ? { quoted: true, allowEmptyValue: true } : {}) }
+        : filter));
+      return;
+    }
     setHasEdits(true);
     setFilters((prev) =>
       prev.map((f) =>
@@ -116,6 +176,7 @@ export function VisualQueryBuilder({
   };
 
   const addAggregate = () => {
+    if (protectStructure) return;
     setHasEdits(true);
     setAggregates((prev) => [
       ...prev,
@@ -128,11 +189,13 @@ export function VisualQueryBuilder({
   };
 
   const removeAggregate = (id: string) => {
+    if (protectStructure) return;
     setHasEdits(true);
     setAggregates((prev) => prev.filter((a) => a.id !== id));
   };
 
   const updateAggregate = (id: string, updates: Partial<QueryAggregate>) => {
+    if (protectStructure) return;
     setHasEdits(true);
     setAggregates((prev) => prev.map((a) => (a.id === id ? { ...a, ...updates } : a)));
   };
@@ -158,10 +221,10 @@ export function VisualQueryBuilder({
     omitDefaultLimit: !limitTouched && initialState.omitDefaultLimit,
   });
 
-  const effectiveLql = !hasEdits && initialQuery?.trim() ? initialQuery.trim() : generatedLql;
+  const effectiveLql = !hasEdits && originalQuery ? originalQuery : generatedLql;
 
   const handleApply = () => {
-    onApply(effectiveLql);
+    if (!numericValueInvalid) onApply(effectiveLql);
   };
 
   return (
@@ -178,7 +241,7 @@ export function VisualQueryBuilder({
               Cancel
             </Button>
           )}
-          <Button size="sm" onClick={handleApply} className="gap-1.5 text-xs">
+          <Button size="sm" onClick={handleApply} disabled={numericValueInvalid} className="gap-1.5 text-xs">
             <Play className="h-3.5 w-3.5" />
             Apply & Run LQL
           </Button>
@@ -223,7 +286,20 @@ export function VisualQueryBuilder({
       )}
 
       {/* Source and Time Window */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+      {protectStructure && (
+        <p role="status" className="text-xs text-muted-foreground">
+          {canEditValues
+            ? "Only existing filter values can change here. Use Monaco to edit the pipeline structure."
+            : "This query stays unchanged here. Use Monaco to edit it safely."}
+        </p>
+      )}
+      {numericValueInvalid && (
+        <p role="alert" className="text-xs text-status-warning">
+          Enter a number within the LQL range, using a leading digit for decimals (0.5).
+        </p>
+      )}
+
+      <fieldset disabled={protectStructure} className="grid grid-cols-1 md:grid-cols-3 gap-3">
         <FormField
           label={
             <>
@@ -289,7 +365,7 @@ export function VisualQueryBuilder({
             max={10000}
           />
         </FormField>
-      </div>
+      </fieldset>
 
       {/* Filters Section */}
       <div className="space-y-2">
@@ -298,7 +374,7 @@ export function VisualQueryBuilder({
             <Filter className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
             Filters ({filters.length})
           </span>
-          <Button variant="outline" size="sm" onClick={addFilter} className="h-7 text-xs gap-1">
+          <Button variant="outline" size="sm" onClick={addFilter} disabled={protectStructure} className="h-7 text-xs gap-1">
             <Plus className="h-3 w-3" aria-hidden="true" />
             Add Filter
           </Button>
@@ -315,6 +391,7 @@ export function VisualQueryBuilder({
                 <Select
                   aria-label={`Filter ${index + 1} field`}
                   value={f.field}
+                  disabled={protectStructure}
                   onChange={(e) => updateFilter(f.id, { field: e.target.value })}
                   className="h-8 rounded bg-background border border-input px-2 text-xs flex-1"
                 >
@@ -328,6 +405,7 @@ export function VisualQueryBuilder({
                 <Select
                   aria-label={`Filter ${index + 1} operator`}
                   value={f.operator}
+                  disabled={protectStructure}
                   onChange={(e) =>
                     updateFilter(f.id, {
                       operator: e.target.value as QueryFilter["operator"],
@@ -347,6 +425,7 @@ export function VisualQueryBuilder({
                 <Input
                   aria-label={`Filter ${index + 1} value`}
                   value={f.value}
+                  disabled={!canEditValues}
                   onChange={(e) => updateFilter(f.id, { value: e.target.value })}
                   placeholder="value (e.g. error, 500, checkout)"
                   className="h-8 text-xs flex-1 font-mono"
@@ -357,6 +436,7 @@ export function VisualQueryBuilder({
                   variant="ghost"
                   size="sm"
                   onClick={() => removeFilter(f.id)}
+                  disabled={protectStructure}
                   className="h-8 w-8 p-0 text-muted-foreground hover:text-destructive"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
@@ -368,7 +448,7 @@ export function VisualQueryBuilder({
       </div>
 
       {/* Mode Switch: Raw vs Aggregate */}
-      <div className="border-t border-border/50 pt-3 space-y-3">
+      <fieldset disabled={protectStructure} className="border-t border-border/50 pt-3 space-y-3">
         <div className="flex items-center gap-3">
           <span
             id={queryModeLabelId}
@@ -567,7 +647,7 @@ export function VisualQueryBuilder({
             </Select>
           </div>
         )}
-      </div>
+      </fieldset>
 
       {/* Live Generated LQL Preview */}
       <div className="bg-background/80 rounded border border-border p-2.5 text-xs font-mono text-muted-foreground">
