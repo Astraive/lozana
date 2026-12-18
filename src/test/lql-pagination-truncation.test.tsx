@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { queryLqlEvents, getErrorGroups, getErrorKpiSummary } from "@/lib/api/events";
+import { mergePaginatedQueryRows } from "@/lib/events/pagination";
 import { EventDataGrid } from "@/components/explorer/EventDataGrid";
 import { TablePanel } from "@/components/panels/TablePanel";
 import ExplorePage from "@/pages/explore";
@@ -291,9 +292,12 @@ describe("ExploreWorkspace cursor pagination and truncation banner", () => {
       expect(screen.getByText("evt-3")).toBeTruthy();
     });
 
-    // After loading the final page (has_more: false), banner and Load more are hidden
+    // After loading the final page (has_more: false), server-truncation copy and Load more are hidden,
+    // while offset-pagination incompleteness stays visible instead of signaling a guaranteed complete snapshot
     expect(screen.queryByText(/More matching events exist on the server/)).toBeNull();
     expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+    expect(screen.getByText(/Offset pagination is not snapshot-isolated/)).toBeTruthy();
+    expect(screen.getByText("Incomplete")).toBeTruthy();
 
     // Verify second request sent next_cursor
     const lqlCalls = fetchMock.mock.calls
@@ -301,6 +305,118 @@ describe("ExploreWorkspace cursor pagination and truncation banner", () => {
       .map(([, init]) => JSON.parse(String(init?.body ?? "{}")));
     expect(lqlCalls).toHaveLength(2);
     expect(lqlCalls[1]?.cursor).toBe("cursor_page_2");
+  });
+
+  it("deduplicates overlapping rows when a new event arrives between offset pages and keeps incompleteness visible", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes("/database/connections")) {
+        return { ok: true, json: async () => ({ connections: [] }) } as Response;
+      }
+      const body = JSON.parse(String(init?.body ?? "{}"));
+      if (!body.cursor) {
+        return {
+          ok: true,
+          json: async () => ({
+            columns: ["event_id", "service", "level"],
+            rows: [
+              { event_id: "evt-10", service: "checkout", level: "error" },
+              { event_id: "evt-9", service: "checkout", level: "info" },
+            ],
+            duration_ms: 30,
+            row_count: 2,
+            has_more: true,
+            truncated: true,
+            limit_applied: 1000,
+            next_cursor: "cursor_offset_2",
+          }),
+        } as Response;
+      }
+      // Simulate a new event arriving before page 2: evt-9 shifts into offset 2
+      return {
+        ok: true,
+        json: async () => ({
+          columns: ["event_id", "service", "level"],
+          rows: [
+            { event_id: "evt-9", service: "checkout", level: "info" },
+            { event_id: "evt-8", service: "checkout", level: "warn" },
+          ],
+          duration_ms: 15,
+          row_count: 2,
+          has_more: false,
+          truncated: false,
+          limit_applied: 1000,
+          next_cursor: "",
+        }),
+      } as Response;
+    });
+
+    renderWithProviders(
+      <ExplorePage />,
+      ['/explore?q=from%20events%20%7C%20where%20service%20%3D%20%22checkout%22'],
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("evt-9")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+
+    await waitFor(() => {
+      expect(screen.getByText("evt-8")).toBeTruthy();
+    });
+
+    // Duplicate evt-9 is deduplicated instead of rendered twice
+    expect(screen.getAllByText("evt-9")).toHaveLength(1);
+    expect(screen.getAllByText("3 rows").length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByText("4 rows")).toBeNull();
+
+    // Load more is gone, but incompleteness remains visible
+    expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+    expect(screen.getByText("Incomplete")).toBeTruthy();
+    expect(
+      screen.getByText(/Loaded 3 unique rows across 2 offset-based pages \(1 duplicate row skipped\)/),
+    ).toBeTruthy();
+    expect(screen.getByText(/New events arrived between pages, so this view may be incomplete\./)).toBeTruthy();
+  });
+});
+
+describe("mergePaginatedQueryRows", () => {
+  it("reports complete for a single non-truncated page and incomplete for multi-page offset views", () => {
+    const singleComplete = mergePaginatedQueryRows([
+      {
+        columns: ["event_id"],
+        rows: [{ event_id: "e1" }],
+        has_more: false,
+        truncated: false,
+        next_cursor: "",
+      },
+    ]);
+    expect(singleComplete.isIncomplete).toBe(false);
+    expect(singleComplete.isOffsetPaginated).toBe(false);
+    expect(singleComplete.duplicateRowCount).toBe(0);
+
+    const shiftedMultiPage = mergePaginatedQueryRows([
+      {
+        columns: ["event_id"],
+        rows: [{ event_id: "e1" }, { event_id: "e2" }],
+        has_more: true,
+        truncated: true,
+        next_cursor: "c2",
+      },
+      {
+        columns: ["event_id"],
+        rows: [{ event_id: "e2" }, { event_id: "e3" }],
+        has_more: false,
+        truncated: false,
+        next_cursor: "",
+      },
+    ]);
+    expect(shiftedMultiPage.rows.map((r) => r.event_id)).toEqual(["e1", "e2", "e3"]);
+    expect(shiftedMultiPage.duplicateRowCount).toBe(1);
+    expect(shiftedMultiPage.isOffsetPaginated).toBe(true);
+    expect(shiftedMultiPage.hasMore).toBe(false);
+    expect(shiftedMultiPage.isIncomplete).toBe(true);
   });
 });
 

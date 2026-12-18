@@ -5,6 +5,7 @@ import { listDatabaseConnections } from "@/lib/api/events";
 import { isAbortError } from "@/lib/api/errors";
 import { shouldSyncUrlQuery, resolveQueryError } from "@/lib/page-logic";
 import { useInfiniteQueryEvents } from "@/lib/hooks";
+import { mergePaginatedQueryRows } from "@/lib/events/pagination";
 import { useQueryStore } from "@/stores/query.store";
 import { useAppStore } from "@/stores/app.store";
 import {
@@ -303,10 +304,14 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   );
 
   const pages = queryResult.data?.pages;
-  const rows = useMemo(
-    () => (pages ? pages.flatMap((page) => page.rows) : EMPTY_ROWS),
-    [pages],
-  );
+  const {
+    rows,
+    pageCount,
+    duplicateRowCount,
+    isOffsetPaginated,
+    hasMore,
+    isIncomplete,
+  } = useMemo(() => mergePaginatedQueryRows(pages), [pages]);
   const columns = useMemo(() => {
     if (!pages) return EMPTY_COLUMNS;
     const cols = new Set<string>();
@@ -318,7 +323,6 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     return Array.from(cols);
   }, [pages]);
   const latestPage = pages && pages.length > 0 ? pages[pages.length - 1] : undefined;
-  const hasMore = Boolean(latestPage?.has_more || latestPage?.truncated);
   const canLoadMore = Boolean(queryResult.hasNextPage);
   const limitApplied = latestPage?.limit_applied ?? 1000;
   const durationMs = latestPage?.duration_ms;
@@ -858,6 +862,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
           durationMs={durationMs}
           rowCount={rows.length}
           isTruncated={hasMore}
+          isIncomplete={isIncomplete}
         />
       )}
 
@@ -871,8 +876,8 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
         />
       )}
 
-      {/* Truncation Notice Bar */}
-      {hasMore && (
+      {/* Truncation & Offset-Pagination Incompleteness Notice Bar */}
+      {isIncomplete && (
         <div
           role="status"
           aria-live="polite"
@@ -881,10 +886,33 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
           <div className="flex items-center gap-2">
             <AlertTriangle className="h-4 w-4 shrink-0" />
             <span>
-              Showing first {rows.length.toLocaleString()} rows. More matching events exist on the server.
+              {hasMore ? (
+                <>
+                  Showing first {rows.length.toLocaleString()} rows. More matching events exist on the server.
+                  {duplicateRowCount > 0 && (
+                    <>
+                      {" "}
+                      ({duplicateRowCount.toLocaleString()} duplicate{" "}
+                      {duplicateRowCount === 1 ? "row" : "rows"} skipped due to live updates between pages.)
+                    </>
+                  )}
+                </>
+              ) : duplicateRowCount > 0 ? (
+                <>
+                  Loaded {rows.length.toLocaleString()} unique rows across {pageCount} offset-based pages (
+                  {duplicateRowCount.toLocaleString()} duplicate{" "}
+                  {duplicateRowCount === 1 ? "row" : "rows"} skipped). New events arrived between pages, so this
+                  view may be incomplete.
+                </>
+              ) : (
+                <>
+                  Loaded {rows.length.toLocaleString()} rows across {pageCount} offset-based pages. Offset
+                  pagination is not snapshot-isolated — events arriving between pages may be missing or shifted.
+                </>
+              )}
             </span>
           </div>
-          {canLoadMore && (
+          {hasMore && canLoadMore ? (
             <Button
               variant="outline"
               size="sm"
@@ -896,7 +924,17 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                 ? "Loading..."
                 : `Load next ${limitApplied.toLocaleString()}`}
             </Button>
-          )}
+          ) : !hasMore && isOffsetPaginated ? (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void queryResult.refetch()}
+              disabled={queryResult.isFetching}
+              className="h-7 text-xs border-status-warning-border bg-transparent text-status-warning hover:bg-status-warning-surface shrink-0"
+            >
+              {queryResult.isFetching ? "Refreshing..." : "Refresh"}
+            </Button>
+          ) : null}
         </div>
       )}
 
@@ -1132,6 +1170,9 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
             <div className="flex items-center justify-between px-4 py-2 border-t border-border bg-card/80 flex-shrink-0">
               <span className="font-mono text-xs text-muted-foreground tabular-nums">
                 Loaded {rows.length.toLocaleString()} rows · {canLoadMore ? "Cursor ready" : "More rows on server"}
+                {duplicateRowCount > 0
+                  ? ` · ${duplicateRowCount.toLocaleString()} duplicate${duplicateRowCount === 1 ? "" : "s"} skipped`
+                  : ""}
               </span>
               {canLoadMore && (
                 <Button
