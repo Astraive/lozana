@@ -4,6 +4,8 @@ import { Sidebar, SidebarNavContent } from "@/components/layout/sidebar"
 import { AnalyticalControlBar } from "@/components/layout/analytical-control-bar"
 import { DesktopContextBar } from "@/components/layout/desktop-context-bar"
 import { CommandMenuProvider, useCommandMenu } from "@/components/layout/command-menu-context"
+import { ErrorBoundary } from "@/components/ErrorBoundary"
+import { Button } from "@/components/ui/button"
 import {
   Sheet,
   SheetContent,
@@ -26,13 +28,33 @@ const LazyCommandMenu = lazy(() =>
 )
 
 function CommandMenuSlot() {
-  const { open } = useCommandMenu()
+  const { open, setOpen } = useCommandMenu()
   if (!open) return null
 
   return (
-    <Suspense fallback={null}>
-      <LazyCommandMenu />
-    </Suspense>
+    <ErrorBoundary
+      fallback={
+        <div className="fixed bottom-4 right-4 z-50 w-[calc(100%-2rem)] max-w-sm rounded-md border bg-card p-4 text-card-foreground shadow-lg">
+          <p role="alert" className="text-sm font-semibold">Search didn’t load.</p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Keep using Lozana or reload the page to try again.
+          </p>
+          <div className="mt-3 flex flex-wrap justify-end gap-2">
+            <Button type="button" variant="outline" size="sm" onClick={() => setOpen(false)}>
+              Dismiss search error
+            </Button>
+            {/* React.lazy retains failed imports, so an in-place remount is not a retry. */}
+            <Button type="button" size="sm" onClick={() => window.location.reload()}>
+              Reload to retry
+            </Button>
+          </div>
+        </div>
+      }
+    >
+      <Suspense fallback={null}>
+        <LazyCommandMenu />
+      </Suspense>
+    </ErrorBoundary>
   )
 }
 
