@@ -1,7 +1,8 @@
 import { useMemo } from "react";
 import { useCollectorHealth, useTopServices, useTopErrors, useErrorSummary, useEventsOverTime } from "@/lib/hooks";
-import { errorMessage, isSinkHealthy, sinkStatus } from "@/lib/page-logic";
 import { formatMetricValue } from "@/lib/format";
+import { errorMessage, isSinkHealthy, sinkStatus } from "@/lib/page-logic";
+import { ErrorRecoveryActions } from "@/components/common/error-recovery-actions";
 import { getTimeRangeBin, getTimeRangeLabel } from "@/lib/time-range";
 import { useAppStore } from "@/stores/app.store";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -175,9 +176,10 @@ export default function OverviewPage() {
   const errorSummary = useErrorSummary();
   const eventsOverTime = useEventsOverTime(timeRange);
 
-  const totalEvents = health.data?.events_ingested ?? 0;
-  const accepted = health.data?.events_accepted ?? 0;
-  const dlqSize = health.data?.dlq_size ?? 0;
+  const totalEvents = health.data?.events_ingested;
+  const accepted = health.data?.events_accepted;
+  const queueDepth = health.data?.queue_depth;
+  const dlqSize = health.data?.dlq_size;
   const isConnected = !!health.data;
   const status = health.data?.status ?? "unknown";
 
@@ -193,7 +195,7 @@ export default function OverviewPage() {
       : null;
 
   const errorRate =
-    isConnected && totalEvents > 0 && errorCount != null
+    isConnected && totalEvents != null && totalEvents > 0 && errorCount != null
       ? ((errorCount / totalEvents) * 100).toFixed(1)
       : null;
 
@@ -202,6 +204,37 @@ export default function OverviewPage() {
     : errorCount != null
       ? `${errorCount.toLocaleString()} error event${errorCount === 1 ? "" : "s"}`
       : undefined;
+
+  const queueModeLabel = health.data?.queue_mode
+    ? `${health.data.queue_mode.charAt(0).toUpperCase()}${health.data.queue_mode.slice(1)} mode`
+    : null;
+
+  const showQueueDepth = queueDepth != null || dlqSize == null;
+  const queueCardLabel = showQueueDepth ? "Queue Depth" : "DLQ Size";
+  const queueCardValue = showQueueDepth
+    ? formatMetricValue(queueDepth, "\u2014")
+    : formatMetricValue(dlqSize, "\u2014");
+  const queueCardSub = showQueueDepth
+    ? queueDepth != null
+      ? [
+          queueModeLabel,
+          dlqSize != null
+            ? `DLQ: ${formatMetricValue(dlqSize)}`
+            : "DLQ not reported",
+        ]
+          .filter(Boolean)
+          .join(" \u00b7 ")
+      : isConnected
+        ? "DLQ not reported"
+        : "Unavailable"
+    : dlqSize != null && dlqSize > 0
+      ? "Items awaiting retry"
+      : "Queue empty";
+
+  const statusLabel = status === "ok" ? "Healthy" : status;
+  const collectorSub = health.data?.uptime
+    ? `${statusLabel} \u00b7 Uptime ${health.data.uptime}`
+    : statusLabel;
 
   const errorChartData = useMemo(
     () =>
@@ -283,10 +316,10 @@ export default function OverviewPage() {
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
           <StatCard
             label="Events Ingested"
-            value={totalEvents.toLocaleString()}
+            value={formatMetricValue(totalEvents, "\u2014")}
             icon={BarChart3}
             color="primary"
-            sub={`${accepted.toLocaleString()} accepted`}
+            sub={accepted != null ? `${formatMetricValue(accepted)} accepted` : "\u2014"}
           />
           <StatCard
             label="Error Rate"
@@ -296,18 +329,18 @@ export default function OverviewPage() {
             sub={errorRateSub}
           />
           <StatCard
-            label="DLQ Size"
-            value={dlqSize.toLocaleString()}
+            label={queueCardLabel}
+            value={queueCardValue}
             icon={Zap}
             color="muted"
-            sub={dlqSize > 0 ? "Items awaiting retry" : "Queue empty"}
+            sub={queueCardSub}
           />
           <StatCard
             label="Collector"
             value={health.data?.version || "\u2014"}
             icon={Server}
             color="accent"
-            sub={status === "ok" ? "Healthy" : status}
+            sub={collectorSub}
           />
         </div>
       )}
@@ -320,7 +353,9 @@ export default function OverviewPage() {
           icon={<AlertTriangle className="h-5 w-5 text-destructive shrink-0" />}
           title="Failed to load event volume"
           description={errorMessage(eventsOverTime.error)}
-          className="border-destructive/30 bg-destructive/[0.05]"
+          action={<ErrorRecoveryActions onRetry={() => void eventsOverTime.refetch?.()} className="sm:ml-auto" />}
+          className="border-destructive/30 border-l-2 border-l-destructive bg-destructive/[0.05]"
+          contentClassName="flex-wrap sm:flex-nowrap"
           titleClassName="font-medium text-destructive"
           descriptionClassName="mt-0.5"
         />
@@ -401,6 +436,7 @@ export default function OverviewPage() {
                   icon={<AlertTriangle className="h-8 w-8 text-destructive opacity-60" />}
                   title="Failed to load error events"
                   description={errorMessage(errors.error)}
+                  action={<ErrorRecoveryActions onRetry={() => void errors.refetch?.()} className="mt-2" />}
                   className="h-[220px] gap-2"
                   titleClassName="font-medium text-destructive"
                 />
@@ -461,6 +497,7 @@ export default function OverviewPage() {
                   icon={<AlertTriangle className="h-8 w-8 text-destructive opacity-60" />}
                   title="Failed to load services"
                   description={errorMessage(services.error)}
+                  action={<ErrorRecoveryActions onRetry={() => void services.refetch?.()} className="mt-2" />}
                   className="h-[220px] gap-2"
                   titleClassName="font-medium text-destructive"
                 />
@@ -566,8 +603,10 @@ export default function OverviewPage() {
           layout="horizontal"
           icon={<AlertTriangle className="h-5 w-5 text-destructive shrink-0" />}
           title="Cannot connect to collector"
-          description={`${String(health.error)} \u2014 check your collector URL in Settings`}
-          className="border-destructive/30 bg-destructive/[0.05]"
+          description={`${errorMessage(health.error)} \u2014 check your collector URL in Settings`}
+          action={<ErrorRecoveryActions onRetry={() => void health.refetch?.()} className="sm:ml-auto" />}
+          className="border-destructive/30 border-l-2 border-l-destructive bg-destructive/[0.05]"
+          contentClassName="flex-wrap sm:flex-nowrap"
           titleClassName="font-medium text-destructive"
           descriptionClassName="mt-0.5"
         />

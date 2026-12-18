@@ -59,7 +59,7 @@ describe("Collector health metric cards", () => {
     expect(values).toEqual(["12", "0", "3", "4"]);
   });
 
-  it("preserves each card's fallback for missing metrics", async () => {
+  it("renders em-dash for missing metrics instead of coercing to zero", async () => {
     const values = await renderMetricValues({
       status: "ok",
       events_ingested: null,
@@ -69,7 +69,7 @@ describe("Collector health metric cards", () => {
       sinks: [],
     });
 
-    expect(values).toEqual(["—", "—", "0", "0"]);
+    expect(values).toEqual(["—", "—", "—", "—"]);
   });
 
   it("renders dash placeholders when sink counters are omitted by /sinks", async () => {

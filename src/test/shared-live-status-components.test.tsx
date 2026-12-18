@@ -57,6 +57,9 @@ vi.mock("@/lib/api/streaming", async () => {
     onEvent() {
       return () => {};
     }
+    onEventBatch() {
+      return () => {};
+    }
     onError() {
       return () => {};
     }
