@@ -375,6 +375,64 @@ describe("parseVisualLql (visual builder initialQuery)", () => {
     expect(rebuilt).toContain("project attrs.checkout_region, service, total, p95_lat");
     expect(rebuilt).toContain("take 100");
   });
+
+  it("preserves dependent pipeline stage sequences without reordering", () => {
+    const cases = [
+      // `where` depending on an `extend`-computed column
+      "from events | extend latency_s = duration_ms / 1000 | where latency_s > 1 | take 50",
+      // Post-summarize `extend` -> `where` -> `sort` on derived column
+      "from events | summarize c = count() by service | extend doubled = c * 2 | where doubled > 10 | sort doubled desc | take 5",
+      // Post-limit `where` and second `sort`
+      'from events | sort duration_ms desc | take 10 | where service = "api" | sort timestamp asc',
+      // `where` -> `or` -> `where` ordering
+      'from events | where service = "api" | where level = "error" or level = "fatal" | where status_code >= 500',
+      // `project` dropping columns before `sort` and `take` (no surprise `sort timestamp desc`)
+      "from events | project service, duration_ms | sort duration_ms desc | take 20",
+      // `project` without `sort` or `take` does not inject `sort timestamp desc` or `take 100`
+      'from events | where service = "api" | project service, level',
+      // Unaliased `summarize count()` followed by `where count > 5 | sort count desc`
+      "from events | summarize count() by service | where count > 5 | sort count desc",
+      // Post-limit `summarize` stays after `take`
+      "from events | take 100 | summarize count() by service",
+      // `sort` -> `offset` -> `take` stays in order
+      "from events | sort timestamp desc | offset 20 | take 10",
+    ];
+
+    for (const query of cases) {
+      expect(buildVisualLql(parseVisualLql(query))).toBe(query);
+    }
+  });
+
+  it("preserves quoted numeric/whitespace string literals and unquoted non-numeric literals", () => {
+    const query =
+      'from events | where attrs.zip = "01234" | where trace_id = "12345" | where message = " 500 " | where is_error = true | take 25';
+    const parsed = parseVisualLql(query);
+    expect(parsed.filters).toEqual([
+      { id: "1", field: "attrs.zip", operator: "=", value: "01234", quoted: true },
+      { id: "2", field: "trace_id", operator: "=", value: "12345", quoted: true },
+      { id: "3", field: "message", operator: "=", value: " 500 ", quoted: true },
+    ]);
+    expect(parsed.preservedClauses.map((c) => c.raw)).toEqual(["where is_error = true"]);
+    expect(buildVisualLql(parsed)).toBe(query);
+  });
+
+  it("keeps dependent stage order intact when editing or adding filters", () => {
+    const query =
+      'from events | extend latency_s = duration_ms / 1000 | where latency_s > 1 | where attrs.zip = "01234" | take 50';
+    const parsed = parseVisualLql(query);
+    // Edit existing filter value and add a brand-new filter
+    const edited: VisualQueryState = {
+      ...parsed,
+      filters: [
+        ...parsed.filters.map((f) => (f.field === "attrs.zip" ? { ...f, value: "09876" } : f)),
+        { id: "new-1", field: "service", operator: "=", value: "checkout" },
+      ],
+    };
+
+    expect(buildVisualLql(edited)).toBe(
+      'from events | where service = "checkout" | extend latency_s = duration_ms / 1000 | where latency_s > 1 | where attrs.zip = "09876" | take 50',
+    );
+  });
 });
 
 describe("LQL clause builders reject injection payloads", () => {

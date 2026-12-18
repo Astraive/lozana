@@ -1,6 +1,12 @@
+// @vitest-environment jsdom
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { VisualQueryBuilder } from "@/components/lql/VisualQueryBuilder";
+
+afterEach(() => {
+  cleanup();
+});
 
 describe("VisualQueryBuilder initialQuery", () => {
   it("opens with the active query instead of discarding it for hardcoded defaults", () => {
@@ -50,5 +56,34 @@ describe("VisualQueryBuilder initialQuery", () => {
     expect(html).toContain("attrs.checkout_region");
     expect(html).toContain("attrs.tenant_id");
     expect(html).toContain("trace_id");
+  });
+
+  it("preserves dependent stage sequence and quoted numeric values on Apply without edits", () => {
+    const onApply = vi.fn();
+    const query =
+      'from events | extend latency_s = duration_ms / 1000 | where latency_s > 1 | where attrs.zip = "01234" | take 50';
+
+    render(<VisualQueryBuilder initialQuery={query} onApply={onApply} />);
+    fireEvent.click(screen.getByRole("button", { name: /Apply & Run LQL/i }));
+
+    expect(onApply).toHaveBeenCalledTimes(1);
+    expect(onApply).toHaveBeenCalledWith(query);
+  });
+
+  it("preserves dependent stage sequence and quoted numeric values after editing a filter", () => {
+    const onApply = vi.fn();
+    const query =
+      'from events | extend latency_s = duration_ms / 1000 | where latency_s > 1 | where attrs.zip = "01234" | take 50';
+
+    render(<VisualQueryBuilder initialQuery={query} onApply={onApply} />);
+    fireEvent.change(screen.getByLabelText("Filter 2 value"), {
+      target: { value: "09876" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Apply & Run LQL/i }));
+
+    expect(onApply).toHaveBeenCalledTimes(1);
+    expect(onApply).toHaveBeenCalledWith(
+      'from events | extend latency_s = duration_ms / 1000 | where latency_s > 1 | where attrs.zip = "09876" | take 50',
+    );
   });
 });

@@ -60,6 +60,9 @@ export function VisualQueryBuilder({
   const [sortField, setSortField] = useState<string>(initialState.sortField);
   const [sortDir, setSortDir] = useState<"asc" | "desc">(initialState.sortDir);
   const [limit, setLimit] = useState<number>(initialState.limit);
+  const [hasEdits, setHasEdits] = useState(false);
+  const [sortTouched, setSortTouched] = useState(false);
+  const [limitTouched, setLimitTouched] = useState(false);
   const preservedClauses = initialState.preservedClauses;
   const queryModeLabelId = useId();
   const timeBucketCheckboxId = useId();
@@ -78,6 +81,7 @@ export function VisualQueryBuilder({
   ).filter(isLqlIdentifier);
 
   const addFilter = () => {
+    setHasEdits(true);
     setFilters((prev) => [
       ...prev,
       {
@@ -90,14 +94,29 @@ export function VisualQueryBuilder({
   };
 
   const removeFilter = (id: string) => {
+    setHasEdits(true);
     setFilters((prev) => prev.filter((f) => f.id !== id));
   };
 
   const updateFilter = (id: string, updates: Partial<QueryFilter>) => {
-    setFilters((prev) => prev.map((f) => (f.id === id ? { ...f, ...updates } : f)));
+    setHasEdits(true);
+    setFilters((prev) =>
+      prev.map((f) =>
+        f.id === id
+          ? {
+              ...f,
+              ...updates,
+              ...(updates.field !== undefined && updates.field !== f.field
+                ? { quoted: undefined }
+                : {}),
+            }
+          : f,
+      ),
+    );
   };
 
   const addAggregate = () => {
+    setHasEdits(true);
     setAggregates((prev) => [
       ...prev,
       {
@@ -109,10 +128,12 @@ export function VisualQueryBuilder({
   };
 
   const removeAggregate = (id: string) => {
+    setHasEdits(true);
     setAggregates((prev) => prev.filter((a) => a.id !== id));
   };
 
   const updateAggregate = (id: string, updates: Partial<QueryAggregate>) => {
+    setHasEdits(true);
     setAggregates((prev) => prev.map((a) => (a.id === id ? { ...a, ...updates } : a)));
   };
 
@@ -132,10 +153,15 @@ export function VisualQueryBuilder({
     preservedAggregates: initialState.preservedAggregates,
     extraGroupByFields: initialState.extraGroupByFields,
     hasPreservedSort: initialState.hasPreservedSort,
+    stageOrder: initialState.stageOrder,
+    omitDefaultSort: !sortTouched && initialState.omitDefaultSort,
+    omitDefaultLimit: !limitTouched && initialState.omitDefaultLimit,
   });
 
+  const effectiveLql = !hasEdits && initialQuery?.trim() ? initialQuery.trim() : generatedLql;
+
   const handleApply = () => {
-    onApply(generatedLql);
+    onApply(effectiveLql);
   };
 
   return (
@@ -225,7 +251,10 @@ export function VisualQueryBuilder({
             <Select
               id={id}
               value={timePreset}
-              onChange={(e) => setTimePreset(e.target.value)}
+              onChange={(e) => {
+                setHasEdits(true);
+                setTimePreset(e.target.value);
+              }}
               className="w-full h-8 rounded-md bg-muted/50 border border-input px-2 text-xs"
             >
               <option value="15m">Last 15 minutes</option>
@@ -250,7 +279,11 @@ export function VisualQueryBuilder({
           <Input
             type="number"
             value={limit}
-            onChange={(e) => setLimit(Number(e.target.value) || 100)}
+            onChange={(e) => {
+              setHasEdits(true);
+              setLimitTouched(true);
+              setLimit(Number(e.target.value) || 100);
+            }}
             className="w-full h-8 rounded-md bg-muted/50 border border-input px-2 text-xs font-mono"
             min={1}
             max={10000}
@@ -349,7 +382,11 @@ export function VisualQueryBuilder({
               pressed={!isAggregate}
               variant="ghost"
               size="sm"
-              onClick={() => setIsAggregate(false)}
+              onClick={() => {
+                setHasEdits(true);
+                setSortTouched(true);
+                setIsAggregate(false);
+              }}
               className={`h-auto px-3 py-1 text-xs rounded font-medium transition-colors ${
                 !isAggregate ? "bg-background shadow text-foreground hover:bg-background" : "text-muted-foreground"
               }`}
@@ -360,7 +397,11 @@ export function VisualQueryBuilder({
               pressed={isAggregate}
               variant="ghost"
               size="sm"
-              onClick={() => setIsAggregate(true)}
+              onClick={() => {
+                setHasEdits(true);
+                setSortTouched(true);
+                setIsAggregate(true);
+              }}
               className={`h-auto px-3 py-1 text-xs rounded font-medium transition-colors ${
                 isAggregate ? "bg-background shadow text-foreground hover:bg-background" : "text-muted-foreground"
               }`}
@@ -440,7 +481,10 @@ export function VisualQueryBuilder({
                   <Select
                     id={id}
                     value={groupByField}
-                    onChange={(e) => setGroupByField(e.target.value)}
+                    onChange={(e) => {
+                      setHasEdits(true);
+                      setGroupByField(e.target.value);
+                    }}
                     className="w-full h-7 rounded bg-background border border-input px-2 text-xs font-mono"
                   >
                     <option value="">(None)</option>
@@ -459,7 +503,10 @@ export function VisualQueryBuilder({
                   <input
                     type="checkbox"
                     checked={useTimeBucket}
-                    onChange={(e) => setUseTimeBucket(e.target.checked)}
+                    onChange={(e) => {
+                      setHasEdits(true);
+                      setUseTimeBucket(e.target.checked);
+                    }}
                     id={timeBucketCheckboxId}
                     aria-label="Enable time bucket"
                     className="rounded text-primary"
@@ -468,7 +515,10 @@ export function VisualQueryBuilder({
                 <Select
                   id={timeBucketSelectId}
                   value={timeBucket}
-                  onChange={(e) => setTimeBucket(e.target.value)}
+                  onChange={(e) => {
+                    setHasEdits(true);
+                    setTimeBucket(e.target.value);
+                  }}
                   disabled={!useTimeBucket}
                   className="w-full h-7 rounded bg-background border border-input px-2 text-xs disabled:opacity-50"
                 >
@@ -489,7 +539,11 @@ export function VisualQueryBuilder({
             <Select
               id={sortFieldId}
               value={sortField}
-              onChange={(e) => setSortField(e.target.value)}
+              onChange={(e) => {
+                setHasEdits(true);
+                setSortTouched(true);
+                setSortField(e.target.value);
+              }}
               className="h-7 rounded bg-background border border-input px-2 text-xs font-mono"
             >
               {allFields.map((field) => (
@@ -501,7 +555,11 @@ export function VisualQueryBuilder({
             <Select
               aria-label="Sort direction"
               value={sortDir}
-              onChange={(e) => setSortDir(e.target.value as "asc" | "desc")}
+              onChange={(e) => {
+                setHasEdits(true);
+                setSortTouched(true);
+                setSortDir(e.target.value as "asc" | "desc");
+              }}
               className="h-7 rounded bg-background border border-input px-2 text-xs"
             >
               <option value="desc">desc (Newest / Highest first)</option>
@@ -514,7 +572,7 @@ export function VisualQueryBuilder({
       {/* Live Generated LQL Preview */}
       <div className="bg-background/80 rounded border border-border p-2.5 text-xs font-mono text-muted-foreground">
         <span className="text-[10px] uppercase font-semibold text-primary block mb-1">Generated LQL:</span>
-        <code className="text-foreground">{generatedLql}</code>
+        <code className="text-foreground">{effectiveLql}</code>
       </div>
     </div>
   );
