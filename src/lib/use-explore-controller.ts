@@ -5,7 +5,12 @@ import { isAbortError } from "@/lib/api/errors";
 import { useAppStore } from "@/stores/app.store";
 import { useQueryStore } from "@/stores/query.store";
 import { applyTimeRangeToLql } from "@/lib/lql/query-contract";
-import { shouldSyncUrlQuery, resolveQueryError, type QueryErrorDisplay } from "@/lib/page-logic";
+import {
+  shouldSyncUrlQuery,
+  shouldOpenNewTabForQuery,
+  resolveQueryError,
+  type QueryErrorDisplay,
+} from "@/lib/page-logic";
 import type { TimeRange } from "@/lib/time-range";
 import {
   canExportRows,
@@ -31,12 +36,14 @@ export interface UseExploreControllerOptions {
 export interface ExploreController {
   activeQuery: string;
   submittedQuery: string;
+  executedQuery: string;
   queryEnabled: boolean;
   executionRevision: number;
   status: ExploreResultStatus;
   isFetching: boolean;
   isLoading: boolean;
   isError: boolean;
+  queryError: unknown;
   queryErrorDisplay: QueryErrorDisplay | null;
   errorMessage: string | undefined;
   durationMs: number | undefined;
@@ -69,8 +76,13 @@ export function useExploreController({
 }: UseExploreControllerOptions): ExploreController {
   const queryClient = useQueryClient();
   const queryScopeRevision = useAppStore((state) => state.queryScopeRevision);
-  const { updateActiveTabQuery, addHistoryEntry, cacheAttributesFromRows, getActiveQuery } =
-    useQueryStore();
+  const {
+    addTab,
+    updateActiveTabQuery,
+    addHistoryEntry,
+    cacheAttributesFromRows,
+    getActiveQuery,
+  } = useQueryStore();
   const activeQuery = getActiveQuery();
 
   const initialQuery = (urlQuery || activeQuery).trim();
@@ -124,11 +136,17 @@ export function useExploreController({
   useEffect(() => {
     if (!shouldSyncUrlQuery(urlQuery, lastSyncedUrlQueryRef.current)) return;
     lastSyncedUrlQueryRef.current = urlQuery;
-    updateActiveTabQuery(urlQuery);
+    const storeState = useQueryStore.getState();
+    const activeTab = storeState.tabs.find((t) => t.id === storeState.activeTabId);
+    if (shouldOpenNewTabForQuery(activeTab, urlQuery)) {
+      addTab(urlQuery);
+    } else {
+      updateActiveTabQuery(urlQuery);
+    }
     setSubmittedQuery(urlQuery.trim());
     setQueryEnabled(true);
     setExecutionRevision((rev) => rev + 1);
-  }, [urlQuery, updateActiveTabQuery]);
+  }, [urlQuery, addTab, updateActiveTabQuery]);
 
   const refetchRef = useRef(queryResult.refetch);
   const submittedQueryRef = useRef(submittedQuery);
@@ -444,12 +462,14 @@ export function useExploreController({
   return {
     activeQuery,
     submittedQuery,
+    executedQuery: scopedExecution.query,
     queryEnabled,
     executionRevision,
     status,
     isFetching: queryResult.isFetching,
     isLoading: queryResult.isLoading,
     isError,
+    queryError: queryResult.error,
     queryErrorDisplay,
     errorMessage,
     durationMs: isError ? undefined : queryResult.data?.duration_ms,

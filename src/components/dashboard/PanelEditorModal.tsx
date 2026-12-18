@@ -1,10 +1,12 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { ToggleButton } from "@/components/ui/toggle-button";
 import { FormField } from "@/components/ui/form-field";
 import { Select } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
+import { useAppStore } from "@/stores/app.store";
+import { useQueryStore } from "@/stores/query.store";
 import { LqlCodeEditor } from "@/components/lql/LqlCodeEditor";
 import { PanelRenderer } from "@/components/panels/PanelRenderer";
 import type { Panel, PanelType } from "@/types/dashboard";
@@ -52,7 +54,27 @@ const PANEL_TYPES: { type: PanelType; label: string; icon: typeof LineChart }[] 
   { type: "markdown", label: "Markdown", icon: BookOpen },
 ];
 
+const EMPTY_CUSTOM_ATTRIBUTES: readonly string[] = [];
+
 function PanelEditorForm({ panel, open, onOpenChange, onSave }: PanelEditorModalProps) {
+  const rawQueryScopeRevision = useAppStore((state) => state.queryScopeRevision);
+  const queryScopeRevision =
+    typeof rawQueryScopeRevision === "number" ? rawQueryScopeRevision : 0;
+  const discoveredAttributes = useQueryStore((state) =>
+    state.discoveredAttributesRevision === queryScopeRevision
+      ? state.discoveredAttributes
+      : EMPTY_CUSTOM_ATTRIBUTES
+  );
+  const getCustomAttributes = useCallback(() => {
+    const currentRevision =
+      typeof useAppStore.getState === "function"
+        ? useAppStore.getState().queryScopeRevision
+        : queryScopeRevision;
+    if (currentRevision !== queryScopeRevision) {
+      return [];
+    }
+    return [...discoveredAttributes];
+  }, [discoveredAttributes, queryScopeRevision]);
   const vizTypeLabelId = useId();
   const initialQuery = panel?.query || "from events | limit 100";
   const [title, setTitle] = useState(panel?.title || "New Panel");
@@ -400,6 +422,8 @@ function PanelEditorForm({ panel, open, onOpenChange, onSave }: PanelEditorModal
                     ariaLabel="Panel LQL query editor"
                     editorClassName="h-32"
                     onExecute={handleRunPreview}
+                    customAttributes={discoveredAttributes}
+                    getCustomAttributes={getCustomAttributes}
                     options={{
                       fontSize: 12,
                       padding: { top: 4, bottom: 4 },

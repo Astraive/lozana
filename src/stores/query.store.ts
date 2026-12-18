@@ -1,9 +1,17 @@
 import { create } from "zustand";
 import { createJSONStorage, persist, type StateStorage } from "zustand/middleware";
 import { isLqlIdentifier } from "@/lib/lql/query-contract";
+import { useAppStore } from "@/stores/app.store";
+
+function getCurrentQueryScopeRevision(): number {
+  return typeof useAppStore.getState === "function"
+    ? useAppStore.getState().queryScopeRevision
+    : 0;
+}
 
 export const MAX_QUERY_TABS = 20;
 export const QUERY_STORE_PERSIST_DEBOUNCE_MS = 300;
+export const DEFAULT_TAB_QUERY = "from events | limit 100";
 
 export interface DebouncedStorageController {
   storage: StateStorage;
@@ -220,6 +228,8 @@ interface QueryStoreState {
   cachedAttributesRevision: number | null;
   pinnedFacets: string[];
   savedQueries: SavedQuery[];
+  discoveredAttributes: string[];
+  discoveredAttributesRevision: number | null;
 
   // Tab actions
   addTab: (query?: string, title?: string) => string;
@@ -229,15 +239,16 @@ interface QueryStoreState {
   renameTab: (id: string, title: string) => void;
   pinTab: (id: string) => void;
 
-  // Facet actions
+  // Facet & attribute actions
   togglePinFacet: (facetKey: string) => void;
+  setDiscoveredAttributes: (attributes: string[], scopeRevision?: number) => void;
 
   // History actions
   addHistoryEntry: (entry: Omit<QueryHistoryEntry, "id" | "executedAt">) => void;
   clearHistory: () => void;
 
   // Session attribute cache tagged with the scope that produced its rows
-  cacheAttributesFromRows: (rows: Record<string, unknown>[], scopeRevision: number) => void;
+  cacheAttributesFromRows: (rows: Record<string, unknown>[], scopeRevision?: number) => void;
 
   // Saved query actions
   addSavedQuery: (input: SavedQueryInput) => string;
@@ -253,7 +264,7 @@ const MAX_CACHED_ATTRIBUTES = 500;
 const DEFAULT_TAB: QueryTab = {
   id: "tab-1",
   title: "Query 1",
-  query: "from events | limit 100",
+  query: DEFAULT_TAB_QUERY,
   isPinned: false,
 };
 
@@ -267,6 +278,8 @@ export const useQueryStore = create<QueryStoreState>()(
       cachedAttributesRevision: null,
       pinnedFacets: DEFAULT_PINNED_FACETS,
       savedQueries: [],
+      discoveredAttributes: [],
+      discoveredAttributesRevision: null,
 
       addTab: (query = "from events | limit 100", title) => {
         const currentTabs = get().tabs;
@@ -353,6 +366,23 @@ export const useQueryStore = create<QueryStoreState>()(
         }));
       },
 
+      setDiscoveredAttributes: (attributes, scopeRevision) => {
+        const revision = scopeRevision ?? getCurrentQueryScopeRevision();
+        set((s) => {
+          if (
+            s.discoveredAttributesRevision === revision &&
+            s.discoveredAttributes.length === attributes.length &&
+            s.discoveredAttributes.every((attr, index) => attr === attributes[index])
+          ) {
+            return s;
+          }
+          return {
+            discoveredAttributes: attributes,
+            discoveredAttributesRevision: revision,
+          };
+        });
+      },
+
       addHistoryEntry: (entry) => {
         const item: QueryHistoryEntry = {
           id: "hist-" + Math.random().toString(36).substring(2, 9),
@@ -369,8 +399,10 @@ export const useQueryStore = create<QueryStoreState>()(
 
       cacheAttributesFromRows: (rows, scopeRevision) => {
         if (!Array.isArray(rows) || rows.length === 0) return;
+        const revision = scopeRevision ?? getCurrentQueryScopeRevision();
         const state = get();
-        const existing = state.cachedAttributesRevision === scopeRevision ? state.cachedAttributes : [];
+        const existing =
+          state.cachedAttributesRevision === revision ? state.cachedAttributes : [];
         const discovered = new Set(existing);
 
         for (const row of rows) {
@@ -397,7 +429,7 @@ export const useQueryStore = create<QueryStoreState>()(
 
         if (discovered.size > existing.length) {
           set({
-            cachedAttributesRevision: scopeRevision,
+            cachedAttributesRevision: revision,
             cachedAttributes: Array.from(discovered)
               .sort()
               .slice(0, MAX_CACHED_ATTRIBUTES),
@@ -502,6 +534,8 @@ export const useQueryStore = create<QueryStoreState>()(
           ...persisted,
           cachedAttributes: currentState.cachedAttributes,
           cachedAttributesRevision: currentState.cachedAttributesRevision,
+          discoveredAttributes: currentState.discoveredAttributes,
+          discoveredAttributesRevision: currentState.discoveredAttributesRevision,
           pinnedFacets: Array.isArray(persisted.pinnedFacets)
             ? persisted.pinnedFacets
             : DEFAULT_PINNED_FACETS,

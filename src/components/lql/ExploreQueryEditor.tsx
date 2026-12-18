@@ -9,6 +9,9 @@ import {
 import type { OnMount } from "@monaco-editor/react";
 import type * as MonacoType from "monaco-editor";
 import { LqlCodeEditor } from "@/components/lql/LqlCodeEditor";
+import type { LqlDiagnostic } from "@/lib/api/events";
+import { useAppStore } from "@/stores/app.store";
+import { useQueryStore } from "@/stores/query.store";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
@@ -33,7 +36,10 @@ interface ExploreQueryEditorProps {
   onCancel?: () => void;
   onEditorMount?: OnMount;
   onDraftEdit?: () => void;
+  customAttributes?: readonly string[];
   getCustomAttributes?: () => string[];
+  diagnostics?: readonly LqlDiagnostic[];
+  executedQuery?: string;
   isLoading: boolean;
   isFetching?: boolean;
   status?: ExploreResultStatus;
@@ -43,6 +49,16 @@ interface ExploreQueryEditorProps {
 }
 
 const DEFAULT_DEBOUNCE_MS = 750;
+
+const getCachedAttributes = () => {
+  const queryState = useQueryStore.getState();
+  const currentRevision =
+    typeof useAppStore.getState === "function" ? useAppStore.getState().queryScopeRevision : 0;
+  return queryState.cachedAttributesRevision === currentRevision
+    ? queryState.cachedAttributes
+    : [];
+};
+
 
 export const ExploreQueryEditor = memo(
   forwardRef<ExploreQueryEditorHandle, ExploreQueryEditorProps>(function ExploreQueryEditor(
@@ -57,7 +73,10 @@ export const ExploreQueryEditor = memo(
       onCancel,
       onEditorMount,
       onDraftEdit,
+      customAttributes,
       getCustomAttributes,
+      diagnostics,
+      executedQuery,
       isLoading,
       isFetching,
       status,
@@ -217,9 +236,14 @@ export const ExploreQueryEditor = memo(
             onChange={handleChange}
             ariaLabel="LQL query editor"
             editorClassName="h-28"
+            customAttributes={customAttributes}
+            diagnostics={diagnostics}
+            executedQuery={executedQuery}
             onMount={handleEditorDidMount}
             onExecute={handleRunClick}
-            getCustomAttributes={getCustomAttributes}
+            getCustomAttributes={
+              getCustomAttributes ?? (customAttributes === undefined ? getCachedAttributes : undefined)
+            }
             renderFooter={({ tabFocusToggle }) => (
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                 <div className="flex flex-wrap items-center gap-2 min-w-0">

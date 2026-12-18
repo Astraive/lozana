@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { formatDistanceToNow } from "date-fns";
 import { toast } from "sonner";
@@ -7,12 +7,23 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { SaveQueryDialog } from "@/components/lql/SaveQueryDialog";
 import { useDashboardStore } from "@/stores/dashboard.store";
+import { useQueryStore } from "@/stores/query.store";
 import {
   useSavedQueriesStore,
   type SavedQuery,
 } from "@/stores/saved-queries.store";
+import { shouldOpenNewTabForQuery } from "@/lib/page-logic";
+import { writeTextWithFeedback } from "@/lib/clipboard";
 import { cn } from "@/lib/utils";
 import {
   Plus,
@@ -23,6 +34,10 @@ import {
   Pencil,
   LayoutGrid,
   Compass,
+  Copy,
+  Check,
+  ChevronDown,
+  ChevronUp,
 } from "lucide-react";
 
 function formatUpdatedLabel(isoTimestamp: string): string {
@@ -45,8 +60,23 @@ export default function QueriesPage() {
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingQuery, setEditingQuery] = useState<SavedQuery | null>(null);
+  const [deletingQuery, setDeletingQuery] = useState<SavedQuery | null>(null);
+  const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const [searchFilter, setSearchFilter] = useState("");
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
+  const copyResetTimer = useRef<number | undefined>(undefined);
+  const copyRequestId = useRef(0);
+  const isMounted = useRef(true);
+
+  useEffect(() => {
+    isMounted.current = true;
+    return () => {
+      isMounted.current = false;
+      copyRequestId.current += 1;
+      window.clearTimeout(copyResetTimer.current);
+    };
+  }, []);
 
   const allTags = useMemo(() => {
     const tagSet = new Set<string>();
@@ -96,9 +126,51 @@ export default function QueriesPage() {
     }
   };
 
-  const handleDelete = (item: SavedQuery) => {
-    deleteQuery(item.id);
-    toast.success(`Deleted saved query "${item.name}"`);
+  const handleDeleteConfirm = () => {
+    if (!deletingQuery) return;
+    const target = deletingQuery;
+    deleteQuery(target.id);
+    setDeletingQuery(null);
+    toast.success(`Deleted saved query "${target.name}"`);
+  };
+
+  const handleRunQuery = (item: SavedQuery) => {
+    const store = useQueryStore.getState();
+    const activeTab = store.tabs.find((t) => t.id === store.activeTabId);
+    if (shouldOpenNewTabForQuery(activeTab, item.query)) {
+      store.addTab(item.query, item.name);
+    } else {
+      store.updateActiveTabQuery(item.query);
+    }
+  };
+
+  const toggleExpand = (id: string) => {
+    setExpandedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const handleCopyQuery = async (item: SavedQuery) => {
+    const request = ++copyRequestId.current;
+    await writeTextWithFeedback(item.query, item.id, navigator.clipboard, {
+      onSuccess: (key) => {
+        if (!isMounted.current || request !== copyRequestId.current) return;
+        setCopiedId(key);
+        toast.success(`Copied "${item.name}" to clipboard`);
+        window.clearTimeout(copyResetTimer.current);
+        copyResetTimer.current = window.setTimeout(() => {
+          setCopiedId(null);
+          copyResetTimer.current = undefined;
+        }, 1500);
+      },
+      onError: () => {
+        if (!isMounted.current || request !== copyRequestId.current) return;
+        toast.error("Failed to copy query");
+      },
+    });
   };
 
   const handleAddToDashboard = (item: SavedQuery) => {
@@ -266,13 +338,15 @@ export default function QueriesPage() {
         <div className="space-y-3">
           {filteredQueries.map((item) => {
             const updatedLabel = formatUpdatedLabel(item.updatedAt);
+            const isExpanded = expandedIds.has(item.id);
+            const isExpandable = item.query.includes("\n") || item.query.length > 90;
             return (
               <Card
                 key={item.id}
                 className="bg-card border-border hover:border-border/70 transition-colors"
               >
                 <CardContent className="px-5 py-4">
-                  <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
                     {/* Content */}
                     <div className="min-w-0 flex-1 space-y-2">
                       <div className="flex items-center gap-2 flex-wrap">
@@ -300,15 +374,44 @@ export default function QueriesPage() {
                         </p>
                       )}
 
-                      <code className="block font-mono text-xs text-primary/90 bg-background/60 border border-border/70 rounded px-3 py-1.5 truncate">
-                        {item.query}
-                      </code>
+                      <div className="space-y-1">
+                        {isExpanded ? (
+                          <pre className="block font-mono text-xs text-primary/90 bg-background/60 border border-border/70 rounded px-3 py-2 whitespace-pre-wrap break-all leading-relaxed">
+                            <code>{item.query}</code>
+                          </pre>
+                        ) : (
+                          <code className="block font-mono text-xs text-primary/90 bg-background/60 border border-border/70 rounded px-3 py-1.5 truncate">
+                            {item.query}
+                          </code>
+                        )}
+                        {isExpandable && (
+                          <button
+                            type="button"
+                            onClick={() => toggleExpand(item.id)}
+                            aria-expanded={isExpanded}
+                            className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground transition-colors"
+                          >
+                            {isExpanded ? (
+                              <>
+                                <ChevronUp className="h-3 w-3" />
+                                Collapse query
+                              </>
+                            ) : (
+                              <>
+                                <ChevronDown className="h-3 w-3" />
+                                Expand query
+                              </>
+                            )}
+                          </button>
+                        )}
+                      </div>
                     </div>
 
                     {/* Actions */}
                     <div className="flex items-center gap-1.5 shrink-0">
                       <Link
                         to={`/explore?q=${encodeURIComponent(item.query)}`}
+                        onClick={() => handleRunQuery(item)}
                         className={buttonVariants({
                           variant: "outline",
                           size: "sm",
@@ -330,6 +433,20 @@ export default function QueriesPage() {
                         Add to Dashboard
                       </Button>
                       <IconButton
+                        label={`Copy ${item.name}`}
+                        variant="ghost"
+                        size="sm"
+                        title="Copy LQL query"
+                        className="h-8 w-8 p-0 text-muted-foreground hover:text-foreground"
+                        onClick={() => void handleCopyQuery(item)}
+                      >
+                        {copiedId === item.id ? (
+                          <Check className="h-3.5 w-3.5 text-emerald-500" />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5" />
+                        )}
+                      </IconButton>
+                      <IconButton
                         label={`Edit ${item.name}`}
                         variant="ghost"
                         size="sm"
@@ -345,7 +462,7 @@ export default function QueriesPage() {
                         size="sm"
                         title="Delete query"
                         className="h-8 w-8 p-0 text-muted-foreground hover:text-destructive hover:bg-destructive/10"
-                        onClick={() => handleDelete(item)}
+                        onClick={() => setDeletingQuery(item)}
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </IconButton>
@@ -363,6 +480,38 @@ export default function QueriesPage() {
         onOpenChange={handleDialogOpenChange}
         editingQuery={editingQuery}
       />
+
+      <Dialog
+        open={Boolean(deletingQuery)}
+        onOpenChange={(open) => {
+          if (!open) setDeletingQuery(null);
+        }}
+      >
+        <DialogContent className="bg-card border-border sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Delete Saved Query</DialogTitle>
+            <DialogDescription>
+              Are you sure you want to delete &ldquo;{deletingQuery?.name}&rdquo;? This action cannot be undone.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="gap-2 pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setDeletingQuery(null)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={handleDeleteConfirm}
+            >
+              Delete
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

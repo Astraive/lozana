@@ -8,6 +8,7 @@ import { isAbortError } from "@/lib/api/errors";
 import { useCollectorSchema } from "@/lib/hooks";
 import { useQueryStore } from "@/stores/query.store";
 import { useAppStore } from "@/stores/app.store";
+import { discoverCustomAttributes } from "@/lib/lql/custom-attributes";
 import { mergeCustomAttributes } from "@/lib/lql/completion-context";
 import {
   analyzeQueryResultSchema,
@@ -23,7 +24,7 @@ import {
 import {
   LQL_MARKER_OWNER,
   computeLeadingTrimByteOffset,
-  diagnosticsToMonacoMarkers,
+  extractLqlDiagnostics,
   type LqlMonacoRange,
 } from "@/lib/lql/diagnostics";
 import {
@@ -115,6 +116,8 @@ export default function ExplorePage() {
   return <ExploreWorkspace urlQuery={urlQuery} />;
 }
 
+const EMPTY_CUSTOM_ATTRIBUTES: readonly string[] = [];
+
 function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
@@ -128,13 +131,14 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const activeTabId = useQueryStore((s) => s.activeTabId);
   const pinnedFacets = useQueryStore((s) => s.pinnedFacets);
   const cachedAttributes = useQueryStore((s) =>
-    s.cachedAttributesRevision === queryScopeRevision ? s.cachedAttributes : undefined
+    s.cachedAttributesRevision === queryScopeRevision ? s.cachedAttributes : EMPTY_CUSTOM_ATTRIBUTES
   );
   const addTab = useQueryStore((s) => s.addTab);
   const closeTab = useQueryStore((s) => s.closeTab);
   const setActiveTabId = useQueryStore((s) => s.setActiveTabId);
   const updateActiveTabQuery = useQueryStore((s) => s.updateActiveTabQuery);
   const togglePinFacet = useQueryStore((s) => s.togglePinFacet);
+  const setDiscoveredAttributes = useQueryStore((s) => s.setDiscoveredAttributes);
   const [isVisualMode, setIsVisualMode] = useState(false);
   const [activeView, setActiveView] = useState<ExploreViewKey>("table");
 
@@ -160,7 +164,6 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const editorHandleRef = useRef<ExploreQueryEditorHandle | null>(null);
   const editorRef = useRef<MonacoType.editor.IStandaloneCodeEditor | null>(null);
   const monacoRef = useRef<typeof MonacoType | null>(null);
-  const [editorReady, setEditorReady] = useState(false);
   const [markersClearedByEdit, setMarkersClearedByEdit] = useState(false);
 
   const [databaseConnections, setDatabaseConnections] = useState<{ name: string; backend: string }[]>([]);
@@ -237,10 +240,12 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const {
     activeQuery,
     submittedQuery,
+    executedQuery,
     status,
     isFetching,
     isLoading,
     isError,
+    queryError,
     queryErrorDisplay,
     errorMessage,
     durationMs,
@@ -287,7 +292,11 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const availableCustomAttributes = useMemo(
     () =>
       mergeCustomAttributes(
-        [...(collectorSchema.data?.custom_attributes ?? []), ...(cachedAttributes ?? [])],
+        [
+          ...(collectorSchema.data?.custom_attributes ?? []),
+          ...cachedAttributes,
+          ...discoverCustomAttributes(rows),
+        ],
         rows,
       ),
     [collectorSchema.data?.custom_attributes, cachedAttributes, rows],
@@ -299,12 +308,16 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
         : [],
     [availableCustomAttributes, queryScopeRevision],
   );
+
+  useEffect(() => {
+    if (useAppStore.getState().queryScopeRevision !== queryScopeRevision) return;
+    setDiscoveredAttributes(availableCustomAttributes, queryScopeRevision);
+  }, [availableCustomAttributes, queryScopeRevision, setDiscoveredAttributes]);
   // Monaco Editor Mount
   const handleEditorDidMount = useCallback(
     (editor: MonacoType.editor.IStandaloneCodeEditor, monaco: typeof MonacoType) => {
       editorRef.current = editor;
       monacoRef.current = monaco;
-      setEditorReady(true);
     },
     [],
   );
@@ -313,43 +326,6 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     setMarkersClearedByEdit(true);
     clearEditorMarkers();
   }, [clearEditorMarkers]);
-  // Sync server LQL diagnostics to Monaco inline markers and clear stale markers
-  useEffect(() => {
-    if (!editorReady) return;
-    const monaco = monacoRef.current;
-    const model = editorRef.current?.getModel();
-    if (!monaco || !model) return;
-
-    const diagnostics = queryErrorDisplay?.diagnostics;
-    const modelValue = model.getValue();
-    if (
-      markersClearedByEdit ||
-      isFetching ||
-      !isError ||
-      !diagnostics ||
-      diagnostics.length === 0 ||
-      modelValue.trim() !== submittedQuery
-    ) {
-      monaco.editor.setModelMarkers(model, LQL_MARKER_OWNER, []);
-      return;
-    }
-
-    const byteDelta = computeLeadingTrimByteOffset(modelValue, submittedQuery);
-    const markers = diagnosticsToMonacoMarkers(
-      modelValue,
-      diagnostics,
-      monaco.MarkerSeverity,
-      byteDelta,
-    );
-    monaco.editor.setModelMarkers(model, LQL_MARKER_OWNER, markers);
-  }, [
-    editorReady,
-    markersClearedByEdit,
-    isFetching,
-    isError,
-    queryErrorDisplay,
-    submittedQuery,
-  ]);
 
   // Clear markers when switching tabs
   useEffect(() => {
@@ -373,6 +349,26 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
       endColumn: range.endColumn,
     });
   }, []);
+
+  const activeEditorDiagnostics = useMemo(() => {
+    if (
+      markersClearedByEdit ||
+      isFetching ||
+      !isError ||
+      activeQuery.trim() !== submittedQuery
+    ) {
+      return [];
+    }
+    return queryErrorDisplay?.diagnostics ?? extractLqlDiagnostics(queryError);
+  }, [
+    markersClearedByEdit,
+    isFetching,
+    isError,
+    activeQuery,
+    submittedQuery,
+    queryErrorDisplay,
+    queryError,
+  ]);
 
   const selectedEventIndex = useMemo(() => {
     if (!selectedEvent) return -1;
@@ -687,11 +683,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
             size="sm"
             onClick={() => {
               editorHandleRef.current?.flushDraft();
-              setIsVisualMode((prev) => {
-                const next = !prev;
-                if (next) setEditorReady(false);
-                return next;
-              });
+              setIsVisualMode((prev) => !prev);
             }}
             className={`h-7 text-xs gap-1.5 ${isVisualMode ? "bg-primary/20 text-primary border-primary/40" : ""}`}
           >
@@ -793,7 +785,10 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
           onCancel={cancelQuery}
           onEditorMount={handleEditorDidMount}
           onDraftEdit={handleDraftEdit}
+          customAttributes={availableCustomAttributes}
           getCustomAttributes={getCustomAttributes}
+          diagnostics={activeEditorDiagnostics}
+          executedQuery={executedQuery}
           isLoading={isLoading}
           isFetching={isFetching}
           status={status}
@@ -1200,6 +1195,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
         open={saveDialogOpen}
         onOpenChange={setSaveDialogOpen}
         initialQuery={activeQuery}
+        customAttributes={availableCustomAttributes}
       />
       </Tabs>
     </>

@@ -18,12 +18,14 @@ vi.mock("@monaco-editor/react", () => ({
   default: ({
     value,
     onChange,
+    options,
   }: {
     value?: string;
     onChange?: (value: string) => void;
+    options?: { ariaLabel?: string };
   }) => (
     <textarea
-      aria-label="LQL Query"
+      aria-label={options?.ariaLabel ?? "LQL Query"}
       value={value}
       onChange={(event) => onChange?.(event.target.value)}
     />
@@ -32,6 +34,7 @@ vi.mock("@monaco-editor/react", () => ({
 
 import QueriesPage from "@/pages/queries";
 import { useDashboardStore } from "@/stores/dashboard.store";
+import { useQueryStore } from "@/stores/query.store";
 import { useSavedQueriesStore } from "@/stores/saved-queries.store";
 
 const initialDashboardState = useDashboardStore.getState();
@@ -114,10 +117,12 @@ describe("QueriesPage", () => {
       panelsBefore
     );
 
-    // Delete the query
+    // Delete the query (requires confirmation)
     fireEvent.click(
       screen.getByRole("button", { name: "Delete Critical Error Spike" })
     );
+    expect(useSavedQueriesStore.getState().queries).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: /^Delete$/i }));
 
     expect(useSavedQueriesStore.getState().queries).toHaveLength(0);
     expect(useDashboardStore.getState().getActiveDashboard()!.panels).toEqual(
@@ -185,5 +190,86 @@ describe("QueriesPage", () => {
     expect(toastSuccess).toHaveBeenCalledWith(
       `Added "HTTP 5xx Breakdown" to ${activeDashboard.title}`
     );
+  });
+
+  it("opens a new Explore tab when clicking Run while the active tab is modified or pinned", () => {
+    useQueryStore.setState({
+      tabs: [
+        {
+          id: "tab-1",
+          title: "Query 1",
+          query: 'from events | where service = "checkout"',
+          isPinned: false,
+        },
+      ],
+      activeTabId: "tab-1",
+    });
+
+    useSavedQueriesStore.getState().addQuery({
+      name: "Error Spike",
+      description: "Errors",
+      query: 'from events | where level = "error"',
+      tags: ["errors"],
+    });
+
+    renderQueriesPage();
+
+    fireEvent.click(screen.getByRole("link", { name: /Run/i }));
+    const afterModified = useQueryStore.getState();
+    expect(afterModified.tabs).toHaveLength(2);
+    expect(afterModified.tabs[0]!.query).toBe('from events | where service = "checkout"');
+    expect(afterModified.getActiveQuery()).toBe('from events | where level = "error"');
+
+    // Also protects pinned default tabs
+    useQueryStore.setState({
+      tabs: [
+        {
+          id: "tab-pinned",
+          title: "Pinned Default",
+          query: "from events | limit 100",
+          isPinned: true,
+        },
+      ],
+      activeTabId: "tab-pinned",
+    });
+
+    fireEvent.click(screen.getByRole("link", { name: /Run/i }));
+    const afterPinned = useQueryStore.getState();
+    expect(afterPinned.tabs).toHaveLength(2);
+    expect(afterPinned.tabs[0]!.isPinned).toBe(true);
+    expect(afterPinned.getActiveQuery()).toBe('from events | where level = "error"');
+  });
+
+  it("cancels deletion without removing the query and supports expanding and copying multi-line queries", async () => {
+    const multiLine =
+      'from events\n| where level = "error" or level = "fatal"\n| summarize event_count = count() by service\n| sort event_count desc';
+    useSavedQueriesStore.getState().addQuery({
+      name: "Multi-line Errors",
+      description: "Long query",
+      query: multiLine,
+      tags: ["errors"],
+    });
+
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+
+    renderQueriesPage();
+
+    // Cancel delete keeps query intact
+    fireEvent.click(screen.getByRole("button", { name: "Delete Multi-line Errors" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Cancel$/i }));
+    expect(useSavedQueriesStore.getState().queries).toHaveLength(1);
+
+    // Expand & collapse multi-line query
+    const expandBtn = screen.getByRole("button", { name: /Expand query/i });
+    fireEvent.click(expandBtn);
+    expect(screen.getByRole("button", { name: /Collapse query/i })).toBeTruthy();
+
+    // Copy query
+    fireEvent.click(screen.getByRole("button", { name: "Copy Multi-line Errors" }));
+    expect(writeText).toHaveBeenCalledWith(multiLine);
   });
 });

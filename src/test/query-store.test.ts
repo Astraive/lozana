@@ -17,6 +17,8 @@ const initialState = {
   cachedAttributesRevision: null,
   pinnedFacets: [...DEFAULT_PINNED_FACETS],
   savedQueries: [],
+  discoveredAttributes: [],
+  discoveredAttributesRevision: null,
 };
 
 function createMockStorage(onSetItem?: (key: string, value: string) => void): Storage {
@@ -101,6 +103,32 @@ describe("Query store tab titles, bounds, and debounced persistence", () => {
       "attrs.region",
       "attrs.tenant.tier",
     ]);
+  });
+
+  it("isolates cachedAttributes and discoveredAttributes across queryScopeRevision transitions", () => {
+    useQueryStore.getState().cacheAttributesFromRows(
+      [{ attrs: { scope_a_key: "v1" } }],
+      1,
+    );
+    expect(useQueryStore.getState().cachedAttributes).toEqual(["attrs.scope_a_key"]);
+    expect(useQueryStore.getState().cachedAttributesRevision).toBe(1);
+
+    // Switching scope replaces the cache instead of merging previous scope attributes
+    useQueryStore.getState().cacheAttributesFromRows(
+      [{ attrs: { scope_b_key: "v2" } }],
+      2,
+    );
+    expect(useQueryStore.getState().cachedAttributes).toEqual(["attrs.scope_b_key"]);
+    expect(useQueryStore.getState().cachedAttributesRevision).toBe(2);
+
+    // setDiscoveredAttributes tags the scope revision and clears when empty
+    useQueryStore.getState().setDiscoveredAttributes(["attrs.scope_a_key"], 1);
+    expect(useQueryStore.getState().discoveredAttributes).toEqual(["attrs.scope_a_key"]);
+    expect(useQueryStore.getState().discoveredAttributesRevision).toBe(1);
+
+    useQueryStore.getState().setDiscoveredAttributes([], 2);
+    expect(useQueryStore.getState().discoveredAttributes).toEqual([]);
+    expect(useQueryStore.getState().discoveredAttributesRevision).toBe(2);
   });
 
   it("only carries discovered row attributes within one scope revision", () => {

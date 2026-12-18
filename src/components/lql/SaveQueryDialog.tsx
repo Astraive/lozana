@@ -1,9 +1,10 @@
-import { useState, type FormEvent } from "react";
+import { useCallback, useState, type FormEvent } from "react";
 import type * as MonacoType from "monaco-editor";
 import { Bookmark } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { LqlEditor } from "@/components/lql/LqlEditor";
 import {
   Dialog,
   DialogContent,
@@ -12,12 +13,15 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { LqlEditor } from "@/components/lql/LqlEditor";
+import { useAppStore } from "@/stores/app.store";
+import { useQueryStore } from "@/stores/query.store";
 import {
   parseTagsInput,
   useSavedQueriesStore,
   type SavedQuery,
 } from "@/stores/saved-queries.store";
+
+const EMPTY_CUSTOM_ATTRIBUTES: readonly string[] = [];
 
 const SAVE_QUERY_EDITOR_OPTIONS: MonacoType.editor.IStandaloneEditorConstructionOptions = {
   ariaLabel: "LQL Query",
@@ -31,12 +35,14 @@ interface SaveQueryDialogProps {
   onOpenChange: (open: boolean) => void;
   initialQuery?: string;
   editingQuery?: SavedQuery | null;
+  customAttributes?: readonly string[];
   onSaved?: (saved: SavedQuery) => void;
 }
 
 interface SaveQueryFormProps {
   initialQuery?: string;
   editingQuery?: SavedQuery | null;
+  customAttributes?: readonly string[];
   onClose: () => void;
   onSaved?: (saved: SavedQuery) => void;
 }
@@ -44,12 +50,32 @@ interface SaveQueryFormProps {
 function SaveQueryForm({
   initialQuery = "",
   editingQuery,
+  customAttributes,
   onClose,
   onSaved,
 }: SaveQueryFormProps) {
   const addQuery = useSavedQueriesStore((state) => state.addQuery);
   const updateQuery = useSavedQueriesStore((state) => state.updateQuery);
   const getQueryById = useSavedQueriesStore((state) => state.getQueryById);
+  const rawQueryScopeRevision = useAppStore((state) => state.queryScopeRevision);
+  const queryScopeRevision =
+    typeof rawQueryScopeRevision === "number" ? rawQueryScopeRevision : 0;
+  const storeAttributes = useQueryStore((state) =>
+    state.discoveredAttributesRevision === queryScopeRevision
+      ? state.discoveredAttributes
+      : EMPTY_CUSTOM_ATTRIBUTES
+  );
+  const activeCustomAttributes = customAttributes ?? storeAttributes;
+  const getCustomAttributes = useCallback(() => {
+    const currentRevision =
+      typeof useAppStore.getState === "function"
+        ? useAppStore.getState().queryScopeRevision
+        : queryScopeRevision;
+    if (currentRevision !== queryScopeRevision) {
+      return [];
+    }
+    return [...activeCustomAttributes];
+  }, [activeCustomAttributes, queryScopeRevision]);
 
   const [name, setName] = useState(editingQuery?.name ?? "");
   const [description, setDescription] = useState(editingQuery?.description ?? "");
@@ -153,12 +179,17 @@ function SaveQueryForm({
         >
           LQL Query
         </span>
-        <div className="h-40 rounded-lg border border-border bg-background overflow-hidden focus-within:border-primary/60 focus-within:ring-1 focus-within:ring-primary/30">
+        <div
+          id="saved-query-lql"
+          className="h-40 rounded-lg border border-border bg-background overflow-hidden focus-within:border-primary/60 focus-within:ring-1 focus-within:ring-primary/30"
+        >
           <LqlEditor
             height="100%"
-            className="h-full w-full"
+            ariaLabel="LQL Query"
             value={query}
             onChange={setQuery}
+            customAttributes={activeCustomAttributes}
+            getCustomAttributes={getCustomAttributes}
             options={SAVE_QUERY_EDITOR_OPTIONS}
           />
         </div>
@@ -185,6 +216,7 @@ export function SaveQueryDialog({
   onOpenChange,
   initialQuery = "",
   editingQuery = null,
+  customAttributes,
   onSaved,
 }: SaveQueryDialogProps) {
   const isEditing = Boolean(editingQuery);
@@ -210,6 +242,7 @@ export function SaveQueryDialog({
             key={`${editingQuery?.id ?? "new"}:${initialQuery}`}
             initialQuery={initialQuery}
             editingQuery={editingQuery}
+            customAttributes={customAttributes}
             onClose={() => onOpenChange(false)}
             onSaved={onSaved}
           />
