@@ -122,6 +122,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const activeDatabaseConnection = useAppStore((s) => s.activeDatabaseConnection);
+  const queryScopeRevision = useAppStore((s) => s.queryScopeRevision);
   const setActiveDatabaseConnection = useAppStore((s) => s.setActiveDatabaseConnection);
   const timeRange = useAppStore((s) => s.timeRange);
   const setTimeRange = useAppStore((s) => s.setTimeRange);
@@ -129,7 +130,9 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const tabs = useQueryStore((s) => s.tabs);
   const activeTabId = useQueryStore((s) => s.activeTabId);
   const pinnedFacets = useQueryStore((s) => s.pinnedFacets);
-  const cachedAttributes = useQueryStore((s) => s.cachedAttributes);
+  const cachedAttributes = useQueryStore((s) =>
+    s.cachedAttributesRevision === queryScopeRevision ? s.cachedAttributes : undefined
+  );
   const addTab = useQueryStore((s) => s.addTab);
   const closeTab = useQueryStore((s) => s.closeTab);
   const setActiveTabId = useQueryStore((s) => s.setActiveTabId);
@@ -256,14 +259,16 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const availableCustomAttributes = useMemo(
     () =>
       mergeCustomAttributes(
-        [...(collectorSchema.data?.custom_attributes ?? []), ...cachedAttributes],
+        [...(collectorSchema.data?.custom_attributes ?? []), ...(cachedAttributes ?? [])],
         queryResult.data?.rows
       ),
     [collectorSchema.data?.custom_attributes, cachedAttributes, queryResult.data?.rows]
   );
   const getCustomAttributes = useCallback(
-    () => availableCustomAttributes,
-    [availableCustomAttributes]
+    () => useAppStore.getState().queryScopeRevision === queryScopeRevision
+      ? availableCustomAttributes
+      : [],
+    [availableCustomAttributes, queryScopeRevision]
   );
   // Keep the active tab aligned with a query supplied by navigation, but only
   // when the URL actually changes. Reacting to activeQuery here clobbers a
@@ -324,8 +329,11 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
         durationMs: queryResult.data.duration_ms || 0,
         rowCount: queryResult.data.rows?.length || 0,
       });
-      if (queryResult.data.rows?.length) {
-        cacheAttributesFromRows(queryResult.data.rows);
+      if (
+        queryResult.data.rows?.length &&
+        useAppStore.getState().queryScopeRevision === queryScopeRevision
+      ) {
+        cacheAttributesFromRows(queryResult.data.rows, queryScopeRevision);
       }
     } else if (queryResult.isError) {
       addHistoryEntry({
@@ -341,6 +349,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     queryResult.isError,
     queryResult.error,
     submittedQuery,
+    queryScopeRevision,
     addHistoryEntry,
     cacheAttributesFromRows,
   ]);

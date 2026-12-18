@@ -125,6 +125,23 @@ describe("analyzeLqlCompletionContext", () => {
   });
 });
 
+describe("completion ownership", () => {
+  it("does not let earlier cleanup remove a newer registration of the same accessor", async () => {
+    const { getModelCustomAttributes, registerModelCustomAttributes } = await import(
+      "@/lib/lql/completion-scope"
+    );
+    const { model } = createMockModel("from events | where attrs.");
+    const accessor = () => ["attrs.synthetic_owner"];
+    const prior = registerModelCustomAttributes(model, accessor);
+    const current = registerModelCustomAttributes(model, accessor);
+
+    prior.dispose();
+    expect(getModelCustomAttributes(model)).toEqual(["attrs.synthetic_owner"]);
+    current.dispose();
+    expect(getModelCustomAttributes(model)).toBeNull();
+  });
+});
+
 describe("mergeCustomAttributes", () => {
   it("merges schema and live row attrs, normalizes prefix, and filters invalid identifiers", () => {
     const merged = mergeCustomAttributes(

@@ -4,7 +4,7 @@ export type LqlCustomAttributesAccessor = () => string[];
 
 const modelAccessors = new WeakMap<
   MonacoType.editor.ITextModel,
-  LqlCustomAttributesAccessor
+  { read: LqlCustomAttributesAccessor }
 >();
 
 /**
@@ -15,7 +15,8 @@ export function registerModelCustomAttributes(
   model: MonacoType.editor.ITextModel,
   accessor: LqlCustomAttributesAccessor
 ): { dispose: () => void } {
-  modelAccessors.set(model, accessor);
+  const owner = { read: accessor };
+  modelAccessors.set(model, owner);
 
   let disposed = false;
   let modelDisposeDisposable: { dispose: () => void } | null = null;
@@ -23,7 +24,7 @@ export function registerModelCustomAttributes(
   const dispose = () => {
     if (disposed) return;
     disposed = true;
-    if (modelAccessors.get(model) === accessor) {
+    if (modelAccessors.get(model) === owner) {
       modelAccessors.delete(model);
     }
     modelDisposeDisposable?.dispose();
@@ -47,9 +48,7 @@ export function getModelCustomAttributes(
   model: MonacoType.editor.ITextModel | null | undefined
 ): string[] | null {
   if (!model) return null;
-  const accessor = modelAccessors.get(model);
-  if (!accessor) return null;
-  return accessor();
+  return modelAccessors.get(model)?.read() ?? null;
 }
 
 /**

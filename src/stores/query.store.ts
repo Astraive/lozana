@@ -217,6 +217,7 @@ interface QueryStoreState {
   activeTabId: string;
   history: QueryHistoryEntry[];
   cachedAttributes: string[];
+  cachedAttributesRevision: number | null;
   pinnedFacets: string[];
   savedQueries: SavedQuery[];
 
@@ -235,8 +236,8 @@ interface QueryStoreState {
   addHistoryEntry: (entry: Omit<QueryHistoryEntry, "id" | "executedAt">) => void;
   clearHistory: () => void;
 
-  // Session attribute cache for Monaco autocomplete
-  cacheAttributesFromRows: (rows: Record<string, unknown>[]) => void;
+  // Session attribute cache tagged with the scope that produced its rows
+  cacheAttributesFromRows: (rows: Record<string, unknown>[], scopeRevision: number) => void;
 
   // Saved query actions
   addSavedQuery: (input: SavedQueryInput) => string;
@@ -263,6 +264,7 @@ export const useQueryStore = create<QueryStoreState>()(
       activeTabId: "tab-1",
       history: [],
       cachedAttributes: [],
+      cachedAttributesRevision: null,
       pinnedFacets: DEFAULT_PINNED_FACETS,
       savedQueries: [],
 
@@ -365,9 +367,10 @@ export const useQueryStore = create<QueryStoreState>()(
 
       clearHistory: () => set({ history: [] }),
 
-      cacheAttributesFromRows: (rows) => {
+      cacheAttributesFromRows: (rows, scopeRevision) => {
         if (!Array.isArray(rows) || rows.length === 0) return;
-        const existing = get().cachedAttributes;
+        const state = get();
+        const existing = state.cachedAttributesRevision === scopeRevision ? state.cachedAttributes : [];
         const discovered = new Set(existing);
 
         for (const row of rows) {
@@ -394,6 +397,7 @@ export const useQueryStore = create<QueryStoreState>()(
 
         if (discovered.size > existing.length) {
           set({
+            cachedAttributesRevision: scopeRevision,
             cachedAttributes: Array.from(discovered)
               .sort()
               .slice(0, MAX_CACHED_ATTRIBUTES),
@@ -496,6 +500,8 @@ export const useQueryStore = create<QueryStoreState>()(
         return {
           ...currentState,
           ...persisted,
+          cachedAttributes: currentState.cachedAttributes,
+          cachedAttributesRevision: currentState.cachedAttributesRevision,
           pinnedFacets: Array.isArray(persisted.pinnedFacets)
             ? persisted.pinnedFacets
             : DEFAULT_PINNED_FACETS,

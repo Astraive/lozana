@@ -9,7 +9,6 @@ import {
 import type { OnMount } from "@monaco-editor/react";
 import type * as MonacoType from "monaco-editor";
 import { LqlCodeEditor } from "@/components/lql/LqlCodeEditor";
-import { useQueryStore } from "@/stores/query.store";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
@@ -41,8 +40,6 @@ interface ExploreQueryEditorProps {
 
 const DEFAULT_DEBOUNCE_MS = 750;
 
-const getCachedAttributes = () => useQueryStore.getState().cachedAttributes;
-
 export const ExploreQueryEditor = memo(
   forwardRef<ExploreQueryEditorHandle, ExploreQueryEditorProps>(function ExploreQueryEditor(
     {
@@ -55,7 +52,7 @@ export const ExploreQueryEditor = memo(
       onExecute,
       onEditorMount,
       onDraftEdit,
-      getCustomAttributes = getCachedAttributes,
+      getCustomAttributes,
       isLoading,
       durationMs,
       rowCount,
