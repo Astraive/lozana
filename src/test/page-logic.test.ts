@@ -58,6 +58,7 @@ describe("Query failures are user-visible (LOZ-BUG-003)", () => {
     expect(resolveQueryError(new LqlQueryError("compile failed", 400))).toEqual({
       title: "LQL Diagnostic Errors",
       messages: ["compile failed"],
+      diagnostics: [],
     });
   });
 
@@ -65,10 +66,12 @@ describe("Query failures are user-visible (LOZ-BUG-003)", () => {
     expect(resolveQueryError(new Error("Failed to fetch"))).toEqual({
       title: "Query failed",
       messages: ["Failed to fetch"],
+      diagnostics: [],
     });
     expect(resolveQueryError("offline")).toEqual({
       title: "Query failed",
       messages: ["offline"],
+      diagnostics: [],
     });
   });
 

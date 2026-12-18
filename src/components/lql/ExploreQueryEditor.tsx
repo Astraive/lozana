@@ -22,6 +22,16 @@ export interface ExploreQueryEditorHandle {
   setDraft: (query: string) => void;
 }
 
+export type LiveCheckStatus =
+  | "idle"
+  | "checking"
+  | "valid"
+  | "error"
+  | "busy"
+  | "unavailable"
+  | "denied"
+  | "failed";
+
 interface ExploreQueryEditorProps {
   tabId: string;
   storeQuery: string;
@@ -32,7 +42,7 @@ interface ExploreQueryEditorProps {
   onExecute: (query: string) => void;
   onCancel?: () => void;
   onEditorMount?: OnMount;
-  onDraftEdit?: () => void;
+  onDraftEdit?: (draft: string) => void;
   getCustomAttributes?: () => string[];
   isLoading: boolean;
   isFetching?: boolean;
@@ -40,6 +50,8 @@ interface ExploreQueryEditorProps {
   durationMs?: number;
   rowCount: number;
   debounceMs?: number;
+  liveCheckStatus?: LiveCheckStatus;
+  liveDiagnosticCount?: number;
 }
 
 const DEFAULT_DEBOUNCE_MS = 750;
@@ -64,6 +76,8 @@ export const ExploreQueryEditor = memo(
       durationMs,
       rowCount,
       debounceMs = DEFAULT_DEBOUNCE_MS,
+      liveCheckStatus = "idle",
+      liveDiagnosticCount = 0,
     },
     ref,
   ) {
@@ -161,7 +175,7 @@ export const ExploreQueryEditor = memo(
     const handleChange = useCallback(
       (val: string) => {
         draftRef.current = val;
-        onDraftEditRef.current?.();
+        onDraftEditRef.current?.(val);
         clearDebounce();
         if (debounceMs > 0) {
           debounceTimerRef.current = setTimeout(() => {
@@ -291,6 +305,62 @@ export const ExploreQueryEditor = memo(
                   busy={status === "loading" || isRunning}
                   className="flex items-center gap-3 text-xs text-muted-foreground shrink-0"
                 >
+                  {liveDiagnosticCount > 0 || liveCheckStatus === "error" ? (
+                    <div
+                      data-testid="live-check-status"
+                      className="flex items-center gap-1.5 text-red-400 font-medium"
+                    >
+                      <span className="w-1.5 h-1.5 rounded-full bg-red-400" />
+                      <span>
+                        {liveDiagnosticCount > 0
+                          ? `Live check: ${liveDiagnosticCount} ${liveDiagnosticCount === 1 ? "error" : "errors"}`
+                          : "Live check: error"}
+                      </span>
+                    </div>
+                  ) : liveCheckStatus === "checking" ? (
+                    <div
+                      data-testid="live-check-status"
+                      className="flex items-center gap-1.5 text-muted-foreground"
+                    >
+                      <span className="w-1.5 h-1.5 rounded-full bg-primary animate-pulse" />
+                      <span>Live check: checking…</span>
+                    </div>
+                  ) : liveCheckStatus === "valid" ? (
+                    <div
+                      data-testid="live-check-status"
+                      className="flex items-center gap-1.5 text-emerald-400"
+                    >
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                      <span>Live check: valid</span>
+                    </div>
+                  ) : liveCheckStatus === "busy" ? (
+                    <div
+                      data-testid="live-check-status"
+                      className="flex items-center gap-1.5 text-amber-400"
+                    >
+                      <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+                      <span>Live check: busy</span>
+                    </div>
+                  ) : liveCheckStatus === "unavailable" ||
+                    liveCheckStatus === "denied" ||
+                    liveCheckStatus === "failed" ? (
+                    <div
+                      data-testid="live-check-status"
+                      className="flex items-center gap-1.5 text-muted-foreground"
+                    >
+                      <span>
+                        {liveCheckStatus === "unavailable"
+                          ? "Live check: unavailable"
+                          : liveCheckStatus === "denied"
+                            ? "Live check: access denied"
+                            : "Live check: failed"}
+                      </span>
+                    </div>
+                  ) : null}
+
+                  {(liveDiagnosticCount > 0 || liveCheckStatus !== "idle") && (
+                    <span className="text-border">|</span>
+                  )}
                   {status === "error" ? (
                     <span className="font-mono text-status-error flex items-center gap-1">
                       <AlertTriangle aria-hidden="true" className="h-3.5 w-3.5" />

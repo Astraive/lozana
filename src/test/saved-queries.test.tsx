@@ -125,6 +125,7 @@ vi.mock("@/lib/hooks", () => ({
 
 vi.mock("@/lib/api/events", () => ({
   listDatabaseConnections: () => Promise.resolve([]),
+  checkLqlQuery: () => Promise.resolve({ ok: true, diagnostics: [] }),
 }));
 
 import QueriesPage from "@/pages/queries";

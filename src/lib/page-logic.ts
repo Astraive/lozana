@@ -42,21 +42,22 @@ export function resolveQueryError(error: unknown): QueryErrorDisplay | null {
       messages: diagnostics.length
         ? diagnostics.map((d) => d.message)
         : [error.message || "LQL compilation failed"],
-      ...(diagnostics.length > 0 ? { diagnostics } : {}),
+      diagnostics,
     };
   }
 
   if (error instanceof Error && error.message) {
-    return { title: "Query failed", messages: [error.message] };
+    return { title: "Query failed", messages: [error.message], diagnostics: [] };
   }
 
   if (typeof error === "string" && error) {
-    return { title: "Query failed", messages: [error] };
+    return { title: "Query failed", messages: [error], diagnostics: [] };
   }
 
   return {
     title: "Query failed",
     messages: ["The query could not be executed. Check the connection and retry."],
+    diagnostics: [],
   };
 }
 

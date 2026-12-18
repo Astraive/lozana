@@ -42,6 +42,18 @@ export interface LqlQueryValue {
   value: unknown;
 }
 
+export interface LqlCheckResult {
+  ok: boolean;
+  diagnostics: LqlDiagnostic[];
+}
+
+export interface CheckLqlOptions {
+  parameters?: Record<string, LqlQueryValue>;
+  limit?: number;
+  connection?: string;
+  signal?: AbortSignal;
+}
+
 function normalizeLimit(value: number, fallback = 100): number {
   return Math.min(Math.max(1, value || fallback), 10_000);
 }
@@ -84,6 +96,28 @@ export async function queryLqlEvents(
     }
     throw error;
   }
+}
+
+export async function checkLqlQuery(
+  query: string,
+  options: CheckLqlOptions = {},
+): Promise<LqlCheckResult> {
+  const { parameters = {}, limit = 1000, connection, signal } = options;
+  const body: Record<string, unknown> = {
+    query,
+    parameters,
+    limit: normalizeLimit(limit, 1000),
+  };
+  if (connection) body.connection = connection;
+  const result = await postJSON<{ ok?: boolean; diagnostics?: LqlDiagnostic[] }>(
+    "/lql/check",
+    body,
+    signal ? { signal } : undefined,
+  );
+  return {
+    ok: Boolean(result.ok),
+    diagnostics: Array.isArray(result.diagnostics) ? result.diagnostics : [],
+  };
 }
 
 export async function listDatabaseConnections(signal?: AbortSignal): Promise<DatabaseConnectionSummary[]> {

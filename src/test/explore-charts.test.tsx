@@ -33,6 +33,7 @@ vi.mock("@monaco-editor/react", () => ({
 
 vi.mock("@/lib/api/events", () => ({
   listDatabaseConnections: vi.fn().mockResolvedValue([]),
+  checkLqlQuery: vi.fn().mockResolvedValue({ ok: true, diagnostics: [] }),
 }));
 
 vi.mock("@/lib/hooks", () => ({

@@ -74,6 +74,45 @@ export function computeLeadingTrimByteOffset(
 }
 
 /**
+ * Convert a UTF-8 byte offset in `source` to a UTF-16 code-unit index usable by
+ * JavaScript strings and Monaco Editor. Out-of-bounds offsets are clamped to
+ * `[0, source.length]`, and offsets landing mid-character snap to the start of
+ * that character.
+ */
+export function utf8ByteOffsetToUtf16Offset(source: string, byteOffset: number): number {
+  if (!Number.isFinite(byteOffset) || byteOffset <= 0) {
+    return 0;
+  }
+
+  let bytes = 0;
+  let utf16Index = 0;
+
+  while (utf16Index < source.length) {
+    const codePoint = source.codePointAt(utf16Index)!;
+    const utf16Len = codePoint > 0xffff ? 2 : 1;
+    const utf8Len =
+      codePoint <= 0x7f
+        ? 1
+        : codePoint <= 0x7ff
+          ? 2
+          : codePoint <= 0xffff
+            ? 3
+            : 4;
+
+    if (bytes + utf8Len > byteOffset) {
+      return utf16Index;
+    }
+    bytes += utf8Len;
+    utf16Index += utf16Len;
+    if (bytes === byteOffset) {
+      return utf16Index;
+    }
+  }
+
+  return source.length;
+}
+
+/**
  * Convert a 0-based UTF-8 byte offset in `source` (as emitted by the Rust LQL
  * lexer/analyzer) to a 1-based Monaco line number and 1-based UTF-16 code-unit
  * column. Mid-character byte offsets clamp to the start of the enclosing code
@@ -137,6 +176,45 @@ export function spanToMonacoRange(
   };
 }
 
+function ensureVisibleRange(range: LqlMonacoRange): LqlMonacoRange {
+  if (
+    range.startLineNumber === range.endLineNumber &&
+    range.endColumn <= range.startColumn
+  ) {
+    return {
+      ...range,
+      endColumn: range.startColumn + 1,
+    };
+  }
+  return range;
+}
+
+/**
+ * Convert a half-open UTF-8 byte span `[start, end)` from the LQL compiler into
+ * a 1-based UTF-16 Monaco range. Ensures non-empty width of at least 1 column
+ * when the compiler reports a zero-width span so squiggles remain visible.
+ */
+export function utf8SpanToMonacoRange(
+  source: string,
+  span: LqlSpan,
+  byteOffsetDelta = 0
+): LqlMonacoRange {
+  return ensureVisibleRange(spanToMonacoRange(source, span, byteOffsetDelta));
+}
+
+/** Format a diagnostic span as a compact `"Ln X, Col Y"` badge label. */
+export function formatDiagnosticLocation(
+  source: string,
+  span?: LqlSpan | null,
+  byteOffsetDelta = 0
+): string | null {
+  if (!isValidSpan(span)) {
+    return null;
+  }
+  const range = spanToMonacoRange(source, span, byteOffsetDelta);
+  return `Ln ${range.startLineNumber}, Col ${range.startColumn}`;
+}
+
 /**
  * Convert a Rust UTF-8 byte span into a Monaco 1-based UTF-16 range.
  * Ensures the range is non-empty when possible so Monaco renders a visible squiggle.
@@ -183,25 +261,15 @@ function resolveSeverity(
 ): number {
   switch ((severity ?? "").toLowerCase()) {
     case "warning":
+    case "warn":
       return severityEnum.Warning;
     case "info":
       return severityEnum.Info;
+    case "hint":
+      return severityEnum.Hint ?? severityEnum.Info;
     default:
       return severityEnum.Error;
   }
-}
-
-function ensureVisibleRange(range: LqlMonacoRange): LqlMonacoRange {
-  if (
-    range.startLineNumber === range.endLineNumber &&
-    range.endColumn <= range.startColumn
-  ) {
-    return {
-      ...range,
-      endColumn: range.startColumn + 1,
-    };
-  }
-  return range;
 }
 
 /**

@@ -17,6 +17,7 @@ vi.mock("sonner", () => ({
 
 vi.mock("@/lib/api/events", () => ({
   listDatabaseConnections: () => Promise.resolve([]),
+  checkLqlQuery: () => Promise.resolve({ ok: true, diagnostics: [] }),
 }));
 
 vi.mock("@/lib/hooks", () => ({
