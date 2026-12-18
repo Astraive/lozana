@@ -3,6 +3,8 @@ import { useShallow } from "zustand/react/shallow";
 import { useDashboardStore } from "@/stores/dashboard.store";
 import { queryLqlEvents } from "@/lib/api/events";
 import { Input } from "@/components/ui/input";
+import { FormField } from "@/components/ui/form-field";
+import { Select } from "@/components/ui/select";
 import { AlertTriangle, Filter } from "lucide-react";
 import type { DashboardVariable } from "@/types/dashboard";
 import { resolveVariableValue } from "@/lib/dashboard/variable-value";
@@ -14,12 +16,13 @@ import {
 const TEXTBOX_DEBOUNCE_MS = 250;
 
 interface TextboxVariableInputProps {
+  id?: string;
   ariaLabel: string;
   value: string;
   onCommit: (value: string) => void;
 }
 
-function TextboxVariableInput({ ariaLabel, value, onCommit }: TextboxVariableInputProps) {
+function TextboxVariableInput({ id, ariaLabel, value, onCommit }: TextboxVariableInputProps) {
   const [prevValue, setPrevValue] = useState(value);
   const [draft, setDraft] = useState(value);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -70,6 +73,7 @@ function TextboxVariableInput({ ariaLabel, value, onCommit }: TextboxVariableInp
 
   return (
     <Input
+      id={id}
       aria-label={ariaLabel}
       value={draft}
       onChange={(e) => handleChange(e.target.value)}
@@ -142,42 +146,52 @@ export function VariableBar({ variables }: VariableBarProps) {
         const labelText = v.label || v.name;
 
         return (
-          <div key={v.id || v.name} className="flex items-center gap-1.5 text-xs">
-            <span className="font-medium text-foreground/80">{labelText}:</span>
+          <FormField
+            key={v.id || v.name}
+            label={`${labelText}:`}
+            inline
+            className="flex items-center gap-1.5 text-xs"
+            labelClassName="font-medium text-foreground/80"
+          >
+            {({ id }) => (
+              <>
+                {queryError && (
+                  <span
+                    role="alert"
+                    title={`Failed to load options for "${v.name}": ${queryError}`}
+                    className="inline-flex items-center gap-1 text-[10px] text-destructive"
+                  >
+                    <AlertTriangle className="h-3 w-3" aria-hidden="true" />
+                    <span>options unavailable</span>
+                  </span>
+                )}
 
-            {queryError && (
-              <span
-                role="alert"
-                title={`Failed to load options for "${v.name}": ${queryError}`}
-                className="inline-flex items-center gap-1 text-[10px] text-destructive"
-              >
-                <AlertTriangle className="h-3 w-3" aria-hidden="true" />
-                <span>options unavailable</span>
-              </span>
+                {v.type === "textbox" ? (
+                  <TextboxVariableInput
+                    id={id}
+                    ariaLabel={labelText}
+                    value={currentValue}
+                    onCommit={(nextValue) => setVariableValue(v.name, nextValue)}
+                  />
+                ) : (
+                  <Select
+                    id={id}
+                    aria-label={labelText}
+                    value={currentValue}
+                    onChange={(e) => setVariableValue(v.name, e.target.value)}
+                    className="h-7 rounded-md bg-background border border-input px-2 text-xs font-mono"
+                  >
+                    {v.includeAll && <option value="all">all</option>}
+                    {options.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </Select>
+                )}
+              </>
             )}
-
-            {v.type === "textbox" ? (
-              <TextboxVariableInput
-                ariaLabel={labelText}
-                value={currentValue}
-                onCommit={(nextValue) => setVariableValue(v.name, nextValue)}
-              />
-            ) : (
-              <select
-                aria-label={labelText}
-                value={currentValue}
-                onChange={(e) => setVariableValue(v.name, e.target.value)}
-                className="h-7 rounded-md bg-background border border-input px-2 text-xs font-mono focus:ring-1 focus:ring-primary"
-              >
-                {v.includeAll && <option value="all">all</option>}
-                {options.map((opt) => (
-                  <option key={opt} value={opt}>
-                    {opt}
-                  </option>
-                ))}
-              </select>
-            )}
-          </div>
+          </FormField>
         );
       })}
     </div>
