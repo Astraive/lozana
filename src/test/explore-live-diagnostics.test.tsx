@@ -45,14 +45,22 @@ const mockMonaco = {
   KeyCode: { Enter: 3 },
 };
 
-vi.mock("@/lib/hooks", () => ({
-  useQueryEvents: (...args: unknown[]) => mockUseQueryEvents(...args),
-}));
+vi.mock("@/lib/hooks", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/hooks")>();
+  return {
+    ...actual,
+    useQueryEvents: (...args: unknown[]) => mockUseQueryEvents(...args),
+  };
+});
 
-vi.mock("@/lib/api/events", () => ({
-  listDatabaseConnections: (...args: unknown[]) => mockListDatabaseConnections(...args),
-  checkLqlQuery: (...args: unknown[]) => mockCheckLqlQuery(...args),
-}));
+vi.mock("@/lib/api/events", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api/events")>();
+  return {
+    ...actual,
+    listDatabaseConnections: (...args: unknown[]) => mockListDatabaseConnections(...args),
+    checkLqlQuery: (...args: unknown[]) => mockCheckLqlQuery(...args),
+  };
+});
 
 vi.mock("@/lib/lql/setup", () => ({
   initializeLqlMonaco: vi.fn(),

@@ -13,7 +13,7 @@ import {
   isCredentialSafeTarget,
 } from "@/lib/api/client";
 import { isAuthenticated } from "@/lib/auth/auth.client";
-import { getTopErrors, getTopServices, listDatabaseConnections, queryDatabase } from "@/lib/api/events";
+import { getTopErrors, getTopServices, listDatabaseConnections, queryDatabase, queryLqlEvents } from "@/lib/api/events";
 import { QueryObserver } from "@tanstack/react-query";
 import {
   MAX_QUERY_CACHE_ENTRIES,
@@ -194,6 +194,32 @@ describe("API Client & Scoped Routing", () => {
     const abortListener = add.mock.calls.find(([event]) => event === "abort")?.[1];
     expect(abortListener).toBeDefined();
     expect(remove).toHaveBeenCalledWith("abort", abortListener);
+  });
+
+  it("aborts postJSON and queryLqlEvents when caller AbortSignal aborts", async () => {
+    let capturedSignal: AbortSignal | undefined;
+    vi.spyOn(globalThis, "fetch").mockImplementation((_input, init) => {
+      capturedSignal = init?.signal ?? undefined;
+      return new Promise<Response>((_resolve, reject) => {
+        capturedSignal?.addEventListener(
+          "abort",
+          () => reject(new DOMException("Aborted", "AbortError")),
+          { once: true }
+        );
+      });
+    });
+
+    const postController = new AbortController();
+    const postPromise = postJSON("/lql/query", { query: "from events" }, { signal: postController.signal });
+    postController.abort();
+    await expect(postPromise).rejects.toMatchObject({ name: "AbortError" });
+    expect(capturedSignal?.aborted).toBe(true);
+
+    const lqlController = new AbortController();
+    const lqlPromise = queryLqlEvents("from events", {}, 100, undefined, lqlController.signal);
+    lqlController.abort();
+    await expect(lqlPromise).rejects.toMatchObject({ name: "AbortError" });
+    expect(capturedSignal?.aborted).toBe(true);
   });
   it.each([
     ["collector", fetchJSON],
