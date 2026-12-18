@@ -1,4 +1,12 @@
-import { lazy, Suspense, useState, useCallback, useEffect, useMemo, useRef } from "react";
+import {
+  lazy,
+  Suspense,
+  useState,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+} from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import type * as MonacoType from "monaco-editor";
 import { listDatabaseConnections } from "@/lib/api/events";
@@ -106,6 +114,21 @@ function ChartLoadingFallback() {
   );
 }
 
+const EMPTY_TIMESERIES_RESULT = {
+  data: [] as Record<string, unknown>[],
+  series: [] as { key: string; label: string; color: string }[],
+  totalSeriesCount: 0,
+  truncatedSeriesCount: 0,
+};
+const EMPTY_BAR_RESULT = {
+  data: [] as Record<string, unknown>[],
+  series: [] as { key: string; label: string; color: string }[],
+};
+const EMPTY_PIE_RESULT = {
+  data: [] as { name: string; value: number }[],
+  otherCount: 0,
+};
+
 export default function ExplorePage() {
   const [searchParams] = useSearchParams();
   const urlQuery = searchParams.get("q") ?? "";
@@ -210,8 +233,8 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
 
   const clearEditorMarkers = useCallback(() => {
     const monaco = monacoRef.current;
-    const model = editorRef.current?.getModel();
-    if (monaco && model) {
+    const model = editorRef.current?.getModel?.();
+    if (monaco?.editor?.setModelMarkers && model) {
       monaco.editor.setModelMarkers(model, LQL_MARKER_OWNER, []);
     }
   }, []);
@@ -317,8 +340,8 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   useEffect(() => {
     if (!editorReady) return;
     const monaco = monacoRef.current;
-    const model = editorRef.current?.getModel();
-    if (!monaco || !model) return;
+    const model = editorRef.current?.getModel?.();
+    if (!monaco?.editor?.setModelMarkers || !model) return;
 
     const diagnostics = queryErrorDisplay?.diagnostics;
     const modelValue = model.getValue();
@@ -443,6 +466,22 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     [handleExecute],
   );
 
+  const handleMobileAddFilterFromFacet = useCallback(
+    (field: string, operator: "=" | "!=", value: string) => {
+      handleAddFilterFromFacet(field, operator, value);
+      setFacetsOpen(false);
+    },
+    [handleAddFilterFromFacet],
+  );
+
+  const handleMobileGroupByFromFacet = useCallback(
+    (field: string) => {
+      handleGroupByFromFacet(field);
+      setFacetsOpen(false);
+    },
+    [handleGroupByFromFacet],
+  );
+
   const handleRemoveQueryChip = useCallback(
     (stageIndex: number) => {
       const baseQuery =
@@ -515,6 +554,11 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     [navigate],
   );
 
+  const selectedEventId = useMemo(
+    () => (selectedEvent ? String(selectedEvent.event_id || "") : undefined),
+    [selectedEvent],
+  );
+
   const handleReconstructCortex = useCallback(
     (id: string) => {
       navigate(`/incidents?incident_id=${encodeURIComponent(id)}`);
@@ -532,10 +576,12 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
 
   const handleCloseTab = useCallback(
     (tabId: string) => {
-      editorHandleRef.current?.flushDraft();
+      if (tabId !== activeTabId) {
+        editorHandleRef.current?.flushDraft();
+      }
       closeTab(tabId);
     },
-    [closeTab],
+    [activeTabId, closeTab],
   );
 
   const handleAddTab = useCallback(() => {
@@ -578,38 +624,41 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     ? activeView
     : "table";
 
-  // Build chart data lazily only when the corresponding view is active
-  const timeSeriesResult = useMemo(() => {
-    if (effectiveView !== "timeseries") {
-      return { data: [], series: [], totalSeriesCount: 0, truncatedSeriesCount: 0 };
-    }
-    return buildExploreTimeSeriesData(rows, {
-      xField: chartConfig.timeseries.xField,
-      yFields: chartConfig.timeseries.yFields,
-      seriesField: chartConfig.timeseries.seriesField || undefined,
-    });
-  }, [effectiveView, rows, chartConfig.timeseries]);
+  // Convert row data to chart-friendly format only when the corresponding view is active
+  const timeSeriesResult = useMemo(
+    () =>
+      effectiveView === "timeseries"
+        ? buildExploreTimeSeriesData(rows, {
+            xField: chartConfig.timeseries.xField,
+            yFields: chartConfig.timeseries.yFields,
+            seriesField: chartConfig.timeseries.seriesField || undefined,
+          })
+        : EMPTY_TIMESERIES_RESULT,
+    [effectiveView, rows, chartConfig.timeseries]
+  );
 
-  const barResult = useMemo(() => {
-    if (effectiveView !== "bar") {
-      return { data: [], series: [] };
-    }
-    return buildExploreBarData(rows, {
-      xField: chartConfig.bar.xField,
-      yFields: chartConfig.bar.yFields,
-    });
-  }, [effectiveView, rows, chartConfig.bar]);
+  const barResult = useMemo(
+    () =>
+      effectiveView === "bar"
+        ? buildExploreBarData(rows, {
+            xField: chartConfig.bar.xField,
+            yFields: chartConfig.bar.yFields,
+          })
+        : EMPTY_BAR_RESULT,
+    [effectiveView, rows, chartConfig.bar]
+  );
 
-  const pieResult = useMemo(() => {
-    if (effectiveView !== "pie") {
-      return { data: [], otherCount: 0 };
-    }
-    return buildExplorePieData(rows, {
-      categoryField: chartConfig.pie.categoryField,
-      valueField: chartConfig.pie.valueField,
-      topN: chartConfig.pie.topN,
-    });
-  }, [effectiveView, rows, chartConfig.pie]);
+  const pieResult = useMemo(
+    () =>
+      effectiveView === "pie"
+        ? buildExplorePieData(rows, {
+            categoryField: chartConfig.pie.categoryField,
+            valueField: chartConfig.pie.valueField,
+            topN: chartConfig.pie.topN,
+          })
+        : EMPTY_PIE_RESULT,
+    [effectiveView, rows, chartConfig.pie]
+  );
 
   const exportTooltip = isError
     ? "Export unavailable while query has errors"
@@ -686,7 +735,9 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
             variant="outline"
             size="sm"
             onClick={() => {
-              editorHandleRef.current?.flushDraft();
+              if (!isVisualMode) {
+                editorHandleRef.current?.flushDraft();
+              }
               setIsVisualMode((prev) => {
                 const next = !prev;
                 if (next) setEditorReady(false);
@@ -1023,7 +1074,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                       onViewTrace={handleViewTrace}
                       onFilterByValue={handleAddFilterFromFacet}
                       onGroupBy={handleGroupByFromFacet}
-                      selectedEventId={selectedEvent ? String(selectedEvent.event_id || "") : undefined}
+                      selectedEventId={selectedEventId}
                       selectedEventKey={selectedEventKey}
                       selectedForDiff={diffEvents}
                       onToggleDiffSelect={toggleDiffEvent}
@@ -1138,14 +1189,8 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
         <SheetContent side="left" className="w-[85vw] max-w-xs p-0 pt-10 flex flex-col">
           <FacetSidebar
             events={rows}
-            onAddFilter={(field, op, value) => {
-              handleAddFilterFromFacet(field, op, value);
-              setFacetsOpen(false);
-            }}
-            onGroupBy={(field) => {
-              handleGroupByFromFacet(field);
-              setFacetsOpen(false);
-            }}
+            onAddFilter={handleMobileAddFilterFromFacet}
+            onGroupBy={handleMobileGroupByFromFacet}
             isLoading={isLoading}
             isError={isError}
             errorMessage={errorMessage}
