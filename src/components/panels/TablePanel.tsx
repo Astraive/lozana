@@ -93,7 +93,7 @@ function TablePanelContent({
         <div className="flex items-center justify-between gap-2 pb-2 mb-1 border-b border-border/50 flex-shrink-0">
           <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
             {isTruncated && (
-              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/10 border border-amber-500/30 text-amber-400">
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-status-warning-surface border border-status-warning-border text-status-warning">
                 <AlertTriangle className="h-3 w-3 shrink-0" />
                 Showing first {rows.length.toLocaleString()} rows (more on server)
               </span>
@@ -174,10 +174,14 @@ function TablePanelContent({
                     <TableCell key={col} className="py-1.5 px-2 font-mono text-[11px] truncate max-w-[150px]">
                       {col === "level" ? (
                         <Badge
-                          variant="outline"
+                          variant={
+                            String(val) === "error" || String(val) === "fatal"
+                              ? "error"
+                              : "outline"
+                          }
                           className={`text-[9px] uppercase px-1 py-0 ${
                             String(val) === "error" || String(val) === "fatal"
-                              ? "text-red-400 border-red-500/30"
+                              ? ""
                               : "text-muted-foreground"
                           }`}
                         >

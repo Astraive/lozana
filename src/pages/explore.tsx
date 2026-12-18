@@ -834,13 +834,13 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                     )}
                     {durationMs !== undefined && (
                       <div className="flex items-center gap-1 font-mono">
-                        <Zap aria-hidden="true" className="h-3.5 w-3.5 text-warning" />
+                        <Zap aria-hidden="true" className="h-3.5 w-3.5 text-status-warning" />
                         <span>{durationMs}ms</span>
                       </div>
                     )}
                     <span className="font-mono tabular-nums">{rows.length.toLocaleString()} rows</span>
                     {hasMore && (
-                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-amber-400 text-[10px] font-medium">
+                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-status-warning-surface border border-status-warning-border text-status-warning text-[10px] font-medium">
                         <AlertTriangle aria-hidden="true" className="h-2.5 w-2.5" />
                         Truncated
                       </span>
@@ -868,7 +868,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
         <div
           role="status"
           aria-live="polite"
-          className="flex items-center justify-between gap-3 px-3.5 py-2 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-400 text-xs flex-shrink-0"
+          className="flex items-center justify-between gap-3 px-3.5 py-2 rounded-lg bg-status-warning-surface border border-status-warning-border text-status-warning text-xs flex-shrink-0"
         >
           <div className="flex items-center gap-2">
             <AlertTriangle className="h-4 w-4 shrink-0" />
@@ -882,7 +882,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
               size="sm"
               onClick={() => void queryResult.fetchNextPage()}
               disabled={queryResult.isFetchingNextPage}
-              className="h-7 text-xs border-amber-500/40 bg-transparent text-amber-300 hover:bg-amber-500/15 hover:text-amber-200 shrink-0"
+              className="h-7 text-xs border-status-warning-border bg-transparent text-status-warning hover:bg-status-warning-surface shrink-0"
             >
               {queryResult.isFetchingNextPage
                 ? "Loading..."
@@ -926,8 +926,8 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                     onClick={() => handleRemoveQueryChip(chip.stageIndex)}
                     className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded border text-[11px] font-mono transition-colors ${
                       chip.kind === "group"
-                        ? "bg-amber-500/15 border-amber-500/40 text-amber-700 dark:text-amber-200 hover:border-amber-400"
-                        : "bg-primary/15 border-primary/40 text-foreground dark:text-violet-200 hover:border-primary/80"
+                        ? "bg-status-warning-surface border-status-warning-border text-status-warning hover:opacity-90"
+                        : "bg-status-accent-surface border-status-accent-border text-status-accent hover:opacity-90"
                     }`}
                   >
                     <span className="truncate max-w-[260px]">{chip.label}</span>

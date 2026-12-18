@@ -587,25 +587,30 @@ export function EventDataGrid({
 
     if (col === "level") {
       const level = String(val).toLowerCase();
-      let colorClass = "bg-muted text-muted-foreground";
-      if (level === "error" || level === "fatal") colorClass = "bg-red-500/15 text-red-400 border-red-500/30";
-      else if (level === "warn") colorClass = "bg-amber-500/15 text-amber-400 border-amber-500/30";
-      else if (level === "info") colorClass = "bg-blue-500/15 text-blue-400 border-blue-500/30";
-      else if (level === "debug") colorClass = "bg-purple-500/15 text-purple-400 border-purple-500/30";
+      const variant =
+        level === "error" || level === "fatal"
+          ? "error"
+          : level === "warn"
+          ? "warning"
+          : level === "info"
+          ? "info"
+          : level === "debug"
+          ? "accent"
+          : "secondary";
 
       return wrapFilterableCell(
         col,
         String(val),
-        <Badge variant="outline" className={`font-mono text-[10px] uppercase px-1.5 py-0 ${colorClass}`}>
+        <Badge variant={variant} className="font-mono text-[10px] uppercase px-1.5 py-0">
           {level}
         </Badge>,
       );
     }
 
     if ((col === "duration_ms" || col.endsWith("_duration_ms")) && typeof val === "number") {
-      let colorClass = "text-emerald-400";
-      if (val >= 1000) colorClass = "text-red-400 font-semibold";
-      else if (val >= 300) colorClass = "text-amber-400";
+      let colorClass = "text-status-success";
+      if (val >= 1000) colorClass = "text-status-error font-semibold";
+      else if (val >= 300) colorClass = "text-status-warning";
 
       const formatted =
         val < 10 ? val.toFixed(2) : Number.isInteger(val) ? val.toFixed(0) : val.toFixed(1);
@@ -622,15 +627,19 @@ export function EventDataGrid({
     if (col === "status_code" || col === "http.status_code" || col === "http_status") {
       const code = Number(val);
       if (isNaN(code) || code === 0) return <span className="text-muted-foreground/40">—</span>;
-      let badgeClass = "bg-emerald-500/15 text-emerald-400 border-emerald-500/30";
-      if (code >= 500) badgeClass = "bg-red-500/15 text-red-400 border-red-500/30";
-      else if (code >= 400) badgeClass = "bg-amber-500/15 text-amber-400 border-amber-500/30";
-      else if (code >= 300) badgeClass = "bg-blue-500/15 text-blue-400 border-blue-500/30";
+      const variant =
+        code >= 500
+          ? "error"
+          : code >= 400
+          ? "warning"
+          : code >= 300
+          ? "info"
+          : "success";
 
       return wrapFilterableCell(
         col,
         String(code),
-        <Badge variant="outline" className={`font-mono text-[10px] px-1.5 py-0 ${badgeClass}`}>
+        <Badge variant={variant} className="font-mono text-[10px] px-1.5 py-0">
           {code}
         </Badge>,
       );
@@ -698,7 +707,7 @@ export function EventDataGrid({
             Data Grid ({events.length} rows)
           </span>
           {selectedForDiff.length > 0 && (
-            <Badge variant="secondary" className="text-xs gap-1 bg-purple-500/15 text-purple-400 border border-purple-500/30">
+            <Badge variant="accent" className="text-xs gap-1">
               <Split className="h-3 w-3" />
               {selectedForDiff.length} selected for Diff
             </Badge>
@@ -911,7 +920,7 @@ export function EventDataGrid({
                                       e.stopPropagation();
                                       onFilterByValue(col, "=", filterValue);
                                     }}
-                                    className="h-4 w-4 rounded bg-background/90 border border-border hover:border-emerald-500/50 hover:bg-emerald-500/15 text-emerald-400 flex items-center justify-center transition-colors"
+                                    className="h-4 w-4 rounded bg-background/90 border border-border hover:border-status-success-border hover:bg-status-success-surface text-status-success flex items-center justify-center transition-colors"
                                   >
                                     <Plus className="h-2.5 w-2.5" />
                                   </button>
@@ -923,7 +932,7 @@ export function EventDataGrid({
                                       e.stopPropagation();
                                       onFilterByValue(col, "!=", filterValue);
                                     }}
-                                    className="h-4 w-4 rounded bg-background/90 border border-border hover:border-rose-500/50 hover:bg-rose-500/15 text-rose-400 flex items-center justify-center transition-colors"
+                                    className="h-4 w-4 rounded bg-background/90 border border-border hover:border-status-error-border hover:bg-status-error-surface text-status-error flex items-center justify-center transition-colors"
                                   >
                                     <Minus className="h-2.5 w-2.5" />
                                   </button>

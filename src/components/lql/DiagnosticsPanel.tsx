@@ -29,38 +29,38 @@ export function DiagnosticsPanel({
     <section
       role="alert"
       aria-label={errorDisplay.title}
-      className="rounded-lg bg-red-500/10 border border-red-500/30 overflow-hidden flex-shrink-0"
+      className="rounded-lg bg-status-error-surface border border-status-error-border overflow-hidden flex-shrink-0"
     >
-      <div className="px-3.5 py-2 border-b border-red-500/20 flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 text-xs font-medium text-red-400">
-          <AlertTriangle className="h-3.5 w-3.5 text-red-400 shrink-0" />
+      <div className="px-3.5 py-2 border-b border-status-error-border/50 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 text-xs font-medium text-status-error">
+          <AlertTriangle className="h-3.5 w-3.5 text-status-error shrink-0" />
           <span>
             {errorDisplay.title}
             {diagnostics.length > 0 ? ` (${diagnostics.length})` : ""}
           </span>
         </div>
         {hasJumpableDiagnostic && (
-          <span className="text-[11px] text-red-300/70">Jump to error</span>
+          <span className="text-[11px] text-muted-foreground">Jump to error</span>
         )}
       </div>
 
       {resolvedItems.length > 0 ? (
-        <div className="divide-y divide-red-500/15 max-h-40 overflow-y-auto">
+        <div className="divide-y divide-status-error-border/30 max-h-40 overflow-y-auto">
           {resolvedItems.map(({ diagnostic, range }, index) => {
             const key = `${diagnostic.code ?? "diag"}-${index}`;
             const content = (
               <>
                 {diagnostic.code && (
-                  <span className="px-1.5 py-0.5 rounded bg-red-500/20 text-red-300 border border-red-500/30 text-[11px] font-semibold shrink-0">
+                  <span className="px-1.5 py-0.5 rounded bg-status-error-surface text-status-error border border-status-error-border text-[11px] font-semibold shrink-0">
                     {diagnostic.code}
                   </span>
                 )}
                 {range && (
-                  <span className="text-violet-400 underline decoration-violet-400/40 underline-offset-2 shrink-0">
+                  <span className="text-status-accent underline decoration-status-accent/40 underline-offset-2 shrink-0">
                     Ln {range.startLineNumber}, Col {range.startColumn}
                   </span>
                 )}
-                <span className="text-red-200/90 break-words">
+                <span className="text-foreground break-words">
                   {diagnostic.message}
                 </span>
               </>
@@ -72,7 +72,7 @@ export function DiagnosticsPanel({
                   key={key}
                   type="button"
                   onClick={() => onJumpToRange(range)}
-                  className="w-full text-left px-3.5 py-2 flex items-center gap-2.5 font-mono text-xs hover:bg-red-500/10 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-red-400"
+                  className="w-full text-left px-3.5 py-2 flex items-center gap-2.5 font-mono text-xs hover:bg-status-error-surface/80 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-status-error"
                 >
                   {content}
                 </button>
@@ -92,7 +92,7 @@ export function DiagnosticsPanel({
       ) : (
         <div className="px-3.5 py-2 space-y-1">
           {errorDisplay.messages.map((message, index) => (
-            <p key={index} className="font-mono text-xs text-red-300">
+            <p key={index} className="font-mono text-xs text-status-error">
               {message}
             </p>
           ))}
