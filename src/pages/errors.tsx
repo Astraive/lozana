@@ -10,6 +10,7 @@ import {
 import { useAppStore } from "@/stores/app.store";
 import { errorMessage } from "@/lib/page-logic";
 import { writeTextWithFeedback } from "@/lib/clipboard";
+import { StatusBanner } from "@/components/ui/status-banner";
 import {
   buildSparklineMap,
   buildTrendTimestampBounds,
@@ -302,7 +303,7 @@ export default function ErrorsPage() {
       {/* 1. Page Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4">
         <div className="flex items-start gap-3">
-          <div className="h-9 w-9 rounded-lg bg-red-500/10 border border-red-500/25 flex items-center justify-center text-red-400 shrink-0 mt-0.5">
+          <div className="h-9 w-9 rounded-lg bg-status-error-surface border border-status-error-border flex items-center justify-center text-status-error shrink-0 mt-0.5">
             <Bug className="h-4 w-4" />
           </div>
           <div>
@@ -341,7 +342,7 @@ export default function ErrorsPage() {
           ) : groupsQuery.isError ? (
             <span className="text-sm font-bold font-mono text-muted-foreground">--</span>
           ) : (
-            <span className="text-sm font-bold font-mono text-red-400 tabular-nums">
+            <span className="text-sm font-bold font-mono text-status-error tabular-nums">
               {totalErrorEvents.toLocaleString()}
             </span>
           )}
@@ -362,7 +363,7 @@ export default function ErrorsPage() {
           ) : groupsQuery.isError ? (
             <span className="text-sm font-bold font-mono text-muted-foreground">--</span>
           ) : (
-            <span className="text-sm font-bold font-mono text-purple-400 tabular-nums">
+            <span className="text-sm font-bold font-mono text-status-accent tabular-nums">
               {errorGroups.length.toLocaleString()}
             </span>
           )}
@@ -383,7 +384,7 @@ export default function ErrorsPage() {
           ) : groupsQuery.isError ? (
             <span className="text-sm font-bold font-mono text-muted-foreground">--</span>
           ) : (
-            <span className="text-sm font-bold font-mono text-amber-400 tabular-nums">
+            <span className="text-sm font-bold font-mono text-status-warning tabular-nums">
               {servicesList.length.toLocaleString()}
             </span>
           )}
@@ -448,13 +449,12 @@ export default function ErrorsPage() {
               Loading error groups…
             </div>
           ) : groupsQuery.isError ? (
-            <div
-              role="alert"
-              className="mt-4 p-12 text-center text-xs border border-destructive/30 rounded-xl bg-destructive/[0.05]"
-            >
-              <p className="font-semibold text-destructive">Failed to load error groups</p>
-              <p className="mt-1 text-muted-foreground">{errorMessage(groupsQuery.error)}</p>
-            </div>
+            <StatusBanner
+              variant="error"
+              className="mt-4 p-12 text-center rounded-xl"
+              title="Failed to load error groups"
+              description={errorMessage(groupsQuery.error)}
+            />
           ) : filteredGroups.length === 0 ? (
             <div className="mt-4 p-12 text-center text-xs text-muted-foreground border border-dashed border-border rounded-xl bg-card/40">
               {search.trim().length > 0
