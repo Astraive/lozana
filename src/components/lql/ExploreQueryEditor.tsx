@@ -4,17 +4,29 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useMemo,
   useRef,
+  useState,
 } from "react";
 import type { OnMount } from "@monaco-editor/react";
 import type * as MonacoType from "monaco-editor";
 import { LqlCodeEditor } from "@/components/lql/LqlCodeEditor";
+import type { LqlDiagnostic } from "@/lib/api/events";
+import {
+  LQL_MARKER_OWNER,
+  computeLeadingTrimByteOffset,
+  diagnosticsToMonacoMarkers,
+  mergeDiagnostics,
+  resolveDiagnostics,
+  type ResolvedLqlDiagnostic,
+} from "@/lib/lql/diagnostics";
+import { validateLqlWithWasm } from "@/lib/lql/wasm-validator";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { LiveStatus } from "@/components/ui/live-status";
 import type { ExploreResultStatus } from "@/lib/explore-state";
-import { AlertTriangle, AlignLeft, Play, RefreshCw, Square, Zap } from "lucide-react";
+import { AlertCircle, AlertTriangle, AlignLeft, Play, RefreshCw, Square, Zap } from "lucide-react";
 
 export interface ExploreQueryEditorHandle {
   getDraft: () => string;
@@ -34,6 +46,9 @@ interface ExploreQueryEditorProps {
   onEditorMount?: OnMount;
   onDraftEdit?: () => void;
   getCustomAttributes?: () => string[];
+  serverDiagnostics?: LqlDiagnostic[];
+  submittedQuery?: string;
+  markersClearedByEdit?: boolean;
   isLoading: boolean;
   isFetching?: boolean;
   status?: ExploreResultStatus;
@@ -43,6 +58,11 @@ interface ExploreQueryEditorProps {
 }
 
 const DEFAULT_DEBOUNCE_MS = 750;
+const WASM_VALIDATE_DEBOUNCE_MS = 200;
+const EMPTY_DIAGNOSTICS: LqlDiagnostic[] = [];
+const EXPLORE_EDITOR_OPTIONS: MonacoType.editor.IStandaloneEditorConstructionOptions = {
+  fixedOverflowWidgets: true,
+};
 
 export const ExploreQueryEditor = memo(
   forwardRef<ExploreQueryEditorHandle, ExploreQueryEditorProps>(function ExploreQueryEditor(
@@ -58,6 +78,9 @@ export const ExploreQueryEditor = memo(
       onEditorMount,
       onDraftEdit,
       getCustomAttributes,
+      serverDiagnostics,
+      submittedQuery,
+      markersClearedByEdit = false,
       isLoading,
       isFetching,
       status,
@@ -69,14 +92,29 @@ export const ExploreQueryEditor = memo(
   ) {
     const isRunning = isFetching ?? isLoading;
     const editorRef = useRef<MonacoType.editor.IStandaloneCodeEditor | null>(null);
+    const monacoRef = useRef<typeof MonacoType | null>(null);
     const draftRef = useRef<string>(storeQuery);
     const lastPersistedRef = useRef<string>(storeQuery);
     const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+    const wasmTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+    const wasmRequestIdRef = useRef(0);
     const onPersistRef = useRef(onPersistDraft);
     const onExecuteRef = useRef(onExecute);
     const onEditorMountRef = useRef(onEditorMount);
     const onDraftEditRef = useRef(onDraftEdit);
     const blurDisposableRef = useRef<MonacoType.IDisposable | null>(null);
+
+    const [editorReady, setEditorReady] = useState(false);
+    const [wasmState, setWasmState] = useState<{
+      tabId: string;
+      query: string;
+      diagnostics: LqlDiagnostic[];
+    }>({
+      tabId,
+      query: storeQuery,
+      diagnostics: EMPTY_DIAGNOSTICS,
+    });
+    const [activeDiagnosticIndex, setActiveDiagnosticIndex] = useState(0);
 
     onPersistRef.current = onPersistDraft;
     onExecuteRef.current = onExecute;
@@ -89,6 +127,41 @@ export const ExploreQueryEditor = memo(
         debounceTimerRef.current = undefined;
       }
     }, []);
+
+    const clearWasmTimer = useCallback(() => {
+      if (wasmTimerRef.current !== undefined) {
+        clearTimeout(wasmTimerRef.current);
+        wasmTimerRef.current = undefined;
+      }
+      wasmRequestIdRef.current += 1;
+    }, []);
+
+    const scheduleWasmValidation = useCallback(
+      (targetTabId: string, query: string) => {
+        clearWasmTimer();
+        const requestId = wasmRequestIdRef.current;
+        if (!query.trim()) {
+          wasmTimerRef.current = setTimeout(() => {
+            wasmTimerRef.current = undefined;
+            if (requestId !== wasmRequestIdRef.current) return;
+            setWasmState({ tabId: targetTabId, query, diagnostics: EMPTY_DIAGNOSTICS });
+          }, 0);
+          return;
+        }
+        wasmTimerRef.current = setTimeout(() => {
+          wasmTimerRef.current = undefined;
+          void validateLqlWithWasm(query).then((result) => {
+            if (requestId !== wasmRequestIdRef.current) return;
+            setWasmState({
+              tabId: targetTabId,
+              query,
+              diagnostics: result ?? EMPTY_DIAGNOSTICS,
+            });
+          });
+        }, WASM_VALIDATE_DEBOUNCE_MS);
+      },
+      [clearWasmTimer],
+    );
 
     const flushDraft = useCallback(() => {
       clearDebounce();
@@ -113,8 +186,9 @@ export const ExploreQueryEditor = memo(
         ) {
           editor.setValue(nextQuery);
         }
+        scheduleWasmValidation(tabId, nextQuery);
       },
-      [clearDebounce],
+      [clearDebounce, scheduleWasmValidation, tabId],
     );
 
     useImperativeHandle(
@@ -140,7 +214,11 @@ export const ExploreQueryEditor = memo(
       ) {
         editor.setValue(storeQuery);
       }
-    }, [tabId, storeQuery, clearDebounce]);
+      scheduleWasmValidation(tabId, storeQuery);
+      return () => {
+        clearWasmTimer();
+      };
+    }, [tabId, storeQuery, clearDebounce, scheduleWasmValidation, clearWasmTimer]);
 
     // Flush unsaved draft on page unload and unmount to preserve tab recovery
     useEffect(() => {
@@ -154,14 +232,16 @@ export const ExploreQueryEditor = memo(
         window.removeEventListener("pagehide", handleUnload);
         blurDisposableRef.current?.dispose();
         blurDisposableRef.current = null;
+        clearWasmTimer();
         flushDraft();
       };
-    }, [flushDraft]);
+    }, [flushDraft, clearWasmTimer]);
 
     const handleChange = useCallback(
       (val: string) => {
         draftRef.current = val;
         onDraftEditRef.current?.();
+        scheduleWasmValidation(tabId, val);
         clearDebounce();
         if (debounceMs > 0) {
           debounceTimerRef.current = setTimeout(() => {
@@ -173,7 +253,7 @@ export const ExploreQueryEditor = memo(
           }, debounceMs);
         }
       },
-      [clearDebounce, debounceMs],
+      [clearDebounce, debounceMs, scheduleWasmValidation, tabId],
     );
 
     const handleRunClick = useCallback(() => {
@@ -188,6 +268,7 @@ export const ExploreQueryEditor = memo(
     const handleEditorDidMount: OnMount = useCallback(
       (editor, monaco) => {
         editorRef.current = editor;
+        monacoRef.current = monaco;
 
         if (
           typeof editor.setValue === "function" &&
@@ -204,9 +285,91 @@ export const ExploreQueryEditor = memo(
               })
             : null;
 
+        setEditorReady(true);
         onEditorMountRef.current?.(editor, monaco);
       },
       [flushDraft],
+    );
+
+    const activeWasmDiagnostics =
+      wasmState.tabId === tabId ? wasmState.diagnostics : EMPTY_DIAGNOSTICS;
+    const diagnosticSourceQuery =
+      wasmState.tabId === tabId ? wasmState.query : storeQuery;
+
+    const diagnosticsByteDelta = useMemo(() => {
+      if (!submittedQuery || diagnosticSourceQuery.trim() !== submittedQuery.trim()) {
+        return 0;
+      }
+      return computeLeadingTrimByteOffset(diagnosticSourceQuery, submittedQuery);
+    }, [diagnosticSourceQuery, submittedQuery]);
+
+    const activeServerDiagnostics = useMemo(() => {
+      if (markersClearedByEdit || !serverDiagnostics?.length || !submittedQuery) {
+        return EMPTY_DIAGNOSTICS;
+      }
+      if (submittedQuery.trim() !== diagnosticSourceQuery.trim()) {
+        return EMPTY_DIAGNOSTICS;
+      }
+      return serverDiagnostics;
+    }, [markersClearedByEdit, serverDiagnostics, submittedQuery, diagnosticSourceQuery]);
+
+    const mergedDiagnostics = useMemo(
+      () =>
+        mergeDiagnostics(
+          diagnosticSourceQuery.trim() ? activeWasmDiagnostics : EMPTY_DIAGNOSTICS,
+          activeServerDiagnostics,
+          diagnosticsByteDelta,
+        ),
+      [diagnosticSourceQuery, activeWasmDiagnostics, activeServerDiagnostics, diagnosticsByteDelta],
+    );
+
+    const resolvedDiagnostics = useMemo(
+      () => resolveDiagnostics(diagnosticSourceQuery, mergedDiagnostics),
+      [diagnosticSourceQuery, mergedDiagnostics],
+    );
+
+    // Sync merged client WASM + server diagnostics into Monaco model markers
+    useEffect(() => {
+      if (!editorReady) return;
+      const editor = editorRef.current;
+      const monaco = monacoRef.current;
+      const model = typeof editor?.getModel === "function" ? editor.getModel() : null;
+      if (!monaco || !model || typeof monaco.editor?.setModelMarkers !== "function") return;
+
+      const markers = diagnosticsToMonacoMarkers(diagnosticSourceQuery, mergedDiagnostics, monaco);
+      monaco.editor.setModelMarkers(model, LQL_MARKER_OWNER, markers);
+
+      return () => {
+        if (typeof model.isDisposed !== "function" || !model.isDisposed()) {
+          monaco.editor.setModelMarkers(model, LQL_MARKER_OWNER, []);
+        }
+      };
+    }, [editorReady, diagnosticSourceQuery, mergedDiagnostics]);
+
+    const safeDiagnosticIndex =
+      resolvedDiagnostics.length > 0
+        ? activeDiagnosticIndex % resolvedDiagnostics.length
+        : 0;
+    const primaryDiagnostic = resolvedDiagnostics[safeDiagnosticIndex] ?? null;
+    const errorCount = resolvedDiagnostics.filter((d) => d.severity === "error").length;
+    const warningCount = resolvedDiagnostics.filter((d) => d.severity === "warning").length;
+
+    const handleJumpToDiagnostic = useCallback(
+      (target: ResolvedLqlDiagnostic) => {
+        const editor = editorRef.current;
+        if (!editor) return;
+        editor.focus();
+        editor.setPosition({
+          lineNumber: target.range.startLineNumber,
+          column: target.range.startColumn,
+        });
+        editor.setSelection(target.range);
+        editor.revealRangeInCenter(target.range);
+        if (resolvedDiagnostics.length > 1) {
+          setActiveDiagnosticIndex((prev) => (prev + 1) % resolvedDiagnostics.length);
+        }
+      },
+      [resolvedDiagnostics.length],
     );
 
     return (
@@ -219,7 +382,9 @@ export const ExploreQueryEditor = memo(
             editorClassName="h-28"
             onMount={handleEditorDidMount}
             onExecute={handleRunClick}
+            options={EXPLORE_EDITOR_OPTIONS}
             getCustomAttributes={getCustomAttributes}
+            disableDiagnostics
             renderFooter={({ tabFocusToggle }) => (
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                 <div className="flex flex-wrap items-center gap-2 min-w-0">
@@ -287,33 +452,57 @@ export const ExploreQueryEditor = memo(
                   {tabFocusToggle}
                 </div>
 
-                <LiveStatus
-                  busy={status === "loading" || isRunning}
-                  className="flex items-center gap-3 text-xs text-muted-foreground shrink-0"
-                >
-                  {status === "error" ? (
-                    <span className="font-mono text-status-error flex items-center gap-1">
-                      <AlertTriangle aria-hidden="true" className="h-3.5 w-3.5" />
-                      Query failed
-                    </span>
-                  ) : status === "loading" ? (
-                    <span className="font-mono flex items-center gap-1">
-                      <RefreshCw aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
-                      Running...
-                    </span>
-                  ) : (
-                    <>
-                      {isRunning && <span className="sr-only">Running LQL query...</span>}
-                      {durationMs !== undefined && (
-                        <div className="flex items-center gap-1 font-mono">
-                          <Zap aria-hidden="true" className="h-3.5 w-3.5 text-status-warning" />
-                          <span>{durationMs}ms</span>
-                        </div>
-                      )}
-                      <span className="font-mono">{rowCount} rows</span>
-                    </>
+                <div className="flex items-center gap-3 text-xs text-muted-foreground shrink-0">
+                  {primaryDiagnostic && (
+                    <button
+                      type="button"
+                      onClick={() => handleJumpToDiagnostic(primaryDiagnostic)}
+                      title={primaryDiagnostic.formattedMessage}
+                      data-testid="lql-diagnostic-summary"
+                      className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs font-medium transition-colors cursor-pointer ${
+                        errorCount > 0
+                          ? "bg-status-error-surface border-status-error-border text-status-error hover:opacity-90"
+                          : "bg-status-warning-surface border-status-warning-border text-status-warning hover:opacity-90"
+                      }`}
+                    >
+                      <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                      <span>
+                        {errorCount > 0
+                          ? `${errorCount} ${errorCount === 1 ? "error" : "errors"}`
+                          : `${warningCount || resolvedDiagnostics.length} ${(warningCount || resolvedDiagnostics.length) === 1 ? "warning" : "warnings"}`}
+                        {" · "}
+                        Ln {primaryDiagnostic.range.startLineNumber}, Col {primaryDiagnostic.range.startColumn}
+                      </span>
+                    </button>
                   )}
-                </LiveStatus>
+                  <LiveStatus
+                    busy={status === "loading" || isRunning}
+                    className="flex items-center gap-3 text-xs text-muted-foreground shrink-0"
+                  >
+                    {status === "error" ? (
+                      <span className="font-mono text-status-error flex items-center gap-1">
+                        <AlertTriangle aria-hidden="true" className="h-3.5 w-3.5" />
+                        Query failed
+                      </span>
+                    ) : status === "loading" ? (
+                      <span className="font-mono flex items-center gap-1">
+                        <RefreshCw aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
+                        Running...
+                      </span>
+                    ) : (
+                      <>
+                        {isRunning && <span className="sr-only">Running LQL query...</span>}
+                        {durationMs !== undefined && (
+                          <div className="flex items-center gap-1 font-mono">
+                            <Zap aria-hidden="true" className="h-3.5 w-3.5 text-status-warning" />
+                            <span>{durationMs}ms</span>
+                          </div>
+                        )}
+                        <span className="font-mono">{rowCount} rows</span>
+                      </>
+                    )}
+                  </LiveStatus>
+                </div>
               </div>
             )}
           />

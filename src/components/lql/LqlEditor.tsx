@@ -17,6 +17,7 @@ export interface LqlEditorProps {
   options?: MonacoType.editor.IStandaloneEditorConstructionOptions;
   readOnly?: boolean;
   getCustomAttributes?: () => string[];
+  disableDiagnostics?: boolean;
 }
 
 const DEFAULT_OPTIONS: MonacoType.editor.IStandaloneEditorConstructionOptions = {
@@ -52,6 +53,7 @@ export function LqlEditor({
   options,
   readOnly,
   getCustomAttributes,
+  disableDiagnostics = false,
 }: LqlEditorProps) {
   const { resolvedTheme } = useTheme();
   const monacoTheme = resolveMonacoLqlTheme(resolvedTheme);
@@ -107,7 +109,9 @@ export function LqlEditor({
       ? attachLqlCustomAttributes(editor, getCustomAttributesRef.current)
       : null;
     diagnosticsDisposableRef.current?.dispose();
-    diagnosticsDisposableRef.current = attachLqlDiagnostics(editor, monaco);
+    diagnosticsDisposableRef.current = disableDiagnostics
+      ? null
+      : attachLqlDiagnostics(editor, monaco);
     if (typeof editor?.addCommand === "function" && monaco?.KeyMod && monaco?.KeyCode) {
       editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
         onExecuteRef.current?.();

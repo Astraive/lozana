@@ -58,6 +58,7 @@ describe("Query failures are user-visible (LOZ-BUG-003)", () => {
     expect(resolveQueryError(new LqlQueryError("compile failed", 400))).toEqual({
       title: "LQL Diagnostic Errors",
       messages: ["compile failed"],
+      diagnostics: [],
     });
   });
 

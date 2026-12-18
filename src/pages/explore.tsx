@@ -1,7 +1,7 @@
 import { lazy, Suspense, useState, useCallback, useEffect, useMemo, useRef } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import type * as MonacoType from "monaco-editor";
-import { listDatabaseConnections } from "@/lib/api/events";
+import { listDatabaseConnections, type LqlDiagnostic } from "@/lib/api/events";
 import { useExploreController } from "@/lib/use-explore-controller";
 import { getExploreRowKey, type ExploreRow } from "@/lib/explore-state";
 import { isAbortError } from "@/lib/api/errors";
@@ -23,7 +23,6 @@ import {
 import {
   LQL_MARKER_OWNER,
   computeLeadingTrimByteOffset,
-  diagnosticsToMonacoMarkers,
   type LqlMonacoRange,
 } from "@/lib/lql/diagnostics";
 import {
@@ -106,6 +105,8 @@ function ChartLoadingFallback() {
   );
 }
 
+const EMPTY_DIAGNOSTICS: LqlDiagnostic[] = [];
+
 export default function ExplorePage() {
   const [searchParams] = useSearchParams();
   const urlQuery = searchParams.get("q") ?? "";
@@ -160,7 +161,6 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const editorHandleRef = useRef<ExploreQueryEditorHandle | null>(null);
   const editorRef = useRef<MonacoType.editor.IStandaloneCodeEditor | null>(null);
   const monacoRef = useRef<typeof MonacoType | null>(null);
-  const [editorReady, setEditorReady] = useState(false);
   const [markersClearedByEdit, setMarkersClearedByEdit] = useState(false);
 
   const [databaseConnections, setDatabaseConnections] = useState<{ name: string; backend: string }[]>([]);
@@ -210,8 +210,9 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
 
   const clearEditorMarkers = useCallback(() => {
     const monaco = monacoRef.current;
-    const model = editorRef.current?.getModel();
-    if (monaco && model) {
+    const editor = editorRef.current;
+    const model = typeof editor?.getModel === "function" ? editor.getModel() : null;
+    if (monaco && model && typeof monaco.editor?.setModelMarkers === "function") {
       monaco.editor.setModelMarkers(model, LQL_MARKER_OWNER, []);
     }
   }, []);
@@ -304,7 +305,6 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     (editor: MonacoType.editor.IStandaloneCodeEditor, monaco: typeof MonacoType) => {
       editorRef.current = editor;
       monacoRef.current = monaco;
-      setEditorReady(true);
     },
     [],
   );
@@ -313,66 +313,11 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     setMarkersClearedByEdit(true);
     clearEditorMarkers();
   }, [clearEditorMarkers]);
-  // Sync server LQL diagnostics to Monaco inline markers and clear stale markers
-  useEffect(() => {
-    if (!editorReady) return;
-    const monaco = monacoRef.current;
-    const model = editorRef.current?.getModel();
-    if (!monaco || !model) return;
-
-    const diagnostics = queryErrorDisplay?.diagnostics;
-    const modelValue = model.getValue();
-    if (
-      markersClearedByEdit ||
-      isFetching ||
-      !isError ||
-      !diagnostics ||
-      diagnostics.length === 0 ||
-      modelValue.trim() !== submittedQuery
-    ) {
-      monaco.editor.setModelMarkers(model, LQL_MARKER_OWNER, []);
-      return;
-    }
-
-    const byteDelta = computeLeadingTrimByteOffset(modelValue, submittedQuery);
-    const markers = diagnosticsToMonacoMarkers(
-      modelValue,
-      diagnostics,
-      monaco.MarkerSeverity,
-      byteDelta,
-    );
-    monaco.editor.setModelMarkers(model, LQL_MARKER_OWNER, markers);
-  }, [
-    editorReady,
-    markersClearedByEdit,
-    isFetching,
-    isError,
-    queryErrorDisplay,
-    submittedQuery,
-  ]);
 
   // Clear markers when switching tabs
   useEffect(() => {
     clearEditorMarkers();
   }, [activeTabId, clearEditorMarkers]);
-
-  const handleJumpToDiagnostic = useCallback((range: LqlMonacoRange) => {
-    const editor = editorRef.current;
-    if (!editor) return;
-    editor.focus();
-    editor.setSelection({
-      startLineNumber: range.startLineNumber,
-      startColumn: range.startColumn,
-      endLineNumber: range.endLineNumber,
-      endColumn: range.endColumn,
-    });
-    editor.revealRangeInCenter({
-      startLineNumber: range.startLineNumber,
-      startColumn: range.startColumn,
-      endLineNumber: range.endLineNumber,
-      endColumn: range.endColumn,
-    });
-  }, []);
 
   const selectedEventIndex = useMemo(() => {
     if (!selectedEvent) return -1;
@@ -624,6 +569,31 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
       ? computeLeadingTrimByteOffset(activeQuery, submittedQuery)
       : 0;
 
+  const serverDiagnostics = useMemo(() => {
+    if (markersClearedByEdit || isFetching || !isError) {
+      return EMPTY_DIAGNOSTICS;
+    }
+    if (!queryErrorDisplay?.diagnostics?.length) return EMPTY_DIAGNOSTICS;
+    return queryErrorDisplay.diagnostics;
+  }, [
+    markersClearedByEdit,
+    isFetching,
+    isError,
+    queryErrorDisplay,
+  ]);
+
+  const handleJumpToRange = useCallback((range: LqlMonacoRange) => {
+    const editor = editorRef.current;
+    if (!editor) return;
+    editor.focus();
+    editor.setPosition({
+      lineNumber: range.startLineNumber,
+      column: range.startColumn,
+    });
+    editor.setSelection(range);
+    editor.revealRangeInCenter(range);
+  }, []);
+
   return (
     <>
       <h1 className="sr-only">Explore</h1>
@@ -687,11 +657,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
             size="sm"
             onClick={() => {
               editorHandleRef.current?.flushDraft();
-              setIsVisualMode((prev) => {
-                const next = !prev;
-                if (next) setEditorReady(false);
-                return next;
-              });
+              setIsVisualMode((prev) => !prev);
             }}
             className={`h-7 text-xs gap-1.5 ${isVisualMode ? "bg-primary/20 text-primary border-primary/40" : ""}`}
           >
@@ -794,6 +760,9 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
           onEditorMount={handleEditorDidMount}
           onDraftEdit={handleDraftEdit}
           getCustomAttributes={getCustomAttributes}
+          serverDiagnostics={serverDiagnostics}
+          submittedQuery={submittedQuery}
+          markersClearedByEdit={markersClearedByEdit}
           isLoading={isLoading}
           isFetching={isFetching}
           status={status}
@@ -808,7 +777,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
           errorDisplay={queryErrorDisplay}
           sourceQuery={diagnosticsSourceQuery}
           byteOffsetDelta={diagnosticsByteDelta}
-          onJumpToRange={isVisualMode ? undefined : handleJumpToDiagnostic}
+          onJumpToRange={isVisualMode ? undefined : handleJumpToRange}
         />
       )}
 
