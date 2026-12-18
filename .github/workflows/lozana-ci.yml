@@ -101,33 +101,11 @@ jobs:
           cp _loza/collector/loza-collector.defaults.yaml /tmp/loza-collector.defaults.yaml
           rm -rf _loza
 
-      - name: Resolve Astraive/lql ref
-        id: lql-ref
-        env:
-          HEAD_REF: ${{ github.head_ref }}
+      - name: Install pinned LQL compiler (v0.5.1)
         run: |
-          if [ -n "$HEAD_REF" ] && git ls-remote --exit-code --heads https://github.com/Astraive/lql.git "$HEAD_REF" >/dev/null 2>&1; then
-            echo "ref=$HEAD_REF" >> "$GITHUB_OUTPUT"
-          else
-            echo "ref=main" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Checkout Astraive/lql compiler
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          repository: Astraive/lql
-          ref: ${{ steps.lql-ref.outputs.ref }}
-          path: _lql
-
-      - name: Set up Rust toolchain
-        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-
-      - name: Build LQL compiler
-        run: |
-          (cd _lql && cargo build --release --bin lql)
-          cp _lql/target/release/lql /tmp/lql
+          curl -fsSL "https://github.com/Astraive/lql/releases/download/v0.5.1/lql-linux-x64" -o /tmp/lql
+          echo "3e8eb6d42ea3cf864ca9af50dab37834ba8363e4a89253898e214746d047bd89  /tmp/lql" | sha256sum -c -
           chmod +x /tmp/lql
-          rm -rf _lql
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
