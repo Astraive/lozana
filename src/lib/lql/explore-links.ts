@@ -29,3 +29,21 @@ export function buildServiceExploreHref(
 ): string {
   return `/explore?q=${encodeURIComponent(buildServiceExploreQuery(service, options))}`;
 }
+
+/** Build the /traces deep link filtered to a specific service without an empty trace_id param. */
+export function buildServiceTracesHref(service: string): string {
+  return `/traces?service=${encodeURIComponent(service)}`;
+}
+
+/**
+ * Build the LQL query for recent trace suggestions on `/traces`, optionally
+ * scoped to a single service with safe LQL string literal escaping.
+ */
+export function buildRecentTracesQuery(service?: string, limit = 6): string {
+  const normalizedLimit = Math.min(Math.max(1, Math.trunc(limit) || 6), 100);
+  const trimmedService = (service ?? "").trim();
+  const servicePredicate = trimmedService
+    ? ` and service = ${lqlStringLiteral(trimmedService)}`
+    : "";
+  return `from events | where trace_id != ""${servicePredicate} | summarize event_count = count(), max_duration_ms = max(duration_ms) by trace_id, service | sort max_duration_ms desc | take ${normalizedLimit}`;
+}
