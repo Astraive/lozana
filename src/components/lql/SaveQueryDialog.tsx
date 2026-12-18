@@ -144,9 +144,12 @@ function SaveQueryForm({
       </div>
 
       <div className="space-y-1.5">
-        <label className="block text-xs font-medium text-muted-foreground uppercase tracking-wider">
+        <span
+          id="saved-query-lql-label"
+          className="block text-xs font-medium text-muted-foreground uppercase tracking-wider"
+        >
           LQL Query
-        </label>
+        </span>
         <div className="h-40 rounded-lg border border-border bg-background overflow-hidden focus-within:border-primary/60 focus-within:ring-1 focus-within:ring-primary/30">
           <LqlEditor
             height="100%"
@@ -154,6 +157,7 @@ function SaveQueryForm({
             value={query}
             onChange={setQuery}
             options={{
+              ariaLabel: "LQL Query",
               fontSize: 12.5,
               lineNumbersMinChars: 3,
               padding: { top: 8, bottom: 8 },

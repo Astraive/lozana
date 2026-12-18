@@ -4,6 +4,8 @@ import { formatDistanceToNow } from "date-fns";
 import { toast } from "sonner";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { IconButton } from "@/components/ui/icon-button";
+import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import { SaveQueryDialog } from "@/components/lql/SaveQueryDialog";
 import { useDashboardStore } from "@/stores/dashboard.store";
@@ -153,16 +155,23 @@ export default function QueriesPage() {
       {/* -- Search & Tag Filters ------------------------------------------ */}
       {queries.length > 0 && (
         <div className="space-y-3">
-          <div className="relative">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
-            <Input
-              aria-label="Filter saved queries"
-              value={searchFilter}
-              onChange={(e) => setSearchFilter(e.target.value)}
-              placeholder="Filter saved queries..."
-              className="h-9 text-sm bg-card pl-9"
-            />
-          </div>
+          <FormField label="Filter saved queries" srOnly className="relative">
+            {({ id }) => (
+              <>
+                <Search
+                  className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none"
+                  aria-hidden="true"
+                />
+                <Input
+                  id={id}
+                  value={searchFilter}
+                  onChange={(e) => setSearchFilter(e.target.value)}
+                  placeholder="Filter saved queries..."
+                  className="h-9 text-sm bg-card pl-9"
+                />
+              </>
+            )}
+          </FormField>
 
           {allTags.length > 0 && (
             <div
@@ -335,28 +344,26 @@ export default function QueriesPage() {
                         <LayoutGrid className="h-3.5 w-3.5" />
                         Add to Dashboard
                       </Button>
-                      <Button
-                        type="button"
+                      <IconButton
+                        label={`Edit ${item.name}`}
                         variant="ghost"
                         size="sm"
-                        aria-label={`Edit ${item.name}`}
                         title="Edit query"
                         className="h-8 w-8 p-0 text-muted-foreground hover:text-foreground"
                         onClick={() => openEditDialog(item)}
                       >
                         <Pencil className="h-3.5 w-3.5" />
-                      </Button>
-                      <Button
-                        type="button"
+                      </IconButton>
+                      <IconButton
+                        label={`Delete ${item.name}`}
                         variant="ghost"
                         size="sm"
-                        aria-label={`Delete ${item.name}`}
                         title="Delete query"
                         className="h-8 w-8 p-0 text-muted-foreground hover:text-destructive hover:bg-destructive/10"
                         onClick={() => handleDelete(item)}
                       >
                         <Trash2 className="h-3.5 w-3.5" />
-                      </Button>
+                      </IconButton>
                     </div>
                   </div>
                 </CardContent>
