@@ -20,10 +20,10 @@ import {
   type UpdateErrorGroupTriagePayload,
 } from "@/lib/api/events";
 import type { ErrorGroupTriageRecord } from "@/lib/errors/error-groups";
-import { getCollectorHealth, getCollectorVersion } from "@/lib/api/collector";
+import { getCollectorHealth, getCollectorSchema, getCollectorVersion } from "@/lib/api/collector";
 import { getIncidentsList, getServiceGraph, type ListIncidentsOptions } from "@/lib/api/cortex";
 import { isAbortError } from "@/lib/api/errors";
-import type { CortexIncidentsListResponse, ServiceGraph } from "@/types/cortex";
+import type { CollectorSchema, CortexIncidentsListResponse, ServiceGraph } from "@/types/cortex";
 import type { QueryResult, CollectorHealth, CollectorVersion } from "@/types/event";
 import { scopedQueryKey, shouldRetryQuery } from "@/lib/query-client";
 import {
@@ -338,6 +338,16 @@ export function useCollectorVersion() {
     queryKey,
     queryFn: ({ signal }) => getCollectorVersion(signal),
     staleTime: 300_000,
+  });
+}
+
+export function useCollectorSchema(connection?: string) {
+  const queryKey = useScopedQueryKey("collector", "schema", connection ?? "");
+  return useQuery<CollectorSchema>({
+    queryKey,
+    queryFn: ({ signal }) => getCollectorSchema(connection || undefined, signal),
+    staleTime: 30_000,
+    retry: (failureCount, error) => !isAbortError(error) && failureCount < 1,
   });
 }
 
