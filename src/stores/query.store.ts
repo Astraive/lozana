@@ -229,6 +229,14 @@ export const PRESET_SNIPPETS: QuerySnippet[] = [
   },
 ];
 
+export const DEFAULT_PINNED_FACETS = [
+  "service",
+  "level",
+  "environment",
+  "kind",
+  "status_code",
+];
+
 interface QueryStoreState {
   tabs: QueryTab[];
   activeTabId: string;
@@ -284,14 +292,6 @@ interface QueryStoreState {
 }
 
 const MAX_CACHED_ATTRIBUTES = 500;
-
-export const DEFAULT_PINNED_FACETS = [
-  "service",
-  "level",
-  "environment",
-  "kind",
-  "status_code",
-];
 
 const DEFAULT_TAB: QueryTab = {
   id: "tab-1",
