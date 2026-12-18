@@ -194,11 +194,13 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   // Live dry-run validation state
   const [liveCheckState, setLiveCheckState] = useState<{
     tabId: string;
+    connection: string;
     query: string;
     status: "idle" | "checking" | "valid" | "error" | "busy";
     diagnostics: LqlDiagnostic[];
   }>({
     tabId: "",
+    connection: "",
     query: "",
     status: "idle",
     diagnostics: [],
@@ -381,6 +383,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
             }
             setLiveCheckState({
               tabId,
+              connection,
               query,
               diagnostics: result.diagnostics,
               status: result.ok && result.diagnostics.length === 0 ? "valid" : "error",
@@ -394,19 +397,27 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
               return;
             }
             if (error instanceof ApiError && error.status === 503) {
-              // Keep last valid editor state when the single stdio compiler slot is busy.
+              // Keep diagnostics only when they already belong to this exact tab, connection, and query.
               const status = error.body.includes("lql_compiler_busy") ? "busy" : "idle";
-              setLiveCheckState((prev) => ({
-                tabId,
-                query,
-                diagnostics: prev.tabId === tabId ? prev.diagnostics : [],
-                status,
-              }));
+              setLiveCheckState((prev) => {
+                const matchesExactTarget =
+                  prev.tabId === tabId &&
+                  prev.connection === connection &&
+                  prev.query === query;
+                return {
+                  tabId,
+                  connection,
+                  query,
+                  diagnostics: matchesExactTarget ? prev.diagnostics : [],
+                  status,
+                };
+              });
               return;
             }
             // Never fabricate client-side diagnostics on transport errors.
             setLiveCheckState({
               tabId,
+              connection,
               query,
               diagnostics: [],
               status: "idle",
@@ -448,9 +459,34 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
       clearEditorMarkers();
       if (!draft.trim()) {
         setLiveCheckState((prev) =>
-          prev.tabId === activeTabId && prev.query === "" && prev.status === "idle" && prev.diagnostics.length === 0
+          prev.tabId === activeTabId &&
+          prev.connection === activeDatabaseConnection &&
+          prev.query === "" &&
+          prev.status === "idle" &&
+          prev.diagnostics.length === 0
             ? prev
-            : { tabId: activeTabId, query: "", status: "idle", diagnostics: [] },
+            : {
+                tabId: activeTabId,
+                connection: activeDatabaseConnection,
+                query: "",
+                status: "idle",
+                diagnostics: [],
+              },
+        );
+      } else {
+        setLiveCheckState((prev) =>
+          prev.diagnostics.length > 0 &&
+          (prev.tabId !== activeTabId ||
+            prev.connection !== activeDatabaseConnection ||
+            prev.query !== draft)
+            ? {
+                tabId: activeTabId,
+                connection: activeDatabaseConnection,
+                query: draft,
+                status: "checking",
+                diagnostics: [],
+              }
+            : prev,
         );
       }
       scheduleLiveCheck(draft, activeTabId, activeDatabaseConnection);
@@ -463,10 +499,10 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     [queryResult.error],
   );
 
-  // Clear markers when switching tabs
+  // Clear markers when switching tabs or database connections
   useEffect(() => {
     clearEditorMarkers();
-  }, [activeTabId, clearEditorMarkers]);
+  }, [activeTabId, activeDatabaseConnection, clearEditorMarkers]);
 
   const handleJumpToDiagnostic = useCallback((range: LqlMonacoRange) => {
     const editor = editorRef.current;
@@ -749,13 +785,15 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   }, [effectiveView, rows, chartConfig.pie]);
 
   const hasActiveQuery = activeQuery.trim().length > 0;
-  const liveStateMatchesTab = liveCheckState.tabId === activeTabId;
-  const liveCheckStatus = !hasActiveQuery && (!liveStateMatchesTab || !liveCheckState.query.trim())
+  const liveStateMatchesContext =
+    liveCheckState.tabId === activeTabId &&
+    liveCheckState.connection === activeDatabaseConnection;
+  const liveCheckStatus = !hasActiveQuery && (!liveStateMatchesContext || !liveCheckState.query.trim())
     ? "idle"
-    : liveStateMatchesTab
+    : liveStateMatchesContext
       ? liveCheckState.status
       : "checking";
-  const liveDiagnostics = liveStateMatchesTab ? liveCheckState.diagnostics : [];
+  const liveDiagnostics = liveStateMatchesContext ? liveCheckState.diagnostics : [];
 
   const executionDiagnostics =
     !markersClearedByEdit &&
@@ -801,7 +839,16 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     }
 
     const modelValue = model.getValue();
-    if (usingLiveDiagnostics && modelValue !== liveCheckState.query) {
+    if (
+      usingLiveDiagnostics &&
+      (liveCheckState.tabId !== activeTabId ||
+        liveCheckState.connection !== activeDatabaseConnection ||
+        modelValue !== liveCheckState.query)
+    ) {
+      monaco.editor.setModelMarkers(model, LQL_MARKER_OWNER, []);
+      return;
+    }
+    if (!usingLiveDiagnostics && modelValue.trim() !== submittedQuery.trim()) {
       monaco.editor.setModelMarkers(model, LQL_MARKER_OWNER, []);
       return;
     }
@@ -818,7 +865,11 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     monaco.editor.setModelMarkers(model, LQL_MARKER_OWNER, markers);
   }, [
     editorReady,
+    activeTabId,
+    activeDatabaseConnection,
     activeQuery,
+    liveCheckState.tabId,
+    liveCheckState.connection,
     liveCheckState.query,
     effectiveDiagnostics,
     usingLiveDiagnostics,
