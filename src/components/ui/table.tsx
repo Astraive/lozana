@@ -3,17 +3,32 @@ import * as React from "react"
 import { cn } from "@/lib/cn"
 import { handleRowActivationKeyDown } from "@/lib/ui-utils"
 
-function Table({ className, ref, ...props }: React.ComponentProps<"table">) {
+interface TableProps extends React.ComponentProps<"table"> {
+  disableWrapper?: boolean
+}
+
+function Table({
+  className,
+  disableWrapper = false,
+  ref,
+  ...props
+}: TableProps) {
+  const table = (
+    <table
+      ref={ref}
+      className={cn("w-full caption-bottom text-sm font-mono", className)}
+      {...props}
+    />
+  )
+  if (disableWrapper) {
+    return table
+  }
   return (
     <div
       tabIndex={0}
       className="relative w-full overflow-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
     >
-      <table
-        ref={ref}
-        className={cn("w-full caption-bottom text-sm font-mono", className)}
-        {...props}
-      />
+      {table}
     </div>
   )
 }
