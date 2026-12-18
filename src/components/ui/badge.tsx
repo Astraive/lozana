@@ -16,6 +16,18 @@ const badgeVariants = cva(
           "border-transparent bg-destructive text-destructive-foreground shadow-sm shadow-destructive/20",
         outline:
           "border-border text-foreground",
+        success:
+          "bg-status-success-surface text-status-success border-status-success-border",
+        warning:
+          "bg-status-warning-surface text-status-warning border-status-warning-border",
+        error:
+          "bg-status-error-surface text-status-error border-status-error-border",
+        info:
+          "bg-status-info-surface text-status-info border-status-info-border",
+        accent:
+          "bg-status-accent-surface text-status-accent border-status-accent-border",
+        high:
+          "bg-status-high-surface text-status-high border-status-high-border",
       },
     },
     defaultVariants: {
