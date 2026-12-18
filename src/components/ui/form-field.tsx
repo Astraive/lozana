@@ -1,6 +1,8 @@
 import * as React from "react"
 import { AlertCircle } from "lucide-react"
+
 import { cn } from "@/lib/cn"
+import { Label } from "@/components/ui/label"
 
 export interface FieldMessageProps extends React.HTMLAttributes<HTMLParagraphElement> {
   variant?: "error" | "hint"
@@ -56,46 +58,70 @@ export interface FormFieldControlProps {
 }
 
 export interface FormFieldProps {
+  /** Visible or screen-reader-only label text/content. */
   label: React.ReactNode
+  /** Optional explicit id for the control; defaults to React.useId(). */
   id?: string
-  description?: React.ReactNode
-  error?: React.ReactNode
-  required?: boolean
+  /** Visually hide the label for compact toolbars while preserving programmatic association. */
+  srOnly?: boolean
+  /** Alias for srOnly to visually hide the label while preserving programmatic association. */
   srOnlyLabel?: boolean
+  /** Render label and control inline (e.g. VariableBar). */
+  inline?: boolean
+  /** Optional helper/description text wired via aria-describedby. */
+  description?: React.ReactNode
+  /** Optional inline validation error wired via aria-describedby and aria-invalid. */
+  error?: React.ReactNode
+  /** Mark control as required via aria-required. */
+  required?: boolean
+  /** Optional className for the outer wrapper. */
   className?: string
+  /** Optional className for the Label element. */
   labelClassName?: string
+  /** Optional className for the description element. */
+  descriptionClassName?: string
+  /** Control element or render function receiving FormFieldControlProps. */
   children:
     | React.ReactElement<Record<string, unknown>>
     | ((controlProps: FormFieldControlProps) => React.ReactNode)
 }
 
 /**
- * Accessible form field wrapper linking <label>, control, helper description,
+ * Accessible form field wrapper linking <Label>, control, helper description,
  * and inline role="alert" error message via unique IDs (ARIA21, ARIA1, G83, G85, SCR32).
  */
-export function FormField({
+function FormField({
   label,
-  id: providedId,
+  id,
+  srOnly = false,
+  srOnlyLabel = false,
+  inline = false,
   description,
   error,
   required = false,
-  srOnlyLabel = false,
   className,
   labelClassName,
+  descriptionClassName,
   children,
 }: FormFieldProps) {
   const generatedId = React.useId()
-  const controlId = providedId ?? generatedId
-  const descriptionId = description ? `${controlId}-description` : undefined
-  const errorId = error ? `${controlId}-error` : undefined
-
+  const childId =
+    React.isValidElement<Record<string, unknown>>(children) &&
+    typeof children.props.id === "string" &&
+    children.props.id.trim().length > 0
+      ? children.props.id
+      : undefined
+  const fieldId = id ?? childId ?? generatedId
+  const hideLabel = srOnly || srOnlyLabel
+  const descriptionId = description ? `${fieldId}-description` : undefined
+  const errorId = error ? `${fieldId}-error` : undefined
   const describedBy = [descriptionId, errorId].filter(Boolean).join(" ") || undefined
 
   const controlProps: FormFieldControlProps = {
-    id: controlId,
-    "aria-invalid": error ? "true" : undefined,
-    "aria-describedby": describedBy,
-    "aria-required": required ? "true" : undefined,
+    id: fieldId,
+    ...(error ? { "aria-invalid": "true" as const } : {}),
+    ...(describedBy ? { "aria-describedby": describedBy } : {}),
+    ...(required ? { "aria-required": "true" as const } : {}),
   }
 
   let control: React.ReactNode
@@ -111,28 +137,37 @@ export function FormField({
 
     control = React.cloneElement(children, {
       ...controlProps,
-      "aria-describedby": mergedDescribedBy,
+      id: fieldId,
+      ...(mergedDescribedBy ? { "aria-describedby": mergedDescribedBy } : {}),
     })
   } else {
     control = children
   }
 
   return (
-    <div className={cn("space-y-1.5", className)}>
-      <label
-        htmlFor={controlId}
-        className={cn(
-          "block text-xs font-medium text-muted-foreground uppercase tracking-wider",
-          srOnlyLabel && "sr-only",
-          labelClassName
-        )}
+    <div
+      className={cn(
+        inline
+          ? "flex items-center gap-1.5"
+          : !hideLabel && "space-y-1.5",
+        className
+      )}
+    >
+      <Label
+        htmlFor={fieldId}
+        srOnly={hideLabel}
+        className={cn(!inline && !hideLabel && "block", labelClassName)}
       >
         {label}
-      </label>
+      </Label>
       {control}
       {error && <FieldMessage id={errorId}>{error}</FieldMessage>}
       {description && (
-        <FieldMessage id={descriptionId} variant="hint">
+        <FieldMessage
+          id={descriptionId}
+          variant="hint"
+          className={descriptionClassName}
+        >
           {description}
         </FieldMessage>
       )}
@@ -140,4 +175,4 @@ export function FormField({
   )
 }
 
-export { FieldMessage }
+export { FieldMessage, FormField }

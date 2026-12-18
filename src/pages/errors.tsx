@@ -10,6 +10,8 @@ import {
 import { useAppStore } from "@/stores/app.store";
 import { errorMessage } from "@/lib/page-logic";
 import { writeTextWithFeedback } from "@/lib/clipboard";
+import { FormField } from "@/components/ui/form-field";
+import { Select } from "@/components/ui/select";
 import { StatusBanner } from "@/components/ui/status-banner";
 import {
   buildSparklineMap,
@@ -316,15 +318,27 @@ export default function ErrorsPage() {
           </div>
         </div>
 
-        <div className="relative w-full md:w-72 shrink-0">
-          <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
-          <Input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search error signatures..."
-            className="pl-8 text-xs h-8"
-          />
-        </div>
+        <FormField
+          label="Search error signatures"
+          srOnly
+          className="relative w-full md:w-72 shrink-0"
+        >
+          {({ id }) => (
+            <>
+              <Search
+                className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground pointer-events-none"
+                aria-hidden="true"
+              />
+              <Input
+                id={id}
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search error signatures..."
+                className="pl-8 text-xs h-8"
+              />
+            </>
+          )}
+        </FormField>
       </div>
 
       {/* 2. Slim 3-Metric Summary Strip */}
@@ -423,11 +437,11 @@ export default function ErrorsPage() {
         </div>
 
         <div className="pb-2">
-          <select
+          <Select
             aria-label="Filter by service"
             value={serviceFilter}
             onChange={(e) => setServiceFilter(e.target.value)}
-            className="h-7 px-2.5 bg-card border border-border rounded-md text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20"
+            className="h-7 px-2.5 bg-card border border-border rounded-md text-xs text-foreground"
           >
             <option value="all">All Services</option>
             {servicesList.map((svc) => (
@@ -435,7 +449,7 @@ export default function ErrorsPage() {
                 {svc}
               </option>
             ))}
-          </select>
+          </Select>
         </div>
       </div>
 
@@ -501,52 +515,63 @@ export default function ErrorsPage() {
                       }`}
                     >
                       <td className="py-2.5 pl-2 pr-3 min-w-0">
-                        <div className="flex items-center gap-1.5 mb-0.5 flex-wrap">
-                          <Badge variant="secondary" className="font-mono text-[10px] px-1.5 py-0">
-                            {group.service}
-                          </Badge>
-                          <Badge
-                            variant="destructive"
-                            className="font-mono text-[10px] px-1.5 py-0"
-                          >
-                            {group.error_code}
-                          </Badge>
-                          <span className="font-mono text-xs font-semibold text-foreground">
-                            {group.error_type}
-                          </span>
-                          {group.triage.isRegressed && (
-                            <Badge
-                              variant="outline"
-                              className="text-[10px] px-1.5 py-0 bg-amber-500/15 border-amber-500/40 text-amber-400"
-                            >
-                              Regressed
+                        <button
+                          type="button"
+                          aria-label={`${group.error_type} in ${group.service}`}
+                          aria-expanded={isSelected}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleSelectGroup(group);
+                          }}
+                          className="w-full text-left rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
+                        >
+                          <div className="flex items-center gap-1.5 mb-0.5 flex-wrap">
+                            <Badge variant="secondary" className="font-mono text-[10px] px-1.5 py-0">
+                              {group.service}
                             </Badge>
-                          )}
-                          {activeTab === "all" && isResolved && (
                             <Badge
-                              variant="outline"
-                              className="text-[10px] px-1.5 py-0 bg-emerald-500/10 border-emerald-500/30 text-emerald-400"
+                              variant="destructive"
+                              className="font-mono text-[10px] px-1.5 py-0"
                             >
-                              Resolved
+                              {group.error_code}
                             </Badge>
-                          )}
-                          {activeTab === "all" && isIgnored && (
-                            <Badge
-                              variant="outline"
-                              className="text-[10px] px-1.5 py-0 text-muted-foreground"
-                            >
-                              Ignored
-                            </Badge>
-                          )}
-                        </div>
-                        <p className="font-mono text-[11px] text-muted-foreground truncate max-w-md">
-                          {group.message_pattern}
-                          {group.last_seen && (
-                            <span className="ml-2 opacity-70">
-                              · Last: {formatUtcTime(group.last_seen)}
+                            <span className="font-mono text-xs font-semibold text-foreground">
+                              {group.error_type}
                             </span>
-                          )}
-                        </p>
+                            {group.triage.isRegressed && (
+                              <Badge
+                                variant="outline"
+                                className="text-[10px] px-1.5 py-0 bg-amber-500/15 border-amber-500/40 text-amber-400"
+                              >
+                                Regressed
+                              </Badge>
+                            )}
+                            {activeTab === "all" && isResolved && (
+                              <Badge
+                                variant="outline"
+                                className="text-[10px] px-1.5 py-0 bg-emerald-500/10 border-emerald-500/30 text-emerald-400"
+                              >
+                                Resolved
+                              </Badge>
+                            )}
+                            {activeTab === "all" && isIgnored && (
+                              <Badge
+                                variant="outline"
+                                className="text-[10px] px-1.5 py-0 text-muted-foreground"
+                              >
+                                Ignored
+                              </Badge>
+                            )}
+                          </div>
+                          <p className="font-mono text-[11px] text-muted-foreground truncate max-w-md">
+                            {group.message_pattern}
+                            {group.last_seen && (
+                              <span className="ml-2 opacity-70">
+                                · Last: {formatUtcTime(group.last_seen)}
+                              </span>
+                            )}
+                          </p>
+                        </button>
                       </td>
 
                       <td className="py-2.5 px-3">
@@ -755,6 +780,7 @@ export default function ErrorsPage() {
                       type="button"
                       variant="ghost"
                       size="sm"
+                      aria-label="Cancel assignee edit"
                       onClick={() => setEditingAssignee(false)}
                       className="h-7 px-1.5 text-xs"
                     >
@@ -817,7 +843,7 @@ export default function ErrorsPage() {
               </div>
 
               {occurrences.length > 1 && (
-                <select
+                <Select
                   aria-label="Select sample occurrence"
                   value={safeOccurrenceIdx}
                   onChange={(e) => setSelectedOccurrenceIdx(Number(e.target.value))}
@@ -828,7 +854,7 @@ export default function ErrorsPage() {
                       #{idx + 1} · {formatUtcTime(occ.timestamp)}
                     </option>
                   ))}
-                </select>
+                </Select>
               )}
             </div>
 
