@@ -14,7 +14,7 @@ import { listDatabaseConnections, type LqlDiagnostic } from "@/lib/api/events";
 import { isAbortError } from "@/lib/api/errors";
 import { shouldSyncUrlQuery, resolveQueryError } from "@/lib/page-logic";
 import { useQueryEvents } from "@/lib/hooks";
-import { useQueryStore } from "@/stores/query.store";
+import { flushQueryStorePersistence, useQueryStore } from "@/stores/query.store";
 import { useAppStore } from "@/stores/app.store";
 import {
   analyzeQueryResultSchema,
@@ -189,14 +189,6 @@ const QueryEditorCard = memo(
       onCommitQueryRef.current = onCommitQuery;
     }, [onCommitQuery]);
 
-    useEffect(
-      () => () => {
-        blurDisposableRef.current?.dispose();
-        blurDisposableRef.current = null;
-      },
-      [],
-    );
-
     const clearMarkers = useCallback(() => {
       const monaco = monacoRef.current;
       const model = editorRef.current?.getModel?.();
@@ -248,6 +240,37 @@ const QueryEditorCard = memo(
       }
       return currentDraft;
     }, []);
+
+    useEffect(() => {
+      const persistDraftImmediately = () => {
+        flushDraft();
+        flushQueryStorePersistence();
+      };
+      const handleVisibilityChange = () => {
+        if (document.visibilityState === "hidden") {
+          persistDraftImmediately();
+        }
+      };
+
+      window.addEventListener("beforeunload", persistDraftImmediately);
+      window.addEventListener("pagehide", persistDraftImmediately);
+      document.addEventListener("visibilitychange", handleVisibilityChange);
+
+      return () => {
+        window.removeEventListener("beforeunload", persistDraftImmediately);
+        window.removeEventListener("pagehide", persistDraftImmediately);
+        document.removeEventListener("visibilitychange", handleVisibilityChange);
+      };
+    }, [flushDraft]);
+
+    useEffect(
+      () => () => {
+        blurDisposableRef.current?.dispose();
+        blurDisposableRef.current = null;
+        flushDraft();
+      },
+      [flushDraft],
+    );
 
     useImperativeHandle(
       ref,

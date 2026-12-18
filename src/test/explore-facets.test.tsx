@@ -115,7 +115,7 @@ vi.mock("sonner", () => ({
 }));
 
 import ExplorePage from "@/pages/explore";
-import { useQueryStore } from "@/stores/query.store";
+import { flushQueryStorePersistence, useQueryStore } from "@/stores/query.store";
 
 const SAMPLE_ROWS = [
   {
@@ -331,5 +331,99 @@ describe("ExplorePage instant facet execution", () => {
     expect(useQueryStore.getState().getActiveQuery()).toBe(
       'from events | where service = "billing" | limit 15',
     );
+  });
+
+  it("preserves focused draft edits across page reload (pagehide/beforeunload) and unmount", async () => {
+    window.localStorage.removeItem("loza-query-store");
+
+    const { unmount } = render(
+      <MemoryRouter initialEntries={["/explore"]}>
+        <ExplorePage />
+      </MemoryRouter>,
+    );
+
+    const editor = screen.getByTestId("mock-monaco") as HTMLTextAreaElement;
+    editor.focus();
+    renderCounts.grid = 0;
+    renderCounts.facets = 0;
+
+    // Edit while editor retains focus (no blur, no Run LQL)
+    const unsavedDraft = 'from events | where service = "payments" | limit 33';
+    fireEvent.change(editor, { target: { value: unsavedDraft } });
+    expect(useQueryStore.getState().getActiveQuery()).toBe("from events | limit 100");
+    expect(renderCounts.grid).toBe(0);
+    expect(renderCounts.facets).toBe(0);
+
+    // Simulate reload while editor still has focus (pagehide flushes draft + localStorage immediately)
+    act(() => {
+      window.dispatchEvent(new Event("pagehide"));
+    });
+    expect(useQueryStore.getState().getActiveQuery()).toBe(unsavedDraft);
+    const persistedRaw = window.localStorage.getItem("loza-query-store");
+    expect(persistedRaw).toBeTruthy();
+    expect(persistedRaw).toContain('where service = \\"payments\\" | limit 33');
+
+    // Simulate full reload: unmount, wipe in-memory store without shadowing localStorage, rehydrate, remount
+    unmount();
+    useQueryStore.setState({
+      tabs: [{ id: "tab-1", title: "Query 1", query: "from events | limit 100", isPinned: false }],
+      activeTabId: "tab-1",
+    });
+    flushQueryStorePersistence();
+    window.localStorage.setItem("loza-query-store", persistedRaw!);
+    await act(async () => {
+      await useQueryStore.persist.rehydrate();
+    });
+
+    const remounted = render(
+      <MemoryRouter initialEntries={["/explore"]}>
+        <ExplorePage />
+      </MemoryRouter>,
+    );
+    const reloadedEditor = screen.getByTestId("mock-monaco") as HTMLTextAreaElement;
+    expect(reloadedEditor.value).toBe(unsavedDraft);
+
+    // Also verify beforeunload flushes focused draft immediately to localStorage
+    const beforeUnloadDraft = 'from events | where level = "fatal" | limit 12';
+    reloadedEditor.focus();
+    fireEvent.change(reloadedEditor, { target: { value: beforeUnloadDraft } });
+    expect(useQueryStore.getState().getActiveQuery()).toBe(unsavedDraft);
+    act(() => {
+      window.dispatchEvent(new Event("beforeunload"));
+    });
+    expect(useQueryStore.getState().getActiveQuery()).toBe(beforeUnloadDraft);
+    expect(window.localStorage.getItem("loza-query-store")).toContain(
+      'where level = \\"fatal\\" | limit 12',
+    );
+
+    // Verify visibilitychange (hidden) flushes focused draft immediately to localStorage
+    const hiddenDraft = 'from events | where level = "warn" | limit 19';
+    fireEvent.change(reloadedEditor, { target: { value: hiddenDraft } });
+    expect(useQueryStore.getState().getActiveQuery()).toBe(beforeUnloadDraft);
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      value: "hidden",
+    });
+    try {
+      act(() => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+    } finally {
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true,
+        value: "visible",
+      });
+    }
+    expect(useQueryStore.getState().getActiveQuery()).toBe(hiddenDraft);
+    expect(window.localStorage.getItem("loza-query-store")).toContain(
+      'where level = \\"warn\\" | limit 19',
+    );
+
+    // Verify SPA navigation (unmount while focused) also preserves draft in store
+    const unmountDraft = "from events | limit 55";
+    fireEvent.change(reloadedEditor, { target: { value: unmountDraft } });
+    expect(useQueryStore.getState().getActiveQuery()).toBe(hiddenDraft);
+    remounted.unmount();
+    expect(useQueryStore.getState().getActiveQuery()).toBe(unmountDraft);
   });
 });
