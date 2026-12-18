@@ -1,5 +1,6 @@
 import { lazy, Suspense, useState, useCallback, useEffect, useMemo, useRef } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import type * as MonacoType from "monaco-editor";
 import { listDatabaseConnections } from "@/lib/api/events";
 import { isAbortError } from "@/lib/api/errors";
@@ -25,7 +26,7 @@ import {
   shouldOpenNewTabForQuery,
   resolveQueryError,
 } from "@/lib/page-logic";
-import { useQueryEvents } from "@/lib/hooks";
+import { queryEventsKey, useQueryEvents } from "@/lib/hooks";
 import { useQueryStore } from "@/stores/query.store";
 import { useAppStore } from "@/stores/app.store";
 import { discoverCustomAttributes } from "@/lib/lql/custom-attributes";
@@ -81,6 +82,7 @@ import {
   X,
   Pin,
   Split,
+  RefreshCw,
   Filter,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -125,8 +127,10 @@ export default function ExplorePage() {
 function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const activeDatabaseConnection = useAppStore((s) => s.activeDatabaseConnection);
   const setActiveDatabaseConnection = useAppStore((s) => s.setActiveDatabaseConnection);
+  const queryScopeRevision = useAppStore((s) => s.queryScopeRevision);
   const timeRange = useAppStore((s) => s.timeRange);
   const setTimeRange = useAppStore((s) => s.setTimeRange);
 
@@ -148,7 +152,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     return activeTab?.query || "from events | limit 100";
   }, [tabs, activeTabId]);
 
-  const initialQuery = urlQuery || activeQuery;
+  const initialQuery = (urlQuery || activeQuery).trim();
   const [submittedQuery, setSubmittedQuery] = useState(initialQuery);
   const [queryEnabled, setQueryEnabled] = useState(Boolean(initialQuery));
   const [isVisualMode, setIsVisualMode] = useState(false);
@@ -214,6 +218,8 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
       controller.abort();
     };
   }, []);
+  const activeConnection = activeDatabaseConnection || undefined;
+
   // Synchronize global time range with URL search params without remounting Monaco.
   // Reads live store state via getState() so React StrictMode double-effects remain idempotent.
   useEffect(() => {
@@ -254,8 +260,10 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     scopedExecution.parameters,
     1000,
     queryEnabled,
-    activeDatabaseConnection || undefined
+    activeConnection
   );
+  const { refetch } = queryResult;
+
   // Keep the active tab aligned with a query supplied by navigation, but only
   // when the URL actually changes. Reacting to activeQuery here clobbers a
   // newly switched/created tab with the stale URL value.
@@ -270,9 +278,23 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     } else {
       updateActiveTabQuery(urlQuery);
     }
-    setSubmittedQuery(urlQuery);
+    setSubmittedQuery(urlQuery.trim());
     setQueryEnabled(true);
   }, [urlQuery, addTab, updateActiveTabQuery]);
+
+  const handleCancel = useCallback(() => {
+    if (!scopedExecution.query.trim()) return;
+    void queryClient.cancelQueries({
+      queryKey: queryEventsKey(
+        queryScopeRevision,
+        scopedExecution.query,
+        scopedExecution.parameters,
+        1000,
+        activeConnection
+      ),
+      exact: true,
+    });
+  }, [queryClient, queryScopeRevision, scopedExecution, activeConnection]);
 
   const clearEditorMarkers = useCallback(() => {
     const monaco = monacoRef.current;
@@ -302,15 +324,43 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
       }
       setMarkersClearedByEdit(false);
       clearEditorMarkers();
-      setSubmittedQuery(current);
-      setQueryEnabled(true);
+      if (current === submittedQuery.trim() && queryEnabled) {
+        void refetch({ cancelRefetch: true });
+      } else {
+        if (scopedExecution.query.trim()) {
+          void queryClient.cancelQueries({
+            queryKey: queryEventsKey(
+              queryScopeRevision,
+              scopedExecution.query,
+              scopedExecution.parameters,
+              1000,
+              activeConnection
+            ),
+            exact: true,
+          });
+        }
+        setSubmittedQuery(current);
+        setQueryEnabled(true);
+      }
       setSearchParams((prev) => {
         const next = writeTimeRangeToSearchParams(prev, timeRange);
         next.set("q", current);
         return next;
       });
     },
-    [setSearchParams, updateActiveTabQuery, clearEditorMarkers, timeRange],
+    [
+      updateActiveTabQuery,
+      clearEditorMarkers,
+      submittedQuery,
+      queryEnabled,
+      refetch,
+      scopedExecution,
+      queryClient,
+      queryScopeRevision,
+      activeConnection,
+      setSearchParams,
+      timeRange,
+    ],
   );
 
   // Record history and cache discovered attrs.* keys on query result
@@ -324,7 +374,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
       if (queryResult.data.rows?.length) {
         cacheAttributesFromRows(queryResult.data.rows);
       }
-    } else if (queryResult.isError) {
+    } else if (queryResult.isError && !isAbortError(queryResult.error)) {
       addHistoryEntry({
         query: submittedQuery,
         durationMs: 0,
@@ -838,12 +888,13 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
           onDatabaseConnectionChange={setActiveDatabaseConnection}
           onPersistDraft={updateActiveTabQuery}
           onExecute={handleExecute}
+          onCancel={handleCancel}
           onEditorMount={handleEditorDidMount}
           onDraftEdit={handleDraftEdit}
           customAttributes={discoveredCustomAttributes}
           diagnostics={activeEditorDiagnostics}
           executedQuery={scopedExecution.query}
-          isLoading={queryResult.isLoading}
+          isLoading={queryResult.isFetching}
           durationMs={queryResult.data?.duration_ms}
           rowCount={rows.length}
         />
@@ -1012,78 +1063,126 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
           )}
 
           {/* View Content Area */}
-          <div
-            className={`flex-1 ${effectiveView === "table" || effectiveView === "json" ? "overflow-hidden" : "overflow-auto"} p-2 min-w-0`}
-          >
-            {effectiveView === "table" && (
-              <EventDataGrid
-                events={rows}
-                columns={columns}
-                onSelectEvent={handleSelectEvent}
-                onViewTrace={handleViewTrace}
-                onFilterByValue={handleAddFilterFromFacet}
-                onGroupBy={handleGroupByFromFacet}
-                selectedEventId={selectedEvent ? getStableRowKey(selectedEvent) : undefined}
-                selectedForDiff={diffEvents}
-                onToggleDiffSelect={handleToggleDiff}
-              />
-            )}
-
-            {effectiveView === "timeseries" && (
-              <div className="h-full min-h-[340px] p-3 flex flex-col">
-                <div className="flex-1 min-h-[320px]">
-                  <Suspense fallback={<ChartLoadingFallback />}>
-                    <TimeSeriesChart
-                      data={timeSeriesResult.data}
-                      xField={chartConfig.timeseries.xField}
-                      series={timeSeriesResult.series}
-                      showLegend={timeSeriesResult.series.length > 0}
-                      height={340}
-                      title="Time Series Chart"
-                      titleAs="h2"
-                      enableTableToggle
-                    />
-                  </Suspense>
-                </div>
+          <div className="relative flex-1 min-h-0 min-w-0 overflow-hidden">
+            {queryResult.isFetching && (
+              <div
+                role="progressbar"
+                aria-label="Running LQL query"
+                className="absolute top-0 left-0 right-0 h-[2px] bg-primary/20 z-30 overflow-hidden"
+              >
+                <div className="h-full w-1/2 bg-gradient-to-r from-purple-600 via-fuchsia-400 to-purple-500 animate-progress-indeterminate" />
               </div>
             )}
 
-            {effectiveView === "bar" && (
-              <div className="h-full min-h-[340px] p-3 flex flex-col">
-                <div className="flex-1 min-h-[320px]">
-                  <Suspense fallback={<ChartLoadingFallback />}>
-                    <BarChart
-                      data={barResult.data}
-                      xField={chartConfig.bar.xField}
-                      series={barResult.series}
-                      showLegend={barResult.series.length > 1}
-                      height={340}
-                      title="Bar Aggregation Chart"
-                      titleAs="h2"
-                      enableTableToggle
-                    />
-                  </Suspense>
+            {queryResult.isFetching && rows.length === 0 ? (
+              <div
+                role="status"
+                aria-live="polite"
+                data-testid="results-loading-empty"
+                className="h-full flex items-center justify-center p-6"
+              >
+                <div className="flex items-center gap-3 px-4 py-2.5 rounded-lg bg-card/95 border border-primary/25 shadow-lg">
+                  <RefreshCw className="h-4 w-4 text-primary animate-spin" />
+                  <span className="text-xs font-medium text-foreground tracking-wide">
+                    Running LQL query...
+                  </span>
                 </div>
               </div>
-            )}
-
-            {effectiveView === "pie" && (
-              <div className="h-full min-h-[340px] p-3 flex flex-col">
-                <div className="flex-1 min-h-[320px]">
-                  <Suspense fallback={<ChartLoadingFallback />}>
-                    <PieChart
-                      data={pieResult.data}
-                      height={340}
-                      title="Distribution Pie Chart"
-                      titleAs="h2"
-                      enableTableToggle
+            ) : (
+              <>
+                <div
+                  className={`h-full ${effectiveView === "table" || effectiveView === "json" ? "overflow-hidden" : "overflow-auto"} p-2 min-w-0 transition-opacity duration-200 ${
+                    queryResult.isFetching ? "opacity-45 select-none" : ""
+                  }`}
+                >
+                  {effectiveView === "table" && (
+                    <EventDataGrid
+                      events={rows}
+                      columns={columns}
+                      onSelectEvent={handleSelectEvent}
+                      onViewTrace={handleViewTrace}
+                      onFilterByValue={handleAddFilterFromFacet}
+                      onGroupBy={handleGroupByFromFacet}
+                      selectedEventId={selectedEvent ? getStableRowKey(selectedEvent) : undefined}
+                      selectedForDiff={diffEvents}
+                      onToggleDiffSelect={handleToggleDiff}
                     />
-                  </Suspense>
-                </div>
-              </div>
-            )}
+                  )}
 
-            {effectiveView === "json" && <VirtualizedJsonView rows={rows} />}
+                  {effectiveView === "timeseries" && (
+                    <div className="h-full min-h-[340px] p-3 flex flex-col">
+                      <div className="flex-1 min-h-[320px]">
+                        <Suspense fallback={<ChartLoadingFallback />}>
+                          <TimeSeriesChart
+                            data={timeSeriesResult.data}
+                            xField={chartConfig.timeseries.xField}
+                            series={timeSeriesResult.series}
+                            showLegend={timeSeriesResult.series.length > 0}
+                            height={340}
+                            title="Time Series Chart"
+                            titleAs="h2"
+                            enableTableToggle
+                          />
+                        </Suspense>
+                      </div>
+                    </div>
+                  )}
+
+                  {effectiveView === "bar" && (
+                    <div className="h-full min-h-[340px] p-3 flex flex-col">
+                      <div className="flex-1 min-h-[320px]">
+                        <Suspense fallback={<ChartLoadingFallback />}>
+                          <BarChart
+                            data={barResult.data}
+                            xField={chartConfig.bar.xField}
+                            series={barResult.series}
+                            showLegend={barResult.series.length > 1}
+                            height={340}
+                            title="Bar Aggregation Chart"
+                            titleAs="h2"
+                            enableTableToggle
+                          />
+                        </Suspense>
+                      </div>
+                    </div>
+                  )}
+
+                  {effectiveView === "pie" && (
+                    <div className="h-full min-h-[340px] p-3 flex flex-col">
+                      <div className="flex-1 min-h-[320px]">
+                        <Suspense fallback={<ChartLoadingFallback />}>
+                          <PieChart
+                            data={pieResult.data}
+                            height={340}
+                            title="Distribution Pie Chart"
+                            titleAs="h2"
+                            enableTableToggle
+                          />
+                        </Suspense>
+                      </div>
+                    </div>
+                  )}
+
+                  {effectiveView === "json" && <VirtualizedJsonView rows={rows} />}
+                </div>
+
+                {queryResult.isFetching && (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    data-testid="results-loading-overlay"
+                    className="absolute inset-0 z-20 flex items-center justify-center bg-background/35 backdrop-blur-[1px] pointer-events-none"
+                  >
+                    <div className="flex items-center gap-3 px-4 py-2.5 rounded-lg bg-card/95 border border-primary/25 shadow-xl">
+                      <RefreshCw className="h-4 w-4 text-primary animate-spin" />
+                      <span className="text-xs font-medium text-foreground tracking-wide">
+                        Running LQL query...
+                      </span>
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
           </div>
         </div>
 
