@@ -220,8 +220,10 @@ export interface CollectorHealth {
   events_accepted: number;
   events_rejected: number;
   events_dropped: number;
-  events_quarantined: number;
-  dlq_size: number;
+  events_quarantined: number | null;
+  dlq_size: number | null;
+  queue_depth?: number | null;
+  queue_mode?: string;
   ingest?: {
     accepted: number;
     rejected: number;
@@ -256,7 +258,7 @@ export interface CollectorVersion {
 
 export interface CollectorReady {
   ready: boolean;
-  status: string;
+  status?: string;
 }
 
 export interface TimeRange {
