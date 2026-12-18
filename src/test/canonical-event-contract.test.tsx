@@ -19,12 +19,14 @@ import AlertsPage from "@/pages/alerts";
 
 const {
   useErrorGroupsMock,
+  useErrorSummaryMock,
   useErrorTrendsMock,
   useErrorGroupSamplesMock,
   useErrorGroupTriageMock,
   useUpdateErrorGroupTriageMock,
 } = vi.hoisted(() => ({
   useErrorGroupsMock: vi.fn(),
+  useErrorSummaryMock: vi.fn(),
   useErrorTrendsMock: vi.fn(),
   useErrorGroupSamplesMock: vi.fn(),
   useErrorGroupTriageMock: vi.fn(),
@@ -33,6 +35,7 @@ const {
 
 vi.mock("@/lib/hooks", () => ({
   useErrorGroups: useErrorGroupsMock,
+  useErrorSummary: useErrorSummaryMock,
   useErrorTrends: useErrorTrendsMock,
   useErrorGroupSamples: useErrorGroupSamplesMock,
   useErrorGroupTriage: useErrorGroupTriageMock,
@@ -45,6 +48,11 @@ afterEach(() => {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  useErrorSummaryMock.mockReturnValue({
+    data: { rows: [{ event_count: 0 }] },
+    isLoading: false,
+    isError: false,
+  });
   useErrorTrendsMock.mockReturnValue({
     data: { rows: [] },
     isLoading: false,

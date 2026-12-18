@@ -569,13 +569,19 @@ export async function getTopErrors(
   );
 }
 
-export async function getErrorSummary(signal?: AbortSignal): Promise<QueryResult> {
+export async function getErrorSummary(
+  timeRangeOrSignal?: TimeRange | string | AbortSignal,
+  signal?: AbortSignal,
+): Promise<QueryResult> {
+  const resolvedSignal = isAbortSignal(timeRangeOrSignal) ? timeRangeOrSignal : signal;
+  const timeRange = isAbortSignal(timeRangeOrSignal) ? undefined : timeRangeOrSignal;
+  const { clause, parameters } = buildTimeRangeClause(timeRange);
   return queryLqlEvents(
-    `from events | where level = "error" or level = "fatal" | summarize event_count = count()`,
-    {},
+    `from events${clause} | where level = "error" or level = "fatal" | summarize event_count = count()`,
+    parameters,
     1,
     undefined,
-    signal
+    resolvedSignal
   );
 }
 

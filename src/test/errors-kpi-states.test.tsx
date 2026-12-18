@@ -6,12 +6,14 @@ import ErrorsPage from "@/pages/errors";
 
 const {
   useErrorGroupsMock,
+  useErrorSummaryMock,
   useErrorTrendsMock,
   useErrorGroupSamplesMock,
   useErrorGroupTriageMock,
   useUpdateErrorGroupTriageMock,
 } = vi.hoisted(() => ({
   useErrorGroupsMock: vi.fn(),
+  useErrorSummaryMock: vi.fn(),
   useErrorTrendsMock: vi.fn(),
   useErrorGroupSamplesMock: vi.fn(),
   useErrorGroupTriageMock: vi.fn(),
@@ -20,6 +22,7 @@ const {
 
 vi.mock("@/lib/hooks", () => ({
   useErrorGroups: useErrorGroupsMock,
+  useErrorSummary: useErrorSummaryMock,
   useErrorTrends: useErrorTrendsMock,
   useErrorGroupSamples: useErrorGroupSamplesMock,
   useErrorGroupTriage: useErrorGroupTriageMock,
@@ -30,6 +33,12 @@ afterEach(cleanup);
 
 beforeEach(() => {
   vi.clearAllMocks();
+  useErrorSummaryMock.mockReturnValue({
+    data: { rows: [{ event_count: 0 }] },
+    isLoading: false,
+    isError: false,
+    error: null,
+  });
   useErrorTrendsMock.mockReturnValue({
     data: { rows: [] },
     isLoading: false,
@@ -59,6 +68,12 @@ describe("ErrorsPage honest KPI states", () => {
       isError: false,
       error: null,
     });
+    useErrorSummaryMock.mockReturnValue({
+      data: undefined,
+      isLoading: true,
+      isError: false,
+      error: null,
+    });
 
     render(
       <MemoryRouter>
@@ -79,6 +94,12 @@ describe("ErrorsPage honest KPI states", () => {
       isError: true,
       error: new Error("Collector unreachable"),
     });
+    useErrorSummaryMock.mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      isError: true,
+      error: new Error("Collector unreachable"),
+    });
 
     render(
       <MemoryRouter>
@@ -91,6 +112,12 @@ describe("ErrorsPage honest KPI states", () => {
   });
 
   it("displays true server-aggregated total counts beyond 100 events", () => {
+    useErrorSummaryMock.mockReturnValue({
+      data: { rows: [{ event_count: 960 }] },
+      isLoading: false,
+      isError: false,
+      error: null,
+    });
     useErrorGroupsMock.mockReturnValue({
       data: {
         rows: [
@@ -125,5 +152,42 @@ describe("ErrorsPage honest KPI states", () => {
 
     expect(screen.getByText("960")).toBeTruthy();
     expect(screen.getAllByText("2").length).toBeGreaterThanOrEqual(2);
+    expect(screen.queryByText(/Showing top 200 groups/i)).toBeNull();
+  });
+
+  it("uses server total and discloses truncation when loaded groups hit the 200-group cap", () => {
+    const truncatedRows = Array.from({ length: 200 }, (_, i) => ({
+      service: `svc-${i % 5}`,
+      "error.type": `ErrorType${i}`,
+      "error.code": "ERR_500",
+      event_count: 10,
+      first_seen: "2026-11-20T01:00:00.000Z",
+      last_seen: "2026-11-20T09:00:00.000Z",
+    }));
+
+    useErrorSummaryMock.mockReturnValue({
+      data: { rows: [{ event_count: 4520 }] },
+      isLoading: false,
+      isError: false,
+      error: null,
+    });
+    useErrorGroupsMock.mockReturnValue({
+      data: { rows: truncatedRows },
+      isLoading: false,
+      isError: false,
+      error: null,
+    });
+
+    render(
+      <MemoryRouter>
+        <ErrorsPage />
+      </MemoryRouter>
+    );
+
+    // Server total (4,520) is shown rather than the truncated 200 * 10 = 2,000 sum.
+    expect(screen.getByText("4,520")).toBeTruthy();
+    expect(screen.getByText("200+")).toBeTruthy();
+    expect(screen.getByText("5+")).toBeTruthy();
+    expect(screen.getByText("Showing top 200 groups")).toBeTruthy();
   });
 });

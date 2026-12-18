@@ -7,6 +7,7 @@ import ErrorsPage from "@/pages/errors";
 const {
   navigateMock,
   useErrorGroupsMock,
+  useErrorSummaryMock,
   useErrorTrendsMock,
   useErrorGroupSamplesMock,
   useErrorGroupTriageMock,
@@ -16,6 +17,7 @@ const {
 } = vi.hoisted(() => ({
   navigateMock: vi.fn(),
   useErrorGroupsMock: vi.fn(),
+  useErrorSummaryMock: vi.fn(),
   useErrorTrendsMock: vi.fn(),
   useErrorGroupSamplesMock: vi.fn(),
   useErrorGroupTriageMock: vi.fn(),
@@ -31,6 +33,7 @@ vi.mock("react-router-dom", async (importOriginal) => {
 
 vi.mock("@/lib/hooks", () => ({
   useErrorGroups: useErrorGroupsMock,
+  useErrorSummary: useErrorSummaryMock,
   useErrorTrends: useErrorTrendsMock,
   useErrorGroupSamples: useErrorGroupSamplesMock,
   useErrorGroupTriage: useErrorGroupTriageMock,
@@ -50,6 +53,12 @@ afterEach(() => {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  useErrorSummaryMock.mockReturnValue({
+    data: { rows: [{ event_count: 0 }] },
+    isLoading: false,
+    isError: false,
+    error: null,
+  });
   useErrorTrendsMock.mockReturnValue({
     data: { rows: [] },
     isLoading: false,
@@ -82,6 +91,12 @@ describe("ErrorsPage triage hardening", () => {
       isError: false,
       error: null,
     });
+    useErrorSummaryMock.mockReturnValue({
+      data: undefined,
+      isLoading: true,
+      isError: false,
+      error: null,
+    });
 
     const { rerender } = render(<ErrorsPage />);
     expect(screen.getByLabelText("Loading total error events")).toBeTruthy();
@@ -89,6 +104,12 @@ describe("ErrorsPage triage hardening", () => {
     expect(screen.getByLabelText("Loading failing services")).toBeTruthy();
 
     useErrorGroupsMock.mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      isError: true,
+      error: new Error("collector unavailable"),
+    });
+    useErrorSummaryMock.mockReturnValue({
       data: undefined,
       isLoading: false,
       isError: true,

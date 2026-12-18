@@ -141,12 +141,25 @@ export function useTopErrors(
   });
 }
 
-export function useErrorSummary(refetchInterval?: number | false) {
-  const queryKey = useScopedQueryKey("events", "error-summary");
-  const effectiveRefetchInterval = useAutoRefreshInterval(refetchInterval);
+export function useErrorSummary(
+  timeRangeOrRefetch?: TimeRange | string | number | false,
+  refetchInterval?: number | false,
+) {
+  const isRefetchOnly =
+    timeRangeOrRefetch === undefined ||
+    typeof timeRangeOrRefetch === "number" ||
+    typeof timeRangeOrRefetch === "boolean";
+  const timeRange = isRefetchOnly ? undefined : timeRangeOrRefetch;
+  const effectiveOverride = isRefetchOnly ? timeRangeOrRefetch : refetchInterval;
+  const queryKey = useScopedQueryKey(
+    "events",
+    "error-summary",
+    ...(timeRange !== undefined ? [timeRange] : []),
+  );
+  const effectiveRefetchInterval = useAutoRefreshInterval(effectiveOverride);
   return useQuery<QueryResult>({
     queryKey,
-    queryFn: ({ signal }) => getErrorSummary(signal),
+    queryFn: ({ signal }) => getErrorSummary(timeRange, signal),
     refetchInterval: effectiveRefetchInterval,
     staleTime: 15_000,
   });

@@ -7,6 +7,7 @@ import ErrorsPage from "@/pages/errors";
 const {
   navigateMock,
   useErrorGroupsMock,
+  useErrorSummaryMock,
   useErrorTrendsMock,
   useErrorGroupSamplesMock,
   useErrorGroupTriageMock,
@@ -14,6 +15,7 @@ const {
 } = vi.hoisted(() => ({
   navigateMock: vi.fn(),
   useErrorGroupsMock: vi.fn(),
+  useErrorSummaryMock: vi.fn(),
   useErrorTrendsMock: vi.fn(),
   useErrorGroupSamplesMock: vi.fn(),
   useErrorGroupTriageMock: vi.fn(),
@@ -27,6 +29,7 @@ vi.mock("react-router-dom", async (importOriginal) => {
 
 vi.mock("@/lib/hooks", () => ({
   useErrorGroups: useErrorGroupsMock,
+  useErrorSummary: useErrorSummaryMock,
   useErrorTrends: useErrorTrendsMock,
   useErrorGroupSamples: useErrorGroupSamplesMock,
   useErrorGroupTriage: useErrorGroupTriageMock,
@@ -42,6 +45,11 @@ afterEach(() => {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  useErrorSummaryMock.mockReturnValue({
+    data: { rows: [{ event_count: 245 }] },
+    isLoading: false,
+    isError: false,
+  });
   useErrorGroupsMock.mockReturnValue({
     data: {
       rows: [

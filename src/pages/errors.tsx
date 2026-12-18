@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   useErrorGroups,
+  useErrorSummary,
   useErrorTrends,
   useErrorGroupSamples,
   useErrorGroupTriage,
@@ -44,6 +45,7 @@ import { toast } from "sonner";
 
 type TriageTab = "unresolved" | "ignored" | "resolved" | "all";
 
+const ERROR_GROUPS_LIMIT = 200;
 const EMPTY_ROWS: Record<string, unknown>[] = [];
 
 function formatUtcTime(iso: string | null | undefined): string {
@@ -127,12 +129,14 @@ export default function ErrorsPage() {
     };
   }, []);
 
-  const groupsQuery = useErrorGroups(timeRange, 200);
+  const groupsQuery = useErrorGroups(timeRange, ERROR_GROUPS_LIMIT);
+  const summaryQuery = useErrorSummary(timeRange);
   const trendsQuery = useErrorTrends(timeRange);
   const triageQuery = useErrorGroupTriage();
   const updateTriage = useUpdateErrorGroupTriage();
 
   const groupRows = groupsQuery.data?.rows ?? EMPTY_ROWS;
+  const isGroupListTruncated = groupRows.length >= ERROR_GROUPS_LIMIT;
   const trendRows = trendsQuery.data?.rows ?? EMPTY_ROWS;
   const triageMap = triageQuery.data;
 
@@ -155,10 +159,13 @@ export default function ErrorsPage() {
     });
   }, [groupRows, triageMap, sparklineMap, trendBoundsMap]);
 
-  const totalErrorEvents = useMemo(
-    () => errorGroups.reduce((sum, g) => sum + g.count, 0),
-    [errorGroups],
-  );
+  const totalErrorEvents = useMemo(() => {
+    const rows = summaryQuery.data?.rows;
+    if (!rows) return null;
+    if (rows.length === 0) return 0;
+    const raw = Number(rows[0]?.event_count ?? rows[0]?.count ?? 0);
+    return Number.isFinite(raw) && raw >= 0 ? raw : 0;
+  }, [summaryQuery.data?.rows]);
 
   const servicesList = useMemo(
     () => Array.from(new Set(errorGroups.map((g) => g.service))).sort(),
@@ -347,13 +354,13 @@ export default function ErrorsPage() {
           <span className="text-[11px] font-medium text-muted-foreground uppercase tracking-wider">
             Total Error Events:
           </span>
-          {groupsQuery.isLoading ? (
+          {summaryQuery.isLoading ? (
             <div
               role="status"
               aria-label="Loading total error events"
               className="h-5 w-14 animate-pulse rounded bg-muted"
             />
-          ) : groupsQuery.isError ? (
+          ) : summaryQuery.isError || totalErrorEvents === null ? (
             <span className="text-sm font-bold font-mono text-muted-foreground">--</span>
           ) : (
             <span className="text-sm font-bold font-mono text-status-error tabular-nums">
@@ -377,8 +384,16 @@ export default function ErrorsPage() {
           ) : groupsQuery.isError ? (
             <span className="text-sm font-bold font-mono text-muted-foreground">--</span>
           ) : (
-            <span className="text-sm font-bold font-mono text-status-accent tabular-nums">
+            <span
+              className="text-sm font-bold font-mono text-status-accent tabular-nums"
+              title={
+                isGroupListTruncated
+                  ? `Showing top ${ERROR_GROUPS_LIMIT.toLocaleString()} error groups`
+                  : undefined
+              }
+            >
               {errorGroups.length.toLocaleString()}
+              {isGroupListTruncated ? "+" : ""}
             </span>
           )}
         </div>
@@ -398,11 +413,25 @@ export default function ErrorsPage() {
           ) : groupsQuery.isError ? (
             <span className="text-sm font-bold font-mono text-muted-foreground">--</span>
           ) : (
-            <span className="text-sm font-bold font-mono text-status-warning tabular-nums">
+            <span
+              className="text-sm font-bold font-mono text-status-warning tabular-nums"
+              title={
+                isGroupListTruncated
+                  ? `Services across top ${ERROR_GROUPS_LIMIT.toLocaleString()} error groups`
+                  : undefined
+              }
+            >
               {servicesList.length.toLocaleString()}
+              {isGroupListTruncated ? "+" : ""}
             </span>
           )}
         </div>
+
+        {isGroupListTruncated && (
+          <span className="ml-auto text-[11px] text-muted-foreground">
+            Showing top {ERROR_GROUPS_LIMIT.toLocaleString()} groups
+          </span>
+        )}
       </div>
 
       {/* 3. Status Filter Tab Bar & Service Filter */}

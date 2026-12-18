@@ -58,6 +58,12 @@ vi.mock("@/lib/hooks", async (importOriginal) => {
       isError: false,
       error: null,
     }),
+    useErrorSummary: () => ({
+      data: { rows: [{ event_count: 3 }] },
+      isLoading: false,
+      isError: false,
+      error: null,
+    }),
     useErrorOccurrences: () => ({
       data: { rows: [] },
       isLoading: false,
