@@ -258,4 +258,94 @@ describe("VirtualizedJsonView", () => {
     });
     expect(stringifySpy).toHaveBeenCalledWith(rows, null, 2);
   });
+
+  it("keeps a tall expanded JSON row mounted while scrolling through it and accounts for its height in top padding", () => {
+    const rows = Array.from({ length: 200 }, (_, i) => {
+      const payload: Record<string, unknown> = {
+        event_id: `evt-${i}`,
+        service: `svc-${i % 4}`,
+      };
+      if (i === 0) {
+        for (let k = 0; k < 60; k++) {
+          payload[`field_${String(k).padStart(2, "0")}`] = `value-${k}`;
+        }
+      }
+      return payload;
+    });
+
+    render(<VirtualizedJsonView rows={rows} />);
+    const scroll = screen.getByTestId("virtualized-json-scroll");
+
+    // Expand row 0 (60+ fields -> >1,200px tall)
+    const row0Toggle = screen.getByRole("button", { name: /^\[0\]/ });
+    fireEvent.click(row0Toggle);
+    expect(row0Toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(scroll.querySelector("[data-row-index='0'] pre")?.textContent).toContain('"field_59"');
+
+    // Scroll to 800px: a fixed 40px virtualizer would compute startIndex = floor(800/40) - 8 = 12
+    // and drop row 0, even though row 0 is still overlapping the viewport.
+    fireEvent.scroll(scroll, { target: { scrollTop: 800 } });
+
+    const row0AfterMidScroll = scroll.querySelector("[data-row-index='0']");
+    expect(row0AfterMidScroll).not.toBeNull();
+    expect(row0AfterMidScroll?.querySelector("button")?.getAttribute("aria-expanded")).toBe("true");
+    expect(row0AfterMidScroll?.querySelector("pre")?.textContent).toContain('"field_59"');
+
+    // Scroll well past the expanded row + overscan; top spacer must include the expanded row's extra height
+    fireEvent.scroll(scroll, { target: { scrollTop: 2600 } });
+    expect(scroll.querySelector("[data-row-index='0']")).toBeNull();
+
+    const firstRenderedRow = scroll.querySelector("[data-row-index]");
+    expect(firstRenderedRow).not.toBeNull();
+    const firstRenderedIdx = Number(firstRenderedRow?.getAttribute("data-row-index"));
+    const topSpacer = screen.getByTestId("virtualized-json-top-spacer");
+    const topSpacerHeight = parseInt(topSpacer.style.height, 10);
+    expect(topSpacerHeight).toBeGreaterThan(firstRenderedIdx * 40 + 800);
+  });
+
+  it("uses measured DOM height for expanded rows when layout metrics are available", () => {
+    const rows = makeWideEvents(100);
+    const getBoundingClientRectSpy = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        if (this.getAttribute("data-row-index") === "0" && this.querySelector("pre")) {
+          return {
+            x: 0,
+            y: 0,
+            top: 0,
+            left: 0,
+            right: 800,
+            bottom: 1800,
+            width: 800,
+            height: 1800,
+            toJSON: () => ({}),
+          } as DOMRect;
+        }
+        return {
+          x: 0,
+          y: 0,
+          top: 0,
+          left: 0,
+          right: 0,
+          bottom: 0,
+          width: 0,
+          height: 0,
+          toJSON: () => ({}),
+        } as DOMRect;
+      });
+
+    render(<VirtualizedJsonView rows={rows} />);
+    const scroll = screen.getByTestId("virtualized-json-scroll");
+
+    fireEvent.click(screen.getByRole("button", { name: /^\[0\]/ }));
+    expect(getBoundingClientRectSpy).toHaveBeenCalled();
+
+    // Scroll to 1500px — well beyond the ~456px estimate for a 15-field row,
+    // but still inside the 1800px measured DOM height.
+    fireEvent.scroll(scroll, { target: { scrollTop: 1500 } });
+
+    const row0 = scroll.querySelector("[data-row-index='0']");
+    expect(row0).not.toBeNull();
+    expect(row0?.querySelector("button")?.getAttribute("aria-expanded")).toBe("true");
+  });
 });
