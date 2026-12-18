@@ -21,3 +21,7 @@ export function renderMarkdownContent(content: string): ReactElement {
     </ReactMarkdown>
   );
 }
+
+export function MarkdownContent({ content }: { content: string }): ReactElement {
+  return renderMarkdownContent(content);
+}

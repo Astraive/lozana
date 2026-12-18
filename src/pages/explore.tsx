@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useMemo, useRef } from "react";
+import { lazy, Suspense, useState, useCallback, useEffect, useMemo, useRef } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import type * as MonacoType from "monaco-editor";
 import { listDatabaseConnections } from "@/lib/api/events";
@@ -55,9 +55,6 @@ import { EventDataGrid, getStableRowKey } from "@/components/explorer/EventDataG
 import { EventDetailDrawer } from "@/components/explorer/EventDetailDrawer";
 import { EventDiffModal } from "@/components/explorer/EventDiffModal";
 import { VirtualizedJsonView } from "@/components/explorer/VirtualizedJsonView";
-import { TimeSeriesChart } from "@/components/charts/TimeSeriesChart";
-import { BarChart } from "@/components/charts/BarChart";
-import { PieChart } from "@/components/charts/PieChart";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
@@ -81,6 +78,30 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import type { LozaEvent } from "@/types/event";
+
+const TimeSeriesChart = lazy(() =>
+  import("@/components/charts/TimeSeriesChart").then((mod) => ({
+    default: mod.TimeSeriesChart,
+  }))
+);
+const BarChart = lazy(() =>
+  import("@/components/charts/BarChart").then((mod) => ({
+    default: mod.BarChart,
+  }))
+);
+const PieChart = lazy(() =>
+  import("@/components/charts/PieChart").then((mod) => ({
+    default: mod.PieChart,
+  }))
+);
+
+function ChartLoadingFallback() {
+  return (
+    <div className="flex h-[320px] items-center justify-center">
+      <div className="h-5 w-5 animate-spin rounded-full border-2 border-muted-foreground border-t-transparent" />
+    </div>
+  );
+}
 
 const EMPTY_ROWS: Record<string, unknown>[] = [];
 const EMPTY_COLUMNS: string[] = [];
@@ -998,16 +1019,18 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
             {effectiveView === "timeseries" && (
               <div className="h-full min-h-[340px] p-3 flex flex-col">
                 <div className="flex-1 min-h-[320px]">
-                  <TimeSeriesChart
-                    data={timeSeriesResult.data}
-                    xField={chartConfig.timeseries.xField}
-                    series={timeSeriesResult.series}
-                    showLegend={timeSeriesResult.series.length > 0}
-                    height={340}
-                    title="Time Series Chart"
-                    titleAs="h2"
-                    enableTableToggle
-                  />
+                  <Suspense fallback={<ChartLoadingFallback />}>
+                    <TimeSeriesChart
+                      data={timeSeriesResult.data}
+                      xField={chartConfig.timeseries.xField}
+                      series={timeSeriesResult.series}
+                      showLegend={timeSeriesResult.series.length > 0}
+                      height={340}
+                      title="Time Series Chart"
+                      titleAs="h2"
+                      enableTableToggle
+                    />
+                  </Suspense>
                 </div>
               </div>
             )}
@@ -1015,16 +1038,18 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
             {effectiveView === "bar" && (
               <div className="h-full min-h-[340px] p-3 flex flex-col">
                 <div className="flex-1 min-h-[320px]">
-                  <BarChart
-                    data={barResult.data}
-                    xField={chartConfig.bar.xField}
-                    series={barResult.series}
-                    showLegend={barResult.series.length > 1}
-                    height={340}
-                    title="Bar Aggregation Chart"
-                    titleAs="h2"
-                    enableTableToggle
-                  />
+                  <Suspense fallback={<ChartLoadingFallback />}>
+                    <BarChart
+                      data={barResult.data}
+                      xField={chartConfig.bar.xField}
+                      series={barResult.series}
+                      showLegend={barResult.series.length > 1}
+                      height={340}
+                      title="Bar Aggregation Chart"
+                      titleAs="h2"
+                      enableTableToggle
+                    />
+                  </Suspense>
                 </div>
               </div>
             )}
@@ -1032,13 +1057,15 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
             {effectiveView === "pie" && (
               <div className="h-full min-h-[340px] p-3 flex flex-col">
                 <div className="flex-1 min-h-[320px]">
-                  <PieChart
-                    data={pieResult.data}
-                    height={340}
-                    title="Distribution Pie Chart"
-                    titleAs="h2"
-                    enableTableToggle
-                  />
+                  <Suspense fallback={<ChartLoadingFallback />}>
+                    <PieChart
+                      data={pieResult.data}
+                      height={340}
+                      title="Distribution Pie Chart"
+                      titleAs="h2"
+                      enableTableToggle
+                    />
+                  </Suspense>
                 </div>
               </div>
             )}
