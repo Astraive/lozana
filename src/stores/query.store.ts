@@ -1,6 +1,8 @@
 import { create } from "zustand";
 import { createJSONStorage, persist, type StateStorage } from "zustand/middleware";
+import { isAbortError } from "@/lib/api/errors";
 import { LqlQueryError, queryLqlEvents } from "@/lib/api/events";
+import { shouldRetryQuery } from "@/lib/query-client";
 import { getStableRowKey } from "@/components/explorer/EventDataGrid";
 import { applyTimeRangeToLql, isLqlIdentifier } from "@/lib/lql/query-contract";
 import { errorMessage, isLatestRequest } from "@/lib/page-logic";
@@ -111,6 +113,51 @@ export function createDebouncedLocalStorage(
 }
 
 const queryStorePersistence = createDebouncedLocalStorage(QUERY_STORE_PERSIST_DEBOUNCE_MS);
+
+// Non-persisted per-tab AbortControllers for cancelling in-flight LQL requests
+const tabAbortControllers = new Map<string, AbortController>();
+
+function abortTabRequest(tabId: string): void {
+  const controller = tabAbortControllers.get(tabId);
+  if (controller) {
+    tabAbortControllers.delete(tabId);
+    controller.abort();
+  }
+}
+
+function abortAllTabRequests(): void {
+  const controllers = Array.from(tabAbortControllers.values());
+  tabAbortControllers.clear();
+  for (const controller of controllers) {
+    controller.abort();
+  }
+}
+
+function getQueryRetryDelayMs(failureCount: number): number {
+  const mode = (import.meta as { env?: { MODE?: string } }).env?.MODE;
+  if (mode === "test") return 0;
+  return Math.min(1000 * 2 ** failureCount, 30_000);
+}
+
+function waitForRetryDelay(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) {
+    return Promise.reject(new DOMException("The operation was aborted.", "AbortError"));
+  }
+  if (ms <= 0) {
+    return Promise.resolve();
+  }
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new DOMException("The operation was aborted.", "AbortError"));
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
 
 export function flushQueryStorePersistence(): void {
   queryStorePersistence.flush();
@@ -347,6 +394,7 @@ interface QueryStoreState {
     connection?: string,
     timeRange?: TimeRange
   ) => Promise<void>;
+  cancelTabQuery: (tabId: string) => void;
   setTabSelectedEvent: (tabId: string, event: LozaEvent | Record<string, unknown> | null) => void;
   toggleTabDiffEvent: (tabId: string, event: LozaEvent | Record<string, unknown>) => void;
   clearTabDiffEvents: (tabId: string) => void;
@@ -439,6 +487,7 @@ export const useQueryStore = create<QueryStoreState>()(
           const nextRuntimes = { ...s.tabRuntimes };
           const nextGenerations = { ...s.tabGenerations };
           for (const id of evictedIds) {
+            abortTabRequest(id);
             delete nextRuntimes[id];
             nextGenerations[id] = (nextGenerations[id] ?? 0) + 1;
           }
@@ -460,6 +509,7 @@ export const useQueryStore = create<QueryStoreState>()(
         }
 
         if (currentTabs.length <= 1) {
+          abortAllTabRequests();
           // Reset single unpinned tab, advance generation so late results from
           // the closed tab cannot overwrite the recreated default tab, and clear runtime state.
           set((s) => {
@@ -483,6 +533,8 @@ export const useQueryStore = create<QueryStoreState>()(
         if (nextActiveId === id) {
           nextActiveId = nextTabs[nextTabs.length - 1].id;
         }
+
+        abortTabRequest(id);
 
         set((s) => {
           const nextRuntimes = { ...s.tabRuntimes };
@@ -545,11 +597,19 @@ export const useQueryStore = create<QueryStoreState>()(
         if (!trimmedQuery) return;
         if (!get().tabs.some((t) => t.id === tabId)) return;
 
+        // Abort any in-flight request for this tab before starting a new execution
+        abortTabRequest(tabId);
+        const controller = new AbortController();
+        tabAbortControllers.set(tabId, controller);
+
         const normalizedConnection = connection.trim();
         const requestScopeRevision = useAppStore.getState().queryScopeRevision;
         const stateBeforeStart = get();
         const requestGeneration = stateBeforeStart.tabGenerations[tabId] ?? 0;
         const prevRuntime = getTabRuntime(stateBeforeStart.tabRuntimes, tabId);
+        const prevSubmittedQuery = prevRuntime.submittedQuery;
+        const prevSubmittedConnection = prevRuntime.submittedConnection;
+        const prevError = prevRuntime.error;
         const requestSeq =
           prevRuntime.requestScopeRevision === requestScopeRevision &&
           prevRuntime.requestGeneration === requestGeneration
@@ -597,12 +657,35 @@ export const useQueryStore = create<QueryStoreState>()(
         const startedAt = performance.now();
 
         try {
-          const result = await queryLqlEvents(
-            scopedExecution.query,
-            scopedExecution.parameters,
-            MAX_TAB_RESULT_ROWS,
-            normalizedConnection || undefined
-          );
+          let failureCount = 0;
+          let result: Awaited<ReturnType<typeof queryLqlEvents>>;
+
+          while (true) {
+            try {
+              result = await queryLqlEvents(
+                scopedExecution.query,
+                scopedExecution.parameters,
+                MAX_TAB_RESULT_ROWS,
+                normalizedConnection || undefined,
+                controller.signal
+              );
+              break;
+            } catch (attemptErr) {
+              if (
+                controller.signal.aborted ||
+                isAbortError(attemptErr) ||
+                !isCurrentTabRequest(get()) ||
+                !shouldRetryQuery(failureCount, attemptErr)
+              ) {
+                throw attemptErr;
+              }
+              const delayMs = getQueryRetryDelayMs(failureCount);
+              failureCount += 1;
+              await waitForRetryDelay(delayMs, controller.signal);
+              if (!isCurrentTabRequest(get())) return;
+            }
+          }
+
           const elapsedMs = Math.max(1, Math.round(performance.now() - startedAt));
           const durationMs =
             typeof result.duration_ms === "number" && result.duration_ms > 0
@@ -649,6 +732,22 @@ export const useQueryStore = create<QueryStoreState>()(
 
           if (!isCurrentTabRequest(get())) return;
 
+          if (controller.signal.aborted || isAbortError(err)) {
+            set((s) => ({
+              tabRuntimes: {
+                ...s.tabRuntimes,
+                [tabId]: {
+                  ...getTabRuntime(s.tabRuntimes, tabId),
+                  submittedQuery: prevSubmittedQuery,
+                  submittedConnection: prevSubmittedConnection,
+                  isLoading: false,
+                  error: prevError,
+                },
+              },
+            }));
+            return;
+          }
+
           set((s) => ({
             tabRuntimes: {
               ...s.tabRuntimes,
@@ -677,7 +776,28 @@ export const useQueryStore = create<QueryStoreState>()(
             rowCount: 0,
             error: formatHistoryError(err),
           });
+        } finally {
+          if (tabAbortControllers.get(tabId) === controller) {
+            tabAbortControllers.delete(tabId);
+          }
         }
+      },
+
+      cancelTabQuery: (tabId) => {
+        abortTabRequest(tabId);
+        set((s) => {
+          const existing = s.tabRuntimes[tabId];
+          if (!existing || !existing.isLoading) return s;
+          return {
+            tabRuntimes: {
+              ...s.tabRuntimes,
+              [tabId]: {
+                ...existing,
+                isLoading: false,
+              },
+            },
+          };
+        });
       },
 
       setTabSelectedEvent: (tabId, event) => {
@@ -728,6 +848,7 @@ export const useQueryStore = create<QueryStoreState>()(
       },
 
       invalidateQueryScope: () => {
+        abortAllTabRequests();
         set((s) => {
           const nextGenerations = { ...s.tabGenerations };
           const tabIds = new Set<string>([

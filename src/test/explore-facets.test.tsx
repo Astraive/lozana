@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen, fireEvent, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 
 const { mockQueryLqlEvents, mockToastSuccess, mockToastError } = vi.hoisted(() => ({
@@ -82,10 +83,13 @@ describe("ExplorePage instant facet execution", () => {
   });
 
   it("rewrites where before limit 100, executes immediately, and supports one-click chip removal", () => {
+    const queryClient = new QueryClient();
     render(
-      <MemoryRouter initialEntries={["/explore"]}>
-        <ExplorePage />
-      </MemoryRouter>,
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/explore"]}>
+          <ExplorePage />
+        </MemoryRouter>
+      </QueryClientProvider>,
     );
 
     // Click include (+) on service = checkout
@@ -101,6 +105,7 @@ describe("ExplorePage instant facet execution", () => {
       {},
       1000,
       undefined,
+      expect.any(AbortSignal),
     );
 
     // Active filter chip should be visible
@@ -117,6 +122,7 @@ describe("ExplorePage instant facet execution", () => {
       {},
       1000,
       undefined,
+      expect.any(AbortSignal),
     );
   });
 
@@ -137,10 +143,13 @@ describe("ExplorePage instant facet execution", () => {
       },
     });
 
+    const queryClient = new QueryClient();
     render(
-      <MemoryRouter initialEntries={["/explore"]}>
-        <ExplorePage />
-      </MemoryRouter>,
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/explore"]}>
+          <ExplorePage />
+        </MemoryRouter>
+      </QueryClientProvider>,
     );
 
     // Click Group by on service
@@ -154,6 +163,7 @@ describe("ExplorePage instant facet execution", () => {
       {},
       1000,
       undefined,
+      expect.any(AbortSignal),
     );
 
     // Toast should offer an Undo action that restores the previous query
@@ -171,14 +181,18 @@ describe("ExplorePage instant facet execution", () => {
       {},
       1000,
       undefined,
+      expect.any(AbortSignal),
     );
   });
 
   it("uses action names without a pressed state when switching editor modes", () => {
+    const queryClient = new QueryClient();
     render(
-      <MemoryRouter initialEntries={["/explore"]}>
-        <ExplorePage />
-      </MemoryRouter>,
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/explore"]}>
+          <ExplorePage />
+        </MemoryRouter>
+      </QueryClientProvider>,
     );
 
     const openBuilder = screen.getByRole("button", { name: "Visual Builder" });
@@ -192,10 +206,13 @@ describe("ExplorePage instant facet execution", () => {
   });
 
   it("reports the active result view through each button's pressed state only", () => {
+    const queryClient = new QueryClient();
     render(
-      <MemoryRouter initialEntries={["/explore"]}>
-        <ExplorePage />
-      </MemoryRouter>,
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/explore"]}>
+          <ExplorePage />
+        </MemoryRouter>
+      </QueryClientProvider>,
     );
 
     const resultViews = screen.getByRole("group", { name: "Result view" });

@@ -265,7 +265,8 @@ describe("Explore multi-tab runtime state, tab controls, and Query History", () 
         "from events | where timestamp >= ago(1h) | where status_cod >= 500",
         {},
         1000,
-        "analytics-pg"
+        "analytics-pg",
+        expect.any(AbortSignal)
       );
     });
     expect(useQueryStore.getState().tabs[0].connection).toBe("analytics-pg");

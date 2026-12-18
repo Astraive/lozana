@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useEffect } from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type * as MonacoType from "monaco-editor";
 
 const {
@@ -289,10 +290,13 @@ describe("Saved Queries decoupling and shared Monaco dialog", () => {
   it("saves the active Explore tab query via SaveQueryDialog without touching dashboards", () => {
     const dashboardsBefore = JSON.stringify(useDashboardStore.getState().dashboards);
 
+    const queryClient = new QueryClient();
     render(
-      <MemoryRouter initialEntries={["/explore"]}>
-        <ExplorePage />
-      </MemoryRouter>
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/explore"]}>
+          <ExplorePage />
+        </MemoryRouter>
+      </QueryClientProvider>
     );
 
     fireEvent.click(screen.getByRole("button", { name: /save query/i }));

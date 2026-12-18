@@ -20,7 +20,7 @@ import { getIncidentsList, getServiceGraph, type ListIncidentsOptions } from "@/
 import { isAbortError } from "@/lib/api/errors";
 import type { CortexIncidentsListResponse, ServiceGraph } from "@/types/cortex";
 import type { QueryResult, CollectorHealth, CollectorVersion } from "@/types/event";
-import { scopedQueryKey } from "@/lib/query-client";
+import { scopedQueryKey, shouldRetryQuery } from "@/lib/query-client";
 import { resolveAutoRefreshInterval, toRefetchInterval, type TimeRange } from "@/lib/time-range";
 import { useAppStore } from "@/stores/app.store";
 
@@ -39,6 +39,16 @@ export function useAutoRefreshInterval(override?: number | false): number | fals
 
 // ── Events ─────────────────────────────────────────────────────────────────
 
+export function queryEventsKey(
+  scopeRevision: number,
+  query: string,
+  parameters: Record<string, { type?: string; value: unknown }> = {},
+  limit = 1000,
+  connection?: string,
+): readonly unknown[] {
+  return scopedQueryKey(scopeRevision, "events", "lql", query, parameters, limit, connection);
+}
+
 export function useQueryEvents(
   query: string,
   parameters: Record<string, { type?: string; value: unknown }> = {},
@@ -47,7 +57,8 @@ export function useQueryEvents(
   connection?: string,
   refetchInterval?: number | false,
 ) {
-  const queryKey = useScopedQueryKey("events", "lql", query, parameters, limit, connection);
+  const scopeRevision = useAppStore((state) => state.queryScopeRevision);
+  const queryKey = queryEventsKey(scopeRevision, query, parameters, limit, connection);
   const effectiveRefetchInterval = useAutoRefreshInterval(refetchInterval);
   return useQuery<QueryResult>({
     queryKey,
@@ -55,6 +66,7 @@ export function useQueryEvents(
     enabled: enabled && query.trim().length > 0,
     staleTime: 30_000,
     refetchInterval: effectiveRefetchInterval,
+    retry: shouldRetryQuery,
   });
 }
 

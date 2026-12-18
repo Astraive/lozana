@@ -3,6 +3,7 @@ import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ChartSeriesDescriptor } from "@/lib/explore-schema";
 import { EMPTY_TAB_RUNTIME, useQueryStore } from "@/stores/query.store";
 
@@ -83,11 +84,17 @@ function setActiveTabResult(data: {
 }
 
 function renderExplore() {
-  return render(
-    <MemoryRouter initialEntries={["/explore"]}>
-      <ExplorePage />
-    </MemoryRouter>
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const utils = render(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter initialEntries={["/explore"]}>
+        <ExplorePage />
+      </MemoryRouter>
+    </QueryClientProvider>
   );
+  return { ...utils, queryClient };
 }
 
 beforeEach(() => {
