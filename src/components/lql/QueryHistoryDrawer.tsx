@@ -18,7 +18,8 @@ export function QueryHistoryDrawer({
   onOpenChange,
   onSelectQuery,
 }: QueryHistoryDrawerProps) {
-  const { history, clearHistory } = useQueryStore();
+  const history = useQueryStore((s) => s.history);
+  const clearHistory = useQueryStore((s) => s.clearHistory);
   const [search, setSearch] = useState("");
 
   const normalizedSearch = search.trim().toLowerCase();
