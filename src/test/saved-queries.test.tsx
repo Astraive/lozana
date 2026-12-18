@@ -32,7 +32,6 @@ vi.mock("@/lib/lql/monaco-lql", async (importOriginal) => {
 
 vi.mock("@/lib/lql/completion-provider", () => ({
   registerLqlCompletionProvider: registerLqlCompletionProviderMock,
-  setLqlCustomAttributesAccessor: vi.fn(),
 }));
 
 vi.mock("@monaco-editor/react", () => ({

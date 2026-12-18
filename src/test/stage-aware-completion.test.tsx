@@ -207,40 +207,98 @@ describe("Stage-aware LQL Monaco completion provider", () => {
     expect(applyCompletion(query, item!)).toBe("from events | where http.status_code");
   });
 
-  it("lists only discovered attrs.* after attrs. and reflects live updates via mutable accessor", async () => {
+  it("isolates discovered attrs.* to the owning editor model and disposes when scope changes", async () => {
     vi.resetModules();
-    const { registerLqlCompletionProvider, setLqlCustomAttributesAccessor } = await import(
+    const { registerLqlCompletionProvider, attachLqlCustomAttributes } = await import(
       "@/lib/lql/completion-provider"
     );
     const { monaco, getProvider } = createMockMonaco();
 
-    let currentAttrs = ["attrs.tenant_tier"];
-    registerLqlCompletionProvider(monaco, () => currentAttrs);
+    registerLqlCompletionProvider(monaco);
     const provider = getProvider()!;
 
     const query = "from events | where http.status_code >= 500 and attrs.";
-    const { model, position } = createMockModel(query);
+    const { model: modelA, position } = createMockModel(query);
+    const { model: modelB } = createMockModel(query);
+    const { model: modelUnscoped } = createMockModel(query);
 
-    const first = await provider.provideCompletionItems(model, position, {} as never, {} as never);
-    expect(first!.suggestions.map((s) => s.label)).toEqual(["attrs.tenant_tier"]);
-    expect(first!.suggestions[0].detail).toBe("Dynamic Event Attribute");
-    expect(applyCompletion(query, first!.suggestions[0])).toBe(
+    let activeModelA: MonacoType.editor.ITextModel | null = modelA;
+    const modelListenersA = new Set<() => void>();
+    const disposeListenersA = new Set<() => void>();
+    const editorA = {
+      getModel: () => activeModelA,
+      onDidChangeModel: vi.fn((cb: () => void) => {
+        modelListenersA.add(cb);
+        return { dispose: vi.fn(() => { modelListenersA.delete(cb); }) };
+      }),
+      onDidDispose: vi.fn((cb: () => void) => {
+        disposeListenersA.add(cb);
+        return { dispose: vi.fn(() => { disposeListenersA.delete(cb); }) };
+      }),
+    } as unknown as MonacoType.editor.IStandaloneCodeEditor;
+
+    const editorB = {
+      getModel: () => modelB,
+    } as unknown as MonacoType.editor.IStandaloneCodeEditor;
+
+    const scopeA = attachLqlCustomAttributes(editorA, () => ["attrs.tenant_tier"]);
+    const scopeB = attachLqlCustomAttributes(editorB, () => ["attrs.billing_region"]);
+
+    const firstA = await provider.provideCompletionItems(modelA, position, {} as never, {} as never);
+    expect(firstA!.suggestions.map((s) => s.label)).toEqual(["attrs.tenant_tier"]);
+    expect(firstA!.suggestions[0].detail).toBe("Dynamic Event Attribute");
+    expect(applyCompletion(query, firstA!.suggestions[0])).toBe(
       "from events | where http.status_code >= 500 and attrs.tenant_tier",
     );
 
-    // Update attributes after mount (e.g. after schema fetch or connection switch)
-    currentAttrs = ["attrs.checkout_flow", "attrs.payment_provider"];
-    setLqlCustomAttributesAccessor(() => currentAttrs);
+    // Editor B sees only its own attributes, and an unscoped editor sees none.
+    const firstB = await provider.provideCompletionItems(modelB, position, {} as never, {} as never);
+    expect(firstB!.suggestions.map((s) => s.label)).toEqual(["attrs.billing_region"]);
+
+    const unscoped = await provider.provideCompletionItems(modelUnscoped, position, {} as never, {} as never);
+    expect(unscoped!.suggestions).toHaveLength(0);
+
+    // Swapping editor A's model disposes modelA's scope and binds the new model.
+    const { model: modelA2 } = createMockModel(query);
+    activeModelA = modelA2;
+    for (const cb of modelListenersA) cb();
+
+    const oldModelAfterSwap = await provider.provideCompletionItems(modelA, position, {} as never, {} as never);
+    expect(oldModelAfterSwap!.suggestions).toHaveLength(0);
+
+    const newModelAfterSwap = await provider.provideCompletionItems(modelA2, position, {} as never, {} as never);
+    expect(newModelAfterSwap!.suggestions.map((s) => s.label)).toEqual(["attrs.tenant_tier"]);
+
+    // Replacing scopeA with a new scope (e.g. connection change) updates modelA2 cleanly
+    // and disposing the old scope does not clobber the new scope.
+    const scopeAUpdated = attachLqlCustomAttributes(editorA, () => [
+      "attrs.checkout_flow",
+      "attrs.payment_provider",
+    ]);
+    scopeA.dispose();
 
     const start = performance.now();
-    const second = await provider.provideCompletionItems(model, position, {} as never, {} as never);
+    const secondA2 = await provider.provideCompletionItems(modelA2, position, {} as never, {} as never);
     const elapsedMs = performance.now() - start;
 
-    expect(second!.suggestions.map((s) => s.label)).toEqual([
+    expect(secondA2!.suggestions.map((s) => s.label)).toEqual([
       "attrs.checkout_flow",
       "attrs.payment_provider",
     ]);
     expect(elapsedMs).toBeLessThan(16);
+
+    // Disposing editor A clears modelA2's suggestions while leaving editor B intact.
+    for (const cb of Array.from(disposeListenersA)) cb();
+    const disposedA2 = await provider.provideCompletionItems(modelA2, position, {} as never, {} as never);
+    expect(disposedA2!.suggestions).toHaveLength(0);
+
+    const stillB = await provider.provideCompletionItems(modelB, position, {} as never, {} as never);
+    expect(stillB!.suggestions.map((s) => s.label)).toEqual(["attrs.billing_region"]);
+
+    scopeAUpdated.dispose();
+    scopeB.dispose();
+    const disposedB = await provider.provideCompletionItems(modelB, position, {} as never, {} as never);
+    expect(disposedB!.suggestions).toHaveLength(0);
   });
 
   it("returns zero suggestions inside strings and comments", async () => {

@@ -16,14 +16,22 @@ import {
   LQL_STAGE_KEYWORDS,
 } from "./completion-context";
 import { getKnownFields } from "./wasm-client";
+import {
+  attachLqlCustomAttributes,
+  getModelCustomAttributes,
+  registerModelCustomAttributes,
+  type LqlCustomAttributesAccessor,
+} from "./completion-scope";
+
+export {
+  attachLqlCustomAttributes,
+  registerModelCustomAttributes,
+  type LqlCustomAttributesAccessor,
+};
 
 let isCompletionProviderRegistered = false;
 let isHoverProviderRegistered = false;
-let customAttributesAccessor: () => string[] = () => [];
-
-export function setLqlCustomAttributesAccessor(accessor: () => string[]): void {
-  customAttributesAccessor = accessor;
-}
+let fallbackCustomAttributesAccessor: LqlCustomAttributesAccessor | null = null;
 
 const LQL_SYMBOL_OPERATORS = LQL_MANIFEST.operators.comparison.filter(
   (op) => op === "=~" || op === "!~"
@@ -540,7 +548,7 @@ export function registerLqlCompletionProvider(
   getCustomAttributes?: () => string[]
 ): void {
   if (getCustomAttributes) {
-    customAttributesAccessor = getCustomAttributes;
+    fallbackCustomAttributesAccessor = getCustomAttributes;
   }
 
   if (isCompletionProviderRegistered && isHoverProviderRegistered) return;
@@ -611,7 +619,13 @@ export function registerLqlCompletionProvider(
         };
 
         const pushCustomAttributes = () => {
-          const customAttrs = customAttributesAccessor();
+          const scopedAttrs = getModelCustomAttributes(model);
+          const customAttrs =
+            scopedAttrs !== null
+              ? scopedAttrs
+              : fallbackCustomAttributesAccessor
+                ? fallbackCustomAttributesAccessor()
+                : [];
           const seen = new Set<string>();
           for (const attr of customAttrs) {
             const label = attr.startsWith("attrs.") ? attr : `attrs.${attr}`;

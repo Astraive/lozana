@@ -7,7 +7,6 @@ import { shouldSyncUrlQuery, resolveQueryError } from "@/lib/page-logic";
 import { useCollectorSchema, useQueryEvents } from "@/lib/hooks";
 import { useQueryStore } from "@/stores/query.store";
 import { useAppStore } from "@/stores/app.store";
-import { setLqlCustomAttributesAccessor } from "@/lib/lql/completion-provider";
 import { mergeCustomAttributes } from "@/lib/lql/completion-context";
 import {
   analyzeQueryResultSchema,
@@ -262,12 +261,10 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
       ),
     [collectorSchema.data?.custom_attributes, cachedAttributes, queryResult.data?.rows]
   );
-  const customAttributesRef = useRef<string[]>(availableCustomAttributes);
-  const getCustomAttributes = useCallback(() => customAttributesRef.current, []);
-  useEffect(() => {
-    customAttributesRef.current = availableCustomAttributes;
-    setLqlCustomAttributesAccessor(getCustomAttributes);
-  }, [availableCustomAttributes, getCustomAttributes]);
+  const getCustomAttributes = useCallback(
+    () => availableCustomAttributes,
+    [availableCustomAttributes]
+  );
   // Keep the active tab aligned with a query supplied by navigation, but only
   // when the URL actually changes. Reacting to activeQuery here clobbers a
   // newly switched/created tab with the stale URL value.
@@ -353,10 +350,9 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     (editor: MonacoType.editor.IStandaloneCodeEditor, monaco: typeof MonacoType) => {
       editorRef.current = editor;
       monacoRef.current = monaco;
-      setLqlCustomAttributesAccessor(getCustomAttributes);
       setEditorReady(true);
     },
-    [getCustomAttributes],
+    [],
   );
 
   const handleDraftEdit = useCallback(() => {
