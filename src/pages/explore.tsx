@@ -31,8 +31,7 @@ import { useAppStore } from "@/stores/app.store";
 import { discoverCustomAttributes } from "@/lib/lql/custom-attributes";
 import {
   applyTimeRangeToLql,
-  buildLqlWhere,
-  insertLqlWhereStage,
+  insertLqlFilter,
   applyLqlGroupByStage,
   extractLqlQueryChips,
   removeLqlStageAt,
@@ -140,6 +139,20 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const [saveDialogOpen, setSaveDialogOpen] = useState(false);
   const [selectedEvent, setSelectedEvent] = useState<LozaEvent | Record<string, unknown> | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [isDesktopViewport, setIsDesktopViewport] = useState(() =>
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia("(min-width: 1024px)").matches
+      : true
+  );
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mediaQuery = window.matchMedia("(min-width: 1024px)");
+    const updateViewport = (event: MediaQueryListEvent) => setIsDesktopViewport(event.matches);
+    mediaQuery.addEventListener("change", updateViewport);
+    return () => mediaQuery.removeEventListener("change", updateViewport);
+  }, []);
+
   const [diffState, setDiffState] = useState<{
     query: string;
     events: (LozaEvent | Record<string, unknown>)[];
@@ -371,6 +384,25 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     queryResult.error,
   ]);
 
+  const selectedEventIndex = selectedEvent
+    ? rows.findIndex((row) => {
+        if (row === selectedEvent) return true;
+        return getStableRowKey(row) === getStableRowKey(selectedEvent);
+      })
+    : -1;
+
+  const handleSelectPreviousEvent = useCallback(() => {
+    if (selectedEventIndex > 0) {
+      setSelectedEvent(rows[selectedEventIndex - 1]);
+    }
+  }, [rows, selectedEventIndex]);
+
+  const handleSelectNextEvent = useCallback(() => {
+    if (selectedEventIndex >= 0 && selectedEventIndex < rows.length - 1) {
+      setSelectedEvent(rows[selectedEventIndex + 1]);
+    }
+  }, [rows, selectedEventIndex]);
+
   const applyAndExecuteQuery = useCallback(
     (nextQuery: string) => {
       updateActiveTabQuery(nextQuery);
@@ -387,16 +419,15 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   // Stage-aware filter & group-by injection (FacetSidebar, EventDataGrid, EventDetailDrawer)
   const handleAddFilterFromFacet = useCallback(
     (field: string, operator: "=" | "!=", value: string) => {
-      let filterClause: string;
+      let newQuery: string;
       try {
-        filterClause = buildLqlWhere(field, operator, value);
+        newQuery = insertLqlFilter(getActiveQuery(), field, operator, value);
       } catch (error) {
         toast.error(`Cannot add filter: ${error instanceof Error ? error.message : "invalid field"}`);
         return;
       }
-      const newQuery = insertLqlWhereStage(getActiveQuery(), filterClause);
       applyAndExecuteQuery(newQuery);
-      toast.success(`Filter added: ${filterClause}`);
+      toast.success(`Filter applied: ${field} ${operator} ${value}`);
     },
     [getActiveQuery, applyAndExecuteQuery]
   );
@@ -810,8 +841,8 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
         />
       )}
 
-      {/* Results Workspace: Facet Sidebar + Visualizations */}
-      <div className="flex-1 flex gap-3 overflow-hidden min-w-0">
+      {/* Results Workspace: Facet Sidebar + Visualizations + Docked Inspector */}
+      <div className="flex-1 flex gap-3 min-h-0 overflow-hidden min-w-0">
         {/* Desktop Facet Discovery Sidebar */}
         <div className="hidden lg:flex shrink-0 h-full">
           <FacetSidebar
@@ -1031,6 +1062,25 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
             )}
           </div>
         </div>
+
+        {/* Docked Event Inspector (Desktop >= 1024px) */}
+        {isDesktopViewport && (
+          <EventDetailDrawer
+            event={selectedEvent}
+            open={drawerOpen}
+            onOpenChange={setDrawerOpen}
+            mode="docked"
+            currentIndex={selectedEventIndex >= 0 ? selectedEventIndex : undefined}
+            totalCount={rows.length}
+            onPrevious={handleSelectPreviousEvent}
+            onNext={handleSelectNextEvent}
+            onFilterByField={handleAddFilterFromFacet}
+            onGroupBy={handleGroupByFromFacet}
+            onViewTrace={(traceId) => navigate(`/traces?trace_id=${encodeURIComponent(traceId)}`)}
+            onReconstructCortex={(id) => navigate(`/incidents?incident_id=${encodeURIComponent(id)}`)}
+            onAddToDiff={handleToggleDiff}
+          />
+        )}
       </div>
 
       {/* Mobile Facet Sidebar Drawer */}
@@ -1071,16 +1121,23 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
         }}
       />
 
-      <EventDetailDrawer
-        event={selectedEvent}
-        open={drawerOpen}
-        onOpenChange={setDrawerOpen}
-        onViewTrace={(traceId) => navigate(`/traces?trace_id=${encodeURIComponent(traceId)}`)}
-        onReconstructCortex={(id) => navigate(`/incidents?incident_id=${encodeURIComponent(id)}`)}
-        onAddToDiff={handleToggleDiff}
-        onAddFilter={handleAddFilterFromFacet}
-        onGroupBy={handleGroupByFromFacet}
-      />
+      {!isDesktopViewport && (
+        <EventDetailDrawer
+          event={selectedEvent}
+          open={drawerOpen}
+          onOpenChange={setDrawerOpen}
+          mode="sheet"
+          currentIndex={selectedEventIndex >= 0 ? selectedEventIndex : undefined}
+          totalCount={rows.length}
+          onPrevious={handleSelectPreviousEvent}
+          onNext={handleSelectNextEvent}
+          onFilterByField={handleAddFilterFromFacet}
+          onGroupBy={handleGroupByFromFacet}
+          onViewTrace={(traceId) => navigate(`/traces?trace_id=${encodeURIComponent(traceId)}`)}
+          onReconstructCortex={(id) => navigate(`/incidents?incident_id=${encodeURIComponent(id)}`)}
+          onAddToDiff={handleToggleDiff}
+        />
+      )}
 
       <EventDiffModal
         events={diffEvents}

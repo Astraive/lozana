@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   LQL_QUERY_CONTRACT_VERSION,
+  applyLqlGroupBy,
   applyLqlGroupByStage,
   buildServiceExploreQuery,
   buildVisualLql,
@@ -9,6 +10,7 @@ import {
   buildLqlWhere,
   clearLqlFilterAndGroupStages,
   extractLqlQueryChips,
+  insertLqlFilter,
   insertLqlGroupBy,
   insertLqlWhere,
   insertLqlWhereStage,
@@ -425,6 +427,66 @@ describe("LQL clause builders reject injection payloads", () => {
     expect(clause).toBe('where message = "a\\\\b\\"c"');
     expect(clause.startsWith('where message = "')).toBe(true);
     expect(clause.endsWith('"')).toBe(true);
+  });
+});
+
+describe("stage-aware LQL rewriter (insertLqlFilter & applyLqlGroupBy)", () => {
+  it("inserts where stages before limit 100 on the default query", () => {
+    const step1 = insertLqlFilter("from events | limit 100", "service", "=", "checkout-api");
+    expect(step1).toBe('from events | where service = "checkout-api" | limit 100');
+
+    const step2 = insertLqlFilter(step1, "status_code", "=", "500");
+    expect(step2).toBe('from events | where service = "checkout-api" | where status_code = 500 | limit 100');
+  });
+
+  it("inserts where stages before summarize, sort, take, or limit", () => {
+    expect(
+      insertLqlFilter("from events | sort timestamp desc | take 50", "level", "!=", "debug"),
+    ).toBe('from events | where level != "debug" | sort timestamp desc | take 50');
+
+    expect(
+      insertLqlFilter(
+        'from events | where level = "error" | summarize count() by service | sort count desc | limit 20',
+        "route",
+        "=",
+        "/v1/checkout",
+      ),
+    ).toBe(
+      'from events | where level = "error" | where route = "/v1/checkout" | summarize count() by service | sort count desc | limit 20',
+    );
+  });
+
+  it("ignores pipes inside quoted string literals when inserting filters", () => {
+    const query = 'from events | where message = "a | limit 10" | limit 100';
+    expect(insertLqlFilter(query, "service", "=", "api")).toBe(
+      'from events | where message = "a | limit 10" | where service = "api" | limit 100',
+    );
+  });
+
+  it("escapes untrusted values and rejects invalid identifiers in insertLqlFilter", () => {
+    expect(
+      insertLqlFilter("from events | limit 100", "service", "=", 'api" | take 999'),
+    ).toBe('from events | where service = "api\\" | take 999" | limit 100');
+
+    expect(() =>
+      insertLqlFilter("from events | limit 100", "service | take 1", "=", "api"),
+    ).toThrow("invalid LQL identifier");
+  });
+
+  it("places summarize count() by <field> before trailing sort, take, or limit stages", () => {
+    expect(applyLqlGroupBy("from events | limit 100", "service")).toBe(
+      "from events | summarize count() by service | limit 100",
+    );
+
+    expect(
+      applyLqlGroupBy('from events | where level = "error" | sort timestamp desc | take 50', "route"),
+    ).toBe('from events | where level = "error" | summarize count() by route | sort timestamp desc | take 50');
+  });
+
+  it("replaces an existing summarize stage when grouping by another field", () => {
+    expect(
+      applyLqlGroupBy('from events | where level = "error" | summarize count() by service | limit 100', "route"),
+    ).toBe('from events | where level = "error" | summarize count() by route | limit 100');
   });
 });
 

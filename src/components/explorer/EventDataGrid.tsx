@@ -468,6 +468,17 @@ export function EventDataGrid({
     );
   };
 
+  const getFilterableScalarValue = (col: string, val: unknown): string | null => {
+    if (!onFilterByValue || !isLqlIdentifier(col)) return null;
+    if (val === undefined || val === null || typeof val === "object") return null;
+    if (col === "status_code" || col === "http_status") {
+      const code = Number(val);
+      if (Number.isNaN(code) || code === 0) return null;
+    }
+    const str = String(val);
+    return str.trim() === "" ? null : str;
+  };
+
   const copyCellValue = (value: string) => {
     void writeTextWithFeedback(value, value, navigator.clipboard, {
       onSuccess: () => toast.success("Value copied to clipboard"),
@@ -848,7 +859,7 @@ export function EventDataGrid({
                       }}
                       className={`h-9 cursor-pointer transition-colors border-b border-border/40 focus:outline-none focus:ring-1 focus:ring-inset focus:ring-primary focus:bg-primary/10 ${
                         isSelected
-                          ? "bg-primary/10 hover:bg-primary/15"
+                          ? "bg-primary/15 border-l-2 border-l-primary hover:bg-primary/20"
                           : isDiffSelected
                           ? "bg-purple-500/10 hover:bg-purple-500/15"
                           : "hover:bg-accent/40"
@@ -866,11 +877,47 @@ export function EventDataGrid({
                         </TableCell>
                       )}
 
-                      {visibleColumns.map((col) => (
-                        <TableCell key={col} className="py-1.5 px-3">
-                          {renderCellContent(col, (evt as Record<string, unknown>)[col])}
-                        </TableCell>
-                      ))}
+                      {visibleColumns.map((col) => {
+                        const rawValue = (evt as Record<string, unknown>)[col];
+                        const filterValue = getFilterableScalarValue(col, rawValue);
+                        return (
+                          <TableCell key={col} className="py-1.5 px-3 group/cell">
+                            <div className="inline-flex items-center gap-1.5 max-w-full">
+                              <div className="min-w-0">
+                                {renderCellContent(col, rawValue)}
+                              </div>
+                              {filterValue !== null && onFilterByValue && (
+                                <span className="opacity-0 group-hover/cell:opacity-100 focus-within:opacity-100 inline-flex items-center gap-0.5 shrink-0 transition-opacity">
+                                  <button
+                                    type="button"
+                                    title={`Include ${col} = ${filterValue}`}
+                                    aria-label={`Include ${col} = ${filterValue}`}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onFilterByValue(col, "=", filterValue);
+                                    }}
+                                    className="h-4 w-4 rounded bg-background/90 border border-border hover:border-emerald-500/50 hover:bg-emerald-500/15 text-emerald-400 flex items-center justify-center transition-colors"
+                                  >
+                                    <Plus className="h-2.5 w-2.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    title={`Exclude ${col} != ${filterValue}`}
+                                    aria-label={`Exclude ${col} != ${filterValue}`}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onFilterByValue(col, "!=", filterValue);
+                                    }}
+                                    className="h-4 w-4 rounded bg-background/90 border border-border hover:border-rose-500/50 hover:bg-rose-500/15 text-rose-400 flex items-center justify-center transition-colors"
+                                  >
+                                    <Minus className="h-2.5 w-2.5" />
+                                  </button>
+                                </span>
+                              )}
+                            </div>
+                          </TableCell>
+                        );
+                      })}
 
                       <TableCell className="py-1.5 px-2 text-right" onClick={(e) => e.stopPropagation()}>
                         <div className="flex items-center justify-end gap-1">
