@@ -119,6 +119,7 @@ export interface ExploreResultScopeInput {
   query: string;
   parameters?: Record<string, unknown>;
   connection?: string;
+  timeRange?: unknown;
   queryScopeRevision?: number;
   executionRevision?: number;
   queryEnabled?: boolean;
@@ -133,6 +134,7 @@ export function computeExploreResultScopeKey({
   query,
   parameters = {},
   connection = "",
+  timeRange,
   queryScopeRevision = 0,
   executionRevision = 0,
   queryEnabled = true,
@@ -142,6 +144,7 @@ export function computeExploreResultScopeKey({
       query: query.trim(),
       parameters,
       connection,
+      timeRange: timeRange ?? null,
       queryScopeRevision,
       executionRevision,
       queryEnabled,
@@ -151,7 +154,8 @@ export function computeExploreResultScopeKey({
 }
 
 /**
- * Scope diff selections to rows that still exist in the active result set.
+ * Scope diff selections to rows that still exist in the active result set,
+ * returning the current active row instances rather than stale snapshots.
  */
 export function scopeDiffSelectionToRows(
   selected: readonly ExploreRow[],
@@ -160,8 +164,21 @@ export function scopeDiffSelectionToRows(
   if (selected.length === 0 || activeRows.length === 0) {
     return [];
   }
-  const activeKeys = new Set(activeRows.map((row) => getExploreRowKey(row)));
-  return selected.filter((row) => activeKeys.has(getExploreRowKey(row)));
+  const activeRowsByKey = new Map<string, ExploreRow>();
+  for (const row of activeRows) {
+    const key = getExploreRowKey(row);
+    if (!activeRowsByKey.has(key)) {
+      activeRowsByKey.set(key, row);
+    }
+  }
+  const scoped: ExploreRow[] = [];
+  for (const row of selected) {
+    const currentRow = activeRowsByKey.get(getExploreRowKey(row));
+    if (currentRow) {
+      scoped.push(currentRow);
+    }
+  }
+  return scoped;
 }
 
 /**

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import type { QueryResult } from "@/types/event";
@@ -79,6 +79,7 @@ beforeEach(() => {
     activeDatabaseConnection: "",
     queryScopeRevision: 0,
     connectionStateRevision: 0,
+    timeRange: { type: "relative", preset: "1h" },
   });
   useQueryStore.setState({
     tabs: [{ id: "tab-1", title: "Query 1", query: "from events | limit 100" }],
@@ -406,5 +407,115 @@ describe("Explore unified query controller & UI regressions", () => {
       name: "Select event for diff",
     })) as HTMLInputElement[];
     expect(nextCheckboxes.every((checkbox) => !checkbox.checked)).toBe(true);
+  });
+
+  it("does not resurrect comparison selection or reopen EventDiffModal across timeRange A -> B -> A scope changes", async () => {
+    const scopeARows = [
+      { event_id: "evt-1", timestamp: "2026-12-11T10:00:00Z", service: "checkout-api", level: "info" },
+      { event_id: "evt-2", timestamp: "2026-12-11T10:01:00Z", service: "auth-service", level: "error" },
+    ];
+    const scopeBRows = [
+      { event_id: "evt-9", timestamp: "2026-12-10T10:00:00Z", service: "billing-sync", level: "warn" },
+    ];
+    queryLqlEventsMock
+      .mockResolvedValueOnce({
+        columns: ["event_id", "timestamp", "service", "level"],
+        rows: scopeARows,
+        duration_ms: 12,
+      })
+      .mockResolvedValueOnce({
+        columns: ["event_id", "timestamp", "service", "level"],
+        rows: scopeBRows,
+        duration_ms: 15,
+      })
+      .mockResolvedValueOnce({
+        columns: ["event_id", "timestamp", "service", "level"],
+        rows: scopeARows,
+        duration_ms: 11,
+      });
+
+    renderExplore();
+
+    const checkboxes = await screen.findAllByRole("checkbox", { name: "Select event for diff" });
+    fireEvent.click(checkboxes[0]);
+    fireEvent.click(checkboxes[1]);
+
+    fireEvent.click(screen.getByRole("button", { name: /Compare \(2\/2\)/i }));
+    expect(await screen.findByText("Event Comparison Diff")).toBeTruthy();
+
+    // Scope A (1h) -> Scope B (24h)
+    act(() => {
+      useAppStore.getState().setTimeRange({ type: "relative", preset: "24h" });
+    });
+
+    await waitFor(() => {
+      expect(queryLqlEventsMock).toHaveBeenCalledTimes(2);
+      expect(screen.queryByRole("button", { name: /Compare \(/i })).toBeNull();
+      expect(screen.queryByText("Event Comparison Diff")).toBeNull();
+    });
+
+    // Scope B (24h) -> Scope A (1h)
+    act(() => {
+      useAppStore.getState().setTimeRange({ type: "relative", preset: "1h" });
+    });
+
+    await waitFor(() => {
+      expect(screen.getAllByText("checkout-api").length).toBeGreaterThan(0);
+      expect(screen.queryByRole("button", { name: /Compare \(/i })).toBeNull();
+      expect(screen.queryByText("Event Comparison Diff")).toBeNull();
+    });
+
+    const returnedCheckboxes = (await screen.findAllByRole("checkbox", {
+      name: "Select event for diff",
+    })) as HTMLInputElement[];
+    expect(returnedCheckboxes.every((checkbox) => !checkbox.checked)).toBe(true);
+  });
+
+  it("does not resurrect comparison selection or reopen EventDiffModal across connection A -> B -> A scope changes", async () => {
+    listDatabaseConnectionsMock.mockResolvedValue([
+      { name: "analytics-ch", backend: "clickhouse" },
+    ]);
+    const rows = [
+      { event_id: "evt-1", timestamp: "2026-12-11T10:00:00Z", service: "checkout-api", level: "info" },
+      { event_id: "evt-2", timestamp: "2026-12-11T10:01:00Z", service: "auth-service", level: "error" },
+    ];
+    queryLqlEventsMock.mockResolvedValue({
+      columns: ["event_id", "timestamp", "service", "level"],
+      rows,
+      duration_ms: 14,
+    });
+
+    renderExplore();
+
+    await screen.findByRole("option", { name: "analytics-ch (clickhouse)" });
+    const checkboxes = await screen.findAllByRole("checkbox", { name: "Select event for diff" });
+    fireEvent.click(checkboxes[0]);
+    fireEvent.click(checkboxes[1]);
+
+    fireEvent.click(screen.getByRole("button", { name: /Compare \(2\/2\)/i }));
+    expect(await screen.findByText("Event Comparison Diff")).toBeTruthy();
+
+    // Scope A ("") -> Scope B ("analytics-ch") -> Scope A ("")
+    const connectionSelect = screen.getByLabelText("Database connection");
+    fireEvent.change(connectionSelect, { target: { value: "analytics-ch" } });
+
+    await waitFor(() => {
+      expect(queryLqlEventsMock).toHaveBeenCalledTimes(2);
+      expect(screen.queryByRole("button", { name: /Compare \(/i })).toBeNull();
+      expect(screen.queryByText("Event Comparison Diff")).toBeNull();
+    });
+
+    fireEvent.change(connectionSelect, { target: { value: "" } });
+
+    await waitFor(() => {
+      expect(queryLqlEventsMock).toHaveBeenCalledTimes(3);
+      expect(screen.queryByRole("button", { name: /Compare \(/i })).toBeNull();
+      expect(screen.queryByText("Event Comparison Diff")).toBeNull();
+    });
+
+    const returnedCheckboxes = (await screen.findAllByRole("checkbox", {
+      name: "Select event for diff",
+    })) as HTMLInputElement[];
+    expect(returnedCheckboxes.every((checkbox) => !checkbox.checked)).toBe(true);
   });
 });

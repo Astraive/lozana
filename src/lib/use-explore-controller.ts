@@ -76,11 +76,11 @@ export function useExploreController({
   const [selectedEvent, setSelectedEvent] = useState<ExploreRow | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [diffState, setDiffState] = useState<{
-    scopeKey: string;
+    scopeRevision: number;
     events: ExploreRow[];
     modalOpen: boolean;
   }>({
-    scopeKey: "",
+    scopeRevision: 0,
     events: [],
     modalOpen: false,
   });
@@ -113,6 +113,7 @@ export function useExploreController({
     updateActiveTabQuery(urlQuery);
     setSubmittedQuery(urlQuery);
     setQueryEnabled(true);
+    setExecutionRevision((rev) => rev + 1);
   }, [urlQuery, updateActiveTabQuery]);
 
   const refetchRef = useRef(queryResult.refetch);
@@ -204,6 +205,7 @@ export function useExploreController({
         query: scopedExecution.query,
         parameters: scopedExecution.parameters,
         connection: activeDatabaseConnection,
+        timeRange,
         queryScopeRevision,
         executionRevision,
         queryEnabled,
@@ -212,6 +214,7 @@ export function useExploreController({
       scopedExecution.query,
       scopedExecution.parameters,
       activeDatabaseConnection,
+      timeRange,
       queryScopeRevision,
       executionRevision,
       queryEnabled,
@@ -228,50 +231,82 @@ export function useExploreController({
     [isError, queryResult.data?.columns],
   );
 
+  // Track a monotonic revision across all scope transitions so A -> B -> A
+  // scope changes always invalidate and clear previous comparison selections.
+  const [scopeTracker, setScopeTracker] = useState<{
+    scopeKey: string;
+    revision: number;
+  }>(() => ({
+    scopeKey: resultScopeKey,
+    revision: 0,
+  }));
+
+  let activeScopeRevision = scopeTracker.revision;
+  if (scopeTracker.scopeKey !== resultScopeKey) {
+    activeScopeRevision = scopeTracker.revision + 1;
+    setScopeTracker({
+      scopeKey: resultScopeKey,
+      revision: activeScopeRevision,
+    });
+    setDiffState({
+      scopeRevision: activeScopeRevision,
+      events: [],
+      modalOpen: false,
+    });
+  } else if (isError && (diffState.events.length > 0 || diffState.modalOpen)) {
+    setDiffState({
+      scopeRevision: activeScopeRevision,
+      events: [],
+      modalOpen: false,
+    });
+  }
+
   const diffEvents = useMemo(() => {
-    if (diffState.scopeKey !== resultScopeKey || isError || !queryEnabled) {
+    if (diffState.scopeRevision !== activeScopeRevision || isError || !queryEnabled) {
       return [];
     }
     return scopeDiffSelectionToRows(diffState.events, rows);
-  }, [diffState.events, diffState.scopeKey, isError, queryEnabled, resultScopeKey, rows]);
+  }, [activeScopeRevision, diffState.events, diffState.scopeRevision, isError, queryEnabled, rows]);
 
   const diffModalOpen =
-    diffState.scopeKey === resultScopeKey && diffState.modalOpen && diffEvents.length >= 2;
+    diffState.scopeRevision === activeScopeRevision &&
+    diffState.modalOpen &&
+    diffEvents.length >= 2;
 
   const setDiffModalOpen = useCallback(
     (open: boolean) => {
       setDiffState((prev) => ({
-        scopeKey: resultScopeKey,
-        events: prev.scopeKey === resultScopeKey ? prev.events : [],
+        scopeRevision: activeScopeRevision,
+        events: prev.scopeRevision === activeScopeRevision ? prev.events : [],
         modalOpen: open,
       }));
     },
-    [resultScopeKey],
+    [activeScopeRevision],
   );
 
   const toggleDiffEvent = useCallback(
     (event: ExploreRow): DiffToggleAction => {
       const result = toggleDiffSelection(diffEvents, event);
       setDiffState((prev) => ({
-        scopeKey: resultScopeKey,
+        scopeRevision: activeScopeRevision,
         events: result.nextEvents,
         modalOpen:
-          prev.scopeKey === resultScopeKey && result.nextEvents.length >= 2
+          prev.scopeRevision === activeScopeRevision && result.nextEvents.length >= 2
             ? prev.modalOpen
             : false,
       }));
       return result.action;
     },
-    [diffEvents, resultScopeKey],
+    [activeScopeRevision, diffEvents],
   );
 
   const clearDiffEvents = useCallback(() => {
     setDiffState({
-      scopeKey: resultScopeKey,
+      scopeRevision: activeScopeRevision,
       events: [],
       modalOpen: false,
     });
-  }, [resultScopeKey]);
+  }, [activeScopeRevision]);
 
   const isSelectedForDiff = useCallback(
     (event: ExploreRow | null) => (event ? isEventInDiff(diffEvents, event) : false),

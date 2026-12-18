@@ -157,11 +157,32 @@ describe("explore-state pure controller helpers", () => {
       }),
     ).not.toBe(baseKey);
 
+    expect(
+      computeExploreResultScopeKey({
+        query: "from events | limit 100",
+        connection: "",
+        timeRange: { type: "relative", preset: "24h" },
+        queryScopeRevision: 1,
+        executionRevision: 1,
+        queryEnabled: true,
+      }),
+    ).not.toBe(
+      computeExploreResultScopeKey({
+        query: "from events | limit 100",
+        connection: "",
+        timeRange: { type: "relative", preset: "1h" },
+        queryScopeRevision: 1,
+        executionRevision: 1,
+        queryEnabled: true,
+      }),
+    );
+
     const rowA = { event_id: "evt-1", service: "checkout-api" };
     const rowB = { event_id: "evt-2", service: "auth-service" };
+    const rowBFresh = { event_id: "evt-2", service: "auth-service-v2" };
     const rowC = { event_id: "evt-3", service: "billing-sync" };
 
-    expect(scopeDiffSelectionToRows([rowA, rowB], [rowB, rowC])).toEqual([rowB]);
+    expect(scopeDiffSelectionToRows([rowA, rowB], [rowBFresh, rowC])).toEqual([rowBFresh]);
     expect(scopeDiffSelectionToRows([rowA, rowB], [])).toEqual([]);
   });
 });
