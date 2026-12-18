@@ -21,7 +21,15 @@ export interface ExploreQueryEditorHandle {
   setDraft: (query: string) => void;
 }
 
-export type LiveCheckStatus = "idle" | "checking" | "valid" | "error" | "busy";
+export type LiveCheckStatus =
+  | "idle"
+  | "checking"
+  | "valid"
+  | "error"
+  | "busy"
+  | "unavailable"
+  | "denied"
+  | "failed";
 
 interface ExploreQueryEditorProps {
   tabId: string;
@@ -311,6 +319,21 @@ export const ExploreQueryEditor = memo(
                     >
                       <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
                       <span>Live check: busy</span>
+                    </div>
+                  ) : liveCheckStatus === "unavailable" ||
+                    liveCheckStatus === "denied" ||
+                    liveCheckStatus === "failed" ? (
+                    <div
+                      data-testid="live-check-status"
+                      className="flex items-center gap-1.5 text-muted-foreground"
+                    >
+                      <span>
+                        {liveCheckStatus === "unavailable"
+                          ? "Live check: unavailable"
+                          : liveCheckStatus === "denied"
+                            ? "Live check: access denied"
+                            : "Live check: failed"}
+                      </span>
                     </div>
                   ) : null}
 

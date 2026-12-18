@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { StrictMode } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import ExplorePage from "@/pages/explore";
@@ -87,17 +88,18 @@ vi.mock("@monaco-editor/react", () => ({
   },
 }));
 
-function renderExplore() {
+function renderExplore(strictMode = false) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  return render(
+  const page = (
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={["/explore"]}>
         <ExplorePage />
       </MemoryRouter>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+  return render(strictMode ? <StrictMode>{page}</StrictMode> : page);
 }
 
 describe("ExplorePage live check diagnostic binding", () => {
@@ -286,5 +288,147 @@ describe("ExplorePage live check diagnostic binding", () => {
     expect(screen.getByTestId("live-check-status").textContent).toContain("Live check: busy");
     expect(screen.queryByRole("alert", { name: "LQL Diagnostic Errors" })).toBeNull();
     expect(mockSetModelMarkers).toHaveBeenLastCalledWith(mockModel, LQL_MARKER_OWNER, []);
+  });
+
+  it("reports that live validation is unavailable on an older collector but still lets users run a query", async () => {
+    mockCheckLqlQuery
+      .mockRejectedValueOnce(new ApiError("HTTP 404", 404, "404 page not found\n"))
+      .mockRejectedValueOnce(new ApiError("HTTP 404", 404, "404 page not found\n"));
+
+    renderExplore();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(350);
+    });
+
+    expect(mockCheckLqlQuery).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("live-check-status").textContent).toContain("Live check: unavailable");
+    expect(screen.queryByRole("alert", { name: "LQL Diagnostic Errors" })).toBeNull();
+    const draft = "from events | take 7";
+    fireEvent.change(screen.getByTestId("monaco-editor-mock"), { target: { value: draft } });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(350);
+    });
+
+    const ranDraft = () => mockUseQueryEvents.mock.calls.some(
+      ([query, , , enabled]) => typeof query === "string" && query.includes("take 7") && enabled === true,
+    );
+    expect(ranDraft()).toBe(false);
+
+    fireEvent.click(screen.getByRole("button", { name: "Run LQL" }));
+    expect(ranDraft()).toBe(true);
+  });
+
+  it.each([
+    [new ApiError("HTTP 401", 401, '{"error":"unauthorized"}'), "access denied"],
+    [new ApiError("HTTP 403", 403, '{"error":"forbidden"}'), "access denied"],
+    [new ApiError("HTTP 404", 404, '{"error":"collector_not_found"}'), "failed"],
+    [new ApiError("HTTP 503", 503, '{"error":"upstream_unavailable"}'), "failed"],
+    [new Error("network unavailable"), "failed"],
+  ])("keeps failed live checks distinct from old collectors (%s)", async (error, status) => {
+    mockCheckLqlQuery.mockRejectedValueOnce(error);
+
+    renderExplore();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(350);
+    });
+
+    expect(screen.getByTestId("live-check-status").textContent).toContain(`Live check: ${status}`);
+    expect(screen.queryByRole("alert", { name: "LQL Diagnostic Errors" })).toBeNull();
+  });
+
+  it("rechecks the same query when the collector scope changes", async () => {
+    mockCheckLqlQuery
+      .mockRejectedValueOnce(new ApiError("HTTP 404", 404, "404 page not found\n"))
+      .mockResolvedValueOnce({ ok: true, diagnostics: [] });
+
+    const originalQuery = useQueryStore.getState().getActiveQuery();
+    const originalEnvironment = useAppStore.getState().activeEnvironment;
+    renderExplore();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(350);
+    });
+    expect(screen.getByTestId("live-check-status").textContent).toContain("Live check: unavailable");
+
+    act(() => {
+      useAppStore.getState().setActiveEnvironment(originalEnvironment === "staging" ? "production" : "staging");
+    });
+    expect(screen.getByTestId("live-check-status").textContent).toContain("Live check: checking");
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(350);
+    });
+    expect(mockCheckLqlQuery).toHaveBeenCalledTimes(2);
+    expect(mockCheckLqlQuery).toHaveBeenLastCalledWith(originalQuery, expect.objectContaining({ connection: undefined }));
+    expect(screen.getByTestId("live-check-status").textContent).toContain("Live check: valid");
+  });
+
+  it("discards an older scope response even when the request resolves after cancellation", async () => {
+    let resolveOld!: (value: unknown) => void;
+    mockCheckLqlQuery
+      .mockReturnValueOnce(new Promise((resolve) => { resolveOld = resolve; }))
+      .mockResolvedValueOnce({ ok: true, diagnostics: [] });
+
+    const originalEnvironment = useAppStore.getState().activeEnvironment;
+    renderExplore();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(350);
+    });
+    const oldSignal = mockCheckLqlQuery.mock.calls[0][1].signal as AbortSignal;
+
+    act(() => {
+      useAppStore.getState().setActiveEnvironment(originalEnvironment === "staging" ? "production" : "staging");
+    });
+    expect(oldSignal.aborted).toBe(true);
+    await act(async () => {
+      resolveOld({ ok: false, diagnostics: [{ message: "old scope only" }] });
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId("live-check-status").textContent).toContain("Live check: checking");
+    expect(screen.queryByRole("alert", { name: "LQL Diagnostic Errors" })).toBeNull();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(350);
+    });
+    expect(mockCheckLqlQuery).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId("live-check-status").textContent).toContain("Live check: valid");
+  });
+
+  it("checks the unpersisted editor draft when the collector scope changes", async () => {
+    mockCheckLqlQuery
+      .mockResolvedValueOnce({ ok: true, diagnostics: [] })
+      .mockResolvedValueOnce({ ok: true, diagnostics: [] });
+
+    const persisted = useQueryStore.getState().getActiveQuery();
+    const originalEnvironment = useAppStore.getState().activeEnvironment;
+    renderExplore();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(350);
+    });
+
+    const draft = "from events | take 7";
+    fireEvent.change(screen.getByTestId("monaco-editor-mock"), { target: { value: draft } });
+    act(() => {
+      useAppStore.getState().setActiveEnvironment(originalEnvironment === "staging" ? "production" : "staging");
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(350);
+    });
+
+    expect(useQueryStore.getState().getActiveQuery()).toBe(persisted);
+    expect(mockCheckLqlQuery).toHaveBeenCalledTimes(2);
+    expect(mockCheckLqlQuery).toHaveBeenLastCalledWith(draft, expect.objectContaining({ connection: undefined }));
+    expect(screen.getByTestId("live-check-status").textContent).toContain("Live check: valid");
+  });
+
+  it("checks the initial draft once after Strict Mode replays mounting effects", async () => {
+    mockCheckLqlQuery.mockResolvedValueOnce({ ok: true, diagnostics: [] });
+
+    renderExplore(true);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(350);
+    });
+
+    expect(mockCheckLqlQuery).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("live-check-status").textContent).toContain("Live check: valid");
   });
 });

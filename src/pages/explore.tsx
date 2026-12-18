@@ -35,6 +35,7 @@ import {
 import {
   ExploreQueryEditor,
   type ExploreQueryEditorHandle,
+  type LiveCheckStatus,
 } from "@/components/lql/ExploreQueryEditor";
 import { DiagnosticsPanel } from "@/components/lql/DiagnosticsPanel";
 import { SaveQueryDialog } from "@/components/lql/SaveQueryDialog";
@@ -119,6 +120,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const activeDatabaseConnection = useAppStore((s) => s.activeDatabaseConnection);
+  const queryScopeRevision = useAppStore((s) => s.queryScopeRevision);
   const setActiveDatabaseConnection = useAppStore((s) => s.setActiveDatabaseConnection);
   const timeRange = useAppStore((s) => s.timeRange);
   const setTimeRange = useAppStore((s) => s.setTimeRange);
@@ -195,12 +197,14 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const [liveCheckState, setLiveCheckState] = useState<{
     tabId: string;
     connection: string;
+    scopeRevision: number;
     query: string;
-    status: "idle" | "checking" | "valid" | "error" | "busy";
+    status: LiveCheckStatus;
     diagnostics: LqlDiagnostic[];
   }>({
     tabId: "",
     connection: "",
+    scopeRevision: -1,
     query: "",
     status: "idle",
     diagnostics: [],
@@ -349,8 +353,8 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
 
   // Debounced live dry-run validation via POST /lql/check
   const scheduleLiveCheck = useCallback(
-    (query: string, tabId: string, connection: string) => {
-      const checkKey = `${tabId}\0${connection}\0${query}`;
+    (query: string, tabId: string, connection: string, scopeRevision: number) => {
+      const checkKey = `${scopeRevision}\0${tabId}\0${connection}\0${query}`;
       if (checkKey === lastScheduledCheckKeyRef.current) {
         return;
       }
@@ -364,13 +368,25 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
       liveCheckAbortRef.current = null;
       const requestId = ++liveCheckRequestIdRef.current;
 
-      if (!query.trim()) {
-        return;
-      }
+      const hasQuery = Boolean(query.trim());
+      setLiveCheckState({
+        tabId,
+        connection,
+        scopeRevision,
+        query,
+        status: hasQuery ? "checking" : "idle",
+        diagnostics: [],
+      });
+      if (!hasQuery) return;
 
       liveCheckTimerRef.current = globalThis.setTimeout(() => {
         liveCheckTimerRef.current = undefined;
         const controller = new AbortController();
+        const isCurrentCheck = () =>
+          isLatestRequest(requestId, liveCheckRequestIdRef.current) &&
+          !controller.signal.aborted &&
+          useAppStore.getState().queryScopeRevision === scopeRevision;
+        if (!isCurrentCheck()) return;
         liveCheckAbortRef.current = controller;
 
         void checkLqlQuery(query, {
@@ -378,49 +394,62 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
           signal: controller.signal,
         })
           .then((result) => {
-            if (!isLatestRequest(requestId, liveCheckRequestIdRef.current) || controller.signal.aborted) {
-              return;
-            }
+            if (!isCurrentCheck()) return;
             setLiveCheckState({
               tabId,
               connection,
+              scopeRevision,
               query,
               diagnostics: result.diagnostics,
               status: result.ok && result.diagnostics.length === 0 ? "valid" : "error",
             });
           })
           .catch((error: unknown) => {
-            if (!isLatestRequest(requestId, liveCheckRequestIdRef.current) || controller.signal.aborted) {
-              return;
-            }
+            if (!isCurrentCheck()) return;
             if (error instanceof DOMException && error.name === "AbortError") {
               return;
             }
-            if (error instanceof ApiError && error.status === 503) {
+            if (
+              error instanceof ApiError &&
+              error.status === 503 &&
+              error.body.includes("lql_compiler_busy")
+            ) {
               // Keep diagnostics only when they already belong to this exact tab, connection, and query.
-              const status = error.body.includes("lql_compiler_busy") ? "busy" : "idle";
               setLiveCheckState((prev) => {
                 const matchesExactTarget =
                   prev.tabId === tabId &&
                   prev.connection === connection &&
+                  prev.scopeRevision === scopeRevision &&
                   prev.query === query;
                 return {
                   tabId,
                   connection,
+                  scopeRevision,
                   query,
                   diagnostics: matchesExactTarget ? prev.diagnostics : [],
-                  status,
+                  status: "busy",
                 };
               });
               return;
             }
-            // Never fabricate client-side diagnostics on transport errors.
+            // Old Go collectors return the default mux 404 for the missing route.
+            // Do not treat a structured 404 or an authorization error as an old collector.
+            let status: LiveCheckStatus = "failed";
+            if (error instanceof ApiError) {
+              if (error.status === 404 && error.body.trim() === "404 page not found") {
+                status = "unavailable";
+              } else if (error.status === 401 || error.status === 403) {
+                status = "denied";
+              }
+            }
+            // Execution remains explicit; a failed dry run never creates query diagnostics.
             setLiveCheckState({
               tabId,
               connection,
+              scopeRevision,
               query,
               diagnostics: [],
-              status: "idle",
+              status,
             });
           });
       }, 300);
@@ -429,11 +458,14 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   );
 
   useEffect(() => {
-    scheduleLiveCheck(activeQuery, activeTabId, activeDatabaseConnection);
-  }, [activeQuery, activeTabId, activeDatabaseConnection, scheduleLiveCheck]);
+    const query = editorHandleRef.current?.getDraft() ?? activeQuery;
+    scheduleLiveCheck(query, activeTabId, activeDatabaseConnection, queryScopeRevision);
+  }, [activeQuery, activeTabId, activeDatabaseConnection, queryScopeRevision, scheduleLiveCheck]);
 
   useEffect(() => {
     return () => {
+      // React development Strict Mode replays effects on the same refs.
+      lastScheduledCheckKeyRef.current = "";
       if (liveCheckTimerRef.current !== undefined) {
         globalThis.clearTimeout(liveCheckTimerRef.current);
         liveCheckTimerRef.current = undefined;
@@ -457,41 +489,9 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     (draft: string) => {
       setMarkersClearedByEdit(true);
       clearEditorMarkers();
-      if (!draft.trim()) {
-        setLiveCheckState((prev) =>
-          prev.tabId === activeTabId &&
-          prev.connection === activeDatabaseConnection &&
-          prev.query === "" &&
-          prev.status === "idle" &&
-          prev.diagnostics.length === 0
-            ? prev
-            : {
-                tabId: activeTabId,
-                connection: activeDatabaseConnection,
-                query: "",
-                status: "idle",
-                diagnostics: [],
-              },
-        );
-      } else {
-        setLiveCheckState((prev) =>
-          prev.diagnostics.length > 0 &&
-          (prev.tabId !== activeTabId ||
-            prev.connection !== activeDatabaseConnection ||
-            prev.query !== draft)
-            ? {
-                tabId: activeTabId,
-                connection: activeDatabaseConnection,
-                query: draft,
-                status: "checking",
-                diagnostics: [],
-              }
-            : prev,
-        );
-      }
-      scheduleLiveCheck(draft, activeTabId, activeDatabaseConnection);
+      scheduleLiveCheck(draft, activeTabId, activeDatabaseConnection, queryScopeRevision);
     },
-    [clearEditorMarkers, scheduleLiveCheck, activeTabId, activeDatabaseConnection],
+    [clearEditorMarkers, scheduleLiveCheck, activeTabId, activeDatabaseConnection, queryScopeRevision],
   );
 
   const queryErrorDisplay = useMemo(
@@ -787,7 +787,8 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const hasActiveQuery = activeQuery.trim().length > 0;
   const liveStateMatchesContext =
     liveCheckState.tabId === activeTabId &&
-    liveCheckState.connection === activeDatabaseConnection;
+    liveCheckState.connection === activeDatabaseConnection &&
+    liveCheckState.scopeRevision === queryScopeRevision;
   const liveCheckStatus = !hasActiveQuery && (!liveStateMatchesContext || !liveCheckState.query.trim())
     ? "idle"
     : liveStateMatchesContext
@@ -841,9 +842,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     const modelValue = model.getValue();
     if (
       usingLiveDiagnostics &&
-      (liveCheckState.tabId !== activeTabId ||
-        liveCheckState.connection !== activeDatabaseConnection ||
-        modelValue !== liveCheckState.query)
+      (!liveStateMatchesContext || modelValue !== liveCheckState.query)
     ) {
       monaco.editor.setModelMarkers(model, LQL_MARKER_OWNER, []);
       return;
@@ -868,8 +867,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     activeTabId,
     activeDatabaseConnection,
     activeQuery,
-    liveCheckState.tabId,
-    liveCheckState.connection,
+    liveStateMatchesContext,
     liveCheckState.query,
     effectiveDiagnostics,
     usingLiveDiagnostics,
@@ -1037,7 +1035,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
           durationMs={queryResult.data?.duration_ms}
           rowCount={rows.length}
           liveCheckStatus={liveCheckStatus}
-          liveDiagnosticCount={effectiveDiagnostics.length}
+          liveDiagnosticCount={liveDiagnostics.length}
         />
       )}
 
