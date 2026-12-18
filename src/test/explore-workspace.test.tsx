@@ -9,9 +9,13 @@ import { DEFAULT_PINNED_FACETS, useQueryStore } from "@/stores/query.store";
 const mockUseQueryEvents = vi.fn();
 const mockSetValue = vi.fn();
 
-vi.mock("@/lib/hooks", () => ({
-  useQueryEvents: (...args: unknown[]) => mockUseQueryEvents(...args),
-}));
+vi.mock("@/lib/hooks", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/hooks")>();
+  return {
+    ...actual,
+    useQueryEvents: (...args: unknown[]) => mockUseQueryEvents(...args),
+  };
+});
 
 vi.mock("@/lib/api/events", () => ({
   listDatabaseConnections: vi.fn().mockResolvedValue([]),
