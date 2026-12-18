@@ -1,6 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { ToggleButton } from "@/components/ui/toggle-button";
+import { FormField } from "@/components/ui/form-field";
+import { Select } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
 import { useQueryStore } from "@/stores/query.store";
 import { LqlCodeEditor } from "@/components/lql/LqlCodeEditor";
@@ -52,6 +55,7 @@ const PANEL_TYPES: { type: PanelType; label: string; icon: typeof LineChart }[] 
 
 function PanelEditorForm({ panel, open, onOpenChange, onSave }: PanelEditorModalProps) {
   const discoveredAttributes = useQueryStore((state) => state.discoveredAttributes);
+  const vizTypeLabelId = useId();
   const initialQuery = panel?.query || "from events | limit 100";
   const [title, setTitle] = useState(panel?.title || "New Panel");
   const [description, setDescription] = useState(panel?.description || "");
@@ -168,50 +172,55 @@ function PanelEditorForm({ panel, open, onOpenChange, onSave }: PanelEditorModal
         <div className="grid grid-cols-1 md:grid-cols-12 gap-4 p-4 flex-1">
           {/* Left Column: Visual Settings */}
           <div className="md:col-span-5 space-y-4 border-r border-border/70 pr-4">
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                Panel Title
-              </label>
+            <FormField
+              label="Panel Title"
+              labelClassName="text-xs font-semibold text-muted-foreground uppercase tracking-wider"
+            >
               <Input
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="e.g. Ingest Rate by Service"
                 className="text-xs"
               />
-            </div>
+            </FormField>
 
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                Description / Subtitle
-              </label>
+            <FormField
+              label="Description / Subtitle"
+              labelClassName="text-xs font-semibold text-muted-foreground uppercase tracking-wider"
+            >
               <Input
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 placeholder="Optional description"
                 className="text-xs"
               />
-            </div>
+            </FormField>
 
             {/* Panel Type Selector */}
             <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+              <span
+                id={vizTypeLabelId}
+                className="text-xs font-semibold text-muted-foreground uppercase tracking-wider block"
+              >
                 Visualization Type
-              </label>
-              <div className="grid grid-cols-2 gap-1.5">
+              </span>
+              <div role="group" aria-labelledby={vizTypeLabelId} className="grid grid-cols-2 gap-1.5">
                 {PANEL_TYPES.map(({ type: pType, label, icon: Icon }) => (
-                  <button
+                  <ToggleButton
                     key={pType}
-                    type="button"
+                    pressed={type === pType}
+                    variant="ghost"
+                    size="sm"
                     onClick={() => setType(pType)}
-                    className={`flex items-center gap-2 p-2 rounded-md border text-xs text-left transition-colors ${
+                    className={`h-auto justify-start flex items-center gap-2 p-2 rounded-md border text-xs text-left transition-colors ${
                       type === pType
-                        ? "bg-primary/15 border-primary text-foreground font-semibold"
+                        ? "bg-primary/15 border-primary text-foreground font-semibold hover:bg-primary/20"
                         : "bg-card border-border/60 text-muted-foreground hover:bg-muted/40"
                     }`}
                   >
-                    <Icon className="h-3.5 w-3.5 flex-shrink-0 text-primary" />
+                    <Icon className="h-3.5 w-3.5 flex-shrink-0 text-primary" aria-hidden="true" />
                     <span className="truncate">{label}</span>
-                  </button>
+                  </ToggleButton>
                 ))}
               </div>
             </div>
@@ -219,85 +228,88 @@ function PanelEditorForm({ panel, open, onOpenChange, onSave }: PanelEditorModal
             {/* Layout & Visualization Options */}
             <div className="space-y-3 pt-2 border-t border-border/60">
               <div className="grid grid-cols-2 gap-2">
-                <div className="space-y-1">
-                  <label htmlFor="panel-grid-width" className="text-xs font-medium text-muted-foreground">
-                    Grid Width
-                  </label>
-                  <select
-                    id="panel-grid-width"
-                    aria-label="Grid Width"
-                    value={gridWidth}
-                    onChange={(e) => setGridWidth(Number(e.target.value))}
-                    className="w-full h-8 rounded bg-background border border-input px-2 text-xs"
-                  >
-                    {GRID_WIDTH_OPTIONS.map((w) => (
-                      <option key={w} value={w}>
-                        {w} {w === 1 ? "column" : "columns"}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                <FormField label="Grid Width" className="space-y-1">
+                  {({ id }) => (
+                    <Select
+                      id={id}
+                      aria-label="Grid Width"
+                      value={gridWidth}
+                      onChange={(e) => setGridWidth(Number(e.target.value))}
+                      className="w-full h-8 rounded bg-background border border-input px-2 text-xs"
+                    >
+                      {GRID_WIDTH_OPTIONS.map((w) => (
+                        <option key={w} value={w}>
+                          {w} {w === 1 ? "column" : "columns"}
+                        </option>
+                      ))}
+                    </Select>
+                  )}
+                </FormField>
 
-                <div className="space-y-1">
-                  <label htmlFor="panel-grid-height" className="text-xs font-medium text-muted-foreground">
-                    Grid Height
-                  </label>
-                  <select
-                    id="panel-grid-height"
-                    aria-label="Grid Height"
-                    value={gridHeight}
-                    onChange={(e) => setGridHeight(Number(e.target.value))}
-                    className="w-full h-8 rounded bg-background border border-input px-2 text-xs"
-                  >
-                    {hasCustomHeight && (
-                      <option value={gridHeight}>Current ({gridHeight})</option>
-                    )}
-                    {GRID_HEIGHT_PRESETS.map(({ value, label }) => (
-                      <option key={value} value={value}>
-                        {label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                <FormField label="Grid Height" className="space-y-1">
+                  {({ id }) => (
+                    <Select
+                      id={id}
+                      aria-label="Grid Height"
+                      value={gridHeight}
+                      onChange={(e) => setGridHeight(Number(e.target.value))}
+                      className="w-full h-8 rounded bg-background border border-input px-2 text-xs"
+                    >
+                      {hasCustomHeight && (
+                        <option value={gridHeight}>Current ({gridHeight})</option>
+                      )}
+                      {GRID_HEIGHT_PRESETS.map(({ value, label }) => (
+                        <option key={value} value={value}>
+                          {label}
+                        </option>
+                      ))}
+                    </Select>
+                  )}
+                </FormField>
               </div>
 
               <div className="grid grid-cols-2 gap-2">
-                <div className="space-y-1">
-                  <label className="text-xs font-medium text-muted-foreground">Unit</label>
-                  <select
-                    value={unit}
-                    onChange={(e) => setUnit(e.target.value)}
-                    className="w-full h-8 rounded bg-background border border-input px-2 text-xs"
-                  >
-                    <option value="none">None</option>
-                    <option value="count">Count</option>
-                    <option value="ms">Milliseconds (ms)</option>
-                    <option value="s">Seconds (s)</option>
-                    <option value="bytes">Bytes</option>
-                    <option value="percent">Percent (%)</option>
-                    <option value="req/s">Requests/sec</option>
-                  </select>
-                </div>
+                <FormField label="Unit" className="space-y-1">
+                  {({ id }) => (
+                    <Select
+                      id={id}
+                      value={unit}
+                      onChange={(e) => setUnit(e.target.value)}
+                      className="w-full h-8 rounded bg-background border border-input px-2 text-xs"
+                    >
+                      <option value="none">None</option>
+                      <option value="count">Count</option>
+                      <option value="ms">Milliseconds (ms)</option>
+                      <option value="s">Seconds (s)</option>
+                      <option value="bytes">Bytes</option>
+                      <option value="percent">Percent (%)</option>
+                      <option value="req/s">Requests/sec</option>
+                    </Select>
+                  )}
+                </FormField>
 
-                <div className="space-y-1">
-                  <label className="text-xs font-medium text-muted-foreground">Color Palette</label>
-                  <select
-                    value={color}
-                    onChange={(e) => setColor(e.target.value)}
-                    className="w-full h-8 rounded bg-background border border-input px-2 text-xs"
-                  >
-                    <option value="#3b82f6">Blue (Default)</option>
-                    <option value="#10b981">Green (Health)</option>
-                    <option value="#ef4444">Red (Errors)</option>
-                    <option value="#f59e0b">Amber (Latency)</option>
-                    <option value="#8b5cf6">Purple (Cortex)</option>
-                    <option value="#ec4899">Pink</option>
-                  </select>
-                </div>
+                <FormField label="Color Palette" className="space-y-1">
+                  {({ id }) => (
+                    <Select
+                      id={id}
+                      value={color}
+                      onChange={(e) => setColor(e.target.value)}
+                      className="w-full h-8 rounded bg-background border border-input px-2 text-xs"
+                    >
+                      <option value="#3b82f6">Blue (Default)</option>
+                      <option value="#10b981">Green (Health)</option>
+                      <option value="#ef4444">Red (Errors)</option>
+                      <option value="#f59e0b">Amber (Latency)</option>
+                      <option value="#8b5cf6">Purple (Cortex)</option>
+                      <option value="#ec4899">Pink</option>
+                    </Select>
+                  )}
+                </FormField>
               </div>
 
               {type === "timeseries" && (
-                <div className="flex items-center gap-4 text-xs pt-1">
+                <fieldset className="flex items-center gap-4 text-xs pt-1">
+                  <legend className="sr-only">Chart style</legend>
                   <label className="flex items-center gap-1.5 cursor-pointer">
                     <input
                       type="radio"
@@ -318,7 +330,7 @@ function PanelEditorForm({ panel, open, onOpenChange, onSave }: PanelEditorModal
                     />
                     Line Chart
                   </label>
-                </div>
+                </fieldset>
               )}
 
               {type === "stat" && (
@@ -338,10 +350,11 @@ function PanelEditorForm({ panel, open, onOpenChange, onSave }: PanelEditorModal
           {/* Right Column: Query Editor / Markdown Body & Live Preview */}
           <div className="md:col-span-7 space-y-3 flex flex-col">
             {type === "markdown" ? (
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                  Markdown Content
-                </label>
+              <FormField
+                label="Markdown Content"
+                className="space-y-1"
+                labelClassName="text-xs font-semibold text-muted-foreground uppercase tracking-wider"
+              >
                 <textarea
                   data-testid="markdown-content-editor"
                   value={content}
@@ -349,13 +362,13 @@ function PanelEditorForm({ panel, open, onOpenChange, onSave }: PanelEditorModal
                   placeholder="Write markdown to document this dashboard..."
                   className="h-64 w-full resize-y rounded border border-border/80 bg-background p-2 font-mono text-xs focus:outline-none focus:ring-1 focus:ring-primary"
                 />
-              </div>
+              </FormField>
             ) : (
               <div className="space-y-1">
                 <div className="flex items-center justify-between gap-2">
-                  <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+                  <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
                     LQL Query
-                  </label>
+                  </span>
                   <div className="flex items-center gap-2">
                     {query !== debouncedQuery && (
                       <span className="text-[10px] text-muted-foreground">
@@ -370,7 +383,7 @@ function PanelEditorForm({ panel, open, onOpenChange, onSave }: PanelEditorModal
                       title="Run Preview (Ctrl/Cmd+Enter)"
                       className="h-6 px-2 text-[11px] gap-1"
                     >
-                      <Play className="h-3 w-3 fill-current" />
+                      <Play className="h-3 w-3 fill-current" aria-hidden="true" />
                       Run Preview
                     </Button>
                   </div>
@@ -401,9 +414,9 @@ function PanelEditorForm({ panel, open, onOpenChange, onSave }: PanelEditorModal
 
             {/* Live Panel Preview Box */}
             <div className="flex-1 flex flex-col space-y-1">
-              <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+              <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider block">
                 Live Preview
-              </label>
+              </span>
               <div className="h-56 border border-border/80 rounded-lg overflow-hidden bg-card/50">
                 <PanelRenderer panel={previewPanel} />
               </div>

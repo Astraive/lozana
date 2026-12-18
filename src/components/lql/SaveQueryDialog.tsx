@@ -153,7 +153,7 @@ function SaveQueryForm({
         </span>
         <div
           id="saved-query-lql"
-          className="h-32 rounded-md border border-border/80 bg-background overflow-hidden focus-within:border-primary/60 focus-within:ring-1 focus-within:ring-primary/30"
+          className="h-40 rounded-lg border border-border bg-background overflow-hidden focus-within:border-primary/60 focus-within:ring-1 focus-within:ring-primary/30"
         >
           <LqlEditor
             height="100%"
@@ -162,9 +162,9 @@ function SaveQueryForm({
             onChange={(val) => setQuery(val)}
             customAttributes={activeCustomAttributes}
             options={{
-              fontSize: 12,
-              lineNumbers: "off",
-              padding: { top: 6, bottom: 6 },
+              fontSize: 12.5,
+              lineNumbersMinChars: 3,
+              padding: { top: 8, bottom: 8 },
             }}
           />
         </div>
