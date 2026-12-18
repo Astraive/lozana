@@ -5,8 +5,10 @@ import { listDatabaseConnections } from "@/lib/api/events";
 import { useExploreController } from "@/lib/use-explore-controller";
 import { getExploreRowKey, type ExploreRow } from "@/lib/explore-state";
 import { isAbortError } from "@/lib/api/errors";
+import { useCollectorSchema } from "@/lib/hooks";
 import { useQueryStore } from "@/stores/query.store";
 import { useAppStore } from "@/stores/app.store";
+import { mergeCustomAttributes } from "@/lib/lql/completion-context";
 import {
   analyzeQueryResultSchema,
   buildExploreBarData,
@@ -117,6 +119,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const activeDatabaseConnection = useAppStore((s) => s.activeDatabaseConnection);
+  const queryScopeRevision = useAppStore((s) => s.queryScopeRevision);
   const setActiveDatabaseConnection = useAppStore((s) => s.setActiveDatabaseConnection);
   const timeRange = useAppStore((s) => s.timeRange);
   const setTimeRange = useAppStore((s) => s.setTimeRange);
@@ -124,6 +127,9 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const tabs = useQueryStore((s) => s.tabs);
   const activeTabId = useQueryStore((s) => s.activeTabId);
   const pinnedFacets = useQueryStore((s) => s.pinnedFacets);
+  const cachedAttributes = useQueryStore((s) =>
+    s.cachedAttributesRevision === queryScopeRevision ? s.cachedAttributes : undefined
+  );
   const addTab = useQueryStore((s) => s.addTab);
   const closeTab = useQueryStore((s) => s.closeTab);
   const setActiveTabId = useQueryStore((s) => s.setActiveTabId);
@@ -201,6 +207,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     [setTimeRange, setSearchParams],
   );
 
+
   const clearEditorMarkers = useCallback(() => {
     const monaco = monacoRef.current;
     const model = editorRef.current?.getModel();
@@ -275,6 +282,22 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
       executeQuery(raw);
     },
     [updateActiveTabQuery, clearEditorMarkers, executeQuery],
+  );
+  const collectorSchema = useCollectorSchema(activeDatabaseConnection || undefined);
+  const availableCustomAttributes = useMemo(
+    () =>
+      mergeCustomAttributes(
+        [...(collectorSchema.data?.custom_attributes ?? []), ...(cachedAttributes ?? [])],
+        rows,
+      ),
+    [collectorSchema.data?.custom_attributes, cachedAttributes, rows],
+  );
+  const getCustomAttributes = useCallback(
+    () =>
+      useAppStore.getState().queryScopeRevision === queryScopeRevision
+        ? availableCustomAttributes
+        : [],
+    [availableCustomAttributes, queryScopeRevision],
   );
   // Monaco Editor Mount
   const handleEditorDidMount = useCallback(
@@ -750,6 +773,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
       {isVisualMode ? (
         <VisualQueryBuilder
           initialQuery={activeQuery}
+          availableCustomAttributes={availableCustomAttributes}
           onApply={(lql) => {
             setIsVisualMode(false);
             handleExecute(lql);
@@ -769,6 +793,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
           onCancel={cancelQuery}
           onEditorMount={handleEditorDidMount}
           onDraftEdit={handleDraftEdit}
+          getCustomAttributes={getCustomAttributes}
           isLoading={isLoading}
           isFetching={isFetching}
           status={status}

@@ -37,6 +37,7 @@ vi.mock("@/lib/lql/diagnostics", () => ({
 
 import { ThemeProvider } from "@/components/layout/theme-provider";
 import { LqlEditor, resolveMonacoLqlTheme } from "@/components/lql/LqlEditor";
+import { getModelCustomAttributes } from "@/lib/lql/completion-scope";
 
 function installMatchMedia(prefersDark: boolean) {
   Object.defineProperty(window, "matchMedia", {
@@ -227,5 +228,77 @@ describe("LqlEditor component", () => {
     });
 
     expect(editorPropsSpy.lastProps?.options).toBe(firstOptions);
+  });
+
+  it("isolates custom attributes to the owning editor model and disposes them on scope change and unmount", () => {
+    installMatchMedia(true);
+    const getAttrsConnA = () => ["attrs.tenant_tier"];
+    const getAttrsConnB = () => ["attrs.billing_region"];
+
+    act(() => {
+      root.render(
+        <ThemeProvider>
+          <LqlEditor value="from events" getCustomAttributes={getAttrsConnA} />
+        </ThemeProvider>
+      );
+    });
+
+    const onMount = editorPropsSpy.lastProps?.onMount as
+      | ((editor: unknown, monaco: unknown) => void)
+      | undefined;
+
+    const modelA = {} as MonacoType.editor.ITextModel;
+    const otherModel = {} as MonacoType.editor.ITextModel;
+    const disposeModelListener = vi.fn();
+    const disposeEditorListener = vi.fn();
+    const fakeEditor = {
+      addCommand: vi.fn(),
+      getModel: vi.fn(() => modelA),
+      onDidChangeModel: vi.fn(() => ({ dispose: disposeModelListener })),
+      onDidDispose: vi.fn(() => ({ dispose: disposeEditorListener })),
+    };
+    const fakeMonaco = { KeyMod: { CtrlCmd: 2048 }, KeyCode: { Enter: 3 } };
+
+    onMount?.(fakeEditor, fakeMonaco);
+
+    // Must not pass getCustomAttributes globally into registerLqlCompletionProvider
+    expect(registerLqlCompletionProviderSpy).toHaveBeenCalledWith(fakeMonaco, undefined);
+    expect(getModelCustomAttributes(modelA)).toEqual(["attrs.tenant_tier"]);
+    expect(getModelCustomAttributes(otherModel)).toBeNull();
+
+    // Changing getCustomAttributes disposes the previous scope and binds the new one
+    act(() => {
+      root.render(
+        <ThemeProvider>
+          <LqlEditor value="from events" getCustomAttributes={getAttrsConnB} />
+        </ThemeProvider>
+      );
+    });
+    expect(disposeModelListener).toHaveBeenCalledTimes(1);
+    expect(disposeEditorListener).toHaveBeenCalledTimes(1);
+    expect(getModelCustomAttributes(modelA)).toEqual(["attrs.billing_region"]);
+
+    // Clearing getCustomAttributes disposes the scope completely
+    act(() => {
+      root.render(
+        <ThemeProvider>
+          <LqlEditor value="from events" getCustomAttributes={undefined} />
+        </ThemeProvider>
+      );
+    });
+    expect(getModelCustomAttributes(modelA)).toBeNull();
+
+    // Re-attaching and unmounting disposes the scope on unmount
+    act(() => {
+      root.render(
+        <ThemeProvider>
+          <LqlEditor value="from events" getCustomAttributes={getAttrsConnA} />
+        </ThemeProvider>
+      );
+    });
+    expect(getModelCustomAttributes(modelA)).toEqual(["attrs.tenant_tier"]);
+
+    act(() => root.unmount());
+    expect(getModelCustomAttributes(modelA)).toBeNull();
   });
 });
