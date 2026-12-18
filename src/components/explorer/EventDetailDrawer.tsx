@@ -211,8 +211,7 @@ export function EventDetailDrawer({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [open, event, mode, canGoNext, canGoPrevious, onNext, onPrevious, onOpenChange]);
 
-  if (!event) return null;
-  if (mode === "docked" && !open) return null;
+  if (!open || !event) return null;
 
   const record = event as Record<string, unknown>;
   const normalized = normalizeLozaEvent(event);

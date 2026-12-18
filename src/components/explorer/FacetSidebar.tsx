@@ -39,6 +39,8 @@ interface FacetSidebarProps {
   className?: string;
 }
 
+const DEFAULT_PINNED_FACETS = ["service", "level", "environment", "kind", "status_code"];
+
 export const MAX_ATTR_FLATTEN_DEPTH = 3;
 export const MAX_DISCOVERED_ATTR_KEYS = 50;
 
@@ -144,8 +146,6 @@ export function flattenEventAttrs(
   visit(attrs, "attrs", 1);
   return results;
 }
-
-const DEFAULT_PINNED_FACETS = ["service", "level", "environment", "kind", "status_code"];
 
 export const FacetSidebar = memo(function FacetSidebar({
   events,
