@@ -3,7 +3,7 @@ import { createJSONStorage, persist, type StateStorage } from "zustand/middlewar
 import { isAbortError } from "@/lib/api/errors";
 import { LqlQueryError, queryLqlEvents } from "@/lib/api/events";
 import { shouldRetryQuery } from "@/lib/query-client";
-import { getStableRowKey } from "@/components/explorer/EventDataGrid";
+import { toggleDiffSelection } from "@/lib/explore-state";
 import { applyTimeRangeToLql, isLqlIdentifier } from "@/lib/lql/query-contract";
 import { errorMessage, isLatestRequest } from "@/lib/page-logic";
 import type { TimeRange } from "@/lib/time-range";
@@ -813,22 +813,15 @@ export const useQueryStore = create<QueryStoreState>()(
       },
 
       toggleTabDiffEvent: (tabId, event) => {
-        const rowKey = getStableRowKey(event);
         set((s) => {
           const runtime = getTabRuntime(s.tabRuntimes, tabId);
-          const prev = runtime.diffEvents;
-          const exists = prev.some((e) => getStableRowKey(e) === rowKey);
-          const nextDiffEvents = exists
-            ? prev.filter((e) => getStableRowKey(e) !== rowKey)
-            : prev.length >= 2
-              ? [prev[1], event]
-              : [...prev, event];
+          const { nextEvents } = toggleDiffSelection(runtime.diffEvents, event);
           return {
             tabRuntimes: {
               ...s.tabRuntimes,
               [tabId]: {
                 ...runtime,
-                diffEvents: nextDiffEvents,
+                diffEvents: nextEvents,
               },
             },
           };

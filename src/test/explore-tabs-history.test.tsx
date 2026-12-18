@@ -124,9 +124,8 @@ describe("Explore multi-tab runtime state, tab controls, and Query History", () 
     });
     fireEvent.click(screen.getByRole("button", { name: /run lql/i }));
 
-    await waitFor(() => {
-      expect(screen.getByText(/Unknown column 'status_cod' in where clause/)).toBeTruthy();
-    });
+    const alert = await waitFor(() => screen.getByRole("alert"));
+    expect(within(alert).getByText(/Unknown column 'status_cod' in where clause/)).toBeTruthy();
     expect(useQueryStore.getState().history).toHaveLength(2);
     expect(useQueryStore.getState().history[0].durationMs).toBeGreaterThan(0);
     expect(useQueryStore.getState().history[0].connection).toBe("analytics-pg");

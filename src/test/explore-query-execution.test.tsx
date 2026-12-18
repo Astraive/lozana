@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useAppStore } from "@/stores/app.store";
@@ -319,9 +319,9 @@ describe("Explore LQL query cancellation, rerun, retry, and loading states", () 
 
     renderExplore();
 
-    await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
-    expect(screen.getByText(/LQL Diagnostic Errors/)).toBeTruthy();
-    expect(screen.getByText(/expected 'from' keyword at column 1/)).toBeTruthy();
+    const alert = await waitFor(() => screen.getByRole("alert"));
+    expect(within(alert).getByText(/LQL Diagnostic Errors/)).toBeTruthy();
+    expect(within(alert).getByText(/expected 'from' keyword at column 1/)).toBeTruthy();
     expect(lqlCallCount).toBe(1);
   });
 
@@ -377,8 +377,8 @@ describe("Explore LQL query cancellation, rerun, retry, and loading states", () 
 
     renderExplore();
 
-    await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
-    expect(screen.getByText(/Rate limit exceeded; retry shortly/)).toBeTruthy();
+    const alert = await waitFor(() => screen.getByRole("alert"));
+    expect(within(alert).getByText(/Rate limit exceeded; retry shortly/)).toBeTruthy();
     expect(lqlCallCount).toBe(3);
   });
 
@@ -399,8 +399,8 @@ describe("Explore LQL query cancellation, rerun, retry, and loading states", () 
 
     renderExplore();
 
-    await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
-    expect(screen.getByText(/HTTP 403: <html>403 Forbidden<\/html>/)).toBeTruthy();
+    const alert = await waitFor(() => screen.getByRole("alert"));
+    expect(within(alert).getByText(/HTTP 403: <html>403 Forbidden<\/html>/)).toBeTruthy();
     expect(lqlCallCount).toBe(1);
   });
 });
