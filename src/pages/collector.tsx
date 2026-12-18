@@ -5,9 +5,11 @@ import { isAbortError } from "@/lib/api/errors";
 import { errorMessage, isSinkHealthy } from "@/lib/page-logic";
 import { useAppStore } from "@/stores/app.store";
 import { LiveTailView } from "@/components/live/LiveTailView";
+import { ErrorRecoveryActions } from "@/components/common/error-recovery-actions";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { formatMetricValue } from "@/lib/format";
 import { Badge } from "@/components/ui/badge";
+import { StatusBanner } from "@/components/ui/status-banner";
 import {
   Table,
   TableBody,
@@ -78,12 +80,8 @@ export default function CollectorPage() {
               <h1 className="text-xl font-bold tracking-tight">Collector & Live Tail</h1>
               {d?.status && (
                 <Badge
-                  variant="outline"
-                  className={`text-[10px] uppercase font-mono ${
-                    d.status === "ok"
-                      ? "text-emerald-400 border-emerald-500/30 bg-emerald-500/10"
-                      : "text-amber-400 border-amber-500/30"
-                  }`}
+                  variant={d.status === "ok" ? "success" : "warning"}
+                  className="text-[10px] uppercase font-mono"
                 >
                   {d.status}
                 </Badge>
@@ -103,7 +101,7 @@ export default function CollectorPage() {
               activeTab === "livetail" ? "bg-background shadow text-foreground" : "text-muted-foreground"
             }`}
           >
-            <Radio className="h-3.5 w-3.5 text-emerald-400 animate-pulse" />
+            <Radio className="h-3.5 w-3.5 text-status-success animate-pulse" />
             <span>Live Tail Stream</span>
           </button>
           <button
@@ -124,13 +122,14 @@ export default function CollectorPage() {
       ) : (
         <div className="space-y-6">
           {health.isError && (
-            <div role="alert" className="flex items-center gap-3 rounded-lg border border-destructive/30 bg-destructive/[0.05] p-4">
-              <AlertTriangle className="h-5 w-5 text-destructive shrink-0" />
-              <div>
-                <p className="text-sm font-medium text-destructive">Failed to load collector health</p>
-                <p className="text-xs text-muted-foreground mt-0.5">{errorMessage(health.error)}</p>
-              </div>
-            </div>
+            <StatusBanner
+              variant="error"
+              icon={<AlertTriangle className="h-5 w-5" />}
+              title="Failed to load collector health"
+              description={errorMessage(health.error)}
+              actions={<ErrorRecoveryActions onRetry={() => void health.refetch?.()} />}
+              className="p-4"
+            />
           )}
 
           {/* Health Summary Cards */}
@@ -150,10 +149,10 @@ export default function CollectorPage() {
             <Card className="bg-card border-border">
               <CardContent className="p-4 space-y-1">
                 <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider flex items-center gap-1">
-                  <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
+                  <ShieldCheck className="h-3.5 w-3.5 text-status-success" />
                   Accepted
                 </span>
-                <div className="text-2xl font-bold font-mono text-emerald-400">
+                <div className="text-2xl font-bold font-mono text-status-success">
                   {formatMetricValue(d?.events_accepted, "—")}
                 </div>
               </CardContent>
@@ -162,24 +161,34 @@ export default function CollectorPage() {
             <Card className="bg-card border-border">
               <CardContent className="p-4 space-y-1">
                 <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider flex items-center gap-1">
-                  <ShieldX className="h-3.5 w-3.5 text-amber-400" />
+                  <ShieldX className="h-3.5 w-3.5 text-status-warning" />
                   Quarantined
                 </span>
-                <div className="text-2xl font-bold font-mono text-amber-400">
-                  {formatMetricValue(d?.events_quarantined, "0")}
+                <div className="text-2xl font-bold font-mono text-status-warning">
+                  {formatMetricValue(d?.events_quarantined, "—")}
                 </div>
+                {d && d.events_quarantined == null && (
+                  <p className="text-[11px] text-muted-foreground">Not reported by collector</p>
+                )}
               </CardContent>
             </Card>
 
             <Card className="bg-card border-border">
               <CardContent className="p-4 space-y-1">
                 <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider flex items-center gap-1">
-                  <Trash2 className="h-3.5 w-3.5 text-red-400" />
+                  <Trash2 className="h-3.5 w-3.5 text-status-error" />
                   DLQ Size
                 </span>
-                <div className="text-2xl font-bold font-mono text-red-400">
-                  {formatMetricValue(d?.dlq_size, "0")}
+                <div className="text-2xl font-bold font-mono text-status-error">
+                  {formatMetricValue(d?.dlq_size, "—")}
                 </div>
+                {d && d.dlq_size == null && (
+                  <p className="text-[11px] text-muted-foreground">
+                    {d.queue_depth != null
+                      ? `Not reported · Queue depth ${formatMetricValue(d.queue_depth)}`
+                      : "Not reported by collector"}
+                  </p>
+                )}
               </CardContent>
             </Card>
           </div>
@@ -218,12 +227,8 @@ export default function CollectorPage() {
                           <TableCell className="font-mono font-semibold">{sink.name}</TableCell>
                           <TableCell>
                             <Badge
-                              variant="outline"
-                              className={`text-[10px] font-mono capitalize ${
-                                healthy
-                                  ? "text-emerald-400 border-emerald-500/30"
-                                  : "text-amber-400 border-amber-500/30"
-                              }`}
+                              variant={healthy ? "success" : "warning"}
+                              className="text-[10px] font-mono capitalize"
                             >
                               {sink.status}
                             </Badge>
@@ -231,7 +236,7 @@ export default function CollectorPage() {
                           <TableCell className="text-right font-mono">
                             {formatMetricValue(sink.events_written, "\u2014")}
                           </TableCell>
-                          <TableCell className="text-right font-mono text-red-400">
+                          <TableCell className="text-right font-mono text-status-error">
                             {formatMetricValue(sink.errors, "\u2014")}
                           </TableCell>
                         </TableRow>
@@ -253,18 +258,12 @@ export default function CollectorPage() {
                   Loading configured connections…
                 </p>
               ) : connectionsError ? (
-                <div role="alert" className="flex items-center justify-between gap-3 py-3">
+                <div role="alert" className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 py-3">
                   <div>
                     <p className="text-sm font-medium text-destructive">Failed to load database connections</p>
                     <p className="text-xs text-muted-foreground">{errorMessage(connectionsError)}</p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setConnectionsRetry((retry) => retry + 1)}
-                    className="rounded border border-border px-3 py-1.5 text-xs font-medium hover:bg-muted"
-                  >
-                    Retry
-                  </button>
+                  <ErrorRecoveryActions onRetry={() => setConnectionsRetry((retry) => retry + 1)} />
                 </div>
               ) : connections.length === 0 ? (
                 <p className="py-4 text-center text-xs text-muted-foreground">No configured connections.</p>
