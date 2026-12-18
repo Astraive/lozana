@@ -11,6 +11,7 @@ import {
 } from "@/lib/explore-state";
 import { isAbortError } from "@/lib/api/errors";
 import { shouldSyncUrlQuery, resolveQueryError } from "@/lib/page-logic";
+import { useCollectorSchema } from "@/lib/hooks";
 import {
   useQueryStore,
   orderTabs,
@@ -19,6 +20,7 @@ import {
   type QueryTab,
 } from "@/stores/query.store";
 import { useAppStore } from "@/stores/app.store";
+import { mergeCustomAttributes } from "@/lib/lql/completion-context";
 import {
   analyzeQueryResultSchema,
   buildExploreBarData,
@@ -150,6 +152,9 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const activeTabId = useQueryStore((s) => s.activeTabId);
   const tabRuntimes = useQueryStore((s) => s.tabRuntimes);
   const pinnedFacets = useQueryStore((s) => s.pinnedFacets);
+  const cachedAttributes = useQueryStore((s) =>
+    s.cachedAttributesRevision === queryScopeRevision ? s.cachedAttributes : undefined
+  );
   const addTab = useQueryStore((s) => s.addTab);
   const closeTab = useQueryStore((s) => s.closeTab);
   const setActiveTabId = useQueryStore((s) => s.setActiveTabId);
@@ -431,7 +436,6 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     },
     [updateActiveTabQuery, runTabQueryImperative, clearEditorMarkers],
   );
-
   const handleRetry = useCallback(() => {
     handleExecute(activeRuntime.submittedQuery ?? undefined);
   }, [handleExecute, activeRuntime.submittedQuery]);
@@ -556,6 +560,22 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
 
   const rows = activeRuntime.rows;
   const columns = activeRuntime.columns;
+  const collectorSchema = useCollectorSchema(activeConnection || undefined);
+  const availableCustomAttributes = useMemo(
+    () =>
+      mergeCustomAttributes(
+        [...(collectorSchema.data?.custom_attributes ?? []), ...(cachedAttributes ?? [])],
+        rows,
+      ),
+    [collectorSchema.data?.custom_attributes, cachedAttributes, rows],
+  );
+  const getCustomAttributes = useCallback(
+    () =>
+      useAppStore.getState().queryScopeRevision === queryScopeRevision
+        ? availableCustomAttributes
+        : [],
+    [availableCustomAttributes, queryScopeRevision],
+  );
   const exportDisabled = !canExportRows(rows, isError);
   const selectedEvent = activeRuntime.selectedEvent;
   const selectedEventKey = selectedEvent ? getExploreRowKey(selectedEvent) : undefined;
@@ -1100,6 +1120,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
       {isVisualMode ? (
         <VisualQueryBuilder
           initialQuery={activeQuery}
+          availableCustomAttributes={availableCustomAttributes}
           onApply={(lql) => {
             setIsVisualMode(false);
             handleExecute(lql);
@@ -1119,6 +1140,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
           onCancel={handleCancel}
           onEditorMount={handleEditorDidMount}
           onDraftEdit={handleDraftEdit}
+          getCustomAttributes={getCustomAttributes}
           isLoading={isLoading}
           isFetching={isFetching}
           status={status}

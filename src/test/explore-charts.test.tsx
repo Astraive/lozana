@@ -33,6 +33,16 @@ vi.mock("@/lib/api/events", () => ({
   LqlQueryError: class LqlQueryError extends Error {},
 }));
 
+vi.mock("@/lib/hooks", () => ({
+  useCollectorSchema: () => ({
+    data: undefined,
+    isLoading: false,
+    isSuccess: false,
+    isError: false,
+    error: null,
+  }),
+}));
+
 vi.mock("@/components/charts/TimeSeriesChart", () => ({
   TimeSeriesChart: (props: {
     data: Record<string, unknown>[];

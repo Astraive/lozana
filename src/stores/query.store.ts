@@ -374,6 +374,7 @@ interface QueryStoreState {
   tabRuntimes: Record<string, QueryTabRuntime>;
   tabGenerations: Record<string, number>;
   cachedAttributes: string[];
+  cachedAttributesRevision: number | null;
   pinnedFacets: string[];
   savedQueries: SavedQuery[];
 
@@ -407,8 +408,8 @@ interface QueryStoreState {
   addHistoryEntry: (entry: Omit<QueryHistoryEntry, "id" | "executedAt">) => void;
   clearHistory: () => void;
 
-  // Session attribute cache for Monaco autocomplete
-  cacheAttributesFromRows: (rows: Record<string, unknown>[]) => void;
+  // Session attribute cache tagged with the scope that produced its rows
+  cacheAttributesFromRows: (rows: Record<string, unknown>[], scopeRevision: number) => void;
 
   // Saved query actions
   addSavedQuery: (input: SavedQueryInput) => string;
@@ -449,6 +450,7 @@ export const useQueryStore = create<QueryStoreState>()(
       tabRuntimes: {},
       tabGenerations: {},
       cachedAttributes: [],
+      cachedAttributesRevision: null,
       pinnedFacets: DEFAULT_PINNED_FACETS,
       savedQueries: [],
 
@@ -725,7 +727,7 @@ export const useQueryStore = create<QueryStoreState>()(
             rowCount: cappedRows.length,
           });
           if (cappedRows.length > 0) {
-            get().cacheAttributesFromRows(cappedRows);
+            get().cacheAttributesFromRows(cappedRows, requestScopeRevision);
           }
         } catch (err) {
           const elapsedMs = Math.max(1, Math.round(performance.now() - startedAt));
@@ -856,6 +858,7 @@ export const useQueryStore = create<QueryStoreState>()(
             tabRuntimes: {},
             tabGenerations: nextGenerations,
             cachedAttributes: [],
+            cachedAttributesRevision: null,
           };
         });
       },
@@ -882,9 +885,10 @@ export const useQueryStore = create<QueryStoreState>()(
 
       clearHistory: () => set({ history: [] }),
 
-      cacheAttributesFromRows: (rows) => {
+      cacheAttributesFromRows: (rows, scopeRevision) => {
         if (!Array.isArray(rows) || rows.length === 0) return;
-        const existing = get().cachedAttributes;
+        const state = get();
+        const existing = state.cachedAttributesRevision === scopeRevision ? state.cachedAttributes : [];
         const discovered = new Set(existing);
 
         for (const row of rows) {
@@ -911,6 +915,7 @@ export const useQueryStore = create<QueryStoreState>()(
 
         if (discovered.size > existing.length) {
           set({
+            cachedAttributesRevision: scopeRevision,
             cachedAttributes: Array.from(discovered)
               .sort()
               .slice(0, MAX_CACHED_ATTRIBUTES),
@@ -1009,6 +1014,8 @@ export const useQueryStore = create<QueryStoreState>()(
           ...persisted,
           tabRuntimes: currentState.tabRuntimes,
           tabGenerations: currentState.tabGenerations,
+          cachedAttributes: currentState.cachedAttributes,
+          cachedAttributesRevision: currentState.cachedAttributesRevision,
           pinnedFacets: Array.isArray(persisted.pinnedFacets)
             ? persisted.pinnedFacets
             : DEFAULT_PINNED_FACETS,

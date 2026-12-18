@@ -155,12 +155,13 @@ export interface IncidentFeedback {
   notes?: string;
 }
 
+export type SchemaFieldType = "string" | "number" | "boolean" | "timestamp" | "object" | "array";
+
 export interface SchemaField {
   name: string;
-  type: "string" | "number" | "boolean" | "timestamp" | "object" | "array";
+  type?: SchemaFieldType;
   description?: string;
-  is_indexed?: boolean;
-  cardinality_hint?: "low" | "medium" | "high";
+  source?: "canonical" | "physical";
 }
 
 export interface SchemaRegistryEntry {

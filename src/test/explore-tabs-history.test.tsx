@@ -34,6 +34,9 @@ vi.mock("@/components/charts/BarChart", () => ({
 vi.mock("@/components/charts/PieChart", () => ({
   PieChart: () => <div data-testid="pie-chart" />,
 }));
+vi.mock("@/lib/hooks", () => ({
+  useCollectorSchema: () => ({ data: undefined, isLoading: false, isError: false, error: null }),
+}));
 
 function renderExplore(initialEntry = "/explore") {
   return render(

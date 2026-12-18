@@ -28,6 +28,10 @@ vi.mock("@/lib/api/events", () => ({
   },
 }));
 
+vi.mock("@/lib/hooks", () => ({
+  useCollectorSchema: () => ({ data: undefined, isLoading: false, isError: false, error: null }),
+}));
+
 vi.mock("sonner", () => ({
   toast: {
     success: mockToastSuccess,
