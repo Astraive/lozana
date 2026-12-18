@@ -292,40 +292,6 @@ export function buildErrorGroupsLql(params: ErrorGroupQueryParams = {}): string 
 }
 
 /**
- * Builds a collector-compatible LQL query that fetches error events for client-side
- * grouping via `normalizeErrorGroups`. Avoids `first()`/`last()` aggregates (which
- * LQL v0.5.1 compiles to window functions unsupported in DuckDB GROUP BY) and
- * unmapped `error.code`/`error.message` columns in default DuckDB schemas.
- */
-export function buildErrorEventsLql(params: ErrorGroupQueryParams = {}): string {
-  const predicates: string[] = ['(level = "error" or level = "fatal")'];
-
-  const timeWindow = params.timeWindow ?? "24h";
-  if (timeWindow !== "all" && VALID_TIME_WINDOWS.has(timeWindow)) {
-    predicates.push(`timestamp >= ago(${timeWindow})`);
-  }
-
-  const service = params.service?.trim();
-  if (service) {
-    predicates.push(`service = ${lqlStringLiteral(service)}`);
-  }
-
-  const environment = params.environment?.trim();
-  if (environment) {
-    predicates.push(`environment = ${lqlStringLiteral(environment)}`);
-  }
-
-  const limit = Math.min(Math.max(1, Math.trunc(params.limit ?? 200)), 1000);
-
-  return (
-    `from events` +
-    ` | where ${predicates.join(" and ")}` +
-    ` | sort timestamp desc` +
-    ` | take ${limit}`
-  );
-}
-
-/**
  * Builds the on-demand LQL query that loads up to 50 recent occurrences for a selected error group.
  */
 export function buildErrorOccurrencesLql(

@@ -8,7 +8,7 @@ import type {
 } from "@/types/api";
 import { lqlStringLiteral, requireLqlDuration } from "@/lib/lql/query-contract";
 import {
-  buildErrorEventsLql,
+  buildErrorGroupsLql,
   buildErrorOccurrencesLql,
   type ErrorGroupQueryParams,
   type NormalizedErrorGroup,
@@ -331,7 +331,7 @@ export async function getErrorGroups(
   signal?: AbortSignal,
 ): Promise<QueryResult> {
   const limit = normalizePositive(params.limit ?? 200, 200, 1000);
-  const query = buildErrorEventsLql({ ...params, limit });
+  const query = buildErrorGroupsLql({ ...params, limit });
   return queryLqlEvents(query, {}, limit, undefined, signal);
 }
 
