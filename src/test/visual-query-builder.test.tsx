@@ -152,4 +152,22 @@ describe("VisualQueryBuilder initialQuery", () => {
     );
   });
 
+  it("lists duration_ms and status_code only once in the aggregate field dropdown", () => {
+    const html = renderToStaticMarkup(
+      <VisualQueryBuilder
+        initialQuery="from events | summarize p95_duration_ms = p95(duration_ms) by service | take 50"
+        onApply={() => {}}
+      />,
+    );
+
+    const selects = html.match(/<select[\s\S]*?<\/select>/g) ?? [];
+    const aggregateFieldSelect = selects.find((s) => s.includes('value="duration_ms"'));
+    expect(aggregateFieldSelect).toBeDefined();
+
+    const durationMatches = aggregateFieldSelect!.match(/<option[^>]*value="duration_ms"[^>]*>/g) ?? [];
+    const statusMatches = aggregateFieldSelect!.match(/<option[^>]*value="status_code"[^>]*>/g) ?? [];
+
+    expect(durationMatches).toHaveLength(1);
+    expect(statusMatches).toHaveLength(1);
+  });
 });

@@ -193,6 +193,41 @@ export function buildLqlCountBy(field: string): string {
   return `summarize count() by ${requireIdentifier(field)}`;
 }
 
+const TRAILING_POST_STAGE = /^(?:sort|limit|take)\b/i;
+
+function stripLeadingComments(stage: string): string {
+  return stage.replace(/^\/\/.*$/gm, "").trim();
+}
+
+function insertStageBeforeTrailingPostStages(query: string, stage: string): string {
+  const trimmed = query.trim();
+  const stages = trimmed
+    ? splitTopLevel(trimmed, "|")
+        .map((segment) => segment.trim())
+        .filter((segment) => segment.length > 0)
+    : ["from events"];
+
+  if (stages.length === 0) {
+    stages.push("from events");
+  }
+
+  let insertIndex = stages.length;
+  while (insertIndex > 1 && TRAILING_POST_STAGE.test(stripLeadingComments(stages[insertIndex - 1]))) {
+    insertIndex -= 1;
+  }
+
+  return [...stages.slice(0, insertIndex), stage, ...stages.slice(insertIndex)].join(" | ");
+}
+
+/**
+ * Insert a validated `summarize count() by <field>` stage before any trailing
+ * `sort`, `limit`, or `take` stages.
+ */
+export function insertLqlSummarizeStage(query: string, field: string): string {
+  const summarizeStage = buildLqlCountBy(field);
+  return insertStageBeforeTrailingPostStages(query, summarizeStage);
+}
+
 const POST_SUMMARIZE_STAGE = /^(?:sort|take|limit)\b/i;
 
 /**
@@ -442,8 +477,23 @@ function filterPostSummarizeSortStage(stage: string, allowedColumns: Set<string>
  * `timeseries`/`time_series`, `project`/`select`, `distinct`, `sort`/`order`,
  * `top`, `offset`/`skip`, `limit`, `take`).
  */
-export function insertLqlWhereStage(query: string, whereClause: string): string {
-  const clause = whereClause.trim();
+export function insertLqlWhereStage(query: string, whereClause: string): string;
+export function insertLqlWhereStage(
+  query: string,
+  field: string,
+  operator: QueryOperator,
+  value: string,
+): string;
+export function insertLqlWhereStage(
+  query: string,
+  whereClauseOrField: string,
+  operator?: QueryOperator,
+  value?: string,
+): string {
+  const clause =
+    operator !== undefined && value !== undefined
+      ? buildLqlWhere(whereClauseOrField, operator, value).trim()
+      : whereClauseOrField.trim();
   if (!clause) return query;
   const stages = splitPipelineStages(query);
   if (stages.length === 0) {
