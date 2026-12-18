@@ -1,4 +1,4 @@
-import { useState, useMemo, useId } from "react";
+import { memo, useState, useMemo, useId } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import {
@@ -45,6 +45,8 @@ interface FacetSidebarProps {
   onRetry?: () => void;
   className?: string;
 }
+
+const DEFAULT_PINNED_FACETS = ["service", "level", "environment", "kind", "status_code"];
 
 export const MAX_ATTR_FLATTEN_DEPTH = 3;
 export const MAX_DISCOVERED_ATTR_KEYS = 50;
@@ -152,11 +154,11 @@ export function flattenEventAttrs(
   return results;
 }
 
-export function FacetSidebar({
+export const FacetSidebar = memo(function FacetSidebar({
   events,
   onAddFilter,
   onGroupBy,
-  pinnedFacets = ["service", "level", "environment", "kind", "status_code"],
+  pinnedFacets = DEFAULT_PINNED_FACETS,
   onTogglePinFacet,
   isLoading = false,
   isError = false,
@@ -465,4 +467,4 @@ export function FacetSidebar({
       </div>
     </div>
   );
-}
+});
