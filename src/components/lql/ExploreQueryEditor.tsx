@@ -379,6 +379,7 @@ export const ExploreQueryEditor = memo(
             onExecute={handleRunClick}
             options={EXPLORE_EDITOR_OPTIONS}
             getCustomAttributes={getCustomAttributes ?? getCachedAttributes}
+            disableDiagnostics
             renderFooter={({ tabFocusToggle }) => (
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                 <div className="flex flex-wrap items-center gap-2 min-w-0">

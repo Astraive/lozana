@@ -198,4 +198,25 @@ describe("LqlEditor component", () => {
     act(() => root.unmount());
     expect(disposeDiagnosticsSpy).toHaveBeenCalledTimes(1);
   });
+
+  it("skips attaching built-in LQL diagnostics when disableDiagnostics is true", () => {
+    installMatchMedia(true);
+
+    act(() => {
+      root.render(
+        <ThemeProvider>
+          <LqlEditor value="from events" disableDiagnostics />
+        </ThemeProvider>
+      );
+    });
+
+    const onMount = editorPropsSpy.lastProps?.onMount as
+      | ((editor: unknown, monaco: unknown) => void)
+      | undefined;
+    const fakeEditor = { addCommand: vi.fn() };
+    const fakeMonaco = { KeyMod: { CtrlCmd: 2048 }, KeyCode: { Enter: 3 } };
+
+    onMount?.(fakeEditor, fakeMonaco);
+    expect(attachLqlDiagnosticsSpy).not.toHaveBeenCalled();
+  });
 });
