@@ -737,8 +737,8 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
         </div>
 
         <div className="flex items-center gap-2 flex-wrap shrink-0">
-          <ToggleButton
-            pressed={isVisualMode}
+          <Button
+            type="button"
             variant="outline"
             size="sm"
             onClick={() => {
@@ -753,7 +753,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
           >
             <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
             {isVisualMode ? "Monaco Mode" : "Visual Builder"}
-          </ToggleButton>
+          </Button>
 
           <Button
             variant="outline"
@@ -948,7 +948,6 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                         variant="ghost"
                         size="sm"
                         disabled={isDisabled}
-                        aria-selected={isSelected}
                         aria-disabled={isDisabled}
                         onClick={() => {
                           if (!isDisabled) setActiveView(key);
