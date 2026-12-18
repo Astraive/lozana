@@ -401,7 +401,7 @@ test.describe(`Lozana live E2E suite (${MODE} mode)`, () => {
         return false;
       }
       const postData = res.request().postData() ?? "";
-      return postData.includes("error.type") || postData.includes("level");
+      return !postData.includes("total_errors") && (postData.includes("error.type") || postData.includes("level"));
     });
     await page.goto("/errors");
     await expect(page).toHaveURL(/\/errors/);
@@ -437,8 +437,9 @@ test.describe(`Lozana live E2E suite (${MODE} mode)`, () => {
       await dialog.getByLabel("Query Name").fill("E2E Recent Events");
       const monacoSurface = dialog.locator(".monaco-editor").first();
       await monacoSurface.waitFor({ state: "visible", timeout: 10_000 });
-      await monacoSurface.click();
-      await page.keyboard.type("from events | sort timestamp desc | take 10");
+      await monacoSurface.locator(".view-lines").click();
+      await page.keyboard.insertText("from events | sort timestamp desc | take 10");
+      await expect(monacoSurface).toContainText("from events | sort timestamp desc | take 10");
       await dialog.getByRole("button", { name: /Save Query/i }).click();
     }
     const runBtn = page
