@@ -114,10 +114,13 @@ export default function ExplorePage() {
   return <ExploreWorkspace urlQuery={urlQuery} />;
 }
 
+const EMPTY_CUSTOM_ATTRIBUTES: readonly string[] = [];
+
 function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const activeDatabaseConnection = useAppStore((s) => s.activeDatabaseConnection);
+  const queryScopeRevision = useAppStore((s) => s.queryScopeRevision);
   const setActiveDatabaseConnection = useAppStore((s) => s.setActiveDatabaseConnection);
   const timeRange = useAppStore((s) => s.timeRange);
   const setTimeRange = useAppStore((s) => s.setTimeRange);
@@ -125,7 +128,9 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const tabs = useQueryStore((s) => s.tabs);
   const activeTabId = useQueryStore((s) => s.activeTabId);
   const pinnedFacets = useQueryStore((s) => s.pinnedFacets);
-  const cachedAttributes = useQueryStore((s) => s.cachedAttributes);
+  const cachedAttributes = useQueryStore((s) =>
+    s.cachedAttributesRevision === queryScopeRevision ? s.cachedAttributes : EMPTY_CUSTOM_ATTRIBUTES
+  );
   const addTab = useQueryStore((s) => s.addTab);
   const closeTab = useQueryStore((s) => s.closeTab);
   const setActiveTabId = useQueryStore((s) => s.setActiveTabId);
@@ -322,11 +327,18 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     return Array.from(merged).sort();
   }, [cachedAttributes, rows]);
 
+  const getCustomAttributes = useCallback(
+    () =>
+      useAppStore.getState().queryScopeRevision === queryScopeRevision
+        ? discoveredCustomAttributes
+        : [],
+    [discoveredCustomAttributes, queryScopeRevision],
+  );
+
   useEffect(() => {
-    if (discoveredCustomAttributes.length > 0) {
-      setDiscoveredAttributes(discoveredCustomAttributes);
-    }
-  }, [discoveredCustomAttributes, setDiscoveredAttributes]);
+    if (useAppStore.getState().queryScopeRevision !== queryScopeRevision) return;
+    setDiscoveredAttributes(discoveredCustomAttributes, queryScopeRevision);
+  }, [discoveredCustomAttributes, queryScopeRevision, setDiscoveredAttributes]);
 
   const activeEditorDiagnostics = useMemo(() => {
     if (
@@ -764,6 +776,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
           onEditorMount={handleEditorDidMount}
           onDraftEdit={handleDraftEdit}
           customAttributes={discoveredCustomAttributes}
+          getCustomAttributes={getCustomAttributes}
           diagnostics={activeEditorDiagnostics}
           executedQuery={executedQuery}
           isLoading={isLoading}

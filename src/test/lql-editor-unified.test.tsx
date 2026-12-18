@@ -51,6 +51,7 @@ vi.mock("@/stores/app.store", () => ({
   useAppStore: () => ({ theme: "dark" }),
 }));
 
+import * as completionProvider from "@/lib/lql/completion-provider";
 import { LqlEditor } from "@/components/lql/LqlEditor";
 
 describe("mapLqlDiagnosticsToMarkers", () => {
@@ -228,5 +229,62 @@ describe("LqlEditor inline diagnostic markers", () => {
       LQL_MARKER_OWNER,
       [],
     );
+  });
+
+  it("registers custom attributes strictly per-model and unregisters on model swap or unmount", () => {
+    const registerSpy = vi.spyOn(completionProvider, "registerLqlModelCustomAttributes");
+    const unregisterSpy = vi.spyOn(completionProvider, "unregisterLqlModelCustomAttributes");
+    let modelChangeListener: (() => void) | undefined;
+    let activeModelUri = "inmemory://model/scope-a";
+
+    editorHarness.monaco = {
+      MarkerSeverity: { Hint: 1, Info: 2, Warning: 4, Error: 8 },
+      KeyMod: { CtrlCmd: 2048 },
+      KeyCode: { Enter: 3 },
+      languages: {
+        register: vi.fn(),
+        setMonarchTokensProvider: vi.fn(),
+        setLanguageConfiguration: vi.fn(),
+        registerDocumentFormattingEditProvider: vi.fn(),
+        registerCompletionItemProvider: vi.fn(() => ({ dispose: vi.fn() })),
+        registerHoverProvider: vi.fn(() => ({ dispose: vi.fn() })),
+      },
+      editor: {
+        defineTheme: vi.fn(),
+        setModelMarkers: editorHarness.setModelMarkers,
+      },
+    } as unknown as typeof MonacoType;
+
+    editorHarness.editor = {
+      getModel: () => ({ uri: { toString: () => activeModelUri } }),
+      addCommand: editorHarness.addCommand,
+      onDidChangeModel: (listener: () => void) => {
+        modelChangeListener = listener;
+        return { dispose: vi.fn() };
+      },
+      onDidDispose: () => ({ dispose: vi.fn() }),
+    } as unknown as MonacoType.editor.IStandaloneCodeEditor;
+
+    const { unmount } = render(
+      <LqlEditor
+        value="from events"
+        onChange={() => {}}
+        customAttributes={["attrs.checkout_region"]}
+      />,
+    );
+
+    expect(registerSpy).toHaveBeenCalledWith("inmemory://model/scope-a", expect.any(Function));
+
+    // Model swap unregisters the previous model URI and registers the new one
+    activeModelUri = "inmemory://model/scope-b";
+    modelChangeListener?.();
+    expect(unregisterSpy).toHaveBeenCalledWith("inmemory://model/scope-a");
+    expect(registerSpy).toHaveBeenCalledWith("inmemory://model/scope-b", expect.any(Function));
+
+    unmount();
+    expect(unregisterSpy).toHaveBeenCalledWith("inmemory://model/scope-b");
+
+    registerSpy.mockRestore();
+    unregisterSpy.mockRestore();
   });
 });

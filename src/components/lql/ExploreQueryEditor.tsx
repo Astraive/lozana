@@ -10,6 +10,7 @@ import type { OnMount } from "@monaco-editor/react";
 import type * as MonacoType from "monaco-editor";
 import { LqlCodeEditor } from "@/components/lql/LqlCodeEditor";
 import type { LqlDiagnostic } from "@/lib/api/events";
+import { useAppStore } from "@/stores/app.store";
 import { useQueryStore } from "@/stores/query.store";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -36,6 +37,7 @@ interface ExploreQueryEditorProps {
   onEditorMount?: OnMount;
   onDraftEdit?: () => void;
   customAttributes?: readonly string[];
+  getCustomAttributes?: () => string[];
   diagnostics?: readonly LqlDiagnostic[];
   executedQuery?: string;
   isLoading: boolean;
@@ -48,7 +50,14 @@ interface ExploreQueryEditorProps {
 
 const DEFAULT_DEBOUNCE_MS = 750;
 
-const getCachedAttributes = () => useQueryStore.getState().cachedAttributes;
+const getCachedAttributes = () => {
+  const queryState = useQueryStore.getState();
+  const currentRevision =
+    typeof useAppStore.getState === "function" ? useAppStore.getState().queryScopeRevision : 0;
+  return queryState.cachedAttributesRevision === currentRevision
+    ? queryState.cachedAttributes
+    : [];
+};
 
 export const ExploreQueryEditor = memo(
   forwardRef<ExploreQueryEditorHandle, ExploreQueryEditorProps>(function ExploreQueryEditor(
@@ -64,6 +73,7 @@ export const ExploreQueryEditor = memo(
       onEditorMount,
       onDraftEdit,
       customAttributes,
+      getCustomAttributes,
       diagnostics,
       executedQuery,
       isLoading,
@@ -230,7 +240,9 @@ export const ExploreQueryEditor = memo(
             executedQuery={executedQuery}
             onMount={handleEditorDidMount}
             onExecute={handleRunClick}
-            getCustomAttributes={customAttributes === undefined ? getCachedAttributes : undefined}
+            getCustomAttributes={
+              getCustomAttributes ?? (customAttributes === undefined ? getCachedAttributes : undefined)
+            }
             renderFooter={({ tabFocusToggle }) => (
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                 <div className="flex flex-wrap items-center gap-2 min-w-0">

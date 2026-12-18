@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import Editor, { type BeforeMount, type OnMount } from "@monaco-editor/react";
 import type * as MonacoType from "monaco-editor";
 import { useTheme } from "@/components/layout/theme-provider";
@@ -90,6 +90,8 @@ export function LqlEditor({
   }, [value]);
 
   const diagnosticsDisposableRef = useRef<{ dispose: () => void } | null>(null);
+  const modelChangeDisposableRef = useRef<{ dispose: () => void } | null>(null);
+  const editorDisposeDisposableRef = useRef<{ dispose: () => void } | null>(null);
 
   const clearMarkers = () => {
     const editor = editorRef.current;
@@ -125,6 +127,10 @@ export function LqlEditor({
   // Unregister per-model dynamic attributes, dispose WASM diagnostics, and clear markers on unmount.
   useEffect(() => {
     return () => {
+      modelChangeDisposableRef.current?.dispose();
+      modelChangeDisposableRef.current = null;
+      editorDisposeDisposableRef.current?.dispose();
+      editorDisposeDisposableRef.current = null;
       if (modelUriRef.current) {
         completionProvider.unregisterLqlModelCustomAttributes?.(modelUriRef.current);
         modelUriRef.current = null;
@@ -144,32 +150,65 @@ export function LqlEditor({
   const hasCustomAttributesProvider =
     getCustomAttributes !== undefined || customAttributes !== undefined;
 
-  const resolveCustomAttributes = () =>
-    getCustomAttributesRef.current
-      ? getCustomAttributesRef.current()
-      : [...customAttributesRef.current];
+  const resolveCustomAttributes = useCallback(
+    () =>
+      getCustomAttributesRef.current
+        ? getCustomAttributesRef.current()
+        : [...customAttributesRef.current],
+    [],
+  );
+
+  const syncModelCustomAttributesRegistration = useCallback(
+    (editor: MonacoType.editor.IStandaloneCodeEditor | null, enabled: boolean) => {
+      const model = typeof editor?.getModel === "function" ? editor.getModel() : null;
+      const nextUri = typeof model?.uri?.toString === "function" ? model.uri.toString() : null;
+      if (modelUriRef.current && (modelUriRef.current !== nextUri || !enabled)) {
+        completionProvider.unregisterLqlModelCustomAttributes?.(modelUriRef.current);
+        modelUriRef.current = null;
+      }
+      if (enabled && nextUri) {
+        modelUriRef.current = nextUri;
+        completionProvider.registerLqlModelCustomAttributes?.(nextUri, resolveCustomAttributes);
+      }
+    },
+    [resolveCustomAttributes],
+  );
+
+  useEffect(() => {
+    syncModelCustomAttributesRegistration(editorRef.current, hasCustomAttributesProvider);
+  }, [hasCustomAttributesProvider, syncModelCustomAttributesRegistration]);
+
   const handleBeforeMount: BeforeMount = (monaco) => {
-    initializeLqlMonaco(
-      monaco,
-      hasCustomAttributesProvider ? resolveCustomAttributes : undefined
-    );
+    initializeLqlMonaco(monaco);
   };
 
   const handleMount: OnMount = (editor, monaco) => {
     editorRef.current = editor;
     monacoRef.current = monaco;
 
-    initializeLqlMonaco(
-      monaco,
-      hasCustomAttributesProvider ? resolveCustomAttributes : undefined
-    );
+    initializeLqlMonaco(monaco);
 
     const model = typeof editor?.getModel === "function" ? editor.getModel() : null;
-    const uri = typeof model?.uri?.toString === "function" ? model.uri.toString() : null;
-    if (uri) {
-      modelUriRef.current = uri;
-      completionProvider.registerLqlModelCustomAttributes?.(uri, resolveCustomAttributes);
-    }
+    syncModelCustomAttributesRegistration(editor, hasCustomAttributesProvider);
+
+    modelChangeDisposableRef.current?.dispose();
+    modelChangeDisposableRef.current =
+      typeof editor?.onDidChangeModel === "function"
+        ? editor.onDidChangeModel(() => {
+            syncModelCustomAttributesRegistration(editor, hasCustomAttributesProvider);
+          })
+        : null;
+
+    editorDisposeDisposableRef.current?.dispose();
+    editorDisposeDisposableRef.current =
+      typeof editor?.onDidDispose === "function"
+        ? editor.onDidDispose(() => {
+            if (modelUriRef.current) {
+              completionProvider.unregisterLqlModelCustomAttributes?.(modelUriRef.current);
+              modelUriRef.current = null;
+            }
+          })
+        : null;
 
     diagnosticsDisposableRef.current?.dispose();
     diagnosticsDisposableRef.current = attachLqlDiagnostics(editor, monaco);

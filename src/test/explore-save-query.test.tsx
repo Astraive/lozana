@@ -1,12 +1,17 @@
 // @vitest-environment jsdom
 
-import React from "react";
+import React, { useEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
+import type * as MonacoType from "monaco-editor";
 
 const toastSuccess = vi.fn();
+const monacoMountHarness = vi.hoisted(() => ({
+  editor: null as MonacoType.editor.IStandaloneCodeEditor | null,
+  monaco: null as typeof MonacoType | null,
+}));
 
 vi.mock("sonner", () => ({
   toast: {
@@ -30,21 +35,33 @@ vi.mock("@/lib/hooks", () => ({
 }));
 
 vi.mock("@monaco-editor/react", () => ({
-  default: ({
+  default: function MockMonacoEditor({
     value,
     onChange,
+    onMount,
     options,
   }: {
     value?: string;
     onChange?: (value: string) => void;
+    onMount?: (
+      editor: MonacoType.editor.IStandaloneCodeEditor,
+      monaco: typeof MonacoType,
+    ) => void;
     options?: { ariaLabel?: string };
-  }) => (
-    <textarea
-      aria-label={options?.ariaLabel ?? "LQL editor"}
-      value={value}
-      onChange={(event) => onChange?.(event.target.value)}
-    />
-  ),
+  }) {
+    useEffect(() => {
+      if (monacoMountHarness.editor && monacoMountHarness.monaco) {
+        onMount?.(monacoMountHarness.editor, monacoMountHarness.monaco);
+      }
+    }, [onMount]);
+    return (
+      <textarea
+        aria-label={options?.ariaLabel ?? "LQL editor"}
+        value={value}
+        onChange={(event) => onChange?.(event.target.value)}
+      />
+    );
+  },
 }));
 
 vi.mock("recharts", () => {
@@ -73,6 +90,9 @@ vi.mock("recharts", () => {
 });
 
 import ExplorePage from "@/pages/explore";
+import { SaveQueryDialog } from "@/components/lql/SaveQueryDialog";
+import * as completionProvider from "@/lib/lql/completion-provider";
+import { useAppStore } from "@/stores/app.store";
 import { useDashboardStore } from "@/stores/dashboard.store";
 import { useQueryStore } from "@/stores/query.store";
 import { useSavedQueriesStore } from "@/stores/saved-queries.store";
@@ -163,5 +183,64 @@ describe("ExplorePage Save Query flow", () => {
     expect(useDashboardStore.getState().getActiveDashboard()!.panels).toEqual(
       panelsBefore
     );
+  });
+
+  it("scopes SaveQueryDialog fallback discoveredAttributes to the active queryScopeRevision", () => {
+    const registerSpy = vi.spyOn(completionProvider, "registerLqlModelCustomAttributes");
+    const currentRevision = useAppStore.getState().queryScopeRevision;
+    useQueryStore
+      .getState()
+      .setDiscoveredAttributes(["attrs.checkout_region"], currentRevision);
+
+    monacoMountHarness.monaco = {
+      MarkerSeverity: { Hint: 1, Info: 2, Warning: 4, Error: 8 },
+      KeyMod: { CtrlCmd: 2048 },
+      KeyCode: { Enter: 3 },
+      languages: {
+        register: vi.fn(),
+        setMonarchTokensProvider: vi.fn(),
+        setLanguageConfiguration: vi.fn(),
+        registerDocumentFormattingEditProvider: vi.fn(),
+        registerCompletionItemProvider: vi.fn(() => ({ dispose: vi.fn() })),
+        registerHoverProvider: vi.fn(() => ({ dispose: vi.fn() })),
+      },
+      editor: {
+        defineTheme: vi.fn(),
+        setModelMarkers: vi.fn(),
+      },
+    } as unknown as typeof MonacoType;
+
+    monacoMountHarness.editor = {
+      getModel: () => ({ uri: { toString: () => "inmemory://model/save-dialog-scope" } }),
+      addCommand: vi.fn(),
+      onDidChangeModel: () => ({ dispose: vi.fn() }),
+      onDidDispose: () => ({ dispose: vi.fn() }),
+    } as unknown as MonacoType.editor.IStandaloneCodeEditor;
+
+    try {
+      render(
+        <SaveQueryDialog
+          open
+          onOpenChange={() => {}}
+          initialQuery="from events | limit 10"
+        />
+      );
+
+      const registration = registerSpy.mock.calls.find(
+        ([uri]) => uri === "inmemory://model/save-dialog-scope"
+      );
+      expect(registration).toBeDefined();
+      const getter = registration![1];
+      expect(getter()).toEqual(["attrs.checkout_region"]);
+
+      // Advancing queryScopeRevision immediately suppresses stale scope attributes
+      useAppStore.setState({ queryScopeRevision: currentRevision + 1 });
+      expect(getter()).toEqual([]);
+    } finally {
+      monacoMountHarness.editor = null;
+      monacoMountHarness.monaco = null;
+      registerSpy.mockRestore();
+      useAppStore.setState({ queryScopeRevision: currentRevision });
+    }
   });
 });

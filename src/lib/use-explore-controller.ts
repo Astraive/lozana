@@ -233,8 +233,11 @@ export function useExploreController({
         durationMs: queryResult.data.duration_ms || 0,
         rowCount: queryResult.data.rows?.length || 0,
       });
-      if (queryResult.data.rows?.length) {
-        cacheAttributesFromRows(queryResult.data.rows);
+      if (
+        queryResult.data.rows?.length &&
+        useAppStore.getState().queryScopeRevision === queryScopeRevision
+      ) {
+        cacheAttributesFromRows(queryResult.data.rows, queryScopeRevision);
       }
     } else if (
       queryResult.isError &&
@@ -255,6 +258,7 @@ export function useExploreController({
     addHistoryEntry,
     cacheAttributesFromRows,
     queryEnabled,
+    queryScopeRevision,
     queryResult.data,
     queryResult.dataUpdatedAt,
     queryResult.error,

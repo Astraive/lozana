@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useCallback, useState, type FormEvent } from "react";
 import type * as MonacoType from "monaco-editor";
 import { Bookmark } from "lucide-react";
 import { toast } from "sonner";
@@ -13,12 +13,15 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { useAppStore } from "@/stores/app.store";
 import { useQueryStore } from "@/stores/query.store";
 import {
   parseTagsInput,
   useSavedQueriesStore,
   type SavedQuery,
 } from "@/stores/saved-queries.store";
+
+const EMPTY_CUSTOM_ATTRIBUTES: readonly string[] = [];
 
 const SAVE_QUERY_EDITOR_OPTIONS: MonacoType.editor.IStandaloneEditorConstructionOptions = {
   ariaLabel: "LQL Query",
@@ -54,8 +57,25 @@ function SaveQueryForm({
   const addQuery = useSavedQueriesStore((state) => state.addQuery);
   const updateQuery = useSavedQueriesStore((state) => state.updateQuery);
   const getQueryById = useSavedQueriesStore((state) => state.getQueryById);
-  const storeAttributes = useQueryStore((state) => state.discoveredAttributes);
+  const rawQueryScopeRevision = useAppStore((state) => state.queryScopeRevision);
+  const queryScopeRevision =
+    typeof rawQueryScopeRevision === "number" ? rawQueryScopeRevision : 0;
+  const storeAttributes = useQueryStore((state) =>
+    state.discoveredAttributesRevision === queryScopeRevision
+      ? state.discoveredAttributes
+      : EMPTY_CUSTOM_ATTRIBUTES
+  );
   const activeCustomAttributes = customAttributes ?? storeAttributes;
+  const getCustomAttributes = useCallback(() => {
+    const currentRevision =
+      typeof useAppStore.getState === "function"
+        ? useAppStore.getState().queryScopeRevision
+        : queryScopeRevision;
+    if (currentRevision !== queryScopeRevision) {
+      return [];
+    }
+    return [...activeCustomAttributes];
+  }, [activeCustomAttributes, queryScopeRevision]);
 
   const [name, setName] = useState(editingQuery?.name ?? "");
   const [description, setDescription] = useState(editingQuery?.description ?? "");
@@ -169,6 +189,7 @@ function SaveQueryForm({
             value={query}
             onChange={setQuery}
             customAttributes={activeCustomAttributes}
+            getCustomAttributes={getCustomAttributes}
             options={SAVE_QUERY_EDITOR_OPTIONS}
           />
         </div>
