@@ -214,21 +214,21 @@ export function SpanDetailPanel({
                 {span.service}
               </Badge>
               <Badge
-                variant="outline"
-                className="font-mono text-[11px] text-emerald-400 border-emerald-500/30"
+                variant="success"
+                className="font-mono text-[11px]"
               >
                 {span.duration_ms.toFixed(1)}ms
               </Badge>
               {span.status_code && (
                 <Badge
-                  variant="secondary"
-                  className={`font-mono text-[11px] ${
+                  variant={
                     span.status_code >= 500
-                      ? "text-red-300 bg-red-500/15 border border-red-500/30"
+                      ? "error"
                       : span.status_code >= 400
-                      ? "text-amber-300 bg-amber-500/15 border border-amber-500/30"
-                      : ""
-                  }`}
+                      ? "warning"
+                      : "secondary"
+                  }
+                  className="font-mono text-[11px]"
                 >
                   HTTP {span.status_code}
                 </Badge>
@@ -375,7 +375,7 @@ export function SpanDetailPanel({
             <TabsTrigger
               value="errors"
               className={`text-[11px] px-2 shrink-0 ${
-                hasError ? "text-red-400 data-[active]:text-red-400" : ""
+                hasError ? "text-status-error data-[active]:text-status-error" : ""
               }`}
               disabled={!hasError}
             >
@@ -445,8 +445,8 @@ export function SpanDetailPanel({
                       <span className="font-mono font-semibold truncate">{cp.name}</span>
                     </div>
                     <Badge
-                      variant="outline"
-                      className="font-mono text-[10px] text-emerald-400 shrink-0"
+                      variant="success"
+                      className="font-mono text-[10px] shrink-0"
                     >
                       +{cp.at_ms}ms
                     </Badge>
@@ -528,13 +528,13 @@ export function SpanDetailPanel({
 
           {/* Error & Stack */}
           <TabsContent value="errors" className="space-y-3 pt-1">
-            <div className="p-3.5 rounded-lg bg-red-500/10 border border-red-500/30 flex items-start gap-2.5">
-              <AlertTriangle className="h-4 w-4 text-red-400 shrink-0 mt-0.5" />
+            <div className="p-3.5 rounded-lg bg-status-error-surface border border-status-error-border flex items-start gap-2.5">
+              <AlertTriangle className="h-4 w-4 text-status-error shrink-0 mt-0.5" />
               <div className="space-y-1 min-w-0">
-                <span className="font-mono font-bold text-xs text-red-300 block">
+                <span className="font-mono font-bold text-xs text-status-error block">
                   {errorType || "Span Error"}
                 </span>
-                <p className="text-xs text-foreground/90 font-mono break-words">
+                <p className="text-xs text-foreground font-mono break-words">
                   {errorMessage ||
                     "Execution error encountered during span execution"}
                 </p>
@@ -565,7 +565,7 @@ export function SpanDetailPanel({
                     )}
                   </button>
                 </div>
-                <pre className="p-3 rounded-lg bg-background text-[11px] font-mono overflow-x-auto text-red-300/95 border border-border/70 leading-relaxed">
+                <pre className="p-3 rounded-lg bg-surface-code text-[11px] font-mono overflow-x-auto text-surface-code-error border border-surface-code-border leading-relaxed">
                   {errorStack}
                 </pre>
               </div>

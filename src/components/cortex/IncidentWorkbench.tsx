@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useInRouterContext } from "react-router-dom";
-import { Badge } from "@/components/ui/badge";
+import { Badge, type BadgeProps } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { IncidentGraphViewer } from "./IncidentGraphViewer";
@@ -36,12 +36,12 @@ interface IncidentWorkbenchProps {
 
 export type FeedbackVote = "helpful" | "unhelpful";
 
-const SEVERITY_BADGE_CLASSES: Record<IncidentSeverity, string> = {
-  critical: "bg-rose-500/15 text-rose-400 border-rose-500/30",
-  high: "bg-amber-500/15 text-amber-400 border-amber-500/30",
-  medium: "bg-sky-500/15 text-sky-300 border-sky-500/25",
-  low: "bg-slate-500/15 text-slate-300 border-slate-500/30",
-  unknown: "bg-muted/60 text-muted-foreground border-border",
+const SEVERITY_BADGE_VARIANTS: Record<IncidentSeverity, BadgeProps["variant"]> = {
+  critical: "error",
+  high: "high",
+  medium: "warning",
+  low: "info",
+  unknown: "outline",
 };
 
 function SafeRouterLink({
@@ -183,8 +183,8 @@ export function IncidentWorkbench({
   const confidencePct = Math.round(
     reconstruction.confidence <= 1 ? reconstruction.confidence * 100 : reconstruction.confidence
   );
-  const severityClass =
-    SEVERITY_BADGE_CLASSES[reconstruction.severity] ?? SEVERITY_BADGE_CLASSES.unknown;
+  const severityVariant =
+    SEVERITY_BADGE_VARIANTS[reconstruction.severity] ?? SEVERITY_BADGE_VARIANTS.unknown;
   const warnings = reconstruction.warnings ?? [];
   const showWarningBanner = Boolean(reconstruction.partial) || warnings.length > 0;
   const explainReport = reconstruction.explain_report;
@@ -193,13 +193,13 @@ export function IncidentWorkbench({
     <div className="space-y-5 pb-12">
       {/* Top Banner: Incident Radar & Confidence */}
       <Card className="bg-card border-border shadow-sm overflow-hidden">
-        <div className="p-5 border-b border-border/80 bg-gradient-to-r from-purple-950/30 via-card to-card space-y-4">
+        <div className="p-5 border-b border-border/80 bg-gradient-to-r from-status-accent-surface via-card to-card space-y-4">
           <div className="flex items-start justify-between flex-wrap gap-4">
             <div className="space-y-1.5">
               <div className="flex items-center gap-2 flex-wrap">
                 <Badge
-                  variant="outline"
-                  className={`text-xs font-mono uppercase px-2 py-0.5 ${severityClass}`}
+                  variant={severityVariant}
+                  className="text-xs font-mono uppercase px-2 py-0.5"
                 >
                   {reconstruction.severity}
                 </Badge>
@@ -208,17 +208,15 @@ export function IncidentWorkbench({
                 </Badge>
                 {reconstruction.status && (
                   <Badge
-                    variant="outline"
+                    variant={reconstruction.status === "active" ? "success" : "outline"}
                     className={`text-xs font-mono capitalize ${
-                      reconstruction.status === "active"
-                        ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/30"
-                        : "text-muted-foreground border-border"
+                      reconstruction.status === "active" ? "" : "text-muted-foreground border-border"
                     }`}
                   >
                     {reconstruction.status}
                   </Badge>
                 )}
-                <Badge variant="outline" className="text-xs text-purple-400 border-purple-500/30 font-mono">
+                <Badge variant="accent" className="text-xs font-mono">
                   {confidencePct}% Confidence
                 </Badge>
               </div>
@@ -237,14 +235,14 @@ export function IncidentWorkbench({
             {/* Confidence Gauge */}
             <div className="flex flex-col items-end gap-1.5">
               <div className="flex items-center gap-2">
-                <BrainCircuit className="h-5 w-5 text-purple-400" />
-                <span className="text-2xl font-black font-mono text-purple-400">
+                <BrainCircuit className="h-5 w-5 text-status-accent" />
+                <span className="text-2xl font-black font-mono text-status-accent">
                   {confidencePct}%
                 </span>
               </div>
               <div className="w-32 h-2 rounded-full bg-muted overflow-hidden">
                 <div
-                  className="h-full bg-purple-500 transition-all duration-500"
+                  className="h-full bg-status-accent transition-all duration-500"
                   style={{ width: `${confidencePct}%` }}
                 />
               </div>
@@ -252,8 +250,8 @@ export function IncidentWorkbench({
           </div>
 
           {/* Root Cause Summary Box */}
-          <div className="p-4 rounded-xl bg-purple-500/10 border border-purple-500/20 space-y-1.5">
-            <div className="flex items-center gap-2 text-purple-400 text-xs font-bold uppercase tracking-wider">
+          <div className="p-4 rounded-xl bg-status-accent-surface border border-status-accent-border space-y-1.5">
+            <div className="flex items-center gap-2 text-status-accent text-xs font-bold uppercase tracking-wider">
               <Flame className="h-4 w-4" />
               <span>Identified Root Cause</span>
             </div>
@@ -271,9 +269,9 @@ export function IncidentWorkbench({
       {showWarningBanner && (
         <div
           role="alert"
-          className="rounded-lg bg-amber-500/10 border border-amber-500/25 px-4 py-2.5 flex items-start gap-2.5 text-xs text-amber-300"
+          className="rounded-lg bg-status-warning-surface border border-status-warning-border px-4 py-2.5 flex items-start gap-2.5 text-xs text-status-warning"
         >
-          <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
+          <AlertTriangle className="h-4 w-4 text-status-warning shrink-0 mt-0.5" />
           <div className="space-y-1">
             <p className="font-medium">
               {warnings.length > 0
@@ -281,7 +279,7 @@ export function IncidentWorkbench({
                 : "Partial reconstruction: one or more Cortex enrichment subsystems did not complete."}
             </p>
             {warnings.length > 1 && (
-              <ul className="list-disc pl-4 space-y-0.5 text-amber-200/90">
+              <ul className="list-disc pl-4 space-y-0.5 text-status-warning">
                 {warnings.slice(1).map((warning, idx) => (
                   <li key={idx}>{warning}</li>
                 ))}
@@ -343,7 +341,7 @@ export function IncidentWorkbench({
                       <div className="pt-1 flex items-center gap-2">
                         <SafeRouterLink
                           to={buildEventExploreHref(step.event_id)}
-                          className="inline-flex items-center gap-1 text-[11px] font-mono text-purple-300 hover:text-purple-200 underline underline-offset-2 transition-colors"
+                          className="inline-flex items-center gap-1 text-[11px] font-mono text-status-accent hover:opacity-80 underline underline-offset-2 transition-colors"
                         >
                           <span>{step.event_id}</span>
                           <ExternalLink className="h-3 w-3" />
@@ -377,7 +375,7 @@ export function IncidentWorkbench({
                 className="w-full p-4 flex items-center justify-between text-left hover:bg-muted/20 transition-colors rounded-xl"
               >
                 <span className="flex items-center gap-2 text-xs font-semibold text-foreground">
-                  <FileText className="h-4 w-4 text-purple-400" />
+                  <FileText className="h-4 w-4 text-status-accent" />
                   Explainability &amp; Gaps
                 </span>
                 <ChevronDown
@@ -441,10 +439,10 @@ export function IncidentWorkbench({
                   {/* Data Gaps */}
                   {explainReport.data_gaps.length > 0 && (
                     <div className="space-y-1.5">
-                      <h4 className="text-[11px] font-semibold uppercase tracking-wider text-amber-400">
+                      <h4 className="text-[11px] font-semibold uppercase tracking-wider text-status-warning">
                         Data Gaps
                       </h4>
-                      <ul className="space-y-1 text-xs text-amber-200/90">
+                      <ul className="space-y-1 text-xs text-status-warning">
                         {explainReport.data_gaps.map((gap, idx) => (
                           <li key={idx} className="leading-relaxed">
                             • {gap}
@@ -479,14 +477,14 @@ export function IncidentWorkbench({
             <Card className="bg-card border-border">
               <CardHeader className="p-4 pb-2">
                 <CardTitle className="text-xs font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
-                  <AlertTriangle className="h-3.5 w-3.5 text-amber-400" />
+                  <AlertTriangle className="h-3.5 w-3.5 text-status-warning" />
                   Observed Symptoms ({reconstruction.symptoms.length})
                 </CardTitle>
               </CardHeader>
               <CardContent className="p-4 pt-1 space-y-1.5">
                 {reconstruction.symptoms.map((symptom, i) => (
                   <div key={i} className="flex items-center gap-2 text-xs font-mono p-2 rounded bg-muted/30 border border-border/40">
-                    <div className="h-1.5 w-1.5 rounded-full bg-amber-400 shrink-0" />
+                    <div className="h-1.5 w-1.5 rounded-full bg-status-warning shrink-0" />
                     <span>{symptom}</span>
                   </div>
                 ))}
@@ -513,12 +511,8 @@ export function IncidentWorkbench({
                   <div className="flex items-center justify-between">
                     <CardTitle as="h4" className="text-sm font-bold">{rem.action}</CardTitle>
                     <Badge
-                      variant="outline"
-                      className={`text-[10px] uppercase font-mono ${
-                        rem.urgency === "immediate"
-                          ? "bg-red-500/10 text-red-400 border-red-500/30"
-                          : "bg-blue-500/10 text-blue-400 border-blue-500/30"
-                      }`}
+                      variant={rem.urgency === "immediate" ? "error" : "info"}
+                      className="text-[10px] uppercase font-mono"
                     >
                       {rem.urgency}
                     </Badge>
@@ -530,7 +524,7 @@ export function IncidentWorkbench({
 
                 <CardContent className="p-4 pt-0 space-y-3">
                   {rem.command && (
-                    <div className="p-2.5 rounded-lg bg-black/40 border border-border flex items-center justify-between gap-2 font-mono text-xs text-foreground">
+                    <div className="p-2.5 rounded-lg bg-surface-code border border-surface-code-border flex items-center justify-between gap-2 font-mono text-xs text-surface-code-foreground">
                       <div className="flex items-center gap-2 overflow-x-auto">
                         <Terminal className="h-3.5 w-3.5 text-primary flex-shrink-0" />
                         <code className="text-[11px] select-all">{rem.command}</code>
@@ -559,7 +553,7 @@ export function IncidentWorkbench({
                         size="sm"
                         onClick={() => handleFeedback(rem.id, "helpful")}
                         className={`h-7 text-xs gap-1 ${
-                          currentVote === "helpful" ? "text-emerald-400 bg-emerald-500/15" : "text-muted-foreground"
+                          currentVote === "helpful" ? "text-status-success bg-status-success-surface" : "text-muted-foreground"
                         }`}
                       >
                         <ThumbsUp className="h-3 w-3" />
@@ -570,7 +564,7 @@ export function IncidentWorkbench({
                         size="sm"
                         onClick={() => handleFeedback(rem.id, "unhelpful")}
                         className={`h-7 text-xs gap-1 ${
-                          currentVote === "unhelpful" ? "text-red-400 bg-red-500/15" : "text-muted-foreground"
+                          currentVote === "unhelpful" ? "text-status-error bg-status-error-surface" : "text-muted-foreground"
                         }`}
                       >
                         <ThumbsDown className="h-3 w-3" />
@@ -589,7 +583,7 @@ export function IncidentWorkbench({
       {reconstruction.similar_incidents && reconstruction.similar_incidents.length > 0 && (
         <div className="space-y-3 pt-4 border-t border-border">
           <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
-            <History className="h-3.5 w-3.5 text-purple-400" />
+            <History className="h-3.5 w-3.5 text-status-accent" />
             Similar Historic Incidents ({reconstruction.similar_incidents.length})
           </h3>
 
@@ -605,7 +599,7 @@ export function IncidentWorkbench({
                   <h4 className="text-xs font-bold text-foreground truncate max-w-[220px]">
                     {hist.title}
                   </h4>
-                  <Badge variant="outline" className="text-[10px] font-mono text-purple-400 shrink-0">
+                  <Badge variant="accent" className="text-[10px] font-mono shrink-0">
                     {Math.round(hist.similarity * 100)}% match
                   </Badge>
                 </div>
