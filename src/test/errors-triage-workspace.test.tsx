@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type * as ReactRouterDOM from "react-router-dom";
 import ErrorsPage from "@/pages/errors";
 import {
-  buildErrorEventsFallbackLql,
   buildErrorGroupsLql,
   buildErrorOccurrencesLql,
   formatErrorTimestamp,
@@ -110,17 +109,6 @@ describe("Error group normalization and LQL builders", () => {
     expect(occurrenceQuery).toContain('error.code = "ERR_TIMEOUT"');
     expect(occurrenceQuery).toContain("timestamp >= ago(7d)");
     expect(occurrenceQuery).toContain("take 50");
-
-    const fallbackQuery = buildErrorEventsFallbackLql({
-      service: 'checkout" or 1=1',
-      environment: 'prod\\"test',
-      timeWindow: "24h",
-      limit: 500,
-    });
-    expect(fallbackQuery).toContain('service = "checkout\\" or 1=1"');
-    expect(fallbackQuery).toContain('environment = "prod\\\\\\"test"');
-    expect(fallbackQuery).toContain("sort timestamp desc | take 500");
-    expect(fallbackQuery).not.toContain("summarize");
   });
 
   it("normalizes canonical and legacy fields in occurrence rows", () => {

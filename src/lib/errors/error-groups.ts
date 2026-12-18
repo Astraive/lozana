@@ -258,9 +258,11 @@ export function normalizeErrorOccurrence(row: Record<string, unknown>): Normaliz
   };
 }
 
-function buildErrorFilterPredicates(
-  params: Pick<ErrorGroupQueryParams, "service" | "environment" | "timeWindow"> = {},
-): string[] {
+/**
+ * Builds the server-side LQL summarize query for error groups.
+ * All dynamic filter values are escaped with `lqlStringLiteral`.
+ */
+export function buildErrorGroupsLql(params: ErrorGroupQueryParams = {}): string {
   const predicates: string[] = ['(level = "error" or level = "fatal")'];
 
   const timeWindow = params.timeWindow ?? "24h";
@@ -278,15 +280,6 @@ function buildErrorFilterPredicates(
     predicates.push(`environment = ${lqlStringLiteral(environment)}`);
   }
 
-  return predicates;
-}
-
-/**
- * Builds the server-side LQL summarize query for error groups.
- * All dynamic filter values are escaped with `lqlStringLiteral`.
- */
-export function buildErrorGroupsLql(params: ErrorGroupQueryParams = {}): string {
-  const predicates = buildErrorFilterPredicates(params);
   const limit = Math.min(Math.max(1, Math.trunc(params.limit ?? 200)), 1000);
 
   return (
@@ -294,23 +287,6 @@ export function buildErrorGroupsLql(params: ErrorGroupQueryParams = {}): string 
     ` | where ${predicates.join(" and ")}` +
     ` | summarize event_count = count() by service, error.type` +
     ` | sort event_count desc` +
-    ` | take ${limit}`
-  );
-}
-
-/**
- * Builds a raw-event fallback LQL query for backends/compilers (such as lql v0.5.1 on DuckDB)
- * where first()/last() summarize aggregates are unsupported; `normalizeErrorGroups` aggregates
- * the returned error rows client-side.
- */
-export function buildErrorEventsFallbackLql(params: ErrorGroupQueryParams = {}): string {
-  const predicates = buildErrorFilterPredicates(params);
-  const limit = Math.min(Math.max(1, Math.trunc(params.limit ?? 500)), 1000);
-
-  return (
-    `from events` +
-    ` | where ${predicates.join(" and ")}` +
-    ` | sort timestamp desc` +
     ` | take ${limit}`
   );
 }
