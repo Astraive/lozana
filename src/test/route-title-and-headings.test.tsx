@@ -3,6 +3,7 @@
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom";
 
 const { MOCK_QUERY_RESULT } = vi.hoisted(() => ({
@@ -416,10 +417,13 @@ describe("Page heading outlines and dynamic titles", () => {
   });
 
   it("ExplorePage exposes sr-only h1 and h2 chart/builder headings", async () => {
+    const queryClient = new QueryClient();
     const { container } = render(
-      <MemoryRouter initialEntries={["/explore"]}>
-        <ExplorePage />
-      </MemoryRouter>,
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/explore"]}>
+          <ExplorePage />
+        </MemoryRouter>
+      </QueryClientProvider>,
     );
     const h1 = container.querySelector("h1");
     expect(h1?.textContent).toBe("Explore");

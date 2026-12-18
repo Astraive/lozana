@@ -1,5 +1,11 @@
 import { postJSON, putJSON, fetchJSON } from "./client";
-import { ApiError } from "./errors";
+import {
+  ApiError,
+  LqlQueryError,
+  type LqlDiagnostic,
+  type LqlDiagnosticLabel,
+  type LqlSpan,
+} from "./errors";
 import type { QueryResult } from "@/types/event";
 import type {
   DatabaseConnectionSummary,
@@ -22,39 +28,16 @@ import {
 
 export { normalizeLozaEvent, normalizeQueryRow };
 
+export {
+  LqlQueryError,
+  type LqlDiagnostic,
+  type LqlDiagnosticLabel,
+  type LqlSpan,
+};
+
 export interface LqlQueryValue {
   type?: string;
   value: unknown;
-}
-
-export interface LqlSpan {
-  start: number;
-  end: number;
-}
-
-export interface LqlDiagnosticLabel {
-  span: LqlSpan;
-  message: string;
-}
-
-export interface LqlDiagnostic {
-  code?: string;
-  severity?: string;
-  message: string;
-  primary_span?: LqlSpan | null;
-  labels?: LqlDiagnosticLabel[];
-}
-
-export class LqlQueryError extends Error {
-  status: number;
-  diagnostics: LqlDiagnostic[];
-
-  constructor(message: string, status: number, diagnostics: LqlDiagnostic[] = []) {
-    super(message);
-    this.name = "LqlQueryError";
-    this.status = status;
-    this.diagnostics = diagnostics;
-  }
 }
 
 function normalizeLimit(value: number, fallback = 100): number {
@@ -79,16 +62,10 @@ export async function queryLqlEvents(
       limit: normalizeLimit(limit, 1000),
     };
     if (connection) body.connection = connection;
-    const result = await (signal
-      ? postJSON<{ columns?: string[]; rows?: Record<string, unknown>[]; duration_ms?: number }>(
-          "/lql/query",
-          body,
-          { signal }
-        )
-      : postJSON<{ columns?: string[]; rows?: Record<string, unknown>[]; duration_ms?: number }>(
-          "/lql/query",
-          body
-        ));
+    type RawLqlQueryResult = { columns?: string[]; rows?: Record<string, unknown>[]; duration_ms?: number };
+    const result = signal
+      ? await postJSON<RawLqlQueryResult>("/lql/query", body, { signal })
+      : await postJSON<RawLqlQueryResult>("/lql/query", body);
     return {
       columns: result.columns || [],
       rows: (result.rows || []).map(normalizeQueryRow),
