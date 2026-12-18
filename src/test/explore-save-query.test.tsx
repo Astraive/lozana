@@ -21,6 +21,12 @@ vi.mock("@/lib/api/events", () => ({
 }));
 
 vi.mock("@/lib/hooks", () => ({
+  useCollectorSchema: () => ({
+    data: undefined,
+    isLoading: false,
+    isError: false,
+    error: null,
+  }),
   useQueryEvents: () => ({
     data: { columns: [], rows: [], duration_ms: 0 },
     isLoading: false,

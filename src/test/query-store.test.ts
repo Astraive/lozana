@@ -14,6 +14,7 @@ const initialState = {
   activeTabId: "tab-1",
   history: [],
   cachedAttributes: [],
+  cachedAttributesRevision: null,
   pinnedFacets: [...DEFAULT_PINNED_FACETS],
   savedQueries: [],
 };
@@ -81,7 +82,7 @@ describe("Query store tab titles, bounds, and debounced persistence", () => {
         "attrs.datacenter": "iad-1",
         "attrs.bad;semi": "nope",
       },
-    ]);
+    ], 11);
 
     expect(useQueryStore.getState().cachedAttributes).toEqual([
       "attrs.datacenter",
@@ -92,7 +93,7 @@ describe("Query store tab titles, bounds, and debounced persistence", () => {
     // Subsequent runs merge into the session cache without duplicates
     useQueryStore.getState().cacheAttributesFromRows([
       { attrs: { region: "eu-west", cluster: "prod-2" } },
-    ]);
+    ], 11);
 
     expect(useQueryStore.getState().cachedAttributes).toEqual([
       "attrs.cluster",
@@ -100,6 +101,15 @@ describe("Query store tab titles, bounds, and debounced persistence", () => {
       "attrs.region",
       "attrs.tenant.tier",
     ]);
+  });
+
+  it("only carries discovered row attributes within one scope revision", () => {
+    const { cacheAttributesFromRows } = useQueryStore.getState();
+    cacheAttributesFromRows([{ attrs: { synthetic_scope_a: 1 } }], 11);
+    cacheAttributesFromRows([{ attrs: { synthetic_scope_b: 2 } }], 12);
+
+    expect(useQueryStore.getState().cachedAttributesRevision).toBe(12);
+    expect(useQueryStore.getState().cachedAttributes).toEqual(["attrs.synthetic_scope_b"]);
   });
 
   it("caps tabs at MAX_QUERY_TABS and evicts the oldest unpinned inactive tab", () => {

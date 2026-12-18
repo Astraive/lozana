@@ -31,6 +31,12 @@ vi.mock("@/lib/hooks", () => ({
     error: null,
     refetch: vi.fn(),
   }),
+  useCollectorSchema: () => ({
+    data: undefined,
+    isLoading: false,
+    isError: false,
+    error: null,
+  }),
 }));
 
 vi.mock("@monaco-editor/react", () => ({
