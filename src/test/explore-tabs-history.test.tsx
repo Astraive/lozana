@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import ExplorePage from "@/pages/explore";
 import { useQueryStore } from "@/stores/query.store";
@@ -45,7 +45,12 @@ function renderExplore(initialEntry = "/explore") {
 
 describe("Explore multi-tab runtime state, tab controls, and Query History", () => {
   beforeEach(() => {
-    useAppStore.setState({ activeDatabaseConnection: "" });
+    useAppStore.setState({
+      activeEnvironment: "production",
+      activeCollector: "",
+      activeDatabaseConnection: "",
+      queryScopeRevision: 0,
+    });
     useQueryStore.setState({
       tabs: [
         {
@@ -264,5 +269,57 @@ describe("Explore multi-tab runtime state, tab controls, and Query History", () 
       );
     });
     expect(useQueryStore.getState().tabs[0].connection).toBe("analytics-pg");
+  });
+
+  it("clears old-scope results and ignores stale responses when app query scope changes", async () => {
+    let resolveStale!: (val: {
+      columns: string[];
+      rows: Record<string, unknown>[];
+      duration_ms: number;
+    }) => void;
+
+    vi.spyOn(eventsApi, "queryLqlEvents")
+      .mockResolvedValueOnce({
+        columns: ["event_id", "service"],
+        rows: [{ event_id: "prod-evt-1", service: "prod-checkout" }],
+        duration_ms: 20,
+      })
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveStale = resolve;
+          })
+      );
+
+    renderExplore();
+
+    await waitFor(() => {
+      expect(screen.getAllByText("prod-checkout").length).toBeGreaterThan(0);
+    });
+
+    // Start a second query in the current scope that stays in flight
+    fireEvent.click(screen.getByRole("button", { name: /run lql/i }));
+
+    // Switch app environment -> increments queryScopeRevision and clears old-scope results
+    act(() => {
+      useAppStore.getState().setActiveEnvironment("staging");
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByText("prod-checkout")).toBeNull();
+    });
+
+    // Resolve the stale in-flight request from the previous scope — UI must remain cleared
+    await act(async () => {
+      resolveStale({
+        columns: ["event_id", "service"],
+        rows: [{ event_id: "prod-evt-late", service: "prod-late-leak" }],
+        duration_ms: 95,
+      });
+      await Promise.resolve();
+    });
+
+    expect(screen.queryByText("prod-late-leak")).toBeNull();
+    expect(useQueryStore.getState().tabRuntimes).toEqual({});
   });
 });

@@ -135,6 +135,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const activeDatabaseConnection = useAppStore((s) => s.activeDatabaseConnection);
+  const queryScopeRevision = useAppStore((s) => s.queryScopeRevision);
   const timeRange = useAppStore((s) => s.timeRange);
   const setTimeRange = useAppStore((s) => s.setTimeRange);
 
@@ -199,7 +200,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const monacoRef = useRef<typeof MonacoType | null>(null);
   const [editorReady, setEditorReady] = useState(false);
   const [clearedRequestKey, setClearedRequestKey] = useState<string | null>(null);
-  const currentRequestKey = `${activeTab.id}:${activeRuntime.requestGeneration}:${activeRuntime.requestSeq}`;
+  const currentRequestKey = `${activeTab.id}:${activeRuntime.requestScopeRevision}:${activeRuntime.requestGeneration}:${activeRuntime.requestSeq}`;
   const markersClearedByEdit = clearedRequestKey === currentRequestKey;
 
   const [databaseConnections, setDatabaseConnections] = useState<{ name: string; backend: string }[]>([]);
@@ -216,7 +217,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     return () => {
       controller.abort();
     };
-  }, []);
+  }, [queryScopeRevision]);
   const lastSyncedUrlQueryRef = useRef<string | null>(null);
 
   // Synchronize global time range with URL search params without remounting Monaco.

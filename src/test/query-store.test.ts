@@ -7,11 +7,13 @@ import {
   QUERY_STORE_PERSIST_DEBOUNCE_MS,
   flushQueryStorePersistence,
   getTabRuntime,
+  isLatestTabRequest,
   isTabResultStale,
   orderTabs,
   selectPersistedQueryState,
   useQueryStore,
 } from "@/stores/query.store";
+import { useAppStore } from "@/stores/app.store";
 import { useDashboardStore } from "@/stores/dashboard.store";
 import * as eventsApi from "@/lib/api/events";
 
@@ -211,10 +213,22 @@ describe("Query store tab titles, bounds, and debounced persistence", () => {
 
 describe("Query store per-tab runtime state and imperative execution", () => {
   beforeEach(() => {
+    useAppStore.setState({
+      activeEnvironment: "production",
+      activeCollector: "",
+      activeDatabaseConnection: "",
+      queryScopeRevision: 0,
+    });
     useQueryStore.setState(initialState);
   });
 
   afterEach(() => {
+    useAppStore.setState({
+      activeEnvironment: "production",
+      activeCollector: "",
+      activeDatabaseConnection: "",
+      queryScopeRevision: 0,
+    });
     useQueryStore.setState(initialState);
     vi.restoreAllMocks();
   });
@@ -462,6 +476,105 @@ describe("Query store per-tab runtime state and imperative execution", () => {
     expect(gen2Runtime.error).toBeNull();
     expect(useQueryStore.getState().history).toHaveLength(2);
     expect(useQueryStore.getState().history[0].query).toBe("from events | where gen = 2");
+  });
+
+  it("clears old-scope results and rejects stale in-flight responses on app query-scope change", async () => {
+    expect(
+      isLatestTabRequest(
+        { scopeRevision: 0, generation: 1, seq: 1 },
+        { scopeRevision: 1, generation: 1, seq: 1 }
+      )
+    ).toBe(false);
+
+    let resolveOldScope!: (val: {
+      columns: string[];
+      rows: Record<string, unknown>[];
+      duration_ms: number;
+    }) => void;
+    let rejectOldScope!: (err: Error) => void;
+
+    vi.spyOn(eventsApi, "queryLqlEvents")
+      .mockResolvedValueOnce({
+        columns: ["event_id", "attrs.region"],
+        rows: [{ event_id: "prod-row-1", attrs: { region: "us-east-prod" } }],
+        duration_ms: 15,
+      })
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveOldScope = resolve;
+          })
+      )
+      .mockResolvedValueOnce({
+        columns: ["event_id"],
+        rows: [{ event_id: "staging-row-1" }],
+        duration_ms: 11,
+      })
+      .mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            rejectOldScope = reject;
+          })
+      );
+
+    // Populate tab-1 with completed results and tab-2 with an in-flight request in scope 0
+    const tab2 = useQueryStore.getState().addTab("from events | limit 5", "Tab 2");
+    await useQueryStore.getState().executeTabQuery("tab-1", "from events | where env = 'prod'");
+    expect(getTabRuntime(useQueryStore.getState().tabRuntimes, "tab-1").rows).toHaveLength(1);
+    expect(useQueryStore.getState().cachedAttributes).toContain("attrs.region");
+
+    const inflightOldScopePromise = useQueryStore
+      .getState()
+      .executeTabQuery(tab2, "from events | where env = 'prod-slow'");
+    expect(getTabRuntime(useQueryStore.getState().tabRuntimes, tab2).isLoading).toBe(true);
+
+    // Trigger an app query-scope change (environment switch increments queryScopeRevision)
+    useAppStore.getState().setActiveEnvironment("staging");
+
+    // Old-scope results, loading states, and cached attributes must be cleared immediately
+    expect(useQueryStore.getState().tabRuntimes).toEqual({});
+    expect(useQueryStore.getState().cachedAttributes).toEqual([]);
+    expect(getTabRuntime(useQueryStore.getState().tabRuntimes, "tab-1").rows).toEqual([]);
+    expect(getTabRuntime(useQueryStore.getState().tabRuntimes, tab2).isLoading).toBe(false);
+
+    // Start and complete a new-scope query on tab-2
+    await useQueryStore.getState().executeTabQuery(tab2, "from events | where env = 'staging'");
+    expect(getTabRuntime(useQueryStore.getState().tabRuntimes, tab2).rows).toEqual([
+      { event_id: "staging-row-1" },
+    ]);
+
+    // Old-scope in-flight request resolves late — must be rejected without overwriting or polluting history/cache
+    resolveOldScope({
+      columns: ["event_id"],
+      rows: [{ event_id: "prod-stale-late", attrs: { secret_tenant: "old" } }],
+      duration_ms: 210,
+    });
+    await inflightOldScopePromise;
+
+    const tab2Runtime = getTabRuntime(useQueryStore.getState().tabRuntimes, tab2);
+    expect(tab2Runtime.submittedQuery).toBe("from events | where env = 'staging'");
+    expect(tab2Runtime.rows).toEqual([{ event_id: "staging-row-1" }]);
+    expect(useQueryStore.getState().cachedAttributes).not.toContain("attrs.secret_tenant");
+    expect(useQueryStore.getState().history.map((h) => h.query)).toEqual([
+      "from events | where env = 'staging'",
+      "from events | where env = 'prod'",
+    ]);
+
+    // Also verify late rejection after another scope change is ignored and leaves runtime cleared
+    const failingOldScopePromise = useQueryStore
+      .getState()
+      .executeTabQuery("tab-1", "from events | where env = 'staging-failing'");
+    useAppStore.getState().setActiveCollector("collector-b");
+    expect(useQueryStore.getState().tabRuntimes).toEqual({});
+
+    rejectOldScope(new Error("stale collector error"));
+    await failingOldScopePromise;
+
+    const clearedTab1 = getTabRuntime(useQueryStore.getState().tabRuntimes, "tab-1");
+    expect(clearedTab1.submittedQuery).toBeNull();
+    expect(clearedTab1.error).toBeNull();
+    expect(clearedTab1.rows).toEqual([]);
+    expect(useQueryStore.getState().history).toHaveLength(2);
   });
 
   it("caps stored per-tab results to 1000 rows", async () => {

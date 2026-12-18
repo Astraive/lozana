@@ -5,6 +5,7 @@ import { getStableRowKey } from "@/components/explorer/EventDataGrid";
 import { applyTimeRangeToLql, isLqlIdentifier } from "@/lib/lql/query-contract";
 import { errorMessage, isLatestRequest } from "@/lib/page-logic";
 import type { TimeRange } from "@/lib/time-range";
+import { useAppStore } from "@/stores/app.store";
 import type { LozaEvent } from "@/types/event";
 
 export type QueryViewMode = "table" | "timeseries" | "bar" | "pie" | "json";
@@ -125,6 +126,7 @@ export interface QueryTab {
 }
 
 export interface TabRequestIdentity {
+  scopeRevision: number;
   generation: number;
   seq: number;
 }
@@ -139,6 +141,7 @@ export interface QueryTabRuntime {
   error: unknown | null;
   selectedEvent: LozaEvent | Record<string, unknown> | null;
   diffEvents: (LozaEvent | Record<string, unknown>)[];
+  requestScopeRevision: number;
   requestGeneration: number;
   requestSeq: number;
 }
@@ -153,6 +156,7 @@ export const EMPTY_TAB_RUNTIME: QueryTabRuntime = {
   error: null,
   selectedEvent: null,
   diffEvents: [],
+  requestScopeRevision: 0,
   requestGeneration: 0,
   requestSeq: 0,
 };
@@ -269,12 +273,13 @@ export function getTabRuntime(
   return tabRuntimes[tabId] ?? EMPTY_TAB_RUNTIME;
 }
 
-/** Guard against stale async responses across both sequence and tab lifecycle generations. */
+/** Guard against stale async responses across scope revisions, tab lifecycle generations, and sequences. */
 export function isLatestTabRequest(
   request: TabRequestIdentity,
   current: TabRequestIdentity
 ): boolean {
   return (
+    request.scopeRevision === current.scopeRevision &&
     request.generation === current.generation &&
     isLatestRequest(request.seq, current.seq)
   );
@@ -345,6 +350,7 @@ interface QueryStoreState {
   setTabSelectedEvent: (tabId: string, event: LozaEvent | Record<string, unknown> | null) => void;
   toggleTabDiffEvent: (tabId: string, event: LozaEvent | Record<string, unknown>) => void;
   clearTabDiffEvents: (tabId: string) => void;
+  invalidateQueryScope: () => void;
 
   // Facet actions
   togglePinFacet: (facetKey: string) => void;
@@ -540,21 +546,30 @@ export const useQueryStore = create<QueryStoreState>()(
         if (!get().tabs.some((t) => t.id === tabId)) return;
 
         const normalizedConnection = connection.trim();
+        const requestScopeRevision = useAppStore.getState().queryScopeRevision;
         const stateBeforeStart = get();
         const requestGeneration = stateBeforeStart.tabGenerations[tabId] ?? 0;
         const prevRuntime = getTabRuntime(stateBeforeStart.tabRuntimes, tabId);
         const requestSeq =
-          prevRuntime.requestGeneration === requestGeneration ? prevRuntime.requestSeq + 1 : 1;
+          prevRuntime.requestScopeRevision === requestScopeRevision &&
+          prevRuntime.requestGeneration === requestGeneration
+            ? prevRuntime.requestSeq + 1
+            : 1;
         const requestIdentity: TabRequestIdentity = {
+          scopeRevision: requestScopeRevision,
           generation: requestGeneration,
           seq: requestSeq,
         };
         const isCurrentTabRequest = (state: QueryStoreState): boolean => {
+          if (useAppStore.getState().queryScopeRevision !== requestIdentity.scopeRevision) {
+            return false;
+          }
           if (!state.tabs.some((t) => t.id === tabId)) return false;
           const currentGeneration = state.tabGenerations[tabId] ?? 0;
           if (currentGeneration !== requestIdentity.generation) return false;
           const currentRuntime = getTabRuntime(state.tabRuntimes, tabId);
           return isLatestTabRequest(requestIdentity, {
+            scopeRevision: currentRuntime.requestScopeRevision,
             generation: currentRuntime.requestGeneration,
             seq: currentRuntime.requestSeq,
           });
@@ -572,6 +587,7 @@ export const useQueryStore = create<QueryStoreState>()(
               submittedConnection: normalizedConnection,
               isLoading: true,
               error: null,
+              requestScopeRevision,
               requestGeneration,
               requestSeq,
             },
@@ -612,6 +628,7 @@ export const useQueryStore = create<QueryStoreState>()(
                 error: null,
                 selectedEvent: null,
                 diffEvents: [],
+                requestScopeRevision,
                 requestGeneration,
                 requestSeq,
               },
@@ -646,6 +663,7 @@ export const useQueryStore = create<QueryStoreState>()(
                 error: err,
                 selectedEvent: null,
                 diffEvents: [],
+                requestScopeRevision,
                 requestGeneration,
                 requestSeq,
               },
@@ -707,6 +725,25 @@ export const useQueryStore = create<QueryStoreState>()(
             },
           },
         }));
+      },
+
+      invalidateQueryScope: () => {
+        set((s) => {
+          const nextGenerations = { ...s.tabGenerations };
+          const tabIds = new Set<string>([
+            ...s.tabs.map((t) => t.id),
+            ...Object.keys(s.tabRuntimes),
+            ...Object.keys(s.tabGenerations),
+          ]);
+          for (const id of tabIds) {
+            nextGenerations[id] = (nextGenerations[id] ?? 0) + 1;
+          }
+          return {
+            tabRuntimes: {},
+            tabGenerations: nextGenerations,
+            cachedAttributes: [],
+          };
+        });
       },
 
       togglePinFacet: (facetKey) => {
@@ -867,3 +904,9 @@ export const useQueryStore = create<QueryStoreState>()(
     }
   )
 );
+
+useAppStore.subscribe((state, prevState) => {
+  if (state.queryScopeRevision !== prevState.queryScopeRevision) {
+    useQueryStore.getState().invalidateQueryScope();
+  }
+});
