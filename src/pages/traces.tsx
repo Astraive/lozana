@@ -806,12 +806,8 @@ export default function TracesPage() {
                             {tid.substring(0, 14)}…
                           </span>
                           <Badge
-                            variant="outline"
-                            className={`text-[10px] ${
-                              dur >= 500
-                                ? "text-amber-400 border-amber-500/40"
-                                : "text-emerald-400 border-emerald-500/30"
-                            }`}
+                            variant={dur >= 500 ? "warning" : "success"}
+                            className="text-[10px] font-mono"
                           >
                             {dur}ms
                           </Badge>

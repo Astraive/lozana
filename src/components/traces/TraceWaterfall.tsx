@@ -636,7 +636,7 @@ export const TraceWaterfall = memo(function TraceWaterfall({
             />
 
             {isError && (
-              <AlertTriangle className="h-3.5 w-3.5 text-red-400 shrink-0 mr-1" aria-hidden="true" />
+              <AlertTriangle className="h-3.5 w-3.5 text-status-error shrink-0 mr-1" aria-hidden="true" />
             )}
 
             <span
@@ -650,14 +650,14 @@ export const TraceWaterfall = memo(function TraceWaterfall({
 
             {span.status_code && (
               <Badge
-                variant="outline"
-                className={`text-[9px] h-4 px-1 font-mono ml-auto mr-1 shrink-0 ${
+                variant={
                   span.status_code >= 500
-                    ? "text-red-300 border-red-500/40 bg-red-500/15"
+                    ? "error"
                     : span.status_code >= 400
-                    ? "text-amber-300 border-amber-500/40 bg-amber-500/15"
-                    : "text-emerald-400 border-emerald-500/40 bg-emerald-500/10"
-                }`}
+                    ? "warning"
+                    : "success"
+                }
+                className="text-[9px] h-4 px-1 font-mono ml-auto mr-1 shrink-0"
               >
                 {span.status_code >= 400 ? `HTTP ${span.status_code}` : span.status_code}
               </Badge>
@@ -665,7 +665,7 @@ export const TraceWaterfall = memo(function TraceWaterfall({
 
             {isCritical && (
               <span title="Critical Path" className="flex items-center shrink-0">
-                <Flame className="h-3 w-3 text-amber-400 shrink-0" aria-hidden="true" />
+                <Flame className="h-3 w-3 text-status-warning shrink-0" aria-hidden="true" />
               </span>
             )}
           </div>
@@ -681,7 +681,7 @@ export const TraceWaterfall = memo(function TraceWaterfall({
                   <span
                     data-duration-placement="outside-left"
                     className={`absolute font-mono text-[10px] whitespace-nowrap pointer-events-none select-none ${
-                      isError ? "text-red-300 font-medium" : "text-muted-foreground"
+                      isError ? "text-status-error font-medium" : "text-muted-foreground"
                     }`}
                     style={{
                       right: `calc(${Math.max(0, 100 - geometry.leftPercent)}% + 6px)`,
@@ -757,7 +757,7 @@ export const TraceWaterfall = memo(function TraceWaterfall({
                   <span
                     data-duration-placement="outside-right"
                     className={`ml-2 font-mono text-[10px] whitespace-nowrap shrink-0 pointer-events-none select-none ${
-                      isError ? "text-red-300 font-medium" : "text-muted-foreground"
+                      isError ? "text-status-error font-medium" : "text-muted-foreground"
                     }`}
                   >
                     {durationLabel}
@@ -795,10 +795,7 @@ export const TraceWaterfall = memo(function TraceWaterfall({
               </code>
             </div>
 
-            <Badge
-              variant="outline"
-              className="font-mono text-[11px] text-emerald-400 border-emerald-500/30 bg-emerald-500/10"
-            >
+            <Badge variant="success" className="font-mono text-[11px]">
               <Clock className="h-3 w-3 mr-1" />
               {traceTree.total_duration_ms.toFixed(1)}ms total
             </Badge>
@@ -815,11 +812,11 @@ export const TraceWaterfall = memo(function TraceWaterfall({
                   onClick={() => setErrorOnly((prev) => !prev)}
                   className={`px-2 py-0.5 rounded-md text-[11px] font-mono font-medium flex items-center gap-1.5 border transition-colors cursor-pointer ${
                     errorOnly
-                      ? "bg-red-500/30 text-red-200 border-red-400 shadow-sm"
-                      : "bg-red-500/15 text-red-400 border-red-500/30 hover:bg-red-500/25"
+                      ? "bg-status-error-surface text-status-error border-status-error-border shadow-sm ring-1 ring-status-error-border"
+                      : "bg-status-error-surface text-status-error border-status-error-border hover:opacity-90"
                   }`}
                 >
-                  <span className="w-1.5 h-1.5 rounded-full bg-red-400" />
+                  <span className="w-1.5 h-1.5 rounded-full bg-status-error" />
                   {effectiveErrorCount} {effectiveErrorCount === 1 ? "error" : "errors"}
                 </button>
 
@@ -875,7 +872,7 @@ export const TraceWaterfall = memo(function TraceWaterfall({
               onClick={() => setErrorOnly((prev) => !prev)}
               className={`h-7 px-2 text-[11px] gap-1 ${
                 errorOnly
-                  ? "bg-rose-500/15 text-rose-300 border-rose-500/40 hover:bg-rose-500/25"
+                  ? "bg-status-error-surface text-status-error border-status-error-border hover:opacity-90"
                   : ""
               }`}
             >
@@ -891,7 +888,7 @@ export const TraceWaterfall = memo(function TraceWaterfall({
               onClick={() => setHighlightCriticalPath((p) => !p)}
               className={`h-7 px-2 text-[11px] gap-1 ${
                 highlightCriticalPath
-                  ? "bg-amber-500/15 text-amber-300 border-amber-500/40 hover:bg-amber-500/25"
+                  ? "bg-status-warning-surface text-status-warning border-status-warning-border hover:opacity-90"
                   : ""
               }`}
             >

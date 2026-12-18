@@ -805,7 +805,7 @@ export function ServiceTopologyGraph({
                   <span className="text-[10px] text-muted-foreground block">
                     P95 Latency
                   </span>
-                  <span className="text-sm font-bold font-mono text-log-duration">
+                  <span className="text-sm font-bold font-mono text-status-success">
                     {activeNode.p95_latency_ms}{" "}
                     <span className="text-[10px] text-muted-foreground font-normal">ms</span>
                   </span>
@@ -817,7 +817,7 @@ export function ServiceTopologyGraph({
                   </span>
                   <span
                     className={`text-sm font-bold font-mono ${
-                      activeNode.error_rate > 5 ? "text-log-error" : "text-foreground"
+                      activeNode.error_rate > 5 ? "text-status-error" : "text-foreground"
                     }`}
                   >
                     {activeNode.error_rate}%
@@ -888,7 +888,7 @@ export function ServiceTopologyGraph({
                             className="flex-1 flex items-center justify-between text-xs font-mono bg-background/60 hover:border-primary/50 px-2.5 py-2 rounded-lg border border-border/60 text-left group transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                           >
                             <span className="truncate">
-                              <span className="text-log-service">{e.target}</span>
+                              <span className="text-status-accent">{e.target}</span>
                               <span className="text-muted-foreground"> · {e.p95_latency_ms}ms</span>
                             </span>
                             <ChevronRight className="h-3.5 w-3.5 text-muted-foreground group-hover:text-primary shrink-0 transition-colors" />

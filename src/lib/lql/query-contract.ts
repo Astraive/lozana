@@ -233,6 +233,8 @@ const GROUP_BY_BOUNDARY_STAGES = new Set([
   "take",
 ]);
 
+const TRAILING_POST_AGGREGATE_STAGE = /^(?:sort|take|limit)\b/i;
+
 function getStageKeyword(stage: string): string {
   for (const token of scanLql(stage)) {
     if (token.type === "whitespace" || token.type === "comment") continue;
@@ -417,6 +419,59 @@ export function insertLqlWhereStage(query: string, whereClause: string): string 
     stages.splice(boundaryIndex, 0, clause);
   }
   return joinPipelineStages(stages);
+}
+
+/**
+ * Insert a `where <field> <operator> <value>` stage before the first
+ * `summarize`, `timeseries`, `project`, `distinct`, `sort`, `top`, `offset`,
+ * `take`, or `limit` stage so facet, grid, and inspector filters evaluate
+ * against the full dataset instead of truncated results.
+ */
+export function insertLqlFilter(
+  query: string,
+  field: string,
+  operator: QueryOperator,
+  value: string,
+): string {
+  return insertLqlWhereStage(query, buildLqlWhere(field, operator, value));
+}
+
+/**
+ * Apply a `summarize count() by <field>` stage before any trailing `sort`,
+ * `take`, or `limit` stages (replacing an existing `summarize` stage if one is
+ * already present).
+ */
+export function applyLqlGroupBy(query: string, field: string): string {
+  const groupByStage = buildLqlCountBy(field);
+  const stages = splitPipelineStages(query);
+  if (stages.length === 0) {
+    return `from events | ${groupByStage}`;
+  }
+
+  const existingSummarizeIndex = stages.findIndex((stage) =>
+    getStageKeyword(stage) === "summarize",
+  );
+  if (existingSummarizeIndex !== -1) {
+    return [
+      ...stages.slice(0, existingSummarizeIndex),
+      groupByStage,
+      ...stages.slice(existingSummarizeIndex + 1),
+    ].join(" | ");
+  }
+
+  let insertIndex = stages.length;
+  while (
+    insertIndex > 0 &&
+    TRAILING_POST_AGGREGATE_STAGE.test(getStageKeyword(stages[insertIndex - 1]))
+  ) {
+    insertIndex -= 1;
+  }
+
+  return [
+    ...stages.slice(0, insertIndex),
+    groupByStage,
+    ...stages.slice(insertIndex),
+  ].join(" | ");
 }
 
 export interface GroupByRewriteResult {
