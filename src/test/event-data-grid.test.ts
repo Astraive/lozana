@@ -758,8 +758,9 @@ describe("EventDataGrid schema sync, overrides, sort fallback, and diff keys", (
     expect(onToggleDiffSelect).toHaveBeenCalledWith(rows[1]);
   });
 
-  it("memoizes stable row keys and selectedForDiff keys across scroll updates without re-serializing", () => {
+  it("lazily serializes stable row keys only for visible rows on large nested datasets and caches them across scrolls and re-renders", () => {
     let nestedReads = 0;
+    const readsByRow = new Map<number, number>();
     const makeRow = (i: number) => {
       const row: Record<string, unknown> = {
         service: `svc-${String(i).padStart(4, "0")}`,
@@ -769,12 +770,16 @@ describe("EventDataGrid schema sync, overrides, sort fallback, and diff keys", (
         enumerable: true,
         get() {
           nestedReads += 1;
-          return { idx: i };
+          readsByRow.set(i, (readsByRow.get(i) ?? 0) + 1);
+          return {
+            idx: i,
+            nested: { region: "us-east-1", tags: ["prod", `batch-${i % 10}`] },
+          };
         },
       });
       return row;
     };
-    const rows = Array.from({ length: 100 }, (_, i) => makeRow(i));
+    const rows = Array.from({ length: 1000 }, (_, i) => makeRow(i));
     const selectedForDiff = [rows[0], rows[1]];
     const onSelectEvent = vi.fn();
     const onToggleDiffSelect = vi.fn();
@@ -789,10 +794,18 @@ describe("EventDataGrid schema sync, overrides, sort fallback, and diff keys", (
       }),
     );
 
-    const readsAfterInitialRender = nestedReads;
-    expect(readsAfterInitialRender).toBeGreaterThan(0);
+    const initialRenderedRows = container.querySelectorAll("tbody tr[data-row-index]");
+    expect(initialRenderedRows.length).toBeGreaterThan(0);
+    expect(initialRenderedRows.length).toBeLessThan(50);
 
-    // Scroll updates should NOT re-run getStableRowKey serialization
+    // Initial render must only serialize the visible virtualized slice, never all 1,000 rows
+    // (default desc sort on `service` puts rows[999..973] in the viewport and rows[500], rows[10] offscreen)
+    const readsAfterInitialRender = nestedReads;
+    expect(readsAfterInitialRender).toBeLessThanOrEqual(initialRenderedRows.length + selectedForDiff.length);
+    expect(readsByRow.get(500) ?? 0).toBe(0);
+    expect(readsByRow.get(10) ?? 0).toBe(0);
+
+    // Scrolling to a new window serializes only newly exposed rows (still bounded, offscreen untouched)
     const scrollContainer = container.querySelector("div.overflow-auto") as HTMLDivElement;
     Object.defineProperty(scrollContainer, "scrollTop", {
       configurable: true,
@@ -800,18 +813,29 @@ describe("EventDataGrid schema sync, overrides, sort fallback, and diff keys", (
       value: 1440,
     });
     fireEvent.scroll(scrollContainer);
-    expect(nestedReads).toBe(readsAfterInitialRender);
+    const readsAfterScrollDown = nestedReads;
+    const scrolledRenderedRows = container.querySelectorAll("tbody tr[data-row-index]");
+    expect(readsAfterScrollDown - readsAfterInitialRender).toBeLessThanOrEqual(
+      scrolledRenderedRows.length,
+    );
+    expect(readsByRow.get(500) ?? 0).toBe(0);
 
-    // Re-rendering with the same events & selectedForDiff references must not re-serialize
+    // Scrolling back to already-visited rows must hit the cache with zero re-serialization
+    scrollContainer.scrollTop = 0;
+    fireEvent.scroll(scrollContainer);
+    expect(nestedReads).toBe(readsAfterScrollDown);
+
+    // Re-rendering with a changed selectedEventId (forcing render body to execute) must not re-serialize
     rerender(
       createElement(EventDataGrid, {
         events: rows,
         columns: ["service", "event_count"],
         onSelectEvent,
+        selectedEventId: "non-matching-selection",
         selectedForDiff,
         onToggleDiffSelect,
       }),
     );
-    expect(nestedReads).toBe(readsAfterInitialRender);
+    expect(nestedReads).toBe(readsAfterScrollDown);
   });
 });

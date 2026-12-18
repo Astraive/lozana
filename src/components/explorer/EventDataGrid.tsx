@@ -314,14 +314,25 @@ export const EventDataGrid = memo(function EventDataGrid({
     });
   }, [events, effectiveSortColumn, sortDirection]);
 
-  const sortedRowKeys = useMemo(
-    () => sortedEvents.map((evt) => getStableRowKey(evt)),
-    [sortedEvents],
+  const rowKeyCache = useMemo(
+    () => new WeakMap<LozaEvent | Record<string, unknown>, string>(),
+    [],
+  );
+
+  const getCachedRowKey = useCallback(
+    (evt: LozaEvent | Record<string, unknown>) => {
+      const cached = rowKeyCache.get(evt);
+      if (cached !== undefined) return cached;
+      const key = getStableRowKey(evt);
+      rowKeyCache.set(evt, key);
+      return key;
+    },
+    [rowKeyCache],
   );
 
   const selectedDiffKeys = useMemo(
-    () => new Set(selectedForDiff.map((evt) => getStableRowKey(evt))),
-    [selectedForDiff],
+    () => new Set(selectedForDiff.map((evt) => getCachedRowKey(evt))),
+    [selectedForDiff, getCachedRowKey],
   );
 
   // Measure scroll viewport height for row virtualization
@@ -873,7 +884,7 @@ export const EventDataGrid = memo(function EventDataGrid({
                 {visibleRows.map((evt, offset) => {
                   const idx = startIndex + offset;
                   const eventId = getEventRowId(evt, idx);
-                  const rowKey = sortedRowKeys[idx];
+                  const rowKey = getCachedRowKey(evt);
                   const isSelected = Boolean(selectedEventId) && selectedEventId === rowKey;
                   const isFocused = idx === activeFocusedIndex;
                   const isDiffSelected = selectedDiffKeys.has(rowKey);
