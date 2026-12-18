@@ -237,8 +237,11 @@ export function useExploreController({
           });
         }
       }
-      if (latestPage?.rows?.length) {
-        cacheAttributesFromRows(latestPage.rows);
+      if (
+        latestPage?.rows?.length &&
+        useAppStore.getState().queryScopeRevision === queryScopeRevision
+      ) {
+        cacheAttributesFromRows(latestPage.rows, queryScopeRevision);
       }
     } else if (
       queryResult.isError &&
@@ -261,6 +264,7 @@ export function useExploreController({
     latestPage,
     pages,
     queryEnabled,
+    queryScopeRevision,
     queryResult.dataUpdatedAt,
     queryResult.error,
     queryResult.errorUpdatedAt,

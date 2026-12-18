@@ -28,6 +28,7 @@ vi.mock("@/lib/hooks", async () => {
   return {
     ...actual,
     useCollectorHealth: () => mockUseCollectorHealth(),
+    useCollectorSchema: () => ({ data: undefined, isLoading: false, error: null }),
     useTopServices: () => mockUseTopServices(),
     useTopErrors: () => mockUseTopErrors(),
     useErrorSummary: () => mockUseErrorSummary(),

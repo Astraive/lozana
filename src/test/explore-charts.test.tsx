@@ -54,6 +54,13 @@ function getInfiniteData() {
 
 vi.mock("@/lib/hooks", () => ({
   queryEventsKey: (...args: unknown[]) => ["events", "lql", ...args],
+  useCollectorSchema: () => ({
+    data: undefined,
+    isLoading: false,
+    isSuccess: false,
+    isError: false,
+    error: null,
+  }),
   useQueryEvents: () => ({
     data: mockState.queryData,
     isLoading: false,

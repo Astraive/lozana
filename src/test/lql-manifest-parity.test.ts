@@ -344,8 +344,8 @@ describe("LQL completion and hover providers", () => {
   it("generates manifest-aligned function signatures and snippets", async () => {
     const { completionProvider } = await createRegisteredProviders();
     const result = await completionProvider.provideCompletionItems(
-      makeModel("from events | "),
-      { lineNumber: 1, column: 15 } as MonacoType.Position,
+      makeModel("from events | where "),
+      { lineNumber: 1, column: 21 } as MonacoType.Position,
       {} as MonacoType.languages.CompletionContext,
       {} as MonacoType.CancellationToken
     );

@@ -25,6 +25,7 @@ vi.mock("@/lib/hooks", async (importOriginal) => {
   return {
     ...actual,
     useInfiniteQueryEvents: (...args: unknown[]) => mockUseInfiniteQueryEvents(...args),
+    useCollectorSchema: () => ({ data: undefined, isLoading: false, isError: false, error: null }),
   };
 });
 

@@ -9,7 +9,6 @@ import {
 import type { OnMount } from "@monaco-editor/react";
 import type * as MonacoType from "monaco-editor";
 import { LqlCodeEditor } from "@/components/lql/LqlCodeEditor";
-import { useQueryStore } from "@/stores/query.store";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
@@ -34,6 +33,7 @@ interface ExploreQueryEditorProps {
   onCancel?: () => void;
   onEditorMount?: OnMount;
   onDraftEdit?: () => void;
+  getCustomAttributes?: () => string[];
   isLoading: boolean;
   isFetching?: boolean;
   status?: ExploreResultStatus;
@@ -45,8 +45,6 @@ interface ExploreQueryEditorProps {
 }
 
 const DEFAULT_DEBOUNCE_MS = 750;
-
-const getCachedAttributes = () => useQueryStore.getState().cachedAttributes;
 
 export const ExploreQueryEditor = memo(
   forwardRef<ExploreQueryEditorHandle, ExploreQueryEditorProps>(function ExploreQueryEditor(
@@ -61,6 +59,7 @@ export const ExploreQueryEditor = memo(
       onCancel,
       onEditorMount,
       onDraftEdit,
+      getCustomAttributes,
       isLoading,
       isFetching,
       status,
@@ -224,7 +223,7 @@ export const ExploreQueryEditor = memo(
             editorClassName="h-28"
             onMount={handleEditorDidMount}
             onExecute={handleRunClick}
-            getCustomAttributes={getCachedAttributes}
+            getCustomAttributes={getCustomAttributes}
             renderFooter={({ tabFocusToggle }) => (
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                 <div className="flex flex-wrap items-center gap-2 min-w-0">

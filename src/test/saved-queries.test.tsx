@@ -107,6 +107,13 @@ vi.mock("sonner", () => ({
 }));
 
 vi.mock("@/lib/hooks", () => ({
+  useCollectorSchema: () => ({
+    data: undefined,
+    isLoading: false,
+    isSuccess: false,
+    isError: false,
+    error: null,
+  }),
   useQueryEvents: () => ({
     data: { rows: [], columns: [], duration_ms: 0 },
     isLoading: false,
