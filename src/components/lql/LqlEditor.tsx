@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import Editor, { type BeforeMount, type OnMount } from "@monaco-editor/react";
 import type * as MonacoType from "monaco-editor";
 import { useTheme } from "@/components/layout/theme-provider";
@@ -21,6 +21,12 @@ export interface LqlEditorProps {
 
 const DEFAULT_OPTIONS: MonacoType.editor.IStandaloneEditorConstructionOptions = {
   minimap: { enabled: false },
+  // LQL queries are flat pipelines; disabling stickyScroll and occurrencesHighlight
+  // also avoids Monaco 0.55.1's WordHighlighter/StickyModelProvider rejecting
+  // pending Delayer promises with an uncaught Canceled error when a dialog-hosted
+  // editor disposes its model shortly after typing.
+  stickyScroll: { enabled: false },
+  occurrencesHighlight: "off",
   fontSize: 13,
   lineNumbers: "on",
   lineNumbersMinChars: 3,
@@ -82,11 +88,14 @@ export function LqlEditor({
     onMount?.(editor, monaco);
   };
 
-  const mergedOptions: MonacoType.editor.IStandaloneEditorConstructionOptions = {
-    ...DEFAULT_OPTIONS,
-    ...(readOnly !== undefined ? { readOnly } : {}),
-    ...options,
-  };
+  const mergedOptions = useMemo<MonacoType.editor.IStandaloneEditorConstructionOptions>(
+    () => ({
+      ...DEFAULT_OPTIONS,
+      ...(readOnly !== undefined ? { readOnly } : {}),
+      ...options,
+    }),
+    [readOnly, options]
+  );
 
   const editorElement = (
     <Editor

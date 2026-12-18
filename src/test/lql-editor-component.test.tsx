@@ -219,4 +219,34 @@ describe("LqlEditor component", () => {
     onMount?.(fakeEditor, fakeMonaco);
     expect(attachLqlDiagnosticsSpy).not.toHaveBeenCalled();
   });
+
+  it("disables stickyScroll by default and keeps options referentially stable across value updates", () => {
+    installMatchMedia(true);
+    const customOptions = { fontSize: 12.5 };
+
+    act(() => {
+      root.render(
+        <ThemeProvider>
+          <LqlEditor value="from events" options={customOptions} />
+        </ThemeProvider>
+      );
+    });
+
+    const firstOptions = editorPropsSpy.lastProps?.options as
+      | MonacoType.editor.IStandaloneEditorConstructionOptions
+      | undefined;
+    expect(firstOptions?.stickyScroll).toEqual({ enabled: false });
+    expect(firstOptions?.occurrencesHighlight).toBe("off");
+    expect(firstOptions?.fontSize).toBe(12.5);
+
+    act(() => {
+      root.render(
+        <ThemeProvider>
+          <LqlEditor value="from events | take 10" options={customOptions} />
+        </ThemeProvider>
+      );
+    });
+
+    expect(editorPropsSpy.lastProps?.options).toBe(firstOptions);
+  });
 });
