@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 
 const { mockQueryLqlEvents, mockToastSuccess, mockToastError } = vi.hoisted(() => ({
@@ -70,10 +71,13 @@ describe("ExplorePage instant facet execution", () => {
   });
 
   it("rewrites where before limit 100, executes immediately, and supports one-click chip removal", async () => {
+    const queryClient = new QueryClient();
     render(
-      <MemoryRouter initialEntries={["/explore"]}>
-        <ExplorePage />
-      </MemoryRouter>,
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/explore"]}>
+          <ExplorePage />
+        </MemoryRouter>
+      </QueryClientProvider>,
     );
 
     await waitFor(() => {
@@ -128,10 +132,13 @@ describe("ExplorePage instant facet execution", () => {
       tabVisualState: {},
     });
 
+    const queryClient = new QueryClient();
     render(
-      <MemoryRouter initialEntries={["/explore"]}>
-        <ExplorePage />
-      </MemoryRouter>,
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/explore"]}>
+          <ExplorePage />
+        </MemoryRouter>
+      </QueryClientProvider>,
     );
 
     await waitFor(() => {
@@ -176,10 +183,13 @@ describe("ExplorePage instant facet execution", () => {
   });
 
   it("uses action names without a pressed state when switching editor modes", () => {
+    const queryClient = new QueryClient();
     render(
-      <MemoryRouter initialEntries={["/explore"]}>
-        <ExplorePage />
-      </MemoryRouter>,
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/explore"]}>
+          <ExplorePage />
+        </MemoryRouter>
+      </QueryClientProvider>,
     );
 
     const openBuilder = screen.getByRole("button", { name: "Visual Builder" });
@@ -193,10 +203,13 @@ describe("ExplorePage instant facet execution", () => {
   });
 
   it("reports the active result view through each button's pressed state only", () => {
+    const queryClient = new QueryClient();
     render(
-      <MemoryRouter initialEntries={["/explore"]}>
-        <ExplorePage />
-      </MemoryRouter>,
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/explore"]}>
+          <ExplorePage />
+        </MemoryRouter>
+      </QueryClientProvider>,
     );
 
     const resultViews = screen.getByRole("group", { name: "Result view" });

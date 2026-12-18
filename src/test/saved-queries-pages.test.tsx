@@ -3,6 +3,7 @@
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 
 const toastMocks = vi.hoisted(() => ({
@@ -149,10 +150,16 @@ describe("ExplorePage Save Query action", () => {
   it("opens Save Query dialog pre-filled with active tab query, validates inputs, and saves to useSavedQueriesStore without mutating dashboards", () => {
     const dashboardsBefore = structuredClone(useDashboardStore.getState().dashboards);
 
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
     render(
-      <MemoryRouter initialEntries={["/explore"]}>
-        <ExplorePage />
-      </MemoryRouter>
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/explore"]}>
+          <ExplorePage />
+        </MemoryRouter>
+      </QueryClientProvider>
     );
 
     fireEvent.click(screen.getByRole("button", { name: /Save Query/i }));

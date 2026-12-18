@@ -2,6 +2,7 @@
 import * as React from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import OverviewPage from "@/pages/overview";
 import ExplorePage from "@/pages/explore";
@@ -154,10 +155,13 @@ describe("Async status and alert regions across pages", () => {
       duration_ms: 25,
     });
 
+    const queryClient = new QueryClient();
     render(
-      <MemoryRouter initialEntries={["/explore"]}>
-        <ExplorePage />
-      </MemoryRouter>
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/explore"]}>
+          <ExplorePage />
+        </MemoryRouter>
+      </QueryClientProvider>
     );
 
     await waitFor(() => {
@@ -168,7 +172,7 @@ describe("Async status and alert regions across pages", () => {
       expect(metricsStatus).toBeDefined();
     });
 
-    mockQueryLqlEvents.mockRejectedValueOnce(new Error("Query timed out"));
+    mockQueryLqlEvents.mockRejectedValue(new Error("Query timed out"));
     fireEvent.click(screen.getByRole("button", { name: /Run LQL/i }));
 
     await waitFor(() => {

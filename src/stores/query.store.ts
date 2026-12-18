@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { createJSONStorage, persist, type StateStorage } from "zustand/middleware";
 import { queryLqlEvents, type LqlQueryValue } from "@/lib/api/events";
 import { isAbortError } from "@/lib/api/errors";
-import { onScopeInvalidation } from "@/lib/query-client";
+import { onScopeInvalidation, shouldRetryQuery } from "@/lib/query-client";
 import type { QueryResult } from "@/types/event";
 import { isLqlIdentifier, type VisualQueryState } from "@/lib/lql/query-contract";
 import { useAppStore, type AppState } from "@/stores/app.store";
@@ -273,6 +273,7 @@ interface QueryStoreState {
     limit?: number,
     parameters?: Record<string, LqlQueryValue>
   ) => Promise<void>;
+  cancelTabExecution: (tabId: string) => void;
   invalidateExecutionScope: () => void;
 
   // Facet actions
@@ -330,6 +331,26 @@ function getAppQueryScopeKey(state: AppState = useAppStore.getState()): string {
     state.activeEnvironment,
     state.activeDatabaseConnection,
   ]);
+}
+
+function waitWithAbort(ms: number, signal: AbortSignal): Promise<void> {
+  if (ms <= 0 || signal.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+function getRetryDelayMs(attempt: number): number {
+  if (import.meta.env.MODE === "test") return 0;
+  return Math.min(1000 * 2 ** attempt, 4000);
 }
 
 const DEFAULT_TAB: QueryTab = {
@@ -504,6 +525,28 @@ export const useQueryStore = create<QueryStoreState>()(
         });
       },
 
+      cancelTabExecution: (tabId) => {
+        abortTabExecution(tabId);
+        const prev = get().tabExecution[tabId];
+        if (!prev || prev.status !== "running") return;
+        const requestSeq = allocateExecutionRequestSeq(prev.requestSeq);
+        set((s) => {
+          const current = s.tabExecution[tabId];
+          if (!current || current.status !== "running") return s;
+          return {
+            tabExecution: {
+              ...s.tabExecution,
+              [tabId]: {
+                ...current,
+                status: current.data ? "success" : "idle",
+                error: null,
+                requestSeq,
+              },
+            },
+          };
+        });
+      },
+
       executeTabQuery: async (tabId, query, connection, limit = 1000, parameters = {}) => {
         abortTabExecution(tabId);
         const prev = get().tabExecution[tabId] ?? EMPTY_TAB_EXECUTION;
@@ -540,25 +583,53 @@ export const useQueryStore = create<QueryStoreState>()(
           },
         }));
 
-        try {
-          const result = await queryLqlEvents(
-            trimmed,
-            parameters,
-            limit,
-            connection,
-            controller.signal
-          );
+        const isStaleOrAborted = () => {
           if (
             controller.signal.aborted ||
             scopeVersion !== currentExecutionScopeVersion ||
             scopeKey !== getAppQueryScopeKey()
           ) {
-            return;
+            return true;
           }
           const latest = get().tabExecution[tabId];
-          // Discard stale or closed-tab responses
-          if (!latest || latest.requestSeq !== requestSeq) return;
-          if (!get().tabs.some((t) => t.id === tabId)) return;
+          if (!latest || latest.requestSeq !== requestSeq) return true;
+          if (!get().tabs.some((t) => t.id === tabId)) return true;
+          return false;
+        };
+
+        try {
+          let attempt = 0;
+          let result: QueryResult;
+          while (true) {
+            try {
+              result = await queryLqlEvents(
+                trimmed,
+                parameters,
+                limit,
+                connection,
+                controller.signal
+              );
+              break;
+            } catch (err) {
+              if (isAbortError(err) || isStaleOrAborted()) {
+                return;
+              }
+              if (shouldRetryQuery(attempt, err)) {
+                const delayMs = getRetryDelayMs(attempt);
+                attempt += 1;
+                if (delayMs > 0) {
+                  await waitWithAbort(delayMs, controller.signal);
+                }
+                if (isStaleOrAborted()) {
+                  return;
+                }
+                continue;
+              }
+              throw err;
+            }
+          }
+
+          if (isStaleOrAborted()) return;
 
           set((s) => ({
             tabExecution: {
@@ -583,17 +654,11 @@ export const useQueryStore = create<QueryStoreState>()(
             get().cacheAttributesFromRows(result.rows);
           }
         } catch (err) {
-          if (
-            controller.signal.aborted ||
-            isAbortError(err) ||
-            scopeVersion !== currentExecutionScopeVersion ||
-            scopeKey !== getAppQueryScopeKey()
-          ) {
+          if (isAbortError(err) || isStaleOrAborted()) {
             return;
           }
           const latest = get().tabExecution[tabId];
           if (!latest || latest.requestSeq !== requestSeq) return;
-          if (!get().tabs.some((t) => t.id === tabId)) return;
 
           set((s) => ({
             tabExecution: {

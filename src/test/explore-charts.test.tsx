@@ -3,6 +3,7 @@ import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ChartSeriesDescriptor } from "@/lib/explore-schema";
 
 const mockState = vi.hoisted(() => ({
@@ -91,11 +92,17 @@ function seedQueryResult(data: typeof mockState.queryData) {
 
 function renderExplore() {
   seedQueryResult(mockState.queryData);
-  return render(
-    <MemoryRouter initialEntries={["/explore"]}>
-      <ExplorePage />
-    </MemoryRouter>
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const utils = render(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter initialEntries={["/explore"]}>
+        <ExplorePage />
+      </MemoryRouter>
+    </QueryClientProvider>
   );
+  return { ...utils, queryClient };
 }
 
 beforeEach(() => {
@@ -231,7 +238,7 @@ describe("Explore page schema gating and interactive chart selectors", () => {
       duration_ms: 9,
     };
 
-    const { rerender } = renderExplore();
+    const { rerender, queryClient } = renderExplore();
     fireEvent.click(screen.getByRole("button", { name: "Time Series" }));
     expect(await screen.findByTestId("mock-timeseries-chart")).toBeTruthy();
 
@@ -245,9 +252,11 @@ describe("Explore page schema gating and interactive chart selectors", () => {
     });
 
     rerender(
-      <MemoryRouter initialEntries={["/explore"]}>
-        <ExplorePage />
-      </MemoryRouter>
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/explore"]}>
+          <ExplorePage />
+        </MemoryRouter>
+      </QueryClientProvider>
     );
 
     expect(screen.queryByTestId("mock-timeseries-chart")).toBeNull();
