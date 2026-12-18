@@ -26,8 +26,7 @@ import {
 } from "@/lib/lql/diagnostics";
 import {
   applyTimeRangeToLql,
-  buildLqlWhere,
-  insertLqlWhereStage,
+  insertLqlFilter,
   applyLqlGroupByStage,
   extractLqlQueryChips,
   removeLqlStageAt,
@@ -132,6 +131,20 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const [saveDialogOpen, setSaveDialogOpen] = useState(false);
   const [selectedEvent, setSelectedEvent] = useState<LozaEvent | Record<string, unknown> | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [isDesktopViewport, setIsDesktopViewport] = useState(() =>
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia("(min-width: 1024px)").matches
+      : true
+  );
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mediaQuery = window.matchMedia("(min-width: 1024px)");
+    const updateViewport = (event: MediaQueryListEvent) => setIsDesktopViewport(event.matches);
+    mediaQuery.addEventListener("change", updateViewport);
+    return () => mediaQuery.removeEventListener("change", updateViewport);
+  }, []);
+
   const [diffState, setDiffState] = useState<{
     query: string;
     events: (LozaEvent | Record<string, unknown>)[];
@@ -378,23 +391,41 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const rows = queryResult.data?.rows ?? EMPTY_ROWS;
   const columns = queryResult.data?.columns ?? EMPTY_COLUMNS;
 
+  const selectedEventIndex = selectedEvent
+    ? rows.findIndex((row) => {
+        if (row === selectedEvent) return true;
+        return getStableRowKey(row) === getStableRowKey(selectedEvent);
+      })
+    : -1;
+
+  const handleSelectPreviousEvent = useCallback(() => {
+    if (selectedEventIndex > 0) {
+      setSelectedEvent(rows[selectedEventIndex - 1]);
+    }
+  }, [rows, selectedEventIndex]);
+
+  const handleSelectNextEvent = useCallback(() => {
+    if (selectedEventIndex >= 0 && selectedEventIndex < rows.length - 1) {
+      setSelectedEvent(rows[selectedEventIndex + 1]);
+    }
+  }, [rows, selectedEventIndex]);
+
   const activeQueryChips = useMemo(() => extractLqlQueryChips(activeQuery), [activeQuery]);
 
   // Stage-aware filter & group-by injection (FacetSidebar, EventDataGrid, EventDetailDrawer)
   const handleAddFilterFromFacet = useCallback(
     (field: string, operator: "=" | "!=", value: string) => {
-      let filterClause: string;
+      const baseQuery =
+        editorHandleRef.current?.getDraft() ?? useQueryStore.getState().getActiveQuery();
+      let newQuery: string;
       try {
-        filterClause = buildLqlWhere(field, operator, value);
+        newQuery = insertLqlFilter(baseQuery, field, operator, value);
       } catch (error) {
         toast.error(`Cannot add filter: ${error instanceof Error ? error.message : "invalid field"}`);
         return;
       }
-      const baseQuery =
-        editorHandleRef.current?.getDraft() ?? useQueryStore.getState().getActiveQuery();
-      const newQuery = insertLqlWhereStage(baseQuery, filterClause);
       handleExecute(newQuery);
-      toast.success(`Filter added: ${filterClause}`);
+      toast.success(`Filter applied: ${field} ${operator} ${value}`);
     },
     [handleExecute],
   );
@@ -799,8 +830,8 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
         />
       )}
 
-      {/* Results Workspace: Facet Sidebar + Visualizations */}
-      <div className="flex-1 flex gap-3 overflow-hidden min-w-0">
+      {/* Results Workspace: Facet Sidebar + Visualizations + Docked Inspector */}
+      <div className="flex-1 flex gap-3 min-h-0 overflow-hidden min-w-0">
         {/* Desktop Facet Discovery Sidebar */}
         <div className="hidden lg:flex shrink-0 h-full">
           <FacetSidebar
@@ -1015,6 +1046,25 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
             {effectiveView === "json" && <VirtualizedJsonView rows={rows} />}
           </div>
         </div>
+
+        {/* Docked Event Inspector (Desktop >= 1024px) */}
+        {isDesktopViewport && (
+          <EventDetailDrawer
+            event={selectedEvent}
+            open={drawerOpen}
+            onOpenChange={setDrawerOpen}
+            mode="docked"
+            currentIndex={selectedEventIndex >= 0 ? selectedEventIndex : undefined}
+            totalCount={rows.length}
+            onPrevious={handleSelectPreviousEvent}
+            onNext={handleSelectNextEvent}
+            onFilterByField={handleAddFilterFromFacet}
+            onGroupBy={handleGroupByFromFacet}
+            onViewTrace={handleViewTrace}
+            onReconstructCortex={handleReconstructCortex}
+            onAddToDiff={handleToggleDiff}
+          />
+        )}
       </div>
 
       {/* Mobile Facet Sidebar Drawer */}
@@ -1051,16 +1101,23 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
         onSelectQuery={handleExecute}
       />
 
-      <EventDetailDrawer
-        event={selectedEvent}
-        open={drawerOpen}
-        onOpenChange={setDrawerOpen}
-        onViewTrace={handleViewTrace}
-        onReconstructCortex={handleReconstructCortex}
-        onAddToDiff={handleToggleDiff}
-        onAddFilter={handleAddFilterFromFacet}
-        onGroupBy={handleGroupByFromFacet}
-      />
+      {!isDesktopViewport && (
+        <EventDetailDrawer
+          event={selectedEvent}
+          open={drawerOpen}
+          onOpenChange={setDrawerOpen}
+          mode="sheet"
+          currentIndex={selectedEventIndex >= 0 ? selectedEventIndex : undefined}
+          totalCount={rows.length}
+          onPrevious={handleSelectPreviousEvent}
+          onNext={handleSelectNextEvent}
+          onFilterByField={handleAddFilterFromFacet}
+          onGroupBy={handleGroupByFromFacet}
+          onViewTrace={handleViewTrace}
+          onReconstructCortex={handleReconstructCortex}
+          onAddToDiff={handleToggleDiff}
+        />
+      )}
 
       <EventDiffModal
         events={diffEvents}
