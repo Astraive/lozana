@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ExplorePage from "@/pages/explore";
+import { useAppStore } from "@/stores/app.store";
 import { useQueryStore } from "@/stores/query.store";
 import { useSavedQueriesStore } from "@/stores/saved-queries.store";
 import { useDashboardStore } from "@/stores/dashboard.store";
@@ -99,6 +100,16 @@ vi.mock("@/components/charts/PieChart", () => ({
 }));
 
 function resetStores() {
+  useAppStore.setState({
+    collectorUrl: "http://localhost:9308",
+    cortexUrl: "http://localhost:9312",
+    apiKey: "",
+    activeCollector: "",
+    activeEnvironment: "production",
+    activeDatabaseConnection: "",
+    queryScopeRevision: 0,
+    connectionStateRevision: 0,
+  });
   useQueryStore.setState({
     tabs: [
       {
@@ -113,6 +124,7 @@ function resetStores() {
     history: [],
     tabExecution: {},
     tabVisualState: {},
+    cachedAttributes: [],
   });
   useSavedQueriesStore.setState({ queries: [] });
   useDashboardStore.setState({
@@ -343,5 +355,126 @@ describe("ExplorePage per-tab execution state, forced refresh, Save Query, and d
     expect(labels).toContain("attrs.tenant_tier");
     expect(labels).toContain("attrs.region");
     expect(labels).not.toContain("attrs.unsafe|attr");
+  });
+
+  it("invalidates all per-tab caches, aborts in-flight requests, and re-runs only the active tab when scope changes", async () => {
+    let resolveInFlightProd!: (value: {
+      columns: string[];
+      rows: Record<string, unknown>[];
+      duration_ms: number;
+    }) => void;
+    let inFlightSignal: AbortSignal | undefined;
+
+    queryLqlEventsMock
+      // 1. Initial mount run for Tab 1 (production)
+      .mockResolvedValueOnce({
+        columns: ["timestamp", "service", "level", "event"],
+        rows: [
+          {
+            event_id: "prod-tab1",
+            timestamp: "2026-01-01T00:00:00Z",
+            service: "checkout-api",
+            level: "error",
+            event: "prod_tab1_event",
+          },
+        ],
+        duration_ms: 15,
+      })
+      // 2. Run on Tab 2 (production)
+      .mockResolvedValueOnce({
+        columns: ["timestamp", "service", "level", "event"],
+        rows: [
+          {
+            event_id: "prod-tab2",
+            timestamp: "2026-01-01T00:01:00Z",
+            service: "payments-worker",
+            level: "info",
+            event: "prod_tab2_event",
+          },
+        ],
+        duration_ms: 18,
+      })
+      // 3. Re-run on Tab 2 (production) that stays in flight while scope changes
+      .mockImplementationOnce((_q, _p, _l, _c, signal?: AbortSignal) => {
+        inFlightSignal = signal;
+        return new Promise((resolve) => {
+          resolveInFlightProd = resolve;
+        });
+      })
+      // 4. Automatic re-run of active Tab 2 in staging scope
+      .mockResolvedValueOnce({
+        columns: ["timestamp", "service", "level", "event"],
+        rows: [
+          {
+            event_id: "stg-tab2",
+            timestamp: "2026-01-01T00:02:00Z",
+            service: "payments-worker",
+            level: "info",
+            event: "staging_tab2_event",
+          },
+        ],
+        duration_ms: 11,
+      });
+
+    render(
+      <MemoryRouter initialEntries={["/explore"]}>
+        <ExplorePage />
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("prod_tab1_event")).toBeTruthy();
+    });
+
+    // Open Tab 2 and populate its production cache
+    fireEvent.click(screen.getByRole("button", { name: /New Tab/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Run LQL/i }));
+    await waitFor(() => {
+      expect(screen.getByText("prod_tab2_event")).toBeTruthy();
+    });
+
+    // Kick off another production request on Tab 2 that remains in flight
+    fireEvent.click(screen.getByRole("button", { name: /Run LQL/i }));
+    await waitFor(() => {
+      expect(queryLqlEventsMock).toHaveBeenCalledTimes(3);
+    });
+    expect(inFlightSignal?.aborted).toBe(false);
+
+    // Switch environment scope to staging while request #3 is in flight
+    act(() => {
+      useAppStore.getState().setActiveEnvironment("staging");
+    });
+
+    expect(inFlightSignal?.aborted).toBe(true);
+    await waitFor(() => {
+      expect(screen.getByText("staging_tab2_event")).toBeTruthy();
+    });
+    expect(queryLqlEventsMock).toHaveBeenCalledTimes(4);
+
+    // Late resolution of old production request must NOT leak into staging
+    await act(async () => {
+      resolveInFlightProd({
+        columns: ["timestamp", "service", "level", "event"],
+        rows: [
+          {
+            event_id: "prod-leaked",
+            timestamp: "2026-01-01T00:03:00Z",
+            service: "payments-worker",
+            level: "error",
+            event: "leaked_old_scope_event",
+          },
+        ],
+        duration_ms: 99,
+      });
+      await Promise.resolve();
+    });
+
+    expect(screen.getByText("staging_tab2_event")).toBeTruthy();
+    expect(screen.queryByText("leaked_old_scope_event")).toBeNull();
+
+    // Switching back to inactive Tab 1 must NOT show stale production results
+    fireEvent.click(screen.getByRole("tab", { name: /Error Rate/i }));
+    expect(screen.queryByText("prod_tab1_event")).toBeNull();
+    expect(useQueryStore.getState().getTabExecution("tab-1").data).toBeNull();
   });
 });

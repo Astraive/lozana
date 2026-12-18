@@ -8,6 +8,7 @@ import {
   useQueryStore,
 } from "@/stores/query.store";
 import { useDashboardStore } from "@/stores/dashboard.store";
+import { useAppStore } from "@/stores/app.store";
 import * as eventsApi from "@/lib/api/events";
 import type { QueryResult } from "@/types/event";
 
@@ -574,6 +575,158 @@ describe("Query store monotonic request identity and out-of-order execution", ()
     expect(finalExec.status).toBe("success");
     expect(finalExec.requestSeq).toBe(newSeq);
     expect(finalExec.data).toEqual(freshResult);
+    expect(useQueryStore.getState().history).toHaveLength(1);
+  });
+});
+
+describe("Query store connection and query scope invalidation", () => {
+  beforeEach(() => {
+    useAppStore.setState({
+      collectorUrl: "http://localhost:9308",
+      cortexUrl: "http://localhost:9312",
+      apiKey: "",
+      activeCollector: "",
+      activeEnvironment: "production",
+      activeDatabaseConnection: "",
+      queryScopeRevision: 0,
+      connectionStateRevision: 0,
+    });
+    useQueryStore.setState({
+      ...initialState,
+      tabExecution: {},
+      tabVisualState: {},
+    });
+    flushQueryStorePersistence();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    useQueryStore.setState({
+      ...initialState,
+      tabExecution: {},
+      tabVisualState: {},
+    });
+    flushQueryStorePersistence();
+  });
+
+  it("clears all per-tab execution caches and cachedAttributes when connection/query scope changes", async () => {
+    const querySpy = vi
+      .spyOn(eventsApi, "queryLqlEvents")
+      .mockResolvedValueOnce({
+        columns: ["event"],
+        rows: [{ event_id: "prod-1", event: "prod_evt", attrs: { prod_only: "yes" } }],
+        duration_ms: 12,
+      })
+      .mockResolvedValueOnce({
+        columns: ["event"],
+        rows: [{ event_id: "prod-2", event: "prod_tab2_evt", attrs: { prod_tab2: "yes" } }],
+        duration_ms: 15,
+      });
+
+    const tab2Id = useQueryStore.getState().addTab('from events | where service = "billing"', "Query 2");
+    await useQueryStore.getState().executeTabQuery("tab-1", 'from events | where service = "api"');
+    await useQueryStore.getState().executeTabQuery(tab2Id, 'from events | where service = "billing"');
+
+    expect(querySpy).toHaveBeenCalledTimes(2);
+    expect(useQueryStore.getState().getTabExecution("tab-1").data?.rows).toHaveLength(1);
+    expect(useQueryStore.getState().getTabExecution(tab2Id).data?.rows).toHaveLength(1);
+    expect(useQueryStore.getState().cachedAttributes).toEqual(["attrs.prod_only", "attrs.prod_tab2"]);
+
+    // Switching environment invalidates all tabs' caches and cached attrs
+    useAppStore.getState().setActiveEnvironment("staging");
+    expect(useQueryStore.getState().tabExecution).toEqual({});
+    expect(useQueryStore.getState().getTabExecution("tab-1").data).toBeNull();
+    expect(useQueryStore.getState().getTabExecution(tab2Id).data).toBeNull();
+    expect(useQueryStore.getState().cachedAttributes).toEqual([]);
+
+    // Re-populate in staging and verify collector, database connection, URL, API key, and reset all invalidate
+    const scopeMutations: Array<() => void> = [
+      () => useAppStore.getState().setActiveCollector("edge-2"),
+      () => useAppStore.getState().setActiveDatabaseConnection("analytics-pg"),
+      () => useAppStore.getState().setCollectorUrl("http://127.0.0.1:9308"),
+      () => useAppStore.getState().setApiKey("new-session-key"),
+      () => useAppStore.getState().resetConnectionDefaults(),
+    ];
+
+    for (const mutateScope of scopeMutations) {
+      querySpy.mockResolvedValueOnce({
+        columns: ["event"],
+        rows: [{ event_id: "scoped", event: "scoped_evt", attrs: { scoped_attr: "1" } }],
+        duration_ms: 5,
+      });
+      await useQueryStore.getState().executeTabQuery("tab-1", "from events | take 1");
+      expect(useQueryStore.getState().getTabExecution("tab-1").data?.rows).toHaveLength(1);
+      expect(useQueryStore.getState().cachedAttributes).toEqual(["attrs.scoped_attr"]);
+
+      mutateScope();
+      expect(useQueryStore.getState().tabExecution).toEqual({});
+      expect(useQueryStore.getState().cachedAttributes).toEqual([]);
+    }
+  });
+
+  it("aborts in-flight tab requests and discards late old-scope results and errors", async () => {
+    const prodTab1 = createDeferred<QueryResult>();
+    const prodTab2 = createDeferred<QueryResult>();
+    const stagingTab1 = createDeferred<QueryResult>();
+    const signals: Array<AbortSignal | undefined> = [];
+
+    vi.spyOn(eventsApi, "queryLqlEvents")
+      .mockImplementationOnce((_q, _p, _l, _c, signal) => {
+        signals.push(signal);
+        return prodTab1.promise;
+      })
+      .mockImplementationOnce((_q, _p, _l, _c, signal) => {
+        signals.push(signal);
+        return prodTab2.promise;
+      })
+      .mockImplementationOnce((_q, _p, _l, _c, signal) => {
+        signals.push(signal);
+        return stagingTab1.promise;
+      });
+
+    const tab2Id = useQueryStore.getState().addTab('from events | where service = "billing"', "Query 2");
+
+    // Start in-flight queries on both tabs in production scope
+    const prodPromise1 = useQueryStore.getState().executeTabQuery("tab-1", "from events | take 10");
+    const prodPromise2 = useQueryStore.getState().executeTabQuery(tab2Id, "from events | take 20");
+    expect(signals[0]?.aborted).toBe(false);
+    expect(signals[1]?.aborted).toBe(false);
+
+    // Switch database connection while both requests are in flight
+    useAppStore.getState().setActiveDatabaseConnection("staging-db");
+    expect(signals[0]?.aborted).toBe(true);
+    expect(signals[1]?.aborted).toBe(true);
+    expect(useQueryStore.getState().tabExecution).toEqual({});
+
+    // Start a fresh query in the new scope on tab-1
+    const stagingPromise1 = useQueryStore
+      .getState()
+      .executeTabQuery("tab-1", "from events | take 10", "staging-db");
+    expect(signals[2]?.aborted).toBe(false);
+
+    const stagingResult: QueryResult = {
+      columns: ["event"],
+      rows: [{ event_id: "stg-1", event: "staging_row", attrs: { env_tag: "staging" } }],
+      duration_ms: 9,
+    };
+    stagingTab1.resolve(stagingResult);
+    await stagingPromise1;
+
+    // Even if old-scope promises resolve or reject late, they must NOT cross into the new scope
+    prodTab1.resolve({
+      columns: ["event"],
+      rows: [{ event_id: "prod-stale", event: "leaked_prod_row", attrs: { leaked_attr: "bad" } }],
+      duration_ms: 40,
+    });
+    prodTab2.reject(new Error("old scope timeout"));
+    await Promise.all([prodPromise1, prodPromise2]);
+
+    const tab1Exec = useQueryStore.getState().getTabExecution("tab-1");
+    expect(tab1Exec.status).toBe("success");
+    expect(tab1Exec.data).toEqual(stagingResult);
+    expect(useQueryStore.getState().getTabExecution(tab2Id).status).toBe("idle");
+    expect(useQueryStore.getState().getTabExecution(tab2Id).error).toBeNull();
+    expect(useQueryStore.getState().cachedAttributes).toEqual(["attrs.env_tag"]);
     expect(useQueryStore.getState().history).toHaveLength(1);
   });
 });

@@ -122,6 +122,7 @@ describe("ExploreWorkspace stage-aware rewriter & docked inspector", () => {
         {},
         1000,
         undefined,
+        expect.any(AbortSignal),
       );
     });
 
@@ -136,6 +137,7 @@ describe("ExploreWorkspace stage-aware rewriter & docked inspector", () => {
         {},
         1000,
         undefined,
+        expect.any(AbortSignal),
       );
     });
   });

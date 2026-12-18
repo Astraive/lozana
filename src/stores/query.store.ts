@@ -1,8 +1,11 @@
 import { create } from "zustand";
 import { createJSONStorage, persist, type StateStorage } from "zustand/middleware";
 import { queryLqlEvents, type LqlQueryValue } from "@/lib/api/events";
+import { isAbortError } from "@/lib/api/errors";
+import { onScopeInvalidation } from "@/lib/query-client";
 import type { QueryResult } from "@/types/event";
 import { isLqlIdentifier, type VisualQueryState } from "@/lib/lql/query-contract";
+import { useAppStore, type AppState } from "@/stores/app.store";
 import type { ExploreViewMode } from "@/stores/saved-queries.store";
 
 export const MAX_QUERY_TABS = 20;
@@ -270,6 +273,7 @@ interface QueryStoreState {
     limit?: number,
     parameters?: Record<string, LqlQueryValue>
   ) => Promise<void>;
+  invalidateExecutionScope: () => void;
 
   // Facet actions
   togglePinFacet: (facetKey: string) => void;
@@ -293,10 +297,39 @@ interface QueryStoreState {
 
 const MAX_CACHED_ATTRIBUTES = 500;
 let nextExecutionRequestSeq = 0;
+let currentExecutionScopeVersion = 0;
+const activeTabControllers = new Map<string, AbortController>();
 
 function allocateExecutionRequestSeq(currentSeq = 0): number {
   nextExecutionRequestSeq = Math.max(nextExecutionRequestSeq, currentSeq) + 1;
   return nextExecutionRequestSeq;
+}
+
+function abortTabExecution(tabId: string): void {
+  const controller = activeTabControllers.get(tabId);
+  if (controller) {
+    activeTabControllers.delete(tabId);
+    controller.abort();
+  }
+}
+
+function abortAllTabExecutions(): void {
+  for (const controller of activeTabControllers.values()) {
+    controller.abort();
+  }
+  activeTabControllers.clear();
+}
+
+function getAppQueryScopeKey(state: AppState = useAppStore.getState()): string {
+  return JSON.stringify([
+    state.queryScopeRevision,
+    state.collectorUrl,
+    state.cortexUrl,
+    state.apiKey,
+    state.activeCollector,
+    state.activeEnvironment,
+    state.activeDatabaseConnection,
+  ]);
 }
 
 const DEFAULT_TAB: QueryTab = {
@@ -352,6 +385,7 @@ export const useQueryStore = create<QueryStoreState>()(
           const nextExecution = { ...s.tabExecution };
           const nextVisual = { ...s.tabVisualState };
           for (const evictedId of evictedIds) {
+            abortTabExecution(evictedId);
             delete nextExecution[evictedId];
             delete nextVisual[evictedId];
           }
@@ -368,6 +402,8 @@ export const useQueryStore = create<QueryStoreState>()(
       closeTab: (id) => {
         const currentTabs = get().tabs;
         if (currentTabs.length <= 1) {
+          abortAllTabExecutions();
+          allocateExecutionRequestSeq();
           // Reset single tab
           set({
             tabs: [{ ...DEFAULT_TAB }],
@@ -378,6 +414,7 @@ export const useQueryStore = create<QueryStoreState>()(
           return;
         }
 
+        abortTabExecution(id);
         const nextTabs = currentTabs.filter((t) => t.id !== id);
         let nextActiveId = get().activeTabId;
         if (nextActiveId === id) {
@@ -450,9 +487,29 @@ export const useQueryStore = create<QueryStoreState>()(
         }));
       },
 
+      invalidateExecutionScope: () => {
+        currentExecutionScopeVersion += 1;
+        allocateExecutionRequestSeq();
+        abortAllTabExecutions();
+        const state = get();
+        if (
+          Object.keys(state.tabExecution).length === 0 &&
+          state.cachedAttributes.length === 0
+        ) {
+          return;
+        }
+        set({
+          tabExecution: {},
+          cachedAttributes: [],
+        });
+      },
+
       executeTabQuery: async (tabId, query, connection, limit = 1000, parameters = {}) => {
+        abortTabExecution(tabId);
         const prev = get().tabExecution[tabId] ?? EMPTY_TAB_EXECUTION;
         const requestSeq = allocateExecutionRequestSeq(prev.requestSeq);
+        const scopeVersion = currentExecutionScopeVersion;
+        const scopeKey = getAppQueryScopeKey();
         const trimmed = query.trim();
         if (!trimmed) {
           set((s) => ({
@@ -466,6 +523,9 @@ export const useQueryStore = create<QueryStoreState>()(
           }));
           return;
         }
+
+        const controller = new AbortController();
+        activeTabControllers.set(tabId, controller);
 
         set((s) => ({
           tabExecution: {
@@ -481,7 +541,20 @@ export const useQueryStore = create<QueryStoreState>()(
         }));
 
         try {
-          const result = await queryLqlEvents(trimmed, parameters, limit, connection);
+          const result = await queryLqlEvents(
+            trimmed,
+            parameters,
+            limit,
+            connection,
+            controller.signal
+          );
+          if (
+            controller.signal.aborted ||
+            scopeVersion !== currentExecutionScopeVersion ||
+            scopeKey !== getAppQueryScopeKey()
+          ) {
+            return;
+          }
           const latest = get().tabExecution[tabId];
           // Discard stale or closed-tab responses
           if (!latest || latest.requestSeq !== requestSeq) return;
@@ -510,6 +583,14 @@ export const useQueryStore = create<QueryStoreState>()(
             get().cacheAttributesFromRows(result.rows);
           }
         } catch (err) {
+          if (
+            controller.signal.aborted ||
+            isAbortError(err) ||
+            scopeVersion !== currentExecutionScopeVersion ||
+            scopeKey !== getAppQueryScopeKey()
+          ) {
+            return;
+          }
           const latest = get().tabExecution[tabId];
           if (!latest || latest.requestSeq !== requestSeq) return;
           if (!get().tabs.some((t) => t.id === tabId)) return;
@@ -534,6 +615,10 @@ export const useQueryStore = create<QueryStoreState>()(
             rowCount: 0,
             error: err instanceof Error ? err.message : "Execution error",
           });
+        } finally {
+          if (activeTabControllers.get(tabId) === controller) {
+            activeTabControllers.delete(tabId);
+          }
         }
       },
 
@@ -703,3 +788,17 @@ export const useQueryStore = create<QueryStoreState>()(
     }
   )
 );
+
+let lastObservedAppQueryScopeKey = getAppQueryScopeKey();
+
+onScopeInvalidation(() => {
+  lastObservedAppQueryScopeKey = getAppQueryScopeKey();
+  useQueryStore.getState().invalidateExecutionScope();
+});
+
+useAppStore.subscribe((state) => {
+  const nextScopeKey = getAppQueryScopeKey(state);
+  if (nextScopeKey === lastObservedAppQueryScopeKey) return;
+  lastObservedAppQueryScopeKey = nextScopeKey;
+  useQueryStore.getState().invalidateExecutionScope();
+});

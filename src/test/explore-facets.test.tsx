@@ -94,6 +94,7 @@ describe("ExplorePage instant facet execution", () => {
         {},
         1000,
         undefined,
+        expect.any(AbortSignal),
       );
     });
 
@@ -112,6 +113,7 @@ describe("ExplorePage instant facet execution", () => {
         {},
         1000,
         undefined,
+        expect.any(AbortSignal),
       );
     });
   });
@@ -148,6 +150,7 @@ describe("ExplorePage instant facet execution", () => {
         {},
         1000,
         undefined,
+        expect.any(AbortSignal),
       );
     });
 
@@ -167,6 +170,7 @@ describe("ExplorePage instant facet execution", () => {
         {},
         1000,
         undefined,
+        expect.any(AbortSignal),
       );
     });
   });

@@ -131,6 +131,11 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const location = useLocation();
   const activeDatabaseConnection = useAppStore((s) => s.activeDatabaseConnection);
   const setActiveDatabaseConnection = useAppStore((s) => s.setActiveDatabaseConnection);
+  const queryScopeRevision = useAppStore((s) => s.queryScopeRevision);
+  const collectorUrl = useAppStore((s) => s.collectorUrl);
+  const apiKey = useAppStore((s) => s.apiKey);
+  const activeCollector = useAppStore((s) => s.activeCollector);
+  const activeEnvironment = useAppStore((s) => s.activeEnvironment);
   const timeRange = useAppStore((s) => s.timeRange);
   const setTimeRange = useAppStore((s) => s.setTimeRange);
   const autoRefreshInterval = useAppStore((s) => s.autoRefreshInterval);
@@ -166,7 +171,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const [saveDialogOpen, setSaveDialogOpen] = useState(false);
   const [selectedEvent, setSelectedEvent] = useState<LozaEvent | Record<string, unknown> | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const diffScopeKey = `${resolvedTabId}:${currentExecution.submittedQuery}`;
+  const diffScopeKey = `${queryScopeRevision}:${resolvedTabId}:${currentExecution.submittedQuery}`;
   const [isDesktopViewport, setIsDesktopViewport] = useState(() =>
     typeof window !== "undefined" && typeof window.matchMedia === "function"
       ? window.matchMedia("(min-width: 1024px)").matches
@@ -220,7 +225,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     return () => {
       controller.abort();
     };
-  }, []);
+  }, [collectorUrl, apiKey, activeCollector, activeEnvironment]);
   // Synchronize global time range with URL search params without remounting Monaco.
   // Reads live store state via getState() so React StrictMode double-effects remain idempotent.
   useEffect(() => {
@@ -242,8 +247,9 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     (tabId: string, rawQuery: string, rangeOverride?: TimeRange) => {
       const store = useQueryStore.getState();
       const trimmed = rawQuery.trim();
+      const connection = useAppStore.getState().activeDatabaseConnection || undefined;
       if (!trimmed) {
-        void store.executeTabQuery(tabId, "", activeDatabaseConnection || undefined);
+        void store.executeTabQuery(tabId, "", connection);
         return;
       }
       const effectiveRange = rangeOverride ?? useAppStore.getState().timeRange;
@@ -251,12 +257,12 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
       void store.executeTabQuery(
         tabId,
         scoped.query,
-        activeDatabaseConnection || undefined,
+        connection,
         1000,
         scoped.parameters,
       );
     },
-    [activeDatabaseConnection],
+    [],
   );
 
   const handleTimeRangeChange = useCallback(
@@ -337,6 +343,25 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   useEffect(() => {
     handleExecuteRef.current = handleExecute;
   }, [handleExecute]);
+
+  // Re-run only the active tab when connection/query scope changes while mounted.
+  // All tabs' cached results and in-flight requests are already cleared by useQueryStore.
+  const lastQueryScopeRevisionRef = useRef(queryScopeRevision);
+  useEffect(() => {
+    if (lastQueryScopeRevisionRef.current === queryScopeRevision) return;
+    lastQueryScopeRevisionRef.current = queryScopeRevision;
+
+    setSelectedEvent(null);
+    setDrawerOpen(false);
+    clearEditorMarkers();
+
+    const store = useQueryStore.getState();
+    const tabId = store.activeTabId;
+    const current = (editorHandleRef.current?.getDraft() ?? store.getActiveQuery()).trim();
+    if (current) {
+      executeScopedTabQuery(tabId, current);
+    }
+  }, [queryScopeRevision, clearEditorMarkers, executeScopedTabQuery]);
 
   // Auto-refresh polling for the active tab when a relative time range is active
   useEffect(() => {
