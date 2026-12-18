@@ -10,6 +10,7 @@ import { errorMessage, formatHealthMetric } from "@/lib/page-logic";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
+import { StatusBanner } from "@/components/ui/status-banner";
 import { Bug, Search } from "lucide-react";
 import { buildErrorExploreQuery } from "@/lib/lql/explore-query";
 import {
@@ -193,7 +194,7 @@ export default function ErrorsPage() {
     <div className="space-y-5 pb-16">
       {/* Page Header */}
       <div className="flex items-center gap-3 border-b border-border pb-4">
-        <div className="h-9 w-9 rounded-lg bg-rose-500/10 border border-rose-500/25 flex items-center justify-center text-rose-400 shrink-0">
+        <div className="h-9 w-9 rounded-lg bg-status-error-surface border border-status-error-border flex items-center justify-center text-status-error shrink-0">
           <Bug className="h-5 w-5" />
         </div>
         <div>
@@ -293,7 +294,7 @@ export default function ErrorsPage() {
             ) : errorGroupsQuery.isError ? (
               <div className="text-2xl font-bold font-mono text-muted-foreground">--</div>
             ) : (
-              <div className="text-2xl font-bold font-mono text-red-400 tabular-nums">
+              <div className="text-2xl font-bold font-mono text-status-error tabular-nums">
                 {totalErrorEvents.toLocaleString()}
               </div>
             )}
@@ -314,7 +315,7 @@ export default function ErrorsPage() {
             ) : errorGroupsQuery.isError ? (
               <div className="text-2xl font-bold font-mono text-muted-foreground">--</div>
             ) : (
-              <div className="text-2xl font-bold font-mono text-purple-400 tabular-nums">
+              <div className="text-2xl font-bold font-mono text-status-accent tabular-nums">
                 {errorGroups.length.toLocaleString()}
               </div>
             )}
@@ -335,7 +336,7 @@ export default function ErrorsPage() {
             ) : errorGroupsQuery.isError ? (
               <div className="text-2xl font-bold font-mono text-muted-foreground">--</div>
             ) : (
-              <div className="text-2xl font-bold font-mono text-amber-400 tabular-nums">
+              <div className="text-2xl font-bold font-mono text-status-warning tabular-nums">
                 {failingServicesCount.toLocaleString()}
               </div>
             )}
@@ -369,15 +370,12 @@ export default function ErrorsPage() {
               Loading error groups…
             </div>
           ) : errorGroupsQuery.isError ? (
-            <div
-              role="alert"
-              className="p-12 text-center text-xs border border-destructive/30 rounded-xl bg-destructive/[0.05]"
-            >
-              <p className="font-semibold text-destructive">Failed to load error groups</p>
-              <p className="mt-1 text-muted-foreground">
-                {errorMessage(errorGroupsQuery.error)}
-              </p>
-            </div>
+            <StatusBanner
+              variant="error"
+              className="p-12 text-center rounded-xl"
+              title="Failed to load error groups"
+              description={errorMessage(errorGroupsQuery.error)}
+            />
           ) : filteredGroups.length === 0 ? (
             <div className="p-12 text-center text-xs text-muted-foreground border border-dashed border-border rounded-xl bg-card/40">
               {search.trim().length > 0
