@@ -297,7 +297,7 @@ export function FacetSidebar({
             <span>Facets & Dimensions</span>
           </div>
           {isError ? (
-            <Badge variant="outline" className="text-[10px] font-mono border-red-500/40 text-red-400 bg-red-500/10">
+            <Badge variant="error" className="text-[10px] font-mono">
               Error
             </Badge>
           ) : isLoading && events.length === 0 ? (
@@ -325,8 +325,8 @@ export function FacetSidebar({
       {/* Facets List */}
       <div className="flex-1 overflow-y-auto p-2 space-y-2">
         {isError ? (
-          <div className="rounded-md border border-red-500/30 bg-red-500/10 p-3 text-center space-y-2">
-            <div className="flex items-center justify-center gap-1.5 text-xs font-semibold text-red-400">
+          <div className="rounded-md border border-status-error-border bg-status-error-surface p-3 text-center space-y-2">
+            <div className="flex items-center justify-center gap-1.5 text-xs font-semibold text-status-error">
               <AlertTriangle className="h-3.5 w-3.5" />
               <span>Facets unavailable</span>
             </div>
@@ -375,7 +375,7 @@ export function FacetSidebar({
                       {group.label}
                     </span>
                     {group.isAttribute && (
-                      <Badge variant="secondary" className="text-[9px] h-3.5 px-1 bg-purple-500/10 text-purple-400">
+                      <Badge variant="accent" className="text-[9px] h-3.5 px-1">
                         attr
                       </Badge>
                     )}

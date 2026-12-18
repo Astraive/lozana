@@ -309,7 +309,7 @@ export function EventDetailDrawer({
               title={`Include ${field} = ${value}`}
               aria-label={`Include ${field} = ${value}`}
               onClick={() => filterHandler(field, "=", value)}
-              className="h-4 w-4 rounded bg-background border border-border hover:border-emerald-500/50 hover:bg-emerald-500/15 text-emerald-400 flex items-center justify-center transition-colors shrink-0"
+              className="h-4 w-4 rounded bg-background border border-border hover:border-status-success-border hover:bg-status-success-surface text-status-success flex items-center justify-center transition-colors shrink-0"
             >
               <Plus className="h-2.5 w-2.5" />
             </button>
@@ -318,7 +318,7 @@ export function EventDetailDrawer({
               title={`Exclude ${field} != ${value}`}
               aria-label={`Exclude ${field} != ${value}`}
               onClick={() => filterHandler(field, "!=", value)}
-              className="h-4 w-4 rounded bg-background border border-border hover:border-rose-500/50 hover:bg-rose-500/15 text-rose-400 flex items-center justify-center transition-colors shrink-0"
+              className="h-4 w-4 rounded bg-background border border-border hover:border-status-error-border hover:bg-status-error-surface text-status-error flex items-center justify-center transition-colors shrink-0"
             >
               <Minus className="h-2.5 w-2.5" />
             </button>
@@ -346,9 +346,9 @@ export function EventDetailDrawer({
       typeof val === "number" && (key === "duration_ms" || key.endsWith("_duration_ms"));
     const valueClass = isSlowDuration
       ? val >= 1000
-        ? "text-red-400 font-semibold"
+        ? "text-status-error font-semibold"
         : val >= 300
-        ? "text-amber-300"
+        ? "text-status-warning"
         : "text-foreground"
       : "text-foreground";
 
@@ -371,7 +371,7 @@ export function EventDetailDrawer({
               className="text-muted-foreground hover:text-foreground p-0.5 shrink-0"
             >
               {copiedKey === `field:${key}` ? (
-                <Check className="h-3 w-3 text-emerald-500" />
+                <Check className="h-3 w-3 text-status-success" />
               ) : (
                 <Copy className="h-3 w-3" />
               )}
@@ -425,14 +425,14 @@ export function EventDetailDrawer({
                 <>
                   {level && (
                     <Badge
-                      variant="outline"
-                      className={`text-[11px] font-mono uppercase px-1.5 py-0 ${
+                      variant={
                         level === "error" || level === "fatal"
-                          ? "bg-red-500/15 text-red-400 border-red-500/30"
+                          ? "error"
                           : level === "warn"
-                          ? "bg-amber-500/15 text-amber-400 border-amber-500/30"
-                          : "bg-blue-500/15 text-blue-400 border-blue-500/30"
-                      }`}
+                          ? "warning"
+                          : "info"
+                      }
+                      className="text-[11px] font-mono uppercase px-1.5 py-0"
                     >
                       {level}
                     </Badge>
@@ -443,7 +443,7 @@ export function EventDetailDrawer({
                     </Badge>
                   )}
                   {durationMs !== undefined && (
-                    <Badge variant="outline" className="font-mono text-[11px] text-amber-400 border-border bg-background/60">
+                    <Badge variant="warning" className="font-mono text-[11px]">
                       {durationMs.toFixed(durationMs < 10 ? 1 : 0)}ms
                     </Badge>
                   )}
@@ -520,7 +520,7 @@ export function EventDetailDrawer({
                 className="h-7 text-xs gap-1"
               >
                 {copiedKey === "json" ? (
-                  <Check className="h-3 w-3 text-emerald-500" />
+                  <Check className="h-3 w-3 text-status-success" />
                 ) : (
                   <Copy className="h-3 w-3" />
                 )}
@@ -568,7 +568,7 @@ export function EventDetailDrawer({
                   onReconstructCortex(cortexTargetId);
                   onOpenChange(false);
                 }}
-                className="h-7 text-xs gap-1.5 text-purple-400 bg-purple-500/10 hover:bg-purple-500/20"
+                className="h-7 text-xs gap-1.5 text-status-accent bg-status-accent-surface border border-status-accent-border hover:opacity-90"
               >
                 <BrainCircuit className="h-3.5 w-3.5" />
                 Reconstruct in Cortex
@@ -602,7 +602,7 @@ export function EventDetailDrawer({
                 className="h-7 text-xs gap-1"
               >
                 {copiedKey === "json" ? (
-                  <Check className="h-3 w-3 text-emerald-500" />
+                  <Check className="h-3 w-3 text-status-success" />
                 ) : (
                   <Copy className="h-3 w-3" />
                 )}
@@ -668,7 +668,7 @@ export function EventDetailDrawer({
                               className="h-4 w-4 rounded bg-background border border-border text-muted-foreground hover:text-foreground flex items-center justify-center transition-colors"
                             >
                               {copiedKey === label ? (
-                                <Check className="h-2.5 w-2.5 text-emerald-500" />
+                                <Check className="h-2.5 w-2.5 text-status-success" />
                               ) : (
                                 <Copy className="h-2.5 w-2.5" />
                               )}
@@ -699,7 +699,7 @@ export function EventDetailDrawer({
                           className="h-4 w-4 rounded bg-background border border-border text-muted-foreground hover:text-foreground flex items-center justify-center transition-colors"
                         >
                           {copiedKey === "Message" ? (
-                            <Check className="h-2.5 w-2.5 text-emerald-500" />
+                            <Check className="h-2.5 w-2.5 text-status-success" />
                           ) : (
                             <Copy className="h-2.5 w-2.5" />
                           )}
@@ -780,7 +780,7 @@ export function EventDetailDrawer({
                             className="h-4 w-4 rounded bg-background border border-border text-muted-foreground hover:text-foreground flex items-center justify-center transition-colors shrink-0"
                           >
                             {copiedKey === k ? (
-                              <Check className="h-2.5 w-2.5 text-emerald-500" />
+                              <Check className="h-2.5 w-2.5 text-status-success" />
                             ) : (
                               <Copy className="h-2.5 w-2.5" />
                             )}
@@ -858,8 +858,8 @@ export function EventDetailDrawer({
           {/* TAB 4: ERROR & STACK */}
           {showErrorTab && (
             <TabsContent value="errors" className="space-y-3 pt-1">
-              <div className="p-3 rounded-lg bg-red-500/10 border border-red-500/20 space-y-2">
-                <div className="flex items-center gap-2 text-red-400">
+              <div className="p-3 rounded-lg bg-status-error-surface border border-status-error-border space-y-2">
+                <div className="flex items-center gap-2 text-status-error">
                   <AlertTriangle className="h-4 w-4" />
                   <span className="font-mono font-bold text-xs">
                     {String(eventError?.type || "Error")} ({String(eventError?.code || "UNKNOWN")})
@@ -883,14 +883,14 @@ export function EventDetailDrawer({
                       className="h-6 text-xs gap-1"
                     >
                       {copiedKey === "stack" ? (
-                        <Check className="h-3 w-3 text-emerald-500" />
+                        <Check className="h-3 w-3 text-status-success" />
                       ) : (
                         <Copy className="h-3 w-3" />
                       )}
                       Copy Stack
                     </Button>
                   </div>
-                  <pre className="p-3 rounded bg-muted/70 text-[11px] font-mono overflow-x-auto text-red-300 border border-border/70 leading-relaxed">
+                  <pre className="p-3 rounded bg-surface-code text-[11px] font-mono overflow-x-auto text-surface-code-error border border-surface-code-border leading-relaxed">
                     {String(eventError?.stack)}
                   </pre>
                 </div>
