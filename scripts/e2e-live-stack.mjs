@@ -78,6 +78,7 @@ function buildSeedEvents() {
       event_id: "evt_e2e_001",
       timestamp: iso(-90_000),
       service: "checkout-api",
+      environment: "production",
       event: "checkout_started",
       kind: "span",
       level: "info",
@@ -97,6 +98,7 @@ function buildSeedEvents() {
       event_id: "evt_e2e_002",
       timestamp: iso(-88_000),
       service: "inventory-svc",
+      environment: "production",
       event: "inventory_reserved",
       kind: "span",
       level: "info",
@@ -117,6 +119,7 @@ function buildSeedEvents() {
       event_id: "evt_e2e_003",
       timestamp: iso(-85_000),
       service: "payments-svc",
+      environment: "production",
       event: "checkout_payment_failed",
       kind: "span",
       level: "error",
@@ -144,6 +147,7 @@ function buildSeedEvents() {
       event_id: "evt_e2e_004",
       timestamp: iso(-45_000),
       service: "auth-svc",
+      environment: "production",
       event: "token_verified",
       kind: "event",
       level: "info",
@@ -161,6 +165,7 @@ function buildSeedEvents() {
       event_id: "evt_e2e_005",
       timestamp: iso(-20_000),
       service: "checkout-api",
+      environment: "production",
       event: "checkout_completed",
       kind: "event",
       level: "info",
@@ -178,6 +183,7 @@ function buildSeedEvents() {
       event_id: "evt_e2e_006",
       timestamp: iso(-10_000),
       service: "payments-svc",
+      environment: "production",
       event: "webhook_signature_invalid",
       kind: "log",
       level: "error",
@@ -478,7 +484,6 @@ logging:
     console.log(`[e2e-live-stack] Collector ready at ${collectorUrl}/ready`);
 
     // Seed deterministic events using the ingest API key.
-    // Leave environment ownership to the Collector for this default-scope request.
     const seedEvents = buildSeedEvents().map((e) => ({ collector: "default", ...e }));
     const ndjsonBody = seedEvents.map((e) => JSON.stringify(e)).join("\n") + "\n";
     const ingestRes = await fetch(`${collectorUrl}/events`, {
@@ -486,6 +491,7 @@ logging:
       headers: {
         Authorization: `Bearer ${ingestKey}`,
         "Content-Type": "application/x-ndjson",
+        "X-Loza-Env": "production",
       },
       body: ndjsonBody,
     });
