@@ -5,7 +5,7 @@ import { useAppStore } from "@/stores/app.store";
 import { interpolateDashboardQuery, useDashboardStore } from "@/stores/dashboard.store";
 import { applyTimeRangeToLql } from "@/lib/lql/query-contract";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
+import { IconButton } from "@/components/ui/icon-button";
 import { LiveStatus } from "@/components/ui/live-status";
 import { AsyncStateCard } from "@/components/ui/async-state-card";
 import {
@@ -274,33 +274,30 @@ export function PanelWrapper({
               {statusMessage}
             </LiveStatus>
 
-            <Button
+            <IconButton
+              label={`Fullscreen ${panel.title}`}
+              pressed={isFullscreen}
               variant="ghost"
               size="sm"
               onClick={toggleFullscreen}
-              aria-label={isFullscreen ? `Exit fullscreen ${panel.title}` : `Fullscreen ${panel.title}`}
               className="h-6 w-6 p-0 text-muted-foreground hover:text-foreground"
             >
-              {isFullscreen ? (
-                <Minimize2 className="h-3 w-3" aria-hidden="true" />
-              ) : (
-                <Maximize2 className="h-3 w-3" aria-hidden="true" />
-              )}
-            </Button>
+              {isFullscreen ? <Minimize2 className="h-3 w-3" /> : <Maximize2 className="h-3 w-3" />}
+            </IconButton>
 
             {(onEdit || onDelete || onDuplicate) && (
               <DropdownMenu>
                 <DropdownMenuTrigger
                   render={
-                    <Button
+                    <IconButton
+                      label={`${panel.title} actions`}
                       variant="ghost"
                       size="sm"
-                      aria-label={`${panel.title} actions`}
                       className="h-6 w-6 p-0 text-muted-foreground"
                     />
                   }
                 >
-                  <MoreVertical className="h-3.5 w-3.5" aria-hidden="true" />
+                  <MoreVertical className="h-3.5 w-3.5" />
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-44 text-xs">
                   {canOpenInExplore && <OpenInExploreMenuItem query={finalQuery} />}
