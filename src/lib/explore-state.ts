@@ -115,6 +115,55 @@ export function toggleDiffSelection(
   };
 }
 
+export interface ExploreResultScopeInput {
+  query: string;
+  parameters?: Record<string, unknown>;
+  connection?: string;
+  queryScopeRevision?: number;
+  executionRevision?: number;
+  queryEnabled?: boolean;
+}
+
+/**
+ * Compute a deterministic scope key representing the active Explore query
+ * execution and connection context so transient UI selections (such as diff
+ * rows) never leak across query or connection changes.
+ */
+export function computeExploreResultScopeKey({
+  query,
+  parameters = {},
+  connection = "",
+  queryScopeRevision = 0,
+  executionRevision = 0,
+  queryEnabled = true,
+}: ExploreResultScopeInput): string {
+  return stableSerialize(
+    {
+      query: query.trim(),
+      parameters,
+      connection,
+      queryScopeRevision,
+      executionRevision,
+      queryEnabled,
+    },
+    new WeakSet<object>(),
+  );
+}
+
+/**
+ * Scope diff selections to rows that still exist in the active result set.
+ */
+export function scopeDiffSelectionToRows(
+  selected: readonly ExploreRow[],
+  activeRows: readonly ExploreRow[],
+): ExploreRow[] {
+  if (selected.length === 0 || activeRows.length === 0) {
+    return [];
+  }
+  const activeKeys = new Set(activeRows.map((row) => getExploreRowKey(row)));
+  return selected.filter((row) => activeKeys.has(getExploreRowKey(row)));
+}
+
 /**
  * Compute an order-sensitive schema signature from the result columns.
  */

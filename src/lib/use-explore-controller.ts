@@ -1,14 +1,17 @@
 import { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import { useQueryEvents } from "@/lib/hooks";
+import { useAppStore } from "@/stores/app.store";
 import { useQueryStore } from "@/stores/query.store";
 import { applyTimeRangeToLql } from "@/lib/lql/query-contract";
 import { shouldSyncUrlQuery, resolveQueryError, type QueryErrorDisplay } from "@/lib/page-logic";
 import type { TimeRange } from "@/lib/time-range";
 import {
   canExportRows,
+  computeExploreResultScopeKey,
   getExploreResultStatus,
   getExploreRowKey,
   isEventInDiff,
+  scopeDiffSelectionToRows,
   toggleDiffSelection,
   type DiffToggleAction,
   type ExploreResultStatus,
@@ -60,6 +63,7 @@ export function useExploreController({
   timeRange,
   onSyncUrlQuery,
 }: UseExploreControllerOptions): ExploreController {
+  const queryScopeRevision = useAppStore((state) => state.queryScopeRevision);
   const { updateActiveTabQuery, addHistoryEntry, cacheAttributesFromRows, getActiveQuery } =
     useQueryStore();
   const activeQuery = getActiveQuery();
@@ -71,8 +75,15 @@ export function useExploreController({
 
   const [selectedEvent, setSelectedEvent] = useState<ExploreRow | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [diffEvents, setDiffEvents] = useState<ExploreRow[]>([]);
-  const [diffModalOpen, setDiffModalOpen] = useState(false);
+  const [diffState, setDiffState] = useState<{
+    scopeKey: string;
+    events: ExploreRow[];
+    modalOpen: boolean;
+  }>({
+    scopeKey: "",
+    events: [],
+    modalOpen: false,
+  });
 
   // Scope LQL with the active global time range at execution time without
   // mutating the raw query text inside the Monaco editor.
@@ -187,26 +198,24 @@ export function useExploreController({
     submittedQuery,
   ]);
 
-  const toggleDiffEvent = useCallback(
-    (event: ExploreRow): DiffToggleAction => {
-      const result = toggleDiffSelection(diffEvents, event);
-      setDiffEvents(result.nextEvents);
-      if (result.nextEvents.length < 2) {
-        setDiffModalOpen(false);
-      }
-      return result.action;
-    },
-    [diffEvents],
-  );
-
-  const clearDiffEvents = useCallback(() => {
-    setDiffEvents([]);
-    setDiffModalOpen(false);
-  }, []);
-
-  const isSelectedForDiff = useCallback(
-    (event: ExploreRow | null) => (event ? isEventInDiff(diffEvents, event) : false),
-    [diffEvents],
+  const resultScopeKey = useMemo(
+    () =>
+      computeExploreResultScopeKey({
+        query: scopedExecution.query,
+        parameters: scopedExecution.parameters,
+        connection: activeDatabaseConnection,
+        queryScopeRevision,
+        executionRevision,
+        queryEnabled,
+      }),
+    [
+      scopedExecution.query,
+      scopedExecution.parameters,
+      activeDatabaseConnection,
+      queryScopeRevision,
+      executionRevision,
+      queryEnabled,
+    ],
   );
 
   const isError = queryResult.isError;
@@ -217,6 +226,56 @@ export function useExploreController({
   const columns: string[] = useMemo(
     () => (isError ? [] : (queryResult.data?.columns ?? [])),
     [isError, queryResult.data?.columns],
+  );
+
+  const diffEvents = useMemo(() => {
+    if (diffState.scopeKey !== resultScopeKey || isError || !queryEnabled) {
+      return [];
+    }
+    return scopeDiffSelectionToRows(diffState.events, rows);
+  }, [diffState.events, diffState.scopeKey, isError, queryEnabled, resultScopeKey, rows]);
+
+  const diffModalOpen =
+    diffState.scopeKey === resultScopeKey && diffState.modalOpen && diffEvents.length >= 2;
+
+  const setDiffModalOpen = useCallback(
+    (open: boolean) => {
+      setDiffState((prev) => ({
+        scopeKey: resultScopeKey,
+        events: prev.scopeKey === resultScopeKey ? prev.events : [],
+        modalOpen: open,
+      }));
+    },
+    [resultScopeKey],
+  );
+
+  const toggleDiffEvent = useCallback(
+    (event: ExploreRow): DiffToggleAction => {
+      const result = toggleDiffSelection(diffEvents, event);
+      setDiffState((prev) => ({
+        scopeKey: resultScopeKey,
+        events: result.nextEvents,
+        modalOpen:
+          prev.scopeKey === resultScopeKey && result.nextEvents.length >= 2
+            ? prev.modalOpen
+            : false,
+      }));
+      return result.action;
+    },
+    [diffEvents, resultScopeKey],
+  );
+
+  const clearDiffEvents = useCallback(() => {
+    setDiffState({
+      scopeKey: resultScopeKey,
+      events: [],
+      modalOpen: false,
+    });
+  }, [resultScopeKey]);
+
+  const isSelectedForDiff = useCallback(
+    (event: ExploreRow | null) => (event ? isEventInDiff(diffEvents, event) : false),
+    [diffEvents],
   );
   const queryErrorDisplay = useMemo(
     () => resolveQueryError(queryResult.error),

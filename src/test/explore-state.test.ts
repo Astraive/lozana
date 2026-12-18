@@ -2,12 +2,14 @@ import { describe, expect, it } from "vitest";
 import {
   canExportRows,
   computeColumnSchemaSignature,
+  computeExploreResultScopeKey,
   getExploreResultStatus,
   getExploreRowKey,
   isAggregateColumnSchema,
   isEventInDiff,
   resolveSortColumn,
   resolveVisibleColumnsForSchema,
+  scopeDiffSelectionToRows,
   toggleDiffSelection,
 } from "@/lib/explore-state";
 
@@ -114,5 +116,52 @@ describe("explore-state pure controller helpers", () => {
     expect(canExportRows([], false)).toBe(false);
     expect(canExportRows([{ service: "api" }], true)).toBe(false);
     expect(canExportRows([{ service: "api" }], false)).toBe(true);
+  });
+
+  it("changes result scope key across query, connection, and revision changes and scopes diff rows to active rows", () => {
+    const baseKey = computeExploreResultScopeKey({
+      query: "from events | limit 100",
+      connection: "",
+      queryScopeRevision: 1,
+      executionRevision: 1,
+      queryEnabled: true,
+    });
+
+    expect(
+      computeExploreResultScopeKey({
+        query: "from events | where level = \"error\" | limit 100",
+        connection: "",
+        queryScopeRevision: 1,
+        executionRevision: 1,
+        queryEnabled: true,
+      }),
+    ).not.toBe(baseKey);
+
+    expect(
+      computeExploreResultScopeKey({
+        query: "from events | limit 100",
+        connection: "analytics-ch",
+        queryScopeRevision: 1,
+        executionRevision: 1,
+        queryEnabled: true,
+      }),
+    ).not.toBe(baseKey);
+
+    expect(
+      computeExploreResultScopeKey({
+        query: "from events | limit 100",
+        connection: "",
+        queryScopeRevision: 2,
+        executionRevision: 1,
+        queryEnabled: true,
+      }),
+    ).not.toBe(baseKey);
+
+    const rowA = { event_id: "evt-1", service: "checkout-api" };
+    const rowB = { event_id: "evt-2", service: "auth-service" };
+    const rowC = { event_id: "evt-3", service: "billing-sync" };
+
+    expect(scopeDiffSelectionToRows([rowA, rowB], [rowB, rowC])).toEqual([rowB]);
+    expect(scopeDiffSelectionToRows([rowA, rowB], [])).toEqual([]);
   });
 });
