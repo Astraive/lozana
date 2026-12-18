@@ -11,6 +11,12 @@ const mockSetValue = vi.fn();
 
 vi.mock("@/lib/hooks", () => ({
   useQueryEvents: (...args: unknown[]) => mockUseQueryEvents(...args),
+  useCollectorSchema: () => ({
+    data: undefined,
+    isLoading: false,
+    isError: false,
+    error: null,
+  }),
 }));
 
 vi.mock("@/lib/api/events", () => ({
