@@ -252,12 +252,12 @@ test.describe(`Lozana live E2E suite (${MODE} mode)`, () => {
       const ws = new WebSocket(COLLECTOR_WS_URL, ["loza.tail.v1", `loza.auth.v1.${encodedTicket}`]);
       ws.addEventListener("open", async () => {
         try {
+          // Match the default scope of the WebSocket ticket and ingest request.
           const liveEvent = {
             collector: "default",
             event_id: liveEventId,
             timestamp: new Date().toISOString(),
             service: "checkout-api",
-            environment: "production",
             event: "ws_tail_live_probe",
             kind: "event",
             level: "info",
