@@ -57,6 +57,8 @@ import { EventDetailDrawer } from "@/components/explorer/EventDetailDrawer";
 import { EventDiffModal } from "@/components/explorer/EventDiffModal";
 import { VirtualizedJsonView } from "@/components/explorer/VirtualizedJsonView";
 import { Button } from "@/components/ui/button";
+import { IconButton } from "@/components/ui/icon-button";
+import { ToggleButton } from "@/components/ui/toggle-button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import {
@@ -905,14 +907,15 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                   {t.isPinned && <Pin className="h-2.5 w-2.5 text-primary" aria-hidden="true" />}
                 </TabsTrigger>
                 {tabs.length > 1 && (
-                  <button
-                    type="button"
-                    aria-label={`Close ${t.title}`}
+                  <IconButton
+                    label={`Close ${t.title}`}
+                    variant="ghost"
+                    size="sm"
                     onClick={() => handleCloseTab(t.id)}
-                    className="text-muted-foreground hover:text-destructive p-1 mr-1 rounded cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="h-auto w-auto text-muted-foreground hover:text-destructive p-1 mr-1 rounded"
                   >
-                    <X className="h-3 w-3" aria-hidden="true" />
-                  </button>
+                    <X className="h-3 w-3" />
+                  </IconButton>
                 )}
               </div>
             ))}
@@ -931,6 +934,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
 
         <div className="flex items-center gap-2 flex-wrap shrink-0">
           <Button
+            type="button"
             variant="outline"
             size="sm"
             onClick={() => {
@@ -943,7 +947,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
             }}
             className={`h-7 text-xs gap-1.5 ${isVisualMode ? "bg-primary/20 text-primary border-primary/40" : ""}`}
           >
-            <Sparkles className="h-3.5 w-3.5" />
+            <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
             {isVisualMode ? "Monaco Mode" : "Visual Builder"}
           </Button>
 
@@ -1115,7 +1119,11 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                 Facets
               </Button>
 
-              <div className="flex items-center flex-wrap gap-1 bg-muted p-0.5 rounded-md max-w-full">
+              <div
+                role="group"
+                aria-label="Result view"
+                className="flex items-center flex-wrap gap-1 bg-muted p-0.5 rounded-md max-w-full"
+              >
                 {[
                   { key: "table" as const, label: "Table", icon: TableIcon },
                   { key: "timeseries" as const, label: "Time Series", icon: LineChart },
@@ -1133,25 +1141,26 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                       className="relative group shrink-0"
                       title={isDisabled ? availability.reason : undefined}
                     >
-                      <button
-                        type="button"
+                      <ToggleButton
+                        pressed={isSelected}
+                        variant="ghost"
+                        size="sm"
                         disabled={isDisabled}
-                        aria-selected={isSelected}
                         aria-disabled={isDisabled}
                         onClick={() => {
                           if (!isDisabled) setActiveView(key);
                         }}
-                        className={`flex items-center gap-1.5 px-2.5 py-1 text-xs rounded font-medium transition-colors whitespace-nowrap ${
+                        className={`h-auto flex items-center gap-1.5 px-2.5 py-1 text-xs rounded font-medium transition-colors whitespace-nowrap ${
                           isDisabled
                             ? "text-muted-foreground opacity-40 cursor-not-allowed"
                             : isSelected
-                              ? "bg-primary/15 text-primary border border-primary/30 shadow-xs"
+                              ? "bg-primary/15 text-primary border border-primary/30 shadow-xs hover:bg-primary/15"
                               : "text-muted-foreground hover:text-foreground"
                         }`}
                       >
-                        <Icon className="h-3 w-3" />
+                        <Icon className="h-3 w-3" aria-hidden="true" />
                         <span>{label}</span>
-                      </button>
+                      </ToggleButton>
                       {isDisabled && availability.reason && (
                         <div
                           role="tooltip"
