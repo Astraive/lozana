@@ -35,6 +35,7 @@ export default defineConfig(({ mode }) => {
         "/ws/tail": collectorProxy({ ws: true }),
         "/ws/ticket": collectorProxy(),
         "/events": collectorProxy(),
+        "/error-groups": collectorProxy(),
         "/sinks": collectorProxy(),
         "/dlq": collectorProxy(),
         "/schema": collectorProxy(),

@@ -21,6 +21,7 @@ const API_PATH_PREFIXES = [
   "/database/",
   "/sinks",
   "/schema",
+  "/error-groups",
   "/version",
   "/ready",
   "/health",

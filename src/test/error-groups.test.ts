@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildSparklineMap,
+  buildTrendTimestampBounds,
   normalizeErrorGroupRows,
   normalizeErrorOccurrence,
   resolveEffectiveTriage,
@@ -135,16 +136,44 @@ describe("error-groups normalization and regression detection", () => {
     expect(map.get("auth-service::AuthErr::ERR_401")).toEqual([0, 3, 0]);
   });
 
+  it("derives first_seen and last_seen bounds from non-empty trend buckets", () => {
+    const bounds = buildTrendTimestampBounds([
+      {
+        service: "checkout-api",
+        "error.type": "Timeout",
+        bin: "2026-11-20T08:00:00Z",
+        event_count: 5,
+      },
+      {
+        service: "checkout-api",
+        "error.type": "Timeout",
+        bin: "2026-11-20T10:00:00Z",
+        event_count: 12,
+      },
+      {
+        service: "checkout-api",
+        "error.type": "Timeout",
+        bin: "2026-11-20T11:00:00Z",
+        event_count: 0,
+      },
+    ]);
+
+    expect(bounds.get("checkout-api::Timeout::ERR_500")).toEqual({
+      firstSeen: "2026-11-20T08:00:00Z",
+      lastSeen: "2026-11-20T10:00:00Z",
+    });
+  });
+
   it("builds safe server-side LQL summarize and sample queries", () => {
     const groupsQ = buildErrorGroupsQuery({ type: "relative", preset: "24h" }, 200);
     expect(groupsQ).toContain(
-      "summarize event_count = count(), first_seen = min(timestamp), last_seen = max(timestamp) by service, error.type, error.code",
+      "summarize event_count = count() by service, error.type",
     );
     expect(groupsQ).toContain("where timestamp >= ago(24h)");
 
     const trendsQ = buildErrorTrendsQuery({ type: "relative", preset: "24h" });
     expect(trendsQ).toContain(
-      "summarize event_count = count() by service, error.type, error.code, bin(timestamp, 2h)",
+      "summarize event_count = count() by service, error.type, bin(timestamp, 2h)",
     );
 
     const samplesQ = buildErrorGroupSamplesQuery(

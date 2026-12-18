@@ -253,6 +253,45 @@ export function buildSparklineMap(
   return result;
 }
 
+export interface TrendTimestampBounds {
+  firstSeen: string;
+  lastSeen: string;
+}
+
+/**
+ * Derive per-fingerprint earliest and latest non-empty bin timestamps from
+ * binned LQL trend rows when the summary query cannot compute min/max on
+ * non-numeric timestamp columns.
+ */
+export function buildTrendTimestampBounds(
+  trendRows: Record<string, unknown>[],
+): Map<string, TrendTimestampBounds> {
+  const result = new Map<string, TrendTimestampBounds>();
+
+  for (const row of trendRows) {
+    const bin = nonEmptyString(row.bin) ?? nonEmptyString(row.bucket) ?? nonEmptyString(row.time);
+    if (!bin) continue;
+
+    const parsedCount = Number(row.event_count ?? row.count ?? 0);
+    if (!Number.isFinite(parsedCount) || parsedCount <= 0) continue;
+
+    const service = nonEmptyString(getServiceName(row.service)) ?? "unknown";
+    const errorType = extractRawErrorType(row) ?? DEFAULT_ERROR_TYPE;
+    const errorCode = extractRawErrorCode(row) ?? DEFAULT_ERROR_CODE;
+    const fp = buildErrorFingerprint(service, errorType, errorCode);
+
+    const existing = result.get(fp);
+    if (!existing) {
+      result.set(fp, { firstSeen: bin, lastSeen: bin });
+    } else {
+      existing.firstSeen = pickEarlierTimestamp(existing.firstSeen, bin);
+      existing.lastSeen = pickLaterTimestamp(existing.lastSeen, bin);
+    }
+  }
+
+  return result;
+}
+
 /**
  * Determine effective triage status with automatic regression detection.
  * If a group was marked `resolved` at `resolved_at`, and `last_seen` is

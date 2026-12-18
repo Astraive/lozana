@@ -369,7 +369,7 @@ export function buildErrorGroupsQuery(
     "from events",
     'where level = "error" or level = "fatal"',
     buildErrorTimeRangeFilter(timeRange),
-    "summarize event_count = count(), first_seen = min(timestamp), last_seen = max(timestamp) by service, error.type, error.code",
+    "summarize event_count = count() by service, error.type",
     "sort event_count desc",
     `take ${normalized}`,
   ].join(" | ");
@@ -383,9 +383,9 @@ export function buildErrorTrendsQuery(
     "from events",
     'where level = "error" or level = "fatal"',
     buildErrorTimeRangeFilter(timeRange),
-    `summarize event_count = count() by service, error.type, error.code, bin(timestamp, ${interval})`,
+    `summarize event_count = count() by service, error.type, bin(timestamp, ${interval})`,
     "sort bin asc",
-    "take 5000",
+    "take 1000",
   ].join(" | ");
 }
 
@@ -435,7 +435,7 @@ export async function getErrorTrends(
   timeRange: TimeRange = DEFAULT_TIME_RANGE,
   signal?: AbortSignal,
 ): Promise<QueryResult> {
-  return queryLqlEvents(buildErrorTrendsQuery(timeRange), {}, 5000, undefined, signal);
+  return queryLqlEvents(buildErrorTrendsQuery(timeRange), {}, 1000, undefined, signal);
 }
 
 export async function getErrorGroupSamples(

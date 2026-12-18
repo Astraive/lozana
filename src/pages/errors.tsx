@@ -12,6 +12,7 @@ import { errorMessage } from "@/lib/page-logic";
 import { writeTextWithFeedback } from "@/lib/clipboard";
 import {
   buildSparklineMap,
+  buildTrendTimestampBounds,
   normalizeErrorGroupRows,
   normalizeErrorOccurrence,
   resolveEffectiveTriage,
@@ -133,15 +134,23 @@ export default function ErrorsPage() {
   const triageMap = triageQuery.data;
 
   const sparklineMap = useMemo(() => buildSparklineMap(trendRows, 8), [trendRows]);
+  const trendBoundsMap = useMemo(() => buildTrendTimestampBounds(trendRows), [trendRows]);
 
   const errorGroups: ErrorGroupWithTriage[] = useMemo(() => {
     const normalized = normalizeErrorGroupRows(groupRows);
-    return normalized.map((group) => ({
-      ...group,
-      triage: resolveEffectiveTriage(triageMap?.[group.fingerprint], group.last_seen),
-      sparkline: sparklineMap.get(group.fingerprint) ?? [],
-    }));
-  }, [groupRows, triageMap, sparklineMap]);
+    return normalized.map((group) => {
+      const bounds = trendBoundsMap.get(group.fingerprint);
+      const firstSeen = group.first_seen || bounds?.firstSeen || "";
+      const lastSeen = group.last_seen || bounds?.lastSeen || firstSeen;
+      return {
+        ...group,
+        first_seen: firstSeen,
+        last_seen: lastSeen,
+        triage: resolveEffectiveTriage(triageMap?.[group.fingerprint], lastSeen),
+        sparkline: sparklineMap.get(group.fingerprint) ?? [],
+      };
+    });
+  }, [groupRows, triageMap, sparklineMap, trendBoundsMap]);
 
   const totalErrorEvents = useMemo(
     () => errorGroups.reduce((sum, g) => sum + g.count, 0),

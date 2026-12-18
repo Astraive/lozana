@@ -72,11 +72,18 @@ jobs:
         env:
           HEAD_REF: ${{ github.head_ref }}
         run: |
+          ref="main"
           if [ -n "$HEAD_REF" ] && git ls-remote --exit-code --heads https://github.com/Astraive/loza.git "$HEAD_REF" >/dev/null 2>&1; then
-            echo "ref=$HEAD_REF" >> "$GITHUB_OUTPUT"
-          else
-            echo "ref=main" >> "$GITHUB_OUTPUT"
+            git init -q /tmp/_loza_ref_check
+            git -C /tmp/_loza_ref_check fetch -q --filter=blob:none https://github.com/Astraive/loza.git \
+              "refs/heads/main:refs/remotes/origin/main" \
+              "refs/heads/${HEAD_REF}:refs/remotes/origin/head"
+            if ! git -C /tmp/_loza_ref_check merge-base --is-ancestor refs/remotes/origin/head refs/remotes/origin/main; then
+              ref="$HEAD_REF"
+            fi
+            rm -rf /tmp/_loza_ref_check
           fi
+          echo "ref=${ref}" >> "$GITHUB_OUTPUT"
 
       - name: Checkout Astraive/loza collector
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
