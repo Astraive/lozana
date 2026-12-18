@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import type * as MonacoType from "monaco-editor";
 import { Bookmark } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -17,6 +18,13 @@ import {
   useSavedQueriesStore,
   type SavedQuery,
 } from "@/stores/saved-queries.store";
+
+const SAVE_QUERY_EDITOR_OPTIONS: MonacoType.editor.IStandaloneEditorConstructionOptions = {
+  ariaLabel: "LQL Query",
+  fontSize: 12.5,
+  lineNumbersMinChars: 3,
+  padding: { top: 8, bottom: 8 },
+};
 
 interface SaveQueryDialogProps {
   open: boolean;
@@ -151,12 +159,7 @@ function SaveQueryForm({
             className="h-full w-full"
             value={query}
             onChange={setQuery}
-            options={{
-              ariaLabel: "LQL Query",
-              fontSize: 12.5,
-              lineNumbersMinChars: 3,
-              padding: { top: 8, bottom: 8 },
-            }}
+            options={SAVE_QUERY_EDITOR_OPTIONS}
           />
         </div>
       </div>
