@@ -3,6 +3,7 @@
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 
 const toastSuccess = vi.fn();
@@ -113,10 +114,13 @@ describe("ExplorePage Save Query flow", () => {
       useDashboardStore.getState().getActiveDashboard()!.panels
     );
 
+    const queryClient = new QueryClient();
     render(
-      <MemoryRouter initialEntries={["/explore"]}>
-        <ExplorePage />
-      </MemoryRouter>
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/explore"]}>
+          <ExplorePage />
+        </MemoryRouter>
+      </QueryClientProvider>
     );
 
     // Click 1: open Save Query dialog from top action bar

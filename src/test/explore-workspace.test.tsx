@@ -17,10 +17,14 @@ const mockUseQueryEvents = vi.fn();
 const mockSetValue = vi.fn();
 const mockUseCollectorSchema = vi.fn();
 
-vi.mock("@/lib/hooks", () => ({
-  useQueryEvents: (...args: unknown[]) => mockUseQueryEvents(...args),
-  useCollectorSchema: () => mockUseCollectorSchema(),
-}));
+vi.mock("@/lib/hooks", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/hooks")>();
+  return {
+    ...actual,
+    useQueryEvents: (...args: unknown[]) => mockUseQueryEvents(...args),
+    useCollectorSchema: () => mockUseCollectorSchema(),
+  };
+});
 
 vi.mock("@/components/lql/ExploreQueryEditor", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/components/lql/ExploreQueryEditor")>();

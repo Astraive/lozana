@@ -2,6 +2,7 @@
 import * as React from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import OverviewPage from "@/pages/overview";
 import ExplorePage from "@/pages/explore";
@@ -141,10 +142,13 @@ describe("Async status and alert regions across pages", () => {
       refetch: vi.fn(),
     });
 
+    const queryClient = new QueryClient();
     const { rerender } = render(
-      <MemoryRouter initialEntries={["/explore"]}>
-        <ExplorePage />
-      </MemoryRouter>
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/explore"]}>
+          <ExplorePage />
+        </MemoryRouter>
+      </QueryClientProvider>
     );
 
     const statuses = screen.getAllByRole("status");
@@ -161,9 +165,11 @@ describe("Async status and alert regions across pages", () => {
       refetch: vi.fn(),
     });
     rerender(
-      <MemoryRouter initialEntries={["/explore"]}>
-        <ExplorePage />
-      </MemoryRouter>
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/explore"]}>
+          <ExplorePage />
+        </MemoryRouter>
+      </QueryClientProvider>
     );
     expect(screen.getByRole("alert").textContent).toContain("Query timed out");
   });

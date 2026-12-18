@@ -3,6 +3,7 @@ import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ChartSeriesDescriptor } from "@/lib/explore-schema";
 
 const mockState = vi.hoisted(() => ({
@@ -35,6 +36,7 @@ vi.mock("@/lib/api/events", () => ({
 }));
 
 vi.mock("@/lib/hooks", () => ({
+  queryEventsKey: (...args: unknown[]) => ["events", "lql", ...args],
   useCollectorSchema: () => ({
     data: undefined,
     isLoading: false,
@@ -45,9 +47,11 @@ vi.mock("@/lib/hooks", () => ({
   useQueryEvents: () => ({
     data: mockState.queryData,
     isLoading: false,
+    isFetching: false,
     isSuccess: true,
     isError: false,
     error: null,
+    refetch: vi.fn(),
   }),
 }));
 
@@ -83,11 +87,17 @@ vi.mock("@/components/charts/PieChart", () => ({
 import ExplorePage from "@/pages/explore";
 
 function renderExplore() {
-  return render(
-    <MemoryRouter initialEntries={["/explore"]}>
-      <ExplorePage />
-    </MemoryRouter>
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const utils = render(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter initialEntries={["/explore"]}>
+        <ExplorePage />
+      </MemoryRouter>
+    </QueryClientProvider>
   );
+  return { ...utils, queryClient };
 }
 
 beforeEach(() => {
@@ -209,7 +219,7 @@ describe("Explore page schema gating and interactive chart selectors", () => {
       duration_ms: 9,
     };
 
-    const { rerender } = renderExplore();
+    const { rerender, queryClient } = renderExplore();
     fireEvent.click(screen.getByRole("button", { name: "Time Series" }));
     expect(await screen.findByTestId("mock-timeseries-chart")).toBeTruthy();
 
@@ -221,9 +231,11 @@ describe("Explore page schema gating and interactive chart selectors", () => {
     };
 
     rerender(
-      <MemoryRouter initialEntries={["/explore"]}>
-        <ExplorePage />
-      </MemoryRouter>
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/explore"]}>
+          <ExplorePage />
+        </MemoryRouter>
+      </QueryClientProvider>
     );
 
     expect(screen.queryByTestId("mock-timeseries-chart")).toBeNull();
