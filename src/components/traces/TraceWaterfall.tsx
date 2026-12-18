@@ -1,6 +1,8 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { IconButton } from "@/components/ui/icon-button";
+import { ToggleButton } from "@/components/ui/toggle-button";
 import {
   ChevronRight,
   ChevronDown,
@@ -593,20 +595,21 @@ export const TraceWaterfall = memo(function TraceWaterfall({
         } ${isAncestorContext ? "opacity-60" : ""}`}
       >
         {hasChildren && (
-          <button
-            type="button"
+          <IconButton
+            label={isCollapsed ? `Expand ${span.name} child spans` : `Collapse ${span.name} child spans`}
             aria-expanded={!isCollapsed}
-            aria-label={isCollapsed ? `Expand ${span.name} child spans` : `Collapse ${span.name} child spans`}
+            variant="ghost"
+            size="sm"
             onClick={() => toggleCollapse(span.id)}
             style={{ left: `${getIndentedPaddingPx(span.depth)}px` }}
-            className="absolute z-10 h-5 w-5 rounded flex items-center justify-center text-muted-foreground hover:text-foreground cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="absolute z-10 h-5 w-5 p-0 rounded flex items-center justify-center text-muted-foreground hover:text-foreground cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             {isCollapsed ? (
-              <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+              <ChevronRight className="h-3.5 w-3.5" />
             ) : (
-              <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+              <ChevronDown className="h-3.5 w-3.5" />
             )}
-          </button>
+          </IconButton>
         )}
 
         <button
@@ -838,7 +841,7 @@ export const TraceWaterfall = memo(function TraceWaterfall({
           {/* Right Search, Tree & Zoom Controls */}
           <div className="flex items-center gap-1.5 flex-wrap">
             <div className="relative flex items-center">
-              <Search className="h-3 w-3 text-muted-foreground absolute left-2 pointer-events-none" />
+              <Search className="h-3 w-3 text-muted-foreground absolute left-2 pointer-events-none" aria-hidden="true" />
               <input
                 ref={searchInputRef}
                 type="text"
@@ -855,7 +858,7 @@ export const TraceWaterfall = memo(function TraceWaterfall({
                   onClick={() => setSearchQuery("")}
                   className="absolute right-1.5 text-muted-foreground hover:text-foreground"
                 >
-                  <X className="h-3 w-3" />
+                  <X className="h-3 w-3" aria-hidden="true" />
                 </button>
               ) : (
                 <kbd className="absolute right-1.5 px-1 rounded bg-background border border-border text-[10px] font-mono text-muted-foreground pointer-events-none">
@@ -864,11 +867,10 @@ export const TraceWaterfall = memo(function TraceWaterfall({
               )}
             </div>
 
-            <Button
-              type="button"
+            <ToggleButton
+              pressed={errorOnly}
               variant="outline"
               size="sm"
-              aria-pressed={errorOnly}
               onClick={() => setErrorOnly((prev) => !prev)}
               className={`h-7 px-2 text-[11px] gap-1 ${
                 errorOnly
@@ -876,15 +878,14 @@ export const TraceWaterfall = memo(function TraceWaterfall({
                   : ""
               }`}
             >
-              <AlertTriangle className="h-3 w-3" />
+              <AlertTriangle className="h-3 w-3" aria-hidden="true" />
               Errors Only
-            </Button>
+            </ToggleButton>
 
-            <Button
-              type="button"
+            <ToggleButton
+              pressed={highlightCriticalPath}
               variant="outline"
               size="sm"
-              aria-pressed={highlightCriticalPath}
               onClick={() => setHighlightCriticalPath((p) => !p)}
               className={`h-7 px-2 text-[11px] gap-1 ${
                 highlightCriticalPath
@@ -892,9 +893,9 @@ export const TraceWaterfall = memo(function TraceWaterfall({
                   : ""
               }`}
             >
-              <Flame className="h-3 w-3" />
+              <Flame className="h-3 w-3" aria-hidden="true" />
               Critical Path
-            </Button>
+            </ToggleButton>
 
             <Button
               type="button"
@@ -916,29 +917,27 @@ export const TraceWaterfall = memo(function TraceWaterfall({
             </Button>
 
             <div className="flex items-center gap-0.5 border border-border rounded-md p-0.5 bg-background/60">
-              <Button
-                type="button"
+              <IconButton
+                label="Zoom In"
                 variant="ghost"
                 size="sm"
                 onClick={handleZoomIn}
-                aria-label="Zoom In"
                 title="Zoom in timeline"
                 className="h-6 w-6 p-0"
               >
                 <ZoomIn className="h-3.5 w-3.5" />
-              </Button>
-              <Button
-                type="button"
+              </IconButton>
+              <IconButton
+                label="Zoom Out"
                 variant="ghost"
                 size="sm"
                 onClick={handleZoomOut}
                 disabled={!isZoomed}
-                aria-label="Zoom Out"
                 title="Zoom out timeline"
                 className="h-6 w-6 p-0"
               >
                 <ZoomOut className="h-3.5 w-3.5" />
-              </Button>
+              </IconButton>
               <Button
                 type="button"
                 variant="ghost"
@@ -948,7 +947,7 @@ export const TraceWaterfall = memo(function TraceWaterfall({
                 title="Reset timeline zoom"
                 className="h-6 px-1.5 text-[11px] gap-1"
               >
-                <RotateCcw className="h-3 w-3" />
+                <RotateCcw className="h-3 w-3" aria-hidden="true" />
                 Reset Zoom
               </Button>
             </div>
