@@ -335,7 +335,7 @@ export const FacetSidebar = memo(function FacetSidebar({
                       {group.label}
                     </span>
                     {group.isAttribute && (
-                      <Badge variant="secondary" className="text-[9px] h-3.5 px-1 bg-purple-500/10 text-purple-400">
+                      <Badge variant="accent" className="text-[9px] h-3.5 px-1">
                         attr
                       </Badge>
                     )}

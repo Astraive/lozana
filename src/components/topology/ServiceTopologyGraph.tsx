@@ -525,7 +525,7 @@ export function ServiceTopologyGraph({
                   <span className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider block">
                     P95 Latency
                   </span>
-                  <span className="text-base font-bold font-mono text-log-duration">
+                  <span className="text-base font-bold font-mono text-status-success">
                     {activeNode.p95_latency_ms} <span className="text-[10px] text-muted-foreground font-normal">ms</span>
                   </span>
                 </div>
@@ -536,7 +536,7 @@ export function ServiceTopologyGraph({
                   </span>
                   <span
                     className={`text-base font-bold font-mono ${
-                      activeNode.error_rate > 5 ? "text-log-error" : "text-foreground"
+                      activeNode.error_rate > 5 ? "text-status-error" : "text-foreground"
                     }`}
                   >
                     {activeNode.error_rate}%
@@ -579,7 +579,7 @@ export function ServiceTopologyGraph({
                     <div className="space-y-1">
                       {outboundEdges.map((e, idx) => (
                         <div key={idx} className="flex items-center justify-between text-xs font-mono bg-card p-1.5 rounded border border-border/50">
-                          <span className="text-log-service truncate max-w-[120px]">{e.target}</span>
+                          <span className="text-status-accent truncate max-w-[120px]">{e.target}</span>
                           <span className="text-[10px] text-muted-foreground">{e.p95_latency_ms}ms</span>
                         </div>
                       ))}
