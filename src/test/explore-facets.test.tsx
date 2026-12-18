@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { memo, useEffect, useRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen, fireEvent } from "@testing-library/react";
+import { act, cleanup, render, screen, fireEvent, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 const {
@@ -425,5 +425,41 @@ describe("ExplorePage instant facet execution", () => {
     expect(useQueryStore.getState().getActiveQuery()).toBe(hiddenDraft);
     remounted.unmount();
     expect(useQueryStore.getState().getActiveQuery()).toBe(unmountDraft);
+  });
+
+  it("uses action names without a pressed state when switching editor modes", () => {
+    render(
+      <MemoryRouter initialEntries={["/explore"]}>
+        <ExplorePage />
+      </MemoryRouter>,
+    );
+
+    const openBuilder = screen.getByRole("button", { name: "Visual Builder" });
+    expect(openBuilder.getAttribute("aria-pressed")).toBeNull();
+    fireEvent.click(openBuilder);
+
+    const returnToMonaco = screen.getByRole("button", { name: "Monaco Mode" });
+    expect(returnToMonaco.getAttribute("aria-pressed")).toBeNull();
+    fireEvent.click(returnToMonaco);
+    expect(screen.getByRole("button", { name: "Visual Builder" })).toBeTruthy();
+  });
+
+  it("reports the active result view through each button's pressed state only", () => {
+    render(
+      <MemoryRouter initialEntries={["/explore"]}>
+        <ExplorePage />
+      </MemoryRouter>,
+    );
+
+    const resultViews = screen.getByRole("group", { name: "Result view" });
+    const table = within(resultViews).getByRole("button", { name: "Table" });
+    const json = within(resultViews).getByRole("button", { name: "JSON" });
+    expect(table.getAttribute("aria-pressed")).toBe("true");
+    expect(json.getAttribute("aria-pressed")).toBe("false");
+    expect(table.getAttribute("aria-selected")).toBeNull();
+    expect(json.getAttribute("aria-selected")).toBeNull();
+    fireEvent.click(json);
+    expect(table.getAttribute("aria-pressed")).toBe("false");
+    expect(json.getAttribute("aria-pressed")).toBe("true");
   });
 });
