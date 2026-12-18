@@ -259,14 +259,8 @@ export function normalizeErrorOccurrence(row: Record<string, unknown>): Normaliz
 }
 
 /**
- * Builds the LQL query for error groups.
+ * Builds the server-side LQL summarize query for error groups.
  * All dynamic filter values are escaped with `lqlStringLiteral`.
- *
- * Note: LQL v0.5.1 compiles `first()`/`last()` to SQL `FIRST_VALUE()`/`LAST_VALUE()`
- * window functions without an `OVER` clause (rejected by DuckDB with HTTP 422), and
- * `error.code`/`error.message` are not projected in the default collector DuckDB schema.
- * Fetching bounded error events and grouping/sorting via `normalizeErrorGroups` works
- * across all supported collector schemas and LQL v0.5.1+.
  */
 export function buildErrorGroupsLql(params: ErrorGroupQueryParams = {}): string {
   const predicates: string[] = ['(level = "error" or level = "fatal")'];
@@ -291,7 +285,8 @@ export function buildErrorGroupsLql(params: ErrorGroupQueryParams = {}): string 
   return (
     `from events` +
     ` | where ${predicates.join(" and ")}` +
-    ` | sort timestamp desc` +
+    ` | summarize event_count = count() by service, error.type` +
+    ` | sort event_count desc` +
     ` | take ${limit}`
   );
 }

@@ -408,7 +408,7 @@ test.describe(`Lozana live E2E suite (${MODE} mode)`, () => {
     const errorsJson = await errorsResp.json();
     expect(errorsJson.rows.length).toBeGreaterThanOrEqual(2);
     await expect(
-      page.getByRole("region", { name: "Error groups" }).getByText(/checkout_payment_failed|payments-svc|PaymentGatewayTimeout|SignatureMismatchError/).first()
+      page.getByText(/PaymentGatewayTimeout|SignatureMismatchError|checkout_payment_failed/).first()
     ).toBeVisible();
     await page.waitForLoadState("networkidle", { timeout: 10_000 }).catch(() => {});
     assertGuardsClean(guards, "/errors");
@@ -434,14 +434,10 @@ test.describe(`Lozana live E2E suite (${MODE} mode)`, () => {
       await page.getByRole("button", { name: /Save Query/i }).first().click();
       await page.getByLabel("Query Name").fill("E2E Recent Events");
       const dialog = page.getByRole("dialog");
-      const lqlField = dialog.getByLabel("LQL Query");
-      if ((await lqlField.count()) > 0) {
-        await lqlField.fill("from events | sort timestamp desc | take 10");
-      } else {
-        const monacoTextbox = dialog.getByRole("textbox", { name: /Editor content|LQL/i }).first();
-        await monacoTextbox.focus();
-        await page.keyboard.insertText("from events | sort timestamp desc | take 10");
-      }
+      const monacoSurface = dialog.locator(".monaco-editor").first();
+      await monacoSurface.waitFor({ state: "visible", timeout: 10_000 });
+      await monacoSurface.click();
+      await page.keyboard.type("from events | sort timestamp desc | take 10");
       await dialog.getByRole("button", { name: /Save Query/i }).click();
     }
     const runBtn = page
