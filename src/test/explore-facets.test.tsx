@@ -113,6 +113,7 @@ vi.mock("@/lib/hooks", () => ({
     connection?: string,
   ) => ["scope", scopeRevision, "events", "lql", query, parameters, limit, connection],
   useQueryEvents: (...args: unknown[]) => mockUseQueryEvents(...args),
+  useCollectorSchema: () => ({ data: undefined, isLoading: false, isError: false, error: null }),
 }));
 
 vi.mock("sonner", () => ({
