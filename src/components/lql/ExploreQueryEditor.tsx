@@ -273,7 +273,7 @@ export const ExploreQueryEditor = memo(
                   {isLoading && <span className="sr-only">Running LQL query...</span>}
                   {durationMs !== undefined && (
                     <div className="flex items-center gap-1 font-mono">
-                      <Zap aria-hidden="true" className="h-3.5 w-3.5 text-warning" />
+                      <Zap aria-hidden="true" className="h-3.5 w-3.5 text-status-warning" />
                       <span>{durationMs}ms</span>
                     </div>
                   )}

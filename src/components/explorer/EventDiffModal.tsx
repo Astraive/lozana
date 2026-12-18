@@ -94,7 +94,7 @@ export function EventDiffModal({
         <DialogHeader className="pb-3 border-b border-border">
           <div className="flex items-center justify-between">
             <DialogTitle className="flex items-center gap-2 text-base">
-              <Split className="h-4 w-4 text-purple-400" />
+              <Split className="h-4 w-4 text-status-accent" />
               Event Comparison Diff
             </DialogTitle>
             <div className="flex items-center gap-2">
@@ -188,7 +188,7 @@ export function EventDiffModal({
                     <div
                       key={key}
                       className={`grid grid-cols-12 text-xs p-2 items-center ${
-                        isDiff ? "bg-amber-500/10 dark:bg-amber-500/15" : "bg-card"
+                        isDiff ? "bg-status-warning-surface" : "bg-card"
                       }`}
                     >
                       <div className="col-span-3 font-mono font-medium text-muted-foreground truncate" title={key}>
@@ -198,7 +198,7 @@ export function EventDiffModal({
                         {leftVal !== undefined && leftVal !== null ? String(leftVal) : <span className="text-muted-foreground/40">—</span>}
                       </div>
                       <div className="col-span-1 text-center font-bold text-muted-foreground">
-                        {isDiff ? <span className="text-amber-400">≠</span> : <span className="text-emerald-400">=</span>}
+                        {isDiff ? <span className="text-status-warning">≠</span> : <span className="text-status-success">=</span>}
                       </div>
                       <div className="col-span-4 font-mono truncate px-1 text-foreground" title={String(rightVal)}>
                         {rightVal !== undefined && rightVal !== null ? String(rightVal) : <span className="text-muted-foreground/40">—</span>}
@@ -227,17 +227,17 @@ export function EventDiffModal({
                     <div
                       key={key}
                       className={`grid grid-cols-12 text-xs p-2 items-center ${
-                        isDiff ? "bg-purple-500/10 dark:bg-purple-500/15" : "bg-card"
+                        isDiff ? "bg-status-accent-surface" : "bg-card"
                       }`}
                     >
-                      <div className="col-span-3 font-mono font-medium text-purple-400 truncate" title={`attrs.${key}`}>
+                      <div className="col-span-3 font-mono font-medium text-status-accent truncate" title={`attrs.${key}`}>
                         attrs.{key}
                       </div>
                       <div className="col-span-4 font-mono truncate px-1 text-foreground" title={JSON.stringify(leftVal)}>
                         {leftVal !== undefined && leftVal !== null ? String(leftVal) : <span className="text-muted-foreground/40">—</span>}
                       </div>
                       <div className="col-span-1 text-center font-bold text-muted-foreground">
-                        {isDiff ? <span className="text-purple-400">≠</span> : <span className="text-emerald-400">=</span>}
+                        {isDiff ? <span className="text-status-accent">≠</span> : <span className="text-status-success">=</span>}
                       </div>
                       <div className="col-span-4 font-mono truncate px-1 text-foreground" title={JSON.stringify(rightVal)}>
                         {rightVal !== undefined && rightVal !== null ? String(rightVal) : <span className="text-muted-foreground/40">—</span>}
