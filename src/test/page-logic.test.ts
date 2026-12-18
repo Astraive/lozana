@@ -83,10 +83,28 @@ describe("Query failures are user-visible (LOZ-BUG-003)", () => {
     expect(resolveQueryError(abortErr)).toBeNull();
   });
 
-  it("disables automatic retries for 4xx LqlQueryError and AbortError while retrying transient errors", () => {
+  it("disables automatic retries for permanent 4xx LqlQueryError and AbortError while retrying transient 408, rate-limit 429, 5xx, and network errors", () => {
+    // Permanent 4xx client/query errors: 0 retries
     expect(shouldRetryQuery(0, new LqlQueryError("bad syntax", 400))).toBe(false);
+    expect(shouldRetryQuery(0, new LqlQueryError("unauthorized", 401))).toBe(false);
+    expect(shouldRetryQuery(0, new LqlQueryError("forbidden", 403))).toBe(false);
+    expect(shouldRetryQuery(0, new LqlQueryError("not found", 404))).toBe(false);
     expect(shouldRetryQuery(0, new LqlQueryError("unprocessable", 422))).toBe(false);
+
+    // User-initiated cancellations: 0 retries
     expect(shouldRetryQuery(0, new DOMException("Aborted", "AbortError"))).toBe(false);
+
+    // Transient 408 Request Timeout: retry up to 2 times (3 total attempts)
+    expect(shouldRetryQuery(0, new LqlQueryError("request timeout", 408))).toBe(true);
+    expect(shouldRetryQuery(1, new LqlQueryError("request timeout", 408))).toBe(true);
+    expect(shouldRetryQuery(2, new LqlQueryError("request timeout", 408))).toBe(false);
+
+    // Rate-limit 429 Too Many Requests: retry up to 2 times (3 total attempts)
+    expect(shouldRetryQuery(0, new LqlQueryError("rate limit exceeded", 429))).toBe(true);
+    expect(shouldRetryQuery(1, new LqlQueryError("rate limit exceeded", 429))).toBe(true);
+    expect(shouldRetryQuery(2, new LqlQueryError("rate limit exceeded", 429))).toBe(false);
+
+    // 5xx and network errors: retry up to 2 times
     expect(shouldRetryQuery(0, new LqlQueryError("server error", 500))).toBe(true);
     expect(shouldRetryQuery(1, new Error("network failure"))).toBe(true);
     expect(shouldRetryQuery(2, new Error("network failure"))).toBe(false);

@@ -311,4 +311,61 @@ describe("Explore LQL query cancellation, rerun, retry, and loading states", () 
     expect(screen.getByText(/expected 'from' keyword at column 1/)).toBeTruthy();
     expect(lqlCallCount).toBe(1);
   });
+
+  it("retries structured HTTP 408 timeout responses and recovers when a retry succeeds", async () => {
+    let lqlCallCount = 0;
+
+    vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+      const url = String(input);
+      if (url.includes("/database/connections")) {
+        return Promise.resolve(jsonResponse({ connections: [] }));
+      }
+      if (url.includes("/lql/query")) {
+        lqlCallCount += 1;
+        if (lqlCallCount === 1) {
+          return Promise.resolve(
+            jsonResponse({ error: "Query execution timed out" }, 408),
+          );
+        }
+        return Promise.resolve(
+          jsonResponse({
+            columns: ["event_id", "service"],
+            rows: [{ event_id: "evt-recovered", service: "checkout" }],
+            duration_ms: 25,
+          }),
+        );
+      }
+      return Promise.resolve(jsonResponse({}));
+    });
+
+    renderExplore();
+
+    await waitFor(() => expect(screen.getByText("25ms")).toBeTruthy());
+    expect(lqlCallCount).toBe(2);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("retries structured HTTP 429 rate-limit responses up to 2 times before surfacing the error", async () => {
+    let lqlCallCount = 0;
+
+    vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+      const url = String(input);
+      if (url.includes("/database/connections")) {
+        return Promise.resolve(jsonResponse({ connections: [] }));
+      }
+      if (url.includes("/lql/query")) {
+        lqlCallCount += 1;
+        return Promise.resolve(
+          jsonResponse({ error: "Rate limit exceeded; retry shortly" }, 429),
+        );
+      }
+      return Promise.resolve(jsonResponse({}));
+    });
+
+    renderExplore();
+
+    await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
+    expect(screen.getByText(/Rate limit exceeded; retry shortly/)).toBeTruthy();
+    expect(lqlCallCount).toBe(3);
+  });
 });

@@ -1,9 +1,23 @@
 import { QueryClient } from "@tanstack/react-query";
 import { LqlQueryError, isAbortError } from "@/lib/api/errors";
 
+const RETRYABLE_4XX_STATUSES = new Set([408, 429]);
+
+/**
+ * Retry policy for TanStack Query requests:
+ * - Never retry user-initiated cancellations (`AbortError` / `CancelledError`).
+ * - Never retry permanent 4xx `LqlQueryError` responses (e.g. 400, 401, 403, 404, 422).
+ * - Retry transient timeout (408) and rate-limit (429) responses, 5xx responses,
+ *   and network errors up to 2 times (3 total attempts).
+ */
 export function shouldRetryQuery(failureCount: number, error: unknown): boolean {
   if (isAbortError(error)) return false;
-  if (error instanceof LqlQueryError && error.status >= 400 && error.status < 500) {
+  if (
+    error instanceof LqlQueryError &&
+    error.status >= 400 &&
+    error.status < 500 &&
+    !RETRYABLE_4XX_STATUSES.has(error.status)
+  ) {
     return false;
   }
   return failureCount < 2;
