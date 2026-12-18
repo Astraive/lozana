@@ -113,6 +113,27 @@ export function useSvgViewport({
     setPan({ x: 0, y: 0 });
   }, []);
 
+  const zoomBy = useCallback(
+    (factor: number) => {
+      setZoom((z) =>
+        Math.min(maxZoom, Math.max(minZoom, Math.round(z * factor * 100) / 100))
+      );
+    },
+    [maxZoom, minZoom]
+  );
+
+  const setViewport = useCallback(
+    (nextZoom: number, nextPan: { x: number; y: number }) => {
+      const clampedZoom = Math.min(
+        maxZoom,
+        Math.max(minZoom, Math.round(nextZoom * 100) / 100)
+      );
+      setZoom(clampedZoom);
+      setPan(nextPan);
+    },
+    [maxZoom, minZoom]
+  );
+
   const handlePointerDown = useCallback(
     (e: ReactPointerEvent<SVGSVGElement>) => {
       if (e.button !== 0) return;
@@ -193,6 +214,8 @@ export function useSvgViewport({
     canZoomOut: zoom > minZoom,
     zoomIn,
     zoomOut,
+    zoomBy,
+    setViewport,
     resetView,
     svgHandlers: {
       onPointerDown: handlePointerDown,

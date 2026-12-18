@@ -1,15 +1,17 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ServicesPage from "@/pages/services";
 
-const { useDistinctServicesMock, useServiceGraphMock } = vi.hoisted(() => ({
+const { useTopServicesMock, useDistinctServicesMock, useServiceGraphMock } = vi.hoisted(() => ({
+  useTopServicesMock: vi.fn(),
   useDistinctServicesMock: vi.fn(),
   useServiceGraphMock: vi.fn(),
 }));
 
 vi.mock("@/lib/hooks", () => ({
+  useTopServices: useTopServicesMock,
   useDistinctServices: useDistinctServicesMock,
   useServiceGraph: useServiceGraphMock,
 }));
@@ -29,6 +31,12 @@ afterEach(cleanup);
 
 beforeEach(() => {
   vi.clearAllMocks();
+  useTopServicesMock.mockReturnValue({
+    data: { columns: ["service", "event_count"], rows: [] },
+    isLoading: false,
+    isError: false,
+    refetch: vi.fn(),
+  });
   useDistinctServicesMock.mockReturnValue({
     data: ["checkout-api", "payments-worker", "auth-gateway"],
     isLoading: false,
@@ -59,49 +67,35 @@ beforeEach(() => {
 });
 
 describe("ServicesPage discovered services picker", () => {
-  it("lists discovered services, filters by search, and loads topology on one click", () => {
-    render(
-      <MemoryRouter initialEntries={["/services"]}>
-        <ServicesPage />
-      </MemoryRouter>
-    );
-
-    expect(screen.getByText("Discovered Services (3)")).toBeTruthy();
-    expect(screen.getByText("checkout-api")).toBeTruthy();
-    expect(screen.getByText("payments-worker")).toBeTruthy();
-    expect(screen.getByText("auth-gateway")).toBeTruthy();
-
-    fireEvent.change(screen.getByPlaceholderText("Search services..."), {
-      target: { value: "pay" },
-    });
-    expect(screen.getByText("Discovered Services (1)")).toBeTruthy();
-    expect(screen.getByText("payments-worker")).toBeTruthy();
-    expect(screen.queryByText("checkout-api")).toBeNull();
-
-    fireEvent.click(screen.getByText("payments-worker"));
-
-    expect((screen.getByLabelText("Topology root service") as HTMLInputElement).value).toBe(
-      "payments-worker"
-    );
-    expect(useServiceGraphMock).toHaveBeenLastCalledWith("payments-worker");
-    expect(screen.getByTestId("topology-graph").textContent).toBe("payments-worker");
-  });
-
-  it("navigates to service-filtered traces from a discovered service card", () => {
+  it("lists discovered services in quick-pick chips and picker, and loads topology on one click", async () => {
     render(
       <MemoryRouter initialEntries={["/services"]}>
         <LocationDisplay />
         <ServicesPage />
-      </MemoryRouter>
+      </MemoryRouter>,
     );
 
-    const viewTracesButtons = screen.getAllByRole("button", { name: "View traces" });
-    fireEvent.click(viewTracesButtons[0]);
+    await waitFor(() => {
+      expect(screen.getByTestId("location").textContent).toBe("/services?service=checkout-api");
+    });
 
-    expect(screen.getByTestId("location").textContent).toBe("/traces?service=checkout-api");
+    expect(screen.getByRole("button", { name: "payments-worker" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "auth-gateway" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "payments-worker" }));
+
+    expect(useServiceGraphMock).toHaveBeenLastCalledWith("payments-worker", 2);
+    expect(screen.getByTestId("topology-graph").textContent).toBe("payments-worker");
+    expect(screen.getByTestId("location").textContent).toBe("/services?service=payments-worker");
   });
 
-  it("keeps manual root input usable when service discovery fails", () => {
+  it("keeps manual root input usable and shows honest error state when service discovery fails", async () => {
+    useTopServicesMock.mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      isError: true,
+      refetch: vi.fn(),
+    });
     useDistinctServicesMock.mockReturnValue({
       data: undefined,
       isLoading: false,
@@ -111,17 +105,20 @@ describe("ServicesPage discovered services picker", () => {
 
     render(
       <MemoryRouter initialEntries={["/services"]}>
+        <LocationDisplay />
         <ServicesPage />
-      </MemoryRouter>
+      </MemoryRouter>,
     );
 
     expect(screen.getByText("Service discovery unavailable")).toBeTruthy();
-    fireEvent.change(screen.getByLabelText("Topology root service"), {
-      target: { value: "custom-svc" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Load topology" }));
+    const combobox = screen.getByRole("combobox", { name: "Root service" });
+    fireEvent.click(combobox);
+    fireEvent.change(combobox, { target: { value: "custom-svc" } });
+    fireEvent.keyDown(combobox, { key: "Enter" });
 
-    expect(useServiceGraphMock).toHaveBeenLastCalledWith("custom-svc");
+    await waitFor(() => {
+      expect(useServiceGraphMock).toHaveBeenLastCalledWith("custom-svc", 2);
+    });
     expect(screen.getByTestId("topology-graph").textContent).toBe("custom-svc");
   });
 });
