@@ -1,4 +1,4 @@
-import { useState, useMemo, useRef, useEffect, useCallback, type ReactNode } from "react";
+import { memo, useState, useMemo, useRef, useEffect, useCallback, type ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -139,6 +139,8 @@ export function getEventRowId(
   return String(event.event_id || index);
 }
 
+const EMPTY_DIFF_EVENTS: (LozaEvent | Record<string, unknown>)[] = [];
+
 /**
  * Deterministic selection/diff key for any query row. Uses `event_id` when
  * present, or a canonicalized content key when `event_id` is absent so rows
@@ -174,7 +176,7 @@ function resolveDefaultVisibleColumns(allColumns: string[]): string[] {
   return allColumns.slice(0, 8);
 }
 
-export function EventDataGrid({
+export const EventDataGrid = memo(function EventDataGrid({
   events,
   columns: providedColumns,
   onSelectEvent,
@@ -182,7 +184,7 @@ export function EventDataGrid({
   onFilterByValue,
   onGroupBy,
   selectedEventId,
-  selectedForDiff = [],
+  selectedForDiff = EMPTY_DIFF_EVENTS,
   onToggleDiffSelect,
 }: EventDataGridProps) {
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -194,13 +196,30 @@ export function EventDataGrid({
   const pendingFocusIndexRef = useRef<number | null>(null);
 
   const [scrollTop, setScrollTop] = useState(0);
-  const [viewportHeight, setViewportHeight] = useState(0);
+  const [viewportHeight, setViewportHeight] = useState(DEFAULT_VIEWPORT_HEIGHT);
   const [focusedIndex, setFocusedIndex] = useState(0);
   const [sortColumn, setSortColumn] = useState<string>("timestamp");
   const [sortDirection, setSortDirection] = useState<"asc" | "desc">("desc");
   const [columnOverridesBySchema, setColumnOverridesBySchema] = useState<
     Record<string, string[]>
   >({});
+
+  useEffect(() => {
+    const el = scrollContainerRef.current;
+    if (el) {
+      el.scrollTop = 0;
+    }
+    setScrollTop(0);
+  }, [events]);
+
+  const handleScroll = useCallback((e: React.UIEvent<HTMLDivElement>) => {
+    const nextTop = e.currentTarget.scrollTop;
+    setScrollTop((prev) => {
+      const prevRow = Math.floor(prev / ROW_HEIGHT);
+      const nextRow = Math.floor(nextTop / ROW_HEIGHT);
+      return prevRow === nextRow ? prev : nextTop;
+    });
+  }, []);
 
   useEffect(
     () => () => {
@@ -302,14 +321,17 @@ export function EventDataGrid({
     if (!container) return;
 
     const updateHeight = () => {
-      setViewportHeight(container.clientHeight);
+      const next = container.clientHeight > 0 ? container.clientHeight : DEFAULT_VIEWPORT_HEIGHT;
+      setViewportHeight((prev) => (prev === next ? prev : next));
     };
     updateHeight();
 
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver((entries) => {
       for (const entry of entries) {
-        setViewportHeight(entry.contentRect.height || container.clientHeight);
+        const measured = entry.contentRect.height || container.clientHeight;
+        const next = measured > 0 ? measured : DEFAULT_VIEWPORT_HEIGHT;
+        setViewportHeight((prev) => (prev === next ? prev : next));
       }
     });
     observer.observe(container);
@@ -690,6 +712,11 @@ export function EventDataGrid({
     );
   };
 
+  const diffSelectedKeys = useMemo(
+    () => new Set(selectedForDiff.map((d) => getStableRowKey(d))),
+    [selectedForDiff],
+  );
+
   return (
     <div className="flex flex-col h-full overflow-hidden bg-card border border-border rounded-lg shadow-sm">
       {/* Table Action Bar */}
@@ -774,13 +801,14 @@ export function EventDataGrid({
       <div
         ref={scrollContainerRef}
         tabIndex={0}
-        onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
-        className="flex-1 overflow-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        onScroll={handleScroll}
+        data-testid="event-data-grid-scroll"
+        className="flex-1 overflow-auto relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
         <table className="w-full caption-bottom text-sm font-mono">
           <TableHeader
             ref={headerRef}
-            className="sticky top-0 bg-muted/80 backdrop-blur z-10"
+            className="sticky top-0 bg-muted z-10"
           >
             <TableRow className="border-b border-border/80 hover:bg-transparent">
               {onToggleDiffSelect && (
@@ -844,9 +872,7 @@ export function EventDataGrid({
                   const rowKey = getStableRowKey(evt);
                   const isSelected = Boolean(selectedEventId) && selectedEventId === rowKey;
                   const isFocused = idx === activeFocusedIndex;
-                  const isDiffSelected = selectedForDiff.some(
-                    (d) => getStableRowKey(d) === rowKey
-                  );
+                  const isDiffSelected = diffSelectedKeys.has(rowKey);
 
                   return (
                     <TableRow
@@ -977,4 +1003,4 @@ export function EventDataGrid({
       </div>
     </div>
   );
-}
+});

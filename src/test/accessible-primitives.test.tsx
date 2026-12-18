@@ -170,6 +170,26 @@ describe("Shared accessible UI primitives", () => {
     expect(screen.getByLabelText("Standalone").id).toBe("standalone-input");
   });
 
+  it("preserves label linkage when a FormField child specifies an explicit id", () => {
+    render(
+      <div>
+        <FormField label="Custom Child Field" description="Helper text">
+          <Input id="custom-child-id" />
+        </FormField>
+        <FormField label="Override Field" id="override-field-id">
+          <Input id="ignored-child-id" />
+        </FormField>
+      </div>
+    );
+
+    const customInput = screen.getByLabelText("Custom Child Field");
+    expect(customInput.id).toBe("custom-child-id");
+    expect(customInput.getAttribute("aria-describedby")).toBe("custom-child-id-description");
+
+    const overrideInput = screen.getByLabelText("Override Field");
+    expect(overrideInput.id).toBe("override-field-id");
+  });
+
   it("enforces required accessible props at compile time", () => {
     // Compile-time checks: omitting required props must fail tsc.
     const compileChecks = () => (

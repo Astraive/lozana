@@ -105,7 +105,13 @@ function FormField({
   children,
 }: FormFieldProps) {
   const generatedId = React.useId()
-  const fieldId = id ?? generatedId
+  const childId =
+    React.isValidElement<Record<string, unknown>>(children) &&
+    typeof children.props.id === "string" &&
+    children.props.id.trim().length > 0
+      ? children.props.id
+      : undefined
+  const fieldId = id ?? childId ?? generatedId
   const hideLabel = srOnly || srOnlyLabel
   const descriptionId = description ? `${fieldId}-description` : undefined
   const errorId = error ? `${fieldId}-error` : undefined
@@ -122,7 +128,6 @@ function FormField({
   if (typeof children === "function") {
     control = children(controlProps)
   } else if (React.isValidElement<Record<string, unknown>>(children)) {
-    const existingId = typeof children.props.id === "string" ? children.props.id : undefined
     const existingDescribedBy =
       typeof children.props["aria-describedby"] === "string"
         ? children.props["aria-describedby"]
@@ -132,7 +137,7 @@ function FormField({
 
     control = React.cloneElement(children, {
       ...controlProps,
-      id: existingId ?? fieldId,
+      id: fieldId,
       ...(mergedDescribedBy ? { "aria-describedby": mergedDescribedBy } : {}),
     })
   } else {
