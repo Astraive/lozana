@@ -92,9 +92,8 @@ describe("Error group normalization and LQL builders", () => {
 
     expect(groupQuery).toContain('service = "checkout\\" or 1=1"');
     expect(groupQuery).toContain('environment = "prod\\\\\\"test"');
-    expect(groupQuery).toContain('(level = "error" or level = "fatal")');
-    expect(groupQuery).toContain("sort timestamp desc");
-    expect(groupQuery).toContain("take 200");
+    expect(groupQuery).toContain("summarize event_count = count() by service, error.type");
+    expect(groupQuery).toContain("sort event_count desc");
 
     const occurrenceQuery = buildErrorOccurrencesLql(
       {

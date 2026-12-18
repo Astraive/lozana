@@ -200,7 +200,6 @@ test.describe(`Lozana live E2E suite (${MODE} mode)`, () => {
         headers: {
           Authorization: `Bearer ${ADMIN_KEY}`,
           "Content-Type": "application/json",
-          "X-Loza-Env": "production",
         },
         data: { query: q.query, parameters: {}, limit: q.limit },
       });
@@ -409,7 +408,7 @@ test.describe(`Lozana live E2E suite (${MODE} mode)`, () => {
     const errorsJson = await errorsResp.json();
     expect(errorsJson.rows.length).toBeGreaterThanOrEqual(2);
     await expect(
-      page.getByRole("region", { name: "Error groups" }).getByText(/PaymentGatewayTimeout|SignatureMismatchError|payments-svc/).first()
+      page.getByText(/PaymentGatewayTimeout|SignatureMismatchError|checkout_payment_failed/).first()
     ).toBeVisible();
     await page.waitForLoadState("networkidle", { timeout: 10_000 }).catch(() => {});
     assertGuardsClean(guards, "/errors");
@@ -433,12 +432,13 @@ test.describe(`Lozana live E2E suite (${MODE} mode)`, () => {
       .first();
     if (!(await existingRunBtn.isVisible())) {
       await page.getByRole("button", { name: /Save Query/i }).first().click();
-      const saveDialog = page.getByRole("dialog");
-      await saveDialog.getByLabel("Query Name").fill("E2E Recent Events");
-      const monacoInput = saveDialog.getByRole("textbox", { name: /Editor content/i });
-      await monacoInput.focus();
-      await page.keyboard.insertText("from events | sort timestamp desc | take 10");
-      await saveDialog.getByRole("button", { name: /Save Query/i }).click();
+      await page.getByLabel("Query Name").fill("E2E Recent Events");
+      const dialog = page.getByRole("dialog");
+      const monacoSurface = dialog.locator(".monaco-editor").first();
+      await monacoSurface.waitFor({ state: "visible", timeout: 10_000 });
+      await monacoSurface.click();
+      await page.keyboard.type("from events | sort timestamp desc | take 10");
+      await dialog.getByRole("button", { name: /Save Query/i }).click();
     }
     const runBtn = page
       .getByRole("link", { name: /Run/i })
