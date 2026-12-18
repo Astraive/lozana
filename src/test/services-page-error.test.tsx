@@ -4,13 +4,15 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ServicesPage from "@/pages/services";
 
-const { useDistinctServicesMock, useServiceGraphMock } = vi.hoisted(() => ({
+const { useDistinctServicesMock, useTopServicesMock, useServiceGraphMock } = vi.hoisted(() => ({
   useDistinctServicesMock: vi.fn(),
+  useTopServicesMock: vi.fn(),
   useServiceGraphMock: vi.fn(),
 }));
 
 vi.mock("@/lib/hooks", () => ({
   useDistinctServices: useDistinctServicesMock,
+  useTopServices: useTopServicesMock,
   useServiceGraph: useServiceGraphMock,
 }));
 
@@ -22,6 +24,12 @@ beforeEach(() => {
   vi.clearAllMocks();
   useDistinctServicesMock.mockReturnValue({
     data: [],
+    isLoading: false,
+    isError: false,
+    refetch: vi.fn(),
+  });
+  useTopServicesMock.mockReturnValue({
+    data: { rows: [] },
     isLoading: false,
     isError: false,
     refetch: vi.fn(),
@@ -39,15 +47,10 @@ describe("ServicesPage error reporting", () => {
     }));
 
     render(
-      <MemoryRouter>
+      <MemoryRouter initialEntries={["/services?service=checkout"]}>
         <ServicesPage />
       </MemoryRouter>,
     );
-
-    fireEvent.change(screen.getByLabelText("Topology root service"), {
-      target: { value: "checkout" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Load topology" }));
 
     expect(screen.getByRole("alert").textContent).toContain("Cortex 502: connection refused");
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
