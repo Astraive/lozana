@@ -121,6 +121,16 @@ export function useTopServices(
   });
 }
 
+export function useDistinctServices() {
+  const queryKey = useScopedQueryKey("events", "distinct-services");
+  return useQuery<string[]>({
+    queryKey,
+    queryFn: ({ signal }) => getDistinctServices(signal),
+    refetchInterval: 30_000,
+    staleTime: 15_000,
+  });
+}
+
 export function useTopErrors(
   limit = 10,
   timeRange?: TimeRange | string,
@@ -270,15 +280,6 @@ export function useEventById(eventId: string) {
     queryFn: ({ signal }) => getEventById(eventId, signal),
     enabled: eventId.length > 0,
     staleTime: 60_000,
-  });
-}
-
-export function useDistinctServices() {
-  const queryKey = useScopedQueryKey("events", "distinct-services");
-  return useQuery<string[]>({
-    queryKey,
-    queryFn: ({ signal }) => getDistinctServices(signal),
-    staleTime: 30_000,
   });
 }
 
