@@ -215,9 +215,10 @@ describe("Async status and alert regions across pages", () => {
       </MemoryRouter>
     );
 
-    const input = screen.getByPlaceholderText("Root service name");
-    fireEvent.change(input, { target: { value: "checkout" } });
-    fireEvent.submit(input.closest("form")!);
+    const combobox = screen.getByRole("combobox", { name: "Root service" });
+    fireEvent.click(combobox);
+    fireEvent.change(combobox, { target: { value: "checkout" } });
+    fireEvent.keyDown(combobox, { key: "Enter" });
 
     const status = screen.getByRole("status");
     expect(status.getAttribute("aria-busy")).toBe("true");

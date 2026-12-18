@@ -527,8 +527,8 @@ describe("Page heading outlines and dynamic titles", () => {
       </MemoryRouter>,
     );
     assertValidHeadingOutline(servicesRender.container);
-    fireEvent.change(screen.getByLabelText("Topology root service"), { target: { value: "api" } });
-    fireEvent.submit(screen.getByLabelText("Topology root service").closest("form")!);
+    fireEvent.click(screen.getByRole("combobox", { name: "Root service" }));
+    fireEvent.click(screen.getByRole("option", { name: /api/i }));
     assertValidHeadingOutline(servicesRender.container);
     fireEvent.click(screen.getByRole("button", { name: /Service Cards/i }));
     assertValidHeadingOutline(servicesRender.container);
