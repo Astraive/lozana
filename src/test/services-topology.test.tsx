@@ -148,14 +148,88 @@ describe("ServicesPage and ServiceTopologyGraph", () => {
     renderServices("/services");
 
     expect(screen.getByText("Choose a topology root")).toBeTruthy();
-    fireEvent.click(screen.getByRole("combobox", { name: "Root service" }));
-    const input = screen.getByLabelText("Filter or enter root service");
-    fireEvent.change(input, { target: { value: "custom-billing" } });
-    fireEvent.keyDown(input, { key: "Enter" });
+    const combobox = screen.getByRole("combobox", { name: "Root service" }) as HTMLInputElement;
+    combobox.focus();
+    fireEvent.click(combobox);
+    expect(document.activeElement).toBe(combobox);
+    expect(combobox.getAttribute("aria-expanded")).toBe("true");
+    const emptyStatus = screen.getByText(/No services discovered/i);
+    expect(emptyStatus.getAttribute("role")).toBe("status");
+    expect(emptyStatus.getAttribute("aria-live")).toBe("polite");
+
+    fireEvent.change(combobox, { target: { value: "custom-billing" } });
+    const manualOptionId = combobox.getAttribute("aria-activedescendant");
+    expect(manualOptionId).toBeTruthy();
+    expect(document.getElementById(manualOptionId!)?.getAttribute("role")).toBe("option");
+
+    fireEvent.keyDown(combobox, { key: "Enter" });
 
     await waitFor(() => {
       expect(screen.getByTestId("location-probe").textContent).toBe("/services?service=custom-billing");
     });
+    expect(document.activeElement).toBe(combobox);
+    expect(combobox.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("keeps focus on the root service combobox and wires listbox/active-option ARIA relationships", async () => {
+    renderServices("/services?service=checkout");
+
+    const combobox = screen.getByRole("combobox", { name: "Root service" }) as HTMLInputElement;
+    expect(combobox.getAttribute("aria-haspopup")).toBe("listbox");
+    expect(combobox.getAttribute("aria-autocomplete")).toBe("list");
+    expect(combobox.getAttribute("aria-expanded")).toBe("false");
+    expect(combobox.getAttribute("aria-activedescendant")).toBeNull();
+
+    const listboxId = combobox.getAttribute("aria-controls");
+    expect(listboxId).toBeTruthy();
+
+    // Open via keyboard (ArrowDown) while focused on the combobox
+    combobox.focus();
+    fireEvent.keyDown(combobox, { key: "ArrowDown" });
+
+    expect(document.activeElement).toBe(combobox);
+    expect(combobox.getAttribute("aria-expanded")).toBe("true");
+
+    const listbox = screen.getByRole("listbox", { name: "Available services" });
+    expect(listbox.id).toBe(listboxId);
+
+    const options = within(listbox).getAllByRole("option");
+    expect(options.length).toBeGreaterThanOrEqual(3);
+    expect(options[0].getAttribute("aria-selected")).toBe("true");
+    expect(combobox.getAttribute("aria-activedescendant")).toBe(options[0].id);
+
+    // ArrowDown advances active-option relationship without moving DOM focus
+    fireEvent.keyDown(combobox, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(combobox);
+    expect(combobox.getAttribute("aria-activedescendant")).toBe(options[1].id);
+    expect(options[1].getAttribute("data-active")).toBe("true");
+
+    // ArrowUp moves back to the previous option
+    fireEvent.keyDown(combobox, { key: "ArrowUp" });
+    expect(document.activeElement).toBe(combobox);
+    expect(combobox.getAttribute("aria-activedescendant")).toBe(options[0].id);
+
+    // Escape closes the listbox while keeping focus on the combobox
+    fireEvent.keyDown(combobox, { key: "Escape" });
+    expect(document.activeElement).toBe(combobox);
+    expect(combobox.getAttribute("aria-expanded")).toBe("false");
+    expect(combobox.getAttribute("aria-activedescendant")).toBeNull();
+
+    // Typing directly filters options and Enter commits the active option
+    fireEvent.change(combobox, { target: { value: "pay" } });
+    expect(document.activeElement).toBe(combobox);
+    expect(combobox.getAttribute("aria-expanded")).toBe("true");
+
+    const activeAfterFilter = combobox.getAttribute("aria-activedescendant");
+    expect(activeAfterFilter).toBeTruthy();
+    expect(document.getElementById(activeAfterFilter!)?.textContent).toContain("payments");
+
+    fireEvent.keyDown(combobox, { key: "Enter" });
+    await waitFor(() => {
+      expect(screen.getByTestId("location-probe").textContent).toBe("/services?service=payments");
+    });
+    expect(document.activeElement).toBe(combobox);
+    expect(combobox.getAttribute("aria-expanded")).toBe("false");
   });
 
   it("highlights matching nodes and dims non-matching nodes in topology mode and filters cards in grid mode", () => {

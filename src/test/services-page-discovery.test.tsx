@@ -111,10 +111,10 @@ describe("ServicesPage discovered services picker", () => {
     );
 
     expect(screen.getByText("Service discovery unavailable")).toBeTruthy();
-    fireEvent.click(screen.getByRole("combobox", { name: "Root service" }));
-    const input = screen.getByLabelText("Filter or enter root service");
-    fireEvent.change(input, { target: { value: "custom-svc" } });
-    fireEvent.keyDown(input, { key: "Enter" });
+    const combobox = screen.getByRole("combobox", { name: "Root service" });
+    fireEvent.click(combobox);
+    fireEvent.change(combobox, { target: { value: "custom-svc" } });
+    fireEvent.keyDown(combobox, { key: "Enter" });
 
     await waitFor(() => {
       expect(useServiceGraphMock).toHaveBeenLastCalledWith("custom-svc", 2);

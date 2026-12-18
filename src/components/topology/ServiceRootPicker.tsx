@@ -1,5 +1,13 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { Check, ChevronDown, Plus, Search, Server } from "lucide-react";
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type FocusEvent,
+  type KeyboardEvent,
+} from "react";
+import { Check, ChevronDown, Plus, Server } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { getArrowKeyIndex } from "@/lib/ui-utils";
 
@@ -27,12 +35,16 @@ export function ServiceRootPicker({
   isLoading = false,
   onSelect,
 }: ServiceRootPickerProps) {
+  const baseId = useId();
+  const inputId = `${baseId}-input`;
+  const listboxId = `${baseId}-listbox`;
+
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
+  const optionRefs = useRef<Array<HTMLDivElement | null>>([]);
 
   const trimmedQuery = query.trim();
 
@@ -54,15 +66,24 @@ export function ServiceRootPicker({
   const clampedActiveIndex =
     totalOptions === 0 ? -1 : Math.min(Math.max(activeIndex, 0), totalOptions - 1);
 
+  const getOptionId = (index: number): string | undefined => {
+    if (index < 0 || index >= totalOptions) return undefined;
+    if (index < filteredServices.length) {
+      return `${baseId}-option-${index}`;
+    }
+    return `${baseId}-option-manual`;
+  };
+
+  const activeOptionId = open ? getOptionId(clampedActiveIndex) : undefined;
+
   useEffect(() => {
     if (!open) return;
-    requestAnimationFrame(() => {
-      inputRef.current?.focus();
-    });
 
     function handleClickOutside(event: MouseEvent) {
       if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
         setOpen(false);
+        setQuery("");
+        setActiveIndex(0);
       }
     }
 
@@ -70,26 +91,69 @@ export function ServiceRootPicker({
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, [open]);
 
+  useEffect(() => {
+    if (!open || clampedActiveIndex < 0) return;
+    optionRefs.current[clampedActiveIndex]?.scrollIntoView?.({ block: "nearest" });
+  }, [open, clampedActiveIndex]);
+
+  const openListbox = (preferredIndex?: number) => {
+    setQuery("");
+    if (typeof preferredIndex === "number") {
+      setActiveIndex(preferredIndex);
+    } else {
+      const selectedIdx = services.findIndex((svc) => svc.name === value);
+      setActiveIndex(selectedIdx >= 0 ? selectedIdx : 0);
+    }
+    setOpen(true);
+  };
+
+  const closeListbox = (selectIfFocused = false) => {
+    setOpen(false);
+    setQuery("");
+    setActiveIndex(0);
+    if (selectIfFocused) {
+      requestAnimationFrame(() => {
+        if (document.activeElement === inputRef.current) {
+          inputRef.current?.select();
+        }
+      });
+    }
+  };
+
   const commitSelection = (serviceName: string) => {
     const cleaned = serviceName.trim();
     if (!cleaned) return;
     onSelect(cleaned);
-    setOpen(false);
-    setQuery("");
-    setActiveIndex(0);
-    triggerRef.current?.focus();
+    inputRef.current?.focus();
+    closeListbox(true);
+  };
+
+  const handleContainerBlur = (event: FocusEvent<HTMLDivElement>) => {
+    const nextFocused = event.relatedTarget as Node | null;
+    if (nextFocused && containerRef.current?.contains(nextFocused)) {
+      return;
+    }
+    closeListbox();
   };
 
   const handleInputKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "Escape") {
-      event.preventDefault();
-      setOpen(false);
-      triggerRef.current?.focus();
+      if (open) {
+        event.preventDefault();
+        closeListbox(true);
+      }
       return;
     }
 
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
+      if (!open) {
+        const selectedIdx = services.findIndex((svc) => svc.name === value);
+        const fallbackIdx =
+          event.key === "ArrowUp" ? Math.max(services.length - 1, 0) : 0;
+        openListbox(selectedIdx >= 0 ? selectedIdx : fallbackIdx);
+        return;
+      }
       if (totalOptions > 0) {
         setActiveIndex(getArrowKeyIndex(event.key, clampedActiveIndex, totalOptions));
       }
@@ -97,6 +161,7 @@ export function ServiceRootPicker({
     }
 
     if (event.key === "Enter") {
+      if (!open) return;
       event.preventDefault();
       if (clampedActiveIndex >= 0 && clampedActiveIndex < filteredServices.length) {
         commitSelection(filteredServices[clampedActiveIndex].name);
@@ -106,86 +171,134 @@ export function ServiceRootPicker({
     }
   };
 
+  const displayValue = open ? query : value;
+  const placeholderText = open
+    ? value || (isLoading ? "Discovering services…" : "Filter or type service name...")
+    : isLoading
+      ? "Discovering services…"
+      : "Select root service...";
+
   return (
-    <div ref={containerRef} className="relative inline-flex items-center gap-2">
-      <span className="text-xs text-muted-foreground font-medium whitespace-nowrap">
-        Root service
-      </span>
-      <button
-        ref={triggerRef}
-        type="button"
-        role="combobox"
-        aria-label="Root service"
-        aria-expanded={open}
-        aria-haspopup="listbox"
-        onClick={() => {
-          setOpen((prev) => {
-            const next = !prev;
-            if (next) {
-              setQuery("");
-              setActiveIndex(0);
-            }
-            return next;
-          });
-        }}
-        className={cn(
-          "flex items-center justify-between gap-4 bg-card border border-border hover:border-primary/50 rounded-md px-3 py-1.5 text-xs text-foreground min-w-[176px] h-8 transition-colors",
-          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
-          open && "border-primary/60 ring-1 ring-primary/40",
-        )}
+    <div
+      ref={containerRef}
+      onBlur={handleContainerBlur}
+      className="relative inline-flex items-center gap-2"
+    >
+      <label
+        htmlFor={inputId}
+        className="text-xs text-muted-foreground font-medium whitespace-nowrap"
       >
-        <span className={cn("font-mono truncate", !value && "text-muted-foreground")}>
-          {value || (isLoading ? "Discovering services…" : "Select root service...")}
-        </span>
-        <ChevronDown
+        Root service
+      </label>
+
+      <div className="relative flex items-center">
+        <input
+          ref={inputRef}
+          id={inputId}
+          type="text"
+          role="combobox"
+          aria-expanded={open}
+          aria-haspopup="listbox"
+          aria-autocomplete="list"
+          aria-controls={listboxId}
+          aria-activedescendant={activeOptionId}
+          autoComplete="off"
+          spellCheck={false}
+          value={displayValue}
+          placeholder={placeholderText}
+          onFocus={(event) => {
+            if (!open) {
+              event.currentTarget.select();
+            }
+          }}
+          onClick={() => {
+            if (!open) {
+              openListbox();
+            }
+          }}
+          onChange={(event) => {
+            if (!open) {
+              setOpen(true);
+            }
+            setQuery(event.target.value);
+            setActiveIndex(0);
+          }}
+          onKeyDown={handleInputKeyDown}
           className={cn(
-            "h-3.5 w-3.5 text-muted-foreground shrink-0 transition-transform",
-            open && "rotate-180",
+            "bg-card border border-border hover:border-primary/50 rounded-md pl-3 pr-8 py-1.5 text-xs font-mono text-foreground placeholder:text-muted-foreground min-w-[196px] h-8 transition-colors",
+            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+            open && "border-primary/60 ring-1 ring-primary/40",
           )}
         />
-      </button>
 
-      {open && (
-        <div
-          className="absolute left-0 top-full mt-1.5 z-50 w-72 rounded-lg border border-border bg-popover text-popover-foreground shadow-xl shadow-black/40 overflow-hidden"
-          style={{ marginLeft: "4.75rem" }}
+        <button
+          type="button"
+          tabIndex={-1}
+          aria-label="Toggle root service options"
+          aria-expanded={open}
+          aria-controls={listboxId}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => {
+            if (open) {
+              closeListbox();
+            } else {
+              openListbox();
+            }
+            inputRef.current?.focus();
+          }}
+          className="absolute right-1.5 inline-flex items-center justify-center h-6 w-6 rounded text-muted-foreground hover:text-foreground transition-colors"
         >
-          <div className="flex items-center gap-2 px-2.5 py-2 border-b border-border bg-background/60">
-            <Search className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-            <input
-              ref={inputRef}
-              type="text"
-              aria-label="Filter or enter root service"
-              value={query}
-              onChange={(event) => {
-                setQuery(event.target.value);
-                setActiveIndex(0);
-              }}
-              onKeyDown={handleInputKeyDown}
-              placeholder="Filter or type service name..."
-              className="w-full bg-transparent text-xs font-mono text-foreground placeholder:text-muted-foreground focus:outline-none"
-            />
-          </div>
+          <ChevronDown
+            aria-hidden="true"
+            className={cn(
+              "h-3.5 w-3.5 shrink-0 transition-transform",
+              open && "rotate-180",
+            )}
+          />
+        </button>
 
-          <div role="listbox" aria-label="Available services" className="max-h-60 overflow-y-auto p-1">
+        <div
+          hidden={!open}
+          className={cn(
+            "absolute left-0 top-full mt-1.5 z-50 w-72 rounded-lg border border-border bg-popover text-popover-foreground shadow-xl shadow-black/40 overflow-hidden",
+            !open && "hidden",
+          )}
+        >
+          <div
+            id={listboxId}
+            role="listbox"
+            aria-label="Available services"
+            className={cn(
+              "max-h-60 overflow-y-auto p-1",
+              filteredServices.length === 0 && !showManualOption && "hidden",
+            )}
+          >
             {filteredServices.map((svc, idx) => {
               const isSelected = svc.name === value;
               const isHighlighted = idx === clampedActiveIndex;
+              const optionId = `${baseId}-option-${idx}`;
               return (
-                <button
+                <div
                   key={svc.name}
-                  type="button"
+                  ref={(el) => {
+                    optionRefs.current[idx] = el;
+                  }}
+                  id={optionId}
                   role="option"
                   aria-selected={isSelected}
+                  data-active={isHighlighted ? "true" : "false"}
+                  onMouseDown={(event) => event.preventDefault()}
                   onMouseEnter={() => setActiveIndex(idx)}
                   onClick={() => commitSelection(svc.name)}
                   className={cn(
-                    "w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md text-xs text-left transition-colors",
-                    isHighlighted ? "bg-primary/15 text-foreground" : "text-foreground/90 hover:bg-primary/10",
+                    "w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md text-xs text-left cursor-pointer transition-colors",
+                    isHighlighted
+                      ? "bg-primary/15 text-foreground"
+                      : "text-foreground/90 hover:bg-primary/10",
                   )}
                 >
                   <span className="flex items-center gap-2 min-w-0">
-                    <Server className="h-3 w-3 text-muted-foreground shrink-0" />
+                    <Server aria-hidden="true" className="h-3 w-3 text-muted-foreground shrink-0" />
                     <span className="font-mono truncate">{svc.name}</span>
                   </span>
                   <span className="flex items-center gap-1.5 shrink-0">
@@ -194,43 +307,52 @@ export function ServiceRootPicker({
                         {formatEventCount(svc.eventCount)}
                       </span>
                     )}
-                    {isSelected && <Check className="h-3.5 w-3.5 text-primary" />}
+                    {isSelected && <Check aria-hidden="true" className="h-3.5 w-3.5 text-primary" />}
                   </span>
-                </button>
+                </div>
               );
             })}
 
             {showManualOption && (
-              <button
-                type="button"
+              <div
+                ref={(el) => {
+                  optionRefs.current[filteredServices.length] = el;
+                }}
+                id={`${baseId}-option-manual`}
                 role="option"
                 aria-selected={false}
+                data-active={clampedActiveIndex === filteredServices.length ? "true" : "false"}
+                onMouseDown={(event) => event.preventDefault()}
                 onMouseEnter={() => setActiveIndex(filteredServices.length)}
                 onClick={() => commitSelection(trimmedQuery)}
                 className={cn(
-                  "w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-xs text-left transition-colors",
+                  "w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-xs text-left cursor-pointer transition-colors",
                   clampedActiveIndex === filteredServices.length
                     ? "bg-primary/20 text-foreground"
                     : "text-primary hover:bg-primary/10",
                 )}
               >
-                <Plus className="h-3.5 w-3.5 shrink-0" />
+                <Plus aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
                 <span className="truncate">
                   Load service <span className="font-mono font-semibold">"{trimmedQuery}"</span>
                 </span>
-              </button>
-            )}
-
-            {filteredServices.length === 0 && !showManualOption && (
-              <div className="px-3 py-4 text-center text-xs text-muted-foreground">
-                {isLoading
-                  ? "Discovering services from Collector…"
-                  : "No services discovered. Type a service name and press Enter."}
               </div>
             )}
           </div>
+
+          {open && filteredServices.length === 0 && !showManualOption && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="px-3 py-4 text-center text-xs text-muted-foreground"
+            >
+              {isLoading
+                ? "Discovering services from Collector…"
+                : "No services discovered. Type a service name and press Enter."}
+            </div>
+          )}
         </div>
-      )}
+      </div>
     </div>
   );
 }

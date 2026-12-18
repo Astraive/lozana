@@ -489,10 +489,10 @@ test.describe(`Lozana live E2E suite (${MODE} mode)`, () => {
     await page.goto("/services");
     await expect(page).toHaveURL(/\/services/);
     await expect(page.getByRole("heading", { name: /Services & Topology Map/i })).toBeVisible();
-    await page.getByRole("combobox", { name: "Root service" }).click();
-    const rootServiceInput = page.getByLabel("Filter or enter root service");
-    await rootServiceInput.fill("checkout-api");
-    await rootServiceInput.press("Enter");
+    const rootServiceCombobox = page.getByRole("combobox", { name: "Root service" });
+    await rootServiceCombobox.click();
+    await rootServiceCombobox.fill("checkout-api");
+    await rootServiceCombobox.press("Enter");
     await expect(page).toHaveURL(/\/services\?.*service=checkout-api/);
     if (CORTEX_URL) {
       await expect(page.getByText("checkout-api").first()).toBeVisible();
