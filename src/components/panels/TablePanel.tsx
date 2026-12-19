@@ -60,13 +60,14 @@ function TablePanelContent({
   const [page, setPage] = useState(0);
 
   const visibleCols = useMemo(() => {
+    if (allColumns.length <= DEFAULT_TABLE_PANEL_COLUMNS) {
+      return allColumns;
+    }
     if (selectedColumns !== null) {
       const valid = selectedColumns.filter((col) => allColumns.includes(col));
       if (valid.length > 0) return valid;
     }
-    return allColumns.length > DEFAULT_TABLE_PANEL_COLUMNS
-      ? allColumns.slice(0, DEFAULT_TABLE_PANEL_COLUMNS)
-      : allColumns;
+    return allColumns.slice(0, DEFAULT_TABLE_PANEL_COLUMNS);
   }, [selectedColumns, allColumns]);
 
   const totalPages = Math.max(1, Math.ceil(rows.length / TABLE_PANEL_PAGE_SIZE));
@@ -78,7 +79,8 @@ function TablePanelContent({
 
   const toggleColumn = (col: string) => {
     setSelectedColumns((prev) => {
-      const base = prev ?? visibleCols;
+      const validPrev = prev ? prev.filter((c) => allColumns.includes(c)) : [];
+      const base = validPrev.length > 0 ? validPrev : visibleCols;
       if (base.includes(col)) {
         if (base.length <= 1) return base;
         return base.filter((c) => c !== col);

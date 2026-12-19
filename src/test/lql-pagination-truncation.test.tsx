@@ -231,6 +231,91 @@ describe("TablePanel pagination, column selector, and truncation badge", () => {
     expect(screen.getByText("row-75")).toBeTruthy();
     expect(screen.getByText("Page 2 of 2")).toBeTruthy();
   });
+
+  it("restores all columns when refreshing from 7 columns (only A selected) to 3 columns (A/B/C) while preserving larger-set overrides", async () => {
+    const responses = [
+      {
+        columns: ["A", "B", "C", "D", "E", "F", "G"],
+        rows: [{ A: "a-1", B: "b-1", C: "c-1", D: "d-1", E: "e-1", F: "f-1", G: "g-1" }],
+      },
+      {
+        columns: ["A", "B", "C", "D", "E", "F", "G", "H"],
+        rows: [{ A: "a-2", B: "b-2", C: "c-2", D: "d-2", E: "e-2", F: "f-2", G: "g-2", H: "h-2" }],
+      },
+      {
+        columns: ["A", "B", "C"],
+        rows: [{ A: "a-3", B: "b-3", C: "c-3" }],
+      },
+    ];
+    let responseIndex = 0;
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      const payload = responses[Math.min(responseIndex, responses.length - 1)]!;
+      return {
+        ok: true,
+        json: async () => ({
+          ...payload,
+          duration_ms: 8,
+          row_count: payload.rows.length,
+          has_more: false,
+          truncated: false,
+          limit_applied: 500,
+          next_cursor: "",
+        }),
+      } as Response;
+    });
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, retryDelay: 0 } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <TablePanel panel={panel} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("a-1")).toBeTruthy();
+    });
+
+    // Open column chooser for the 7-column result and uncheck B..F so only A remains selected
+    for (const col of ["B", "C", "D", "E", "F"]) {
+      fireEvent.click(screen.getByRole("button", { name: /Columns \(\d+ of 7\)/ }));
+      const menuItem = await screen.findByRole("menuitem", { name: col });
+      fireEvent.click(menuItem);
+    }
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /Columns \(1 of 7\)/ })).toBeTruthy();
+    });
+    expect(screen.getByText("a-1")).toBeTruthy();
+    expect(screen.queryByText("b-1")).toBeNull();
+    expect(screen.queryByText("c-1")).toBeNull();
+
+    // Refresh in the same mounted panel to an 8-column result: manual override (only A) is preserved
+    responseIndex = 1;
+    await client.refetchQueries();
+    await waitFor(() => {
+      expect(screen.getByText("a-2")).toBeTruthy();
+    });
+    expect(screen.getByRole("button", { name: /Columns \(1 of 8\)/ })).toBeTruthy();
+    expect(screen.queryByText("b-2")).toBeNull();
+    expect(screen.queryByText("c-2")).toBeNull();
+
+    // Refresh in the same mounted panel to a 3-column result (A/B/C): B and C are restored and visible
+    responseIndex = 2;
+    await client.refetchQueries();
+    await waitFor(() => {
+      expect(screen.getByText("a-3")).toBeTruthy();
+    });
+    expect(screen.getByRole("columnheader", { name: "A" })).toBeTruthy();
+    expect(screen.getByRole("columnheader", { name: "B" })).toBeTruthy();
+    expect(screen.getByRole("columnheader", { name: "C" })).toBeTruthy();
+    expect(screen.getByText("b-3")).toBeTruthy();
+    expect(screen.getByText("c-3")).toBeTruthy();
+  });
 });
 
 describe("ExploreWorkspace cursor pagination and truncation banner", () => {
