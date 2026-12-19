@@ -5,6 +5,7 @@ import { useAppStore } from "@/stores/app.store";
 import { interpolateDashboardQuery, useDashboardStore } from "@/stores/dashboard.store";
 import { applyTimeRangeToLql } from "@/lib/lql/query-contract";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
 import { IconButton } from "@/components/ui/icon-button";
 import { LiveStatus } from "@/components/ui/live-status";
 import { AsyncStateCard } from "@/components/ui/async-state-card";
@@ -250,6 +251,15 @@ export function PanelWrapper({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            {(queryResult.data?.has_more || queryResult.data?.truncated) && (
+              <Badge
+                variant="warning"
+                className="text-[10px] px-1.5 py-0 mr-1 shrink-0"
+                title={`Showing first ${(queryResult.data.rows?.length ?? 0).toLocaleString()} rows. More matching rows exist on the server.`}
+              >
+                Truncated
+              </Badge>
+            )}
             {durationMs !== undefined && (
               <span className="text-[10px] font-mono text-muted-foreground/80 flex items-center gap-0.5 mr-0.5">
                 <Zap className="h-2.5 w-2.5 text-status-warning" aria-hidden="true" />

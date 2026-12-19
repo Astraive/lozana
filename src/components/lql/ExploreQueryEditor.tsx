@@ -39,6 +39,8 @@ interface ExploreQueryEditorProps {
   status?: ExploreResultStatus;
   durationMs?: number;
   rowCount: number;
+  isTruncated?: boolean;
+  isIncomplete?: boolean;
   debounceMs?: number;
 }
 
@@ -63,6 +65,8 @@ export const ExploreQueryEditor = memo(
       status,
       durationMs,
       rowCount,
+      isTruncated,
+      isIncomplete,
       debounceMs = DEFAULT_DEBOUNCE_MS,
     },
     ref,
@@ -310,7 +314,20 @@ export const ExploreQueryEditor = memo(
                           <span>{durationMs}ms</span>
                         </div>
                       )}
-                      <span className="font-mono">{rowCount} rows</span>
+                      <span className="font-mono tabular-nums">{rowCount.toLocaleString()} rows</span>
+                      {(isTruncated || isIncomplete) && (
+                        <span
+                          title={
+                            isTruncated
+                              ? "More matching events exist on the server."
+                              : "Offset-paginated across multiple requests; events arriving between pages may be missing, shifted, or duplicated."
+                          }
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-status-warning-surface border border-status-warning-border text-status-warning text-[10px] font-medium"
+                        >
+                          <AlertTriangle aria-hidden="true" className="h-2.5 w-2.5" />
+                          {isTruncated ? "Truncated" : "Incomplete"}
+                        </span>
+                      )}
                     </>
                   )}
                 </LiveStatus>

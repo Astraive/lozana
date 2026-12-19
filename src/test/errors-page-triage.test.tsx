@@ -68,7 +68,7 @@ describe("ErrorsPage triage hardening", () => {
 
     const { rerender } = render(<ErrorsPage />);
     expect(screen.getByLabelText("Loading total error events")).toBeTruthy();
-    expect(screen.getByLabelText("Loading distinct error signatures")).toBeTruthy();
+    expect(screen.getByLabelText("Loading distinct error types")).toBeTruthy();
     expect(screen.getByLabelText("Loading failing services")).toBeTruthy();
     expect(screen.getByText("Error Groups (\u2014)")).toBeTruthy();
 

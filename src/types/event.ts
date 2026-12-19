@@ -208,6 +208,12 @@ export interface QueryResult {
   rows: Record<string, unknown>[];
   sql?: string;
   duration_ms?: number;
+  row_count?: number;
+  has_more?: boolean;
+  truncated?: boolean;
+  limit_applied?: number;
+  total_count?: number;
+  next_cursor?: string;
 }
 
 export interface CollectorHealth {

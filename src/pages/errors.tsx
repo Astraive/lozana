@@ -13,9 +13,10 @@ import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { StatusBanner } from "@/components/ui/status-banner";
-import { Bug, Search } from "lucide-react";
+import { AlertTriangle, Bug, Search } from "lucide-react";
 import { buildErrorExploreQuery } from "@/lib/lql/explore-query";
 import {
+  countLoadedErrorKpiValues,
   formatErrorTimestamp,
   normalizeErrorGroups,
   normalizeErrorOccurrence,
@@ -66,7 +67,11 @@ export default function ErrorsPage() {
   });
 
   const rows = errorGroupsQuery.data?.rows ?? EMPTY_ROWS;
+  const hasMore = Boolean(errorGroupsQuery.data?.has_more || errorGroupsQuery.data?.truncated);
   const metricsUnavailable = errorGroupsQuery.isLoading || errorGroupsQuery.isError;
+  const kpiSummary = errorGroupsQuery.kpiSummary;
+  const kpiLoading = !kpiSummary && errorGroupsQuery.isLoading;
+  const kpiUnavailable = !kpiSummary && errorGroupsQuery.isError;
 
   const errorGroups = useMemo(
     () => normalizeErrorGroups(rows, sortBy),
@@ -109,10 +114,18 @@ export default function ErrorsPage() {
     [errorGroups],
   );
 
-  const failingServicesCount = useMemo(
-    () => new Set(errorGroups.map((g) => g.service)).size,
-    [errorGroups],
+  const distinctErrorTypesCount = useMemo(
+    () => countLoadedErrorKpiValues(rows, "error.type"),
+    [rows],
   );
+
+  const failingServicesCount = useMemo(
+    () => countLoadedErrorKpiValues(rows, "service"),
+    [rows],
+  );
+
+  const formatKpi = (serverCount: number | undefined, loaded: number) =>
+    serverCount !== undefined ? serverCount.toLocaleString() : `${loaded.toLocaleString()}${hasMore ? "+" : ""}`;
 
   const serviceOptions = useMemo(() => {
     const set = new Set<string>(servicesQuery.data ?? EMPTY_OPTIONS);
@@ -291,24 +304,24 @@ export default function ErrorsPage() {
         </Select>
       </section>
 
-      {/* Summary KPI Cards */}
+      {/* Summary KPI Cards (server-aggregated totals via LQL summarize) */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <Card className="bg-card border-border">
           <CardContent className="p-4 space-y-1">
             <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
               Total Error Events
             </span>
-            {errorGroupsQuery.isLoading ? (
+            {kpiLoading ? (
               <div
                 role="status"
                 aria-label="Loading total error events"
                 className="h-8 w-16 animate-pulse rounded bg-muted"
               />
-            ) : errorGroupsQuery.isError ? (
+            ) : kpiUnavailable ? (
               <div className="text-2xl font-bold font-mono text-muted-foreground">--</div>
             ) : (
               <div className="text-2xl font-bold font-mono text-status-error tabular-nums">
-                {totalErrorEvents.toLocaleString()}
+                {formatKpi(kpiSummary?.totalErrors, totalErrorEvents)}
               </div>
             )}
           </CardContent>
@@ -317,19 +330,19 @@ export default function ErrorsPage() {
         <Card className="bg-card border-border">
           <CardContent className="p-4 space-y-1">
             <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-              Distinct Error Signatures
+              Distinct Error Types
             </span>
-            {errorGroupsQuery.isLoading ? (
+            {kpiLoading ? (
               <div
                 role="status"
-                aria-label="Loading distinct error signatures"
+                aria-label="Loading distinct error types"
                 className="h-8 w-16 animate-pulse rounded bg-muted"
               />
-            ) : errorGroupsQuery.isError ? (
+            ) : kpiUnavailable ? (
               <div className="text-2xl font-bold font-mono text-muted-foreground">--</div>
             ) : (
               <div className="text-2xl font-bold font-mono text-status-accent tabular-nums">
-                {errorGroups.length.toLocaleString()}
+                {formatKpi(kpiSummary?.distinctErrorTypes, distinctErrorTypesCount)}
               </div>
             )}
           </CardContent>
@@ -340,22 +353,30 @@ export default function ErrorsPage() {
             <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
               Failing Services
             </span>
-            {errorGroupsQuery.isLoading ? (
+            {kpiLoading ? (
               <div
                 role="status"
                 aria-label="Loading failing services"
                 className="h-8 w-16 animate-pulse rounded bg-muted"
               />
-            ) : errorGroupsQuery.isError ? (
+            ) : kpiUnavailable ? (
               <div className="text-2xl font-bold font-mono text-muted-foreground">--</div>
             ) : (
               <div className="text-2xl font-bold font-mono text-status-warning tabular-nums">
-                {failingServicesCount.toLocaleString()}
+                {formatKpi(kpiSummary?.failingServices, failingServicesCount)}
               </div>
             )}
           </CardContent>
         </Card>
       </div>
+
+      {kpiSummary ? (
+        <p className="text-xs text-muted-foreground">
+          Server counts; distinct counts may be approximate.
+        </p>
+      ) : errorGroupsQuery.data && !metricsUnavailable ? (
+        <p className="text-xs text-muted-foreground">KPI totals based on loaded error groups.</p>
+      ) : null}
 
       {/* Master-Detail Workspace */}
       <div
@@ -367,10 +388,21 @@ export default function ErrorsPage() {
       >
         {/* Left Pane: Error Groups List */}
         <section aria-label="Error groups" className="space-y-2.5 min-w-0">
-          <div className="flex items-center justify-between">
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-              Error Groups ({formatHealthMetric(metricsUnavailable ? null : filteredGroups.length)})
-            </h2>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                Error Groups ({formatHealthMetric(metricsUnavailable ? null : filteredGroups.length)})
+              </h2>
+              {hasMore && (
+                <Badge
+                  variant="warning"
+                  className="text-[10px] px-1.5 py-0 gap-1"
+                >
+                  <AlertTriangle className="h-2.5 w-2.5" />
+                  Partial sample
+                </Badge>
+              )}
+            </div>
             {!metricsUnavailable && filteredGroups.length !== errorGroups.length && (
               <span className="text-[11px] text-muted-foreground">
                 Showing {filteredGroups.length} of {errorGroups.length}
@@ -443,7 +475,6 @@ export default function ErrorsPage() {
                     <div className="mt-2 text-sm font-mono font-bold text-foreground truncate">
                       {group.error_type}
                     </div>
-
                     <p className="mt-0.5 text-xs text-muted-foreground truncate">
                       {group.message_pattern}
                     </p>
