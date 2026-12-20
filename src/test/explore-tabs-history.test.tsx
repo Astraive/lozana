@@ -268,7 +268,7 @@ describe("Explore multi-tab runtime state, tab controls, and Query History", () 
         {},
         1000,
         "analytics-pg",
-        expect.any(AbortSignal)
+        { cursor: undefined, pageSize: 1000, signal: expect.any(AbortSignal) }
       );
     });
     expect(useQueryStore.getState().tabs[0].connection).toBe("analytics-pg");

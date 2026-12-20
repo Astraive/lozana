@@ -129,6 +129,9 @@ describe("ExploreWorkspace stage-aware rewriter & docked inspector", () => {
       columns: ["timestamp", "service", "level", "event", "duration_ms", "status_code", "route"],
       rows: sampleRows,
       duration_ms: 42,
+      has_more: false,
+      truncated: false,
+      limit_applied: 1000,
     });
   });
 
@@ -154,7 +157,7 @@ describe("ExploreWorkspace stage-aware rewriter & docked inspector", () => {
         {},
         1000,
         undefined,
-        expect.any(AbortSignal),
+        { cursor: undefined, pageSize: 1000, signal: expect.any(AbortSignal) },
       );
     });
 
@@ -169,7 +172,7 @@ describe("ExploreWorkspace stage-aware rewriter & docked inspector", () => {
         {},
         1000,
         undefined,
-        expect.any(AbortSignal),
+        { cursor: undefined, pageSize: 1000, signal: expect.any(AbortSignal) },
       );
     });
   });

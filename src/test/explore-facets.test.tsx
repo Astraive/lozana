@@ -109,7 +109,7 @@ describe("ExplorePage instant facet execution", () => {
       {},
       1000,
       undefined,
-      expect.any(AbortSignal),
+      { cursor: undefined, pageSize: 1000, signal: expect.any(AbortSignal) },
     );
 
     // Active filter chip should be visible
@@ -126,7 +126,7 @@ describe("ExplorePage instant facet execution", () => {
       {},
       1000,
       undefined,
-      expect.any(AbortSignal),
+      { cursor: undefined, pageSize: 1000, signal: expect.any(AbortSignal) },
     );
   });
 
@@ -167,7 +167,7 @@ describe("ExplorePage instant facet execution", () => {
       {},
       1000,
       undefined,
-      expect.any(AbortSignal),
+      { cursor: undefined, pageSize: 1000, signal: expect.any(AbortSignal) },
     );
 
     // Toast should offer an Undo action that restores the previous query
@@ -185,7 +185,7 @@ describe("ExplorePage instant facet execution", () => {
       {},
       1000,
       undefined,
-      expect.any(AbortSignal),
+      { cursor: undefined, pageSize: 1000, signal: expect.any(AbortSignal) },
     );
   });
 

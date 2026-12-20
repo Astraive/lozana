@@ -5,6 +5,7 @@ import { useAppStore } from "@/stores/app.store";
 import { interpolateDashboardQuery, useDashboardStore } from "@/stores/dashboard.store";
 import { applyTimeRangeToLql } from "@/lib/lql/query-contract";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
 import { IconButton } from "@/components/ui/icon-button";
 import { LiveStatus } from "@/components/ui/live-status";
 import { AsyncStateCard } from "@/components/ui/async-state-card";
@@ -32,6 +33,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import type { Panel } from "@/types/dashboard";
 import type { QueryResult } from "@/types/event";
+import { getQueryResultCompleteness } from "@/lib/events/pagination";
 import { isPanelQueryEnabled } from "./panel-query-enabled";
 import { usePanelLayout } from "./PanelLayoutContext";
 import {
@@ -147,6 +149,10 @@ export function PanelWrapper({
 
   const durationMs = queryResult.data?.duration_ms;
   const hasError = Boolean(queryResult.error);
+  const hasData = Boolean(queryResult.data) && !hasError;
+  const completeness = hasData ? getQueryResultCompleteness(queryResult.data) : undefined;
+  const isTruncated = completeness === "truncated";
+  const isCompletenessUnknown = completeness === "unknown";
 
   const [statusMessage, setStatusMessage] = useState<string>(() => {
     if (hasError) return "";
@@ -250,6 +256,28 @@ export function PanelWrapper({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            {isTruncated && (
+              <Badge
+                variant="warning"
+                className="text-[10px] px-1.5 py-0 mr-1 shrink-0"
+                title={`Showing first ${(queryResult.data?.rows?.length ?? 0).toLocaleString()} rows. More matching rows exist on the server.`}
+              >
+                Truncated
+              </Badge>
+            )}
+            {isCompletenessUnknown && (
+              <Badge
+                variant="warning"
+                className="text-[10px] px-1.5 py-0 mr-1 shrink-0"
+                title={
+                  (queryResult.data?.rows?.length ?? 0) > 0
+                    ? `Collector did not return truncation metadata for these ${(queryResult.data?.rows?.length ?? 0).toLocaleString()} rows; results may be incomplete or capped at the server limit.`
+                    : "Collector did not return truncation metadata for this empty response; matching rows may still exist on the server."
+                }
+              >
+                Completeness unknown
+              </Badge>
+            )}
             {durationMs !== undefined && (
               <span className="text-[10px] font-mono text-muted-foreground/80 flex items-center gap-0.5 mr-0.5">
                 <Zap className="h-2.5 w-2.5 text-status-warning" aria-hidden="true" />

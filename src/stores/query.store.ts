@@ -1,14 +1,15 @@
 import { create } from "zustand";
 import { createJSONStorage, persist, type StateStorage } from "zustand/middleware";
-import { isAbortError } from "@/lib/api/errors";
-import { LqlQueryError, queryLqlEvents } from "@/lib/api/events";
+import { isAbortError, LqlQueryError } from "@/lib/api/errors";
+import { queryLqlEvents } from "@/lib/api/events";
+import { mergePaginatedQueryRows } from "@/lib/events/pagination";
 import { shouldRetryQuery } from "@/lib/query-client";
 import { toggleDiffSelection } from "@/lib/explore-state";
 import { applyTimeRangeToLql, isLqlIdentifier } from "@/lib/lql/query-contract";
 import { errorMessage, isLatestRequest } from "@/lib/page-logic";
 import type { TimeRange } from "@/lib/time-range";
 import { useAppStore } from "@/stores/app.store";
-import type { LozaEvent } from "@/types/event";
+import type { LozaEvent, QueryResult } from "@/types/event";
 
 export type QueryViewMode = "table" | "timeseries" | "bar" | "pie" | "json";
 
@@ -181,11 +182,17 @@ export interface TabRequestIdentity {
 export interface QueryTabRuntime {
   submittedQuery: string | null;
   submittedConnection: string;
+  submittedTimeRange?: TimeRange;
   isLoading: boolean;
+  isFetchingNextPage: boolean;
   columns: string[];
   rows: Record<string, unknown>[];
+  pages: QueryResult[];
+  nextCursor?: string;
+  limitApplied: number;
   durationMs?: number;
   error: unknown | null;
+  nextPageError: unknown | null;
   selectedEvent: LozaEvent | Record<string, unknown> | null;
   diffEvents: (LozaEvent | Record<string, unknown>)[];
   requestScopeRevision: number;
@@ -196,11 +203,17 @@ export interface QueryTabRuntime {
 export const EMPTY_TAB_RUNTIME: QueryTabRuntime = {
   submittedQuery: null,
   submittedConnection: "",
+  submittedTimeRange: undefined,
   isLoading: false,
+  isFetchingNextPage: false,
   columns: [],
   rows: [],
+  pages: [],
+  nextCursor: undefined,
+  limitApplied: MAX_TAB_RESULT_ROWS,
   durationMs: undefined,
   error: null,
+  nextPageError: null,
   selectedEvent: null,
   diffEvents: [],
   requestScopeRevision: 0,
@@ -395,6 +408,7 @@ interface QueryStoreState {
     connection?: string,
     timeRange?: TimeRange
   ) => Promise<void>;
+  fetchNextTabPage: (tabId: string) => Promise<void>;
   cancelTabQuery: (tabId: string) => void;
   setTabSelectedEvent: (tabId: string, event: LozaEvent | Record<string, unknown> | null) => void;
   toggleTabDiffEvent: (tabId: string, event: LozaEvent | Record<string, unknown>) => void;
@@ -647,8 +661,11 @@ export const useQueryStore = create<QueryStoreState>()(
               ...getTabRuntime(s.tabRuntimes, tabId),
               submittedQuery: trimmedQuery,
               submittedConnection: normalizedConnection,
+              submittedTimeRange: timeRange,
               isLoading: true,
+              isFetchingNextPage: false,
               error: null,
+              nextPageError: null,
               requestScopeRevision,
               requestGeneration,
               requestSeq,
@@ -669,7 +686,11 @@ export const useQueryStore = create<QueryStoreState>()(
                 scopedExecution.parameters,
                 MAX_TAB_RESULT_ROWS,
                 normalizedConnection || undefined,
-                controller.signal
+                {
+                  cursor: undefined,
+                  pageSize: MAX_TAB_RESULT_ROWS,
+                  signal: controller.signal,
+                }
               );
               break;
             } catch (attemptErr) {
@@ -698,6 +719,16 @@ export const useQueryStore = create<QueryStoreState>()(
 
           const cappedRows = (result.rows ?? []).slice(0, MAX_TAB_RESULT_ROWS);
           const columns = result.columns ?? [];
+          const page: QueryResult = {
+            ...result,
+            columns,
+            rows: cappedRows,
+          };
+          const nextCursor = page.has_more && page.next_cursor ? page.next_cursor : undefined;
+          const limitApplied =
+            typeof page.limit_applied === "number" && page.limit_applied > 0
+              ? page.limit_applied
+              : MAX_TAB_RESULT_ROWS;
 
           set((s) => ({
             tabRuntimes: {
@@ -706,11 +737,17 @@ export const useQueryStore = create<QueryStoreState>()(
                 ...getTabRuntime(s.tabRuntimes, tabId),
                 submittedQuery: trimmedQuery,
                 submittedConnection: normalizedConnection,
+                submittedTimeRange: timeRange,
                 isLoading: false,
+                isFetchingNextPage: false,
                 columns,
                 rows: cappedRows,
+                pages: [page],
+                nextCursor,
+                limitApplied,
                 durationMs,
                 error: null,
+                nextPageError: null,
                 selectedEvent: null,
                 diffEvents: [],
                 requestScopeRevision,
@@ -743,6 +780,7 @@ export const useQueryStore = create<QueryStoreState>()(
                   submittedQuery: prevSubmittedQuery,
                   submittedConnection: prevSubmittedConnection,
                   isLoading: false,
+                  isFetchingNextPage: false,
                   error: prevError,
                 },
               },
@@ -757,11 +795,17 @@ export const useQueryStore = create<QueryStoreState>()(
                 ...getTabRuntime(s.tabRuntimes, tabId),
                 submittedQuery: trimmedQuery,
                 submittedConnection: normalizedConnection,
+                submittedTimeRange: timeRange,
                 isLoading: false,
+                isFetchingNextPage: false,
                 columns: [],
                 rows: [],
+                pages: [],
+                nextCursor: undefined,
+                limitApplied: MAX_TAB_RESULT_ROWS,
                 durationMs: elapsedMs,
                 error: err,
+                nextPageError: null,
                 selectedEvent: null,
                 diffEvents: [],
                 requestScopeRevision,
@@ -785,17 +829,204 @@ export const useQueryStore = create<QueryStoreState>()(
         }
       },
 
+      fetchNextTabPage: async (tabId) => {
+        const stateBeforeStart = get();
+        if (!stateBeforeStart.tabs.some((t) => t.id === tabId)) return;
+        const prevRuntime = getTabRuntime(stateBeforeStart.tabRuntimes, tabId);
+        const submittedQuery = prevRuntime.submittedQuery;
+        const cursor = prevRuntime.nextCursor;
+        if (
+          !submittedQuery ||
+          !cursor ||
+          prevRuntime.isLoading ||
+          prevRuntime.isFetchingNextPage
+        ) {
+          return;
+        }
+
+        abortTabRequest(tabId);
+        const controller = new AbortController();
+        tabAbortControllers.set(tabId, controller);
+
+        const requestScopeRevision = useAppStore.getState().queryScopeRevision;
+        const requestGeneration = stateBeforeStart.tabGenerations[tabId] ?? 0;
+        const requestSeq =
+          prevRuntime.requestScopeRevision === requestScopeRevision &&
+          prevRuntime.requestGeneration === requestGeneration
+            ? prevRuntime.requestSeq + 1
+            : 1;
+        const requestIdentity: TabRequestIdentity = {
+          scopeRevision: requestScopeRevision,
+          generation: requestGeneration,
+          seq: requestSeq,
+        };
+        const isCurrentTabRequest = (state: QueryStoreState): boolean => {
+          if (useAppStore.getState().queryScopeRevision !== requestIdentity.scopeRevision) {
+            return false;
+          }
+          if (!state.tabs.some((t) => t.id === tabId)) return false;
+          const currentGeneration = state.tabGenerations[tabId] ?? 0;
+          if (currentGeneration !== requestIdentity.generation) return false;
+          const currentRuntime = getTabRuntime(state.tabRuntimes, tabId);
+          return isLatestTabRequest(requestIdentity, {
+            scopeRevision: currentRuntime.requestScopeRevision,
+            generation: currentRuntime.requestGeneration,
+            seq: currentRuntime.requestSeq,
+          });
+        };
+
+        const scopedExecution = prevRuntime.submittedTimeRange
+          ? applyTimeRangeToLql(submittedQuery, prevRuntime.submittedTimeRange)
+          : { query: submittedQuery, parameters: {} };
+        const pageSize = prevRuntime.limitApplied || MAX_TAB_RESULT_ROWS;
+
+        set((s) => ({
+          tabRuntimes: {
+            ...s.tabRuntimes,
+            [tabId]: {
+              ...getTabRuntime(s.tabRuntimes, tabId),
+              isFetchingNextPage: true,
+              nextPageError: null,
+              requestScopeRevision,
+              requestGeneration,
+              requestSeq,
+            },
+          },
+        }));
+
+        const startedAt = performance.now();
+
+        try {
+          let failureCount = 0;
+          let result: Awaited<ReturnType<typeof queryLqlEvents>>;
+
+          while (true) {
+            try {
+              result = await queryLqlEvents(
+                scopedExecution.query,
+                scopedExecution.parameters,
+                MAX_TAB_RESULT_ROWS,
+                prevRuntime.submittedConnection || undefined,
+                {
+                  cursor,
+                  pageSize,
+                  signal: controller.signal,
+                }
+              );
+              break;
+            } catch (attemptErr) {
+              if (
+                controller.signal.aborted ||
+                isAbortError(attemptErr) ||
+                !isCurrentTabRequest(get()) ||
+                !shouldRetryQuery(failureCount, attemptErr)
+              ) {
+                throw attemptErr;
+              }
+              const delayMs = getQueryRetryDelayMs(failureCount);
+              failureCount += 1;
+              await waitForRetryDelay(delayMs, controller.signal);
+              if (!isCurrentTabRequest(get())) return;
+            }
+          }
+
+          const elapsedMs = Math.max(1, Math.round(performance.now() - startedAt));
+          const durationMs =
+            typeof result.duration_ms === "number" && result.duration_ms > 0
+              ? Math.round(result.duration_ms)
+              : elapsedMs;
+
+          if (!isCurrentTabRequest(get())) return;
+
+          const cappedRows = (result.rows ?? []).slice(0, MAX_TAB_RESULT_ROWS);
+          const pageColumns = result.columns ?? [];
+          const nextPage: QueryResult = {
+            ...result,
+            columns: pageColumns,
+            rows: cappedRows,
+          };
+
+          const latestRuntime = getTabRuntime(get().tabRuntimes, tabId);
+          const nextPages = [...latestRuntime.pages, nextPage];
+          const merged = mergePaginatedQueryRows(nextPages);
+          const colSet = new Set<string>(latestRuntime.columns);
+          for (const col of pageColumns) {
+            colSet.add(col);
+          }
+          const nextCursor = nextPage.has_more && nextPage.next_cursor ? nextPage.next_cursor : undefined;
+          const limitApplied =
+            typeof nextPage.limit_applied === "number" && nextPage.limit_applied > 0
+              ? nextPage.limit_applied
+              : latestRuntime.limitApplied;
+
+          set((s) => ({
+            tabRuntimes: {
+              ...s.tabRuntimes,
+              [tabId]: {
+                ...getTabRuntime(s.tabRuntimes, tabId),
+                isFetchingNextPage: false,
+                columns: Array.from(colSet),
+                rows: merged.rows,
+                pages: nextPages,
+                nextCursor,
+                limitApplied,
+                durationMs,
+                nextPageError: null,
+                requestScopeRevision,
+                requestGeneration,
+                requestSeq,
+              },
+            },
+          }));
+
+          if (cappedRows.length > 0) {
+            get().cacheAttributesFromRows(cappedRows, requestScopeRevision);
+          }
+        } catch (err) {
+          if (!isCurrentTabRequest(get())) return;
+
+          if (controller.signal.aborted || isAbortError(err)) {
+            set((s) => ({
+              tabRuntimes: {
+                ...s.tabRuntimes,
+                [tabId]: {
+                  ...getTabRuntime(s.tabRuntimes, tabId),
+                  isFetchingNextPage: false,
+                },
+              },
+            }));
+            return;
+          }
+
+          set((s) => ({
+            tabRuntimes: {
+              ...s.tabRuntimes,
+              [tabId]: {
+                ...getTabRuntime(s.tabRuntimes, tabId),
+                isFetchingNextPage: false,
+                nextPageError: err,
+              },
+            },
+          }));
+        } finally {
+          if (tabAbortControllers.get(tabId) === controller) {
+            tabAbortControllers.delete(tabId);
+          }
+        }
+      },
+
       cancelTabQuery: (tabId) => {
         abortTabRequest(tabId);
         set((s) => {
           const existing = s.tabRuntimes[tabId];
-          if (!existing || !existing.isLoading) return s;
+          if (!existing || (!existing.isLoading && !existing.isFetchingNextPage)) return s;
           return {
             tabRuntimes: {
               ...s.tabRuntimes,
               [tabId]: {
                 ...existing,
                 isLoading: false,
+                isFetchingNextPage: false,
               },
             },
           };

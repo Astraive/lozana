@@ -133,8 +133,9 @@ describe("events API timeRange scoping and bin selection", () => {
       'from events | where timestamp >= ago(6h) | where level = "error" or level = "fatal" | summarize event_count = count() by error.type | sort event_count desc | take 8',
     );
     expect(mockRequests[2].body.query).toBe(
-      'from events | where timestamp >= ago(24h) | where level = "error" or level = "fatal" | sort timestamp desc | take 100',
+      'from events | where timestamp >= ago(24h) | where level = "error" or level = "fatal" | sort timestamp desc',
     );
+    expect(mockRequests[2].body.page_size).toBe(100);
   });
 });
 
