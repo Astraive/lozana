@@ -203,11 +203,20 @@ export interface LozaEvent {
 
 /* -- Lozana UI & Query API Types ------------------------------------------- */
 
+export type QueryResultCompleteness = "complete" | "truncated" | "unknown";
+
 export interface QueryResult {
   columns: string[];
   rows: Record<string, unknown>[];
   sql?: string;
   duration_ms?: number;
+  row_count?: number;
+  has_more?: boolean;
+  truncated?: boolean;
+  completeness?: QueryResultCompleteness;
+  limit_applied?: number;
+  total_count?: number;
+  next_cursor?: string;
 }
 
 export interface CollectorHealth {

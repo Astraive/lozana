@@ -217,7 +217,7 @@ describe("EventDataGrid schema-change column and sort syncing", () => {
       );
 
     expect(getHeaderLabels()).toEqual(["timestamp", "service", "level", "status_code"]);
-    expect(screen.getByText("Columns (4)")).toBeTruthy();
+    expect(screen.getByText("Columns (4 of 4)")).toBeTruthy();
 
     rerender(
       createElement(EventDataGrid, {
@@ -228,7 +228,7 @@ describe("EventDataGrid schema-change column and sort syncing", () => {
     );
 
     expect(getHeaderLabels()).toEqual(["service", "status_code", "event_count", "p95_ms"]);
-    expect(screen.getByText("Columns (4)")).toBeTruthy();
+    expect(screen.getByText("Columns (4 of 4)")).toBeTruthy();
     expect(screen.getByText("412")).toBeTruthy();
     expect(screen.getByText("1420")).toBeTruthy();
 
@@ -283,7 +283,7 @@ describe("EventDataGrid schema-change column and sort syncing", () => {
       b.textContent?.trim(),
     );
     expect(headers).toEqual(disjointCols.slice(0, 8));
-    expect(screen.getByText("Columns (8)")).toBeTruthy();
+    expect(screen.getByText("Columns (8 of 10)")).toBeTruthy();
   });
 });
 
@@ -663,7 +663,7 @@ describe("EventDataGrid schema sync, overrides, sort fallback, and diff keys", (
     expect(getHeaderLabels(container)).toEqual(schemaA);
 
     // Open Columns dropdown and hide p50_duration_ms
-    fireEvent.click(screen.getByRole("button", { name: /Columns \(4\)/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Columns \(4 of 4\)/ }));
     expect(screen.queryByRole("menuitem", { name: "Reset columns" })).toBeNull();
     fireEvent.click(screen.getByRole("menuitem", { name: "p50_duration_ms" }));
 
@@ -683,7 +683,7 @@ describe("EventDataGrid schema sync, overrides, sort fallback, and diff keys", (
 
     // Open Columns dropdown if closed and click Reset columns
     if (!screen.queryByRole("menuitem", { name: "Reset columns" })) {
-      fireEvent.click(screen.getByRole("button", { name: /Columns \(3\)/ }));
+      fireEvent.click(screen.getByRole("button", { name: /Columns \(3 of 4\)/ }));
     }
     expect(screen.getByRole("menuitem", { name: "Reset columns" })).toBeTruthy();
     fireEvent.click(screen.getByRole("menuitem", { name: "Reset columns" }));
@@ -691,7 +691,7 @@ describe("EventDataGrid schema sync, overrides, sort fallback, and diff keys", (
 
     // Toggle again, then switch to a different schema -> resets to new schema defaults
     if (!screen.queryByRole("menuitem", { name: "p50_duration_ms" })) {
-      fireEvent.click(screen.getByRole("button", { name: /Columns \(4\)/ }));
+      fireEvent.click(screen.getByRole("button", { name: /Columns \(4 of 4\)/ }));
     }
     fireEvent.click(screen.getByRole("menuitem", { name: "p50_duration_ms" }));
     expect(getHeaderLabels(container)).toEqual(["route", "event_count", "p95_duration_ms"]);
@@ -766,7 +766,7 @@ describe("EventDataGrid schema sync, overrides, sort fallback, and diff keys", (
         service: `svc-${String(i).padStart(4, "0")}`,
         event_count: 1000 - i,
       };
-      Object.defineProperty(row, "meta", {
+      Object.defineProperty(row, "attrs", {
         enumerable: true,
         get() {
           nestedReads += 1;
