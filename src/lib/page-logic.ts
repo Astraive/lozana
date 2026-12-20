@@ -42,7 +42,7 @@ export function resolveQueryError(error: unknown): QueryErrorDisplay | null {
       messages: diagnostics.length
         ? diagnostics.map((d) => d.message)
         : [error.message || "LQL compilation failed"],
-      ...(diagnostics.length > 0 ? { diagnostics } : {}),
+      diagnostics,
     };
   }
 

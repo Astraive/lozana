@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ExplorePage from "@/pages/explore";
+import { LqlQueryError } from "@/lib/api/errors";
 import { useAppStore } from "@/stores/app.store";
 import { useQueryStore } from "@/stores/query.store";
 import { useSavedQueriesStore } from "@/stores/saved-queries.store";
@@ -42,6 +43,14 @@ vi.mock("@/lib/hooks", async (importOriginal) => {
 let lastRegisteredCompletionProvider: {
   provideCompletionItems: (model: unknown, position: unknown) => { suggestions: Array<{ label: string }> };
 } | null = null;
+let lastMountedModel: {
+  getValue: () => string;
+  getWordUntilPosition: () => { word: string; startColumn: number; endColumn: number };
+  getLineContent: () => string;
+  setLineContent: (line: string) => void;
+  isDisposed: () => boolean;
+} | null = null;
+const setModelMarkersMock = vi.fn();
 
 vi.mock("@monaco-editor/react", () => {
   function MockMonacoEditor({
@@ -54,16 +63,43 @@ vi.mock("@monaco-editor/react", () => {
     onMount?: (editor: unknown, monaco: unknown) => void;
   }) {
     const mountedRef = React.useRef(false);
+    const currentValueRef = React.useRef(value ?? "");
+    React.useEffect(() => {
+      currentValueRef.current = value ?? "";
+    }, [value]);
     React.useEffect(() => {
       if (mountedRef.current || !onMount) return;
       mountedRef.current = true;
+      let lineOverride: string | null = null;
+      const stubModel = {
+        getValue: () => lineOverride ?? currentValueRef.current,
+        getWordUntilPosition: () => {
+          const line = lineOverride ?? currentValueRef.current;
+          return {
+            word: "",
+            startColumn: line.length + 1,
+            endColumn: line.length + 1,
+          };
+        },
+        getLineContent: () => lineOverride ?? currentValueRef.current,
+        setLineContent: (line: string) => {
+          lineOverride = line;
+        },
+        isDisposed: () => false,
+      };
+      lastMountedModel = stubModel;
       const stubEditor = {
-        setValue: vi.fn(),
+        getModel: () => stubModel,
+        getValue: () => currentValueRef.current,
+        setValue: vi.fn((next: string) => {
+          currentValueRef.current = next;
+        }),
         addCommand: vi.fn(),
       };
       const stubMonaco = {
         KeyMod: { CtrlCmd: 2048 },
         KeyCode: { Enter: 3, KeyS: 49 },
+        MarkerSeverity: { Hint: 1, Info: 2, Warning: 4, Error: 8 },
         languages: {
           register: vi.fn(),
           setMonarchTokensProvider: vi.fn(),
@@ -86,6 +122,7 @@ vi.mock("@monaco-editor/react", () => {
         },
         editor: {
           defineTheme: vi.fn(),
+          setModelMarkers: setModelMarkersMock,
         },
       };
       onMount(stubEditor, stubMonaco);
@@ -352,16 +389,11 @@ describe("ExplorePage per-tab execution state, forced refresh, Save Query, and d
     });
 
     expect(lastRegisteredCompletionProvider).not.toBeNull();
+    expect(lastMountedModel).not.toBeNull();
     const line = "from events | where attrs.";
+    lastMountedModel!.setLineContent(line);
     const completion = lastRegisteredCompletionProvider!.provideCompletionItems(
-      {
-        getWordUntilPosition: () => ({
-          word: "",
-          startColumn: line.length + 1,
-          endColumn: line.length + 1,
-        }),
-        getLineContent: () => line,
-      },
+      lastMountedModel,
       { lineNumber: 1, column: line.length + 1 }
     );
 
@@ -491,5 +523,86 @@ describe("ExplorePage per-tab execution state, forced refresh, Save Query, and d
     fireEvent.click(screen.getByRole("tab", { name: /Error Rate/i }));
     expect(screen.queryByText("prod_tab1_event")).toBeNull();
     expect(useQueryStore.getState().getTabExecution("tab-1").data).toBeNull();
+  });
+
+  it("preserves per-tab pagination/completeness and server diagnostics markers across tab switches", async () => {
+    useQueryStore.setState({
+      tabs: [
+        { id: "tab-1", title: "Error Rate", query: 'from events | where level = "error"' },
+        { id: "tab-2", title: "Latency Check", query: "from events | bar" },
+      ],
+      activeTabId: "tab-1",
+      tabExecution: {},
+    });
+    setModelMarkersMock.mockClear();
+    queryLqlEventsMock
+      // 1. Tab 1 returns a truncated page with next_cursor
+      .mockResolvedValueOnce({
+        columns: ["timestamp", "service", "event"],
+        rows: [
+          {
+            event_id: "page1-evt-1",
+            timestamp: "2026-01-01T00:00:00Z",
+            service: "checkout-api",
+            event: "page1_event",
+          },
+        ],
+        duration_ms: 14,
+        has_more: true,
+        next_cursor: "cursor-page-2",
+        limit_applied: 1000,
+      })
+      // 2. Tab 2 fails with a structured server LQL diagnostic
+      .mockRejectedValueOnce(
+        new LqlQueryError("LQL syntax error", 400, [
+          {
+            code: "LQL001",
+            severity: "error",
+            message: "Unexpected token near bar",
+            primary_span: { start: 12, end: 15 },
+          },
+        ]),
+      );
+
+    render(
+      <MemoryRouter initialEntries={["/explore"]}>
+        <ExplorePage />
+      </MemoryRouter>,
+    );
+
+    // Tab 1 shows truncated completeness notice + Load next button
+    await waitFor(() => {
+      expect(screen.getByText("page1_event")).toBeTruthy();
+      expect(screen.getByRole("button", { name: /Load next 1,000/i })).toBeTruthy();
+    });
+
+    // Switch to Tab 2 and run an invalid query to produce server diagnostics
+    fireEvent.click(screen.getByRole("tab", { name: /Latency Check/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Run LQL/i }));
+
+    await waitFor(() => {
+      expect(screen.getAllByText(/Unexpected token near bar/i).length).toBeGreaterThan(0);
+    });
+    // Truncation notice from Tab 1 must NOT bleed into Tab 2
+    expect(screen.queryByRole("button", { name: /Load next 1,000/i })).toBeNull();
+
+    // Switch back to Tab 1 and edit the draft (clears markersClearedFor only for Tab 1)
+    fireEvent.click(screen.getByRole("tab", { name: /Error Rate/i }));
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /Load next 1,000/i })).toBeTruthy();
+    });
+    const editor = screen.getByLabelText("LQL Editor");
+    fireEvent.change(editor, { target: { value: "from events | where level = \"warn\"" } });
+
+    // Switch back to Tab 2: its server diagnostics and Monaco markers must still be preserved
+    setModelMarkersMock.mockClear();
+    fireEvent.click(screen.getByRole("tab", { name: /Latency Check/i }));
+    await waitFor(() => {
+      expect(screen.getAllByText(/Unexpected token near bar/i).length).toBeGreaterThan(0);
+      const markerCallsWithError = setModelMarkersMock.mock.calls.filter(
+        ([, , markers]) => Array.isArray(markers) && markers.length > 0,
+      );
+      expect(markerCallsWithError.length).toBeGreaterThan(0);
+    });
   });
 });

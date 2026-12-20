@@ -126,6 +126,7 @@ export type TabExecutionStatus = "idle" | "running" | "success" | "error";
 
 export interface TabExecutionState {
   submittedQuery: string;
+  executedQuery?: string;
   parameters?: Record<string, LqlQueryValue>;
   limit?: number;
   connection?: string;
@@ -281,7 +282,8 @@ interface QueryStoreState {
     query: string,
     connection?: string,
     limit?: number,
-    parameters?: Record<string, LqlQueryValue>
+    parameters?: Record<string, LqlQueryValue>,
+    displayQuery?: string
   ) => Promise<void>;
   fetchNextTabPage: (tabId: string) => Promise<void>;
   cancelTabExecution: (tabId: string) => void;
@@ -579,7 +581,14 @@ export const useQueryStore = create<QueryStoreState>()(
         }
       },
 
-      executeTabQuery: async (tabId, query, connection, limit = 1000, parameters = {}) => {
+      executeTabQuery: async (
+        tabId,
+        query,
+        connection,
+        limit = 1000,
+        parameters = {},
+        displayQuery,
+      ) => {
         abortTabExecution(tabId);
         const prev = get().tabExecution[tabId] ?? EMPTY_TAB_EXECUTION;
         const requestSeq = allocateExecutionRequestSeq(prev.requestSeq);
@@ -587,8 +596,9 @@ export const useQueryStore = create<QueryStoreState>()(
         const appState = useAppStore.getState();
         const queryScopeRevision = appState.queryScopeRevision;
         const scopeKey = getAppQueryScopeKey(appState);
-        const trimmed = query.trim();
-        if (!trimmed) {
+        const executedQuery = query.trim();
+        const submittedQuery = (displayQuery ?? query).trim();
+        if (!executedQuery) {
           set((s) => ({
             tabExecution: {
               ...s.tabExecution,
@@ -609,7 +619,8 @@ export const useQueryStore = create<QueryStoreState>()(
             ...s.tabExecution,
             [tabId]: {
               ...prev,
-              submittedQuery: trimmed,
+              submittedQuery,
+              executedQuery,
               parameters,
               limit,
               connection,
@@ -642,7 +653,7 @@ export const useQueryStore = create<QueryStoreState>()(
           while (true) {
             try {
               result = await queryLqlEvents(
-                trimmed,
+                executedQuery,
                 parameters,
                 limit,
                 connection,
@@ -678,7 +689,8 @@ export const useQueryStore = create<QueryStoreState>()(
             tabExecution: {
               ...s.tabExecution,
               [tabId]: {
-                submittedQuery: trimmed,
+                submittedQuery,
+                executedQuery,
                 parameters,
                 limit,
                 connection,
@@ -695,7 +707,7 @@ export const useQueryStore = create<QueryStoreState>()(
           }));
 
           get().addHistoryEntry({
-            query: trimmed,
+            query: submittedQuery,
             durationMs: result.duration_ms || 0,
             rowCount: result.rows?.length || 0,
           });
@@ -713,7 +725,8 @@ export const useQueryStore = create<QueryStoreState>()(
             tabExecution: {
               ...s.tabExecution,
               [tabId]: {
-                submittedQuery: trimmed,
+                submittedQuery,
+                executedQuery,
                 parameters,
                 limit,
                 connection,
@@ -730,7 +743,7 @@ export const useQueryStore = create<QueryStoreState>()(
           }));
 
           get().addHistoryEntry({
-            query: trimmed,
+            query: submittedQuery,
             durationMs: 0,
             rowCount: 0,
             error: err instanceof Error ? err.message : "Execution error",
@@ -758,7 +771,8 @@ export const useQueryStore = create<QueryStoreState>()(
           latestPage?.has_more === true && latestPage.next_cursor
             ? latestPage.next_cursor
             : undefined;
-        if (!nextCursor || !current.submittedQuery.trim()) {
+        const queryToExecute = (current.executedQuery ?? current.submittedQuery).trim();
+        if (!nextCursor || !queryToExecute) {
           return;
         }
 
@@ -810,7 +824,7 @@ export const useQueryStore = create<QueryStoreState>()(
           while (true) {
             try {
               result = await queryLqlEvents(
-                current.submittedQuery,
+                queryToExecute,
                 parameters,
                 pageSize,
                 connection,

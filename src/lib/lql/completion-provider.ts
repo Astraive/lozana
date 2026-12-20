@@ -612,7 +612,6 @@ export function registerLqlCompletionProvider(
           startColumn,
           endColumn: position.column,
         };
-
         const suggestions: MonacoType.languages.CompletionItem[] = [];
 
         const pushCanonicalFields = () => {

@@ -147,7 +147,7 @@ export function useExploreController({
       const scoped = effectiveRange
         ? applyTimeRangeToLql(trimmed, effectiveRange)
         : { query: trimmed, parameters: {} };
-      void store.executeTabQuery(tabId, scoped.query, connection, 1000, scoped.parameters);
+      void store.executeTabQuery(tabId, scoped.query, connection, 1000, scoped.parameters, trimmed);
     },
     [timeRange],
   );
