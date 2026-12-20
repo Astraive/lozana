@@ -1,7 +1,8 @@
 import { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { queryEventsKey, useQueryEvents } from "@/lib/hooks";
+import { infiniteQueryEventsKey, useInfiniteQueryEvents } from "@/lib/hooks";
 import { isAbortError } from "@/lib/api/errors";
+import { mergePaginatedQueryRows } from "@/lib/events/pagination";
 import { useAppStore } from "@/stores/app.store";
 import { useQueryStore } from "@/stores/query.store";
 import { applyTimeRangeToLql } from "@/lib/lql/query-contract";
@@ -12,6 +13,7 @@ import {
   type QueryErrorDisplay,
 } from "@/lib/page-logic";
 import type { TimeRange } from "@/lib/time-range";
+import type { QueryResultCompleteness } from "@/types/event";
 import {
   canExportRows,
   computeExploreResultScopeKey,
@@ -44,11 +46,24 @@ export interface ExploreController {
   isLoading: boolean;
   isError: boolean;
   queryError: unknown;
+  isNextPageError: boolean;
   queryErrorDisplay: QueryErrorDisplay | null;
   errorMessage: string | undefined;
+  nextPageErrorMessage: string | undefined;
   durationMs: number | undefined;
   rows: Record<string, unknown>[];
   columns: string[];
+  pageCount: number;
+  isOffsetPaginated: boolean;
+  hasMore: boolean;
+  completeness: QueryResultCompleteness;
+  isCompletenessUnknown: boolean;
+  isIncomplete: boolean;
+  canLoadMore: boolean;
+  limitApplied: number;
+  isFetchingNextPage: boolean;
+  fetchNextPage: () => Promise<unknown>;
+  retryNextPage: () => Promise<unknown>;
   exportDisabled: boolean;
   selectedEvent: ExploreRow | null;
   selectedEventKey: string | undefined;
@@ -121,7 +136,7 @@ export function useExploreController({
 
   const activeConnection = activeDatabaseConnection || undefined;
 
-  const queryResult = useQueryEvents(
+  const queryResult = useInfiniteQueryEvents(
     scopedExecution.query,
     scopedExecution.parameters,
     1000,
@@ -149,6 +164,7 @@ export function useExploreController({
   }, [urlQuery, addTab, updateActiveTabQuery]);
 
   const refetchRef = useRef(queryResult.refetch);
+  const fetchNextPageRef = useRef(queryResult.fetchNextPage);
   const submittedQueryRef = useRef(submittedQuery);
   const queryEnabledRef = useRef(queryEnabled);
   const scopedExecutionRef = useRef(scopedExecution);
@@ -156,6 +172,7 @@ export function useExploreController({
   const activeConnectionRef = useRef(activeConnection);
   useEffect(() => {
     refetchRef.current = queryResult.refetch;
+    fetchNextPageRef.current = queryResult.fetchNextPage;
     submittedQueryRef.current = submittedQuery;
     queryEnabledRef.current = queryEnabled;
     scopedExecutionRef.current = scopedExecution;
@@ -163,6 +180,7 @@ export function useExploreController({
     activeConnectionRef.current = activeConnection;
   }, [
     queryResult.refetch,
+    queryResult.fetchNextPage,
     submittedQuery,
     queryEnabled,
     scopedExecution,
@@ -174,7 +192,7 @@ export function useExploreController({
     const activeScoped = scopedExecutionRef.current;
     if (!activeScoped.query.trim()) return;
     void queryClient.cancelQueries({
-      queryKey: queryEventsKey(
+      queryKey: infiniteQueryEventsKey(
         queryScopeRevisionRef.current,
         activeScoped.query,
         activeScoped.parameters,
@@ -220,28 +238,46 @@ export function useExploreController({
     void refetchRef.current?.();
   }, []);
 
+  const fetchNextPage = useCallback(() => {
+    return fetchNextPageRef.current?.() ?? Promise.resolve();
+  }, []);
+
+  const retryNextPage = useCallback(() => {
+    return fetchNextPageRef.current?.() ?? Promise.resolve();
+  }, []);
+
+  const pages = queryResult.data?.pages;
+  const hasLoadedPages = Boolean(pages && pages.length > 0);
+  const latestPage = hasLoadedPages && pages ? pages[pages.length - 1] : undefined;
+  const isNextPageError = Boolean(
+    queryResult.isFetchNextPageError && hasLoadedPages && !isAbortError(queryResult.error),
+  );
+  const isError = queryResult.isError && !isAbortError(queryResult.error) && !isNextPageError;
+
   // Record history once per completed query execution (including refetches).
   const lastRecordedTimestampRef = useRef<string>("");
   useEffect(() => {
     if (!queryEnabled || !submittedQuery) return;
-    if (queryResult.isSuccess && queryResult.data && queryResult.dataUpdatedAt > 0) {
-      const stamp = `ok:${submittedQuery}:${queryResult.dataUpdatedAt}`;
-      if (lastRecordedTimestampRef.current === stamp) return;
-      lastRecordedTimestampRef.current = stamp;
-      addHistoryEntry({
-        query: submittedQuery,
-        durationMs: queryResult.data.duration_ms || 0,
-        rowCount: queryResult.data.rows?.length || 0,
-      });
+    if (queryResult.isSuccess && pages && pages.length > 0 && queryResult.dataUpdatedAt > 0) {
+      if (pages.length === 1) {
+        const stamp = `ok:${submittedQuery}:${queryResult.dataUpdatedAt}`;
+        if (lastRecordedTimestampRef.current !== stamp) {
+          lastRecordedTimestampRef.current = stamp;
+          addHistoryEntry({
+            query: submittedQuery,
+            durationMs: pages[0]?.duration_ms || 0,
+            rowCount: pages[0]?.rows?.length || 0,
+          });
+        }
+      }
       if (
-        queryResult.data.rows?.length &&
+        latestPage?.rows?.length &&
         useAppStore.getState().queryScopeRevision === queryScopeRevision
       ) {
-        cacheAttributesFromRows(queryResult.data.rows, queryScopeRevision);
+        cacheAttributesFromRows(latestPage.rows, queryScopeRevision);
       }
     } else if (
-      queryResult.isError &&
-      !isAbortError(queryResult.error) &&
+      isError &&
       queryResult.errorUpdatedAt > 0
     ) {
       const stamp = `err:${submittedQuery}:${queryResult.errorUpdatedAt}`;
@@ -257,13 +293,14 @@ export function useExploreController({
   }, [
     addHistoryEntry,
     cacheAttributesFromRows,
+    isError,
+    latestPage,
+    pages,
     queryEnabled,
     queryScopeRevision,
-    queryResult.data,
     queryResult.dataUpdatedAt,
     queryResult.error,
     queryResult.errorUpdatedAt,
-    queryResult.isError,
     queryResult.isSuccess,
     submittedQuery,
   ]);
@@ -290,15 +327,21 @@ export function useExploreController({
     ],
   );
 
-  const isError = queryResult.isError && !isAbortError(queryResult.error);
-  const rows: Record<string, unknown>[] = useMemo(
-    () => (isError ? [] : (queryResult.data?.rows ?? [])),
-    [isError, queryResult.data?.rows],
+  const merged = useMemo(
+    () => mergePaginatedQueryRows(isError ? undefined : pages),
+    [isError, pages],
   );
-  const columns: string[] = useMemo(
-    () => (isError ? [] : (queryResult.data?.columns ?? [])),
-    [isError, queryResult.data?.columns],
-  );
+  const rows = merged.rows;
+  const columns: string[] = useMemo(() => {
+    if (isError || !pages || pages.length === 0) return [];
+    const cols = new Set<string>();
+    for (const page of pages) {
+      for (const col of page.columns) {
+        cols.add(col);
+      }
+    }
+    return Array.from(cols);
+  }, [isError, pages]);
 
   // Track a monotonic revision across all scope transitions so A -> B -> A
   // scope changes always invalidate and clear previous comparison and drawer selections.
@@ -446,17 +489,21 @@ export function useExploreController({
     (event: ExploreRow | null) => (event ? isEventInDiff(diffEvents, event) : false),
     [diffEvents],
   );
-  const queryErrorDisplay = useMemo(
+  const rawErrorDisplay = useMemo(
     () => resolveQueryError(queryResult.error),
     [queryResult.error],
   );
+  const queryErrorDisplay = isError ? rawErrorDisplay : null;
   const errorMessage = queryErrorDisplay?.messages[0];
+  const nextPageErrorMessage = isNextPageError
+    ? (rawErrorDisplay?.messages[0] ?? "Failed to load next page")
+    : undefined;
   const status = getExploreResultStatus({
     enabled: queryEnabled,
     isLoading: queryResult.isLoading,
     isFetching: queryResult.isFetching,
     isError,
-    hasData: Boolean(queryResult.data),
+    hasData: hasLoadedPages,
   });
 
   return {
@@ -470,11 +517,24 @@ export function useExploreController({
     isLoading: queryResult.isLoading,
     isError,
     queryError: queryResult.error,
+    isNextPageError,
     queryErrorDisplay,
     errorMessage,
-    durationMs: isError ? undefined : queryResult.data?.duration_ms,
+    nextPageErrorMessage,
+    durationMs: isError ? undefined : latestPage?.duration_ms,
     rows,
     columns,
+    pageCount: merged.pageCount,
+    isOffsetPaginated: merged.isOffsetPaginated,
+    hasMore: merged.hasMore,
+    completeness: merged.completeness,
+    isCompletenessUnknown: merged.isCompletenessUnknown,
+    isIncomplete: merged.isIncomplete || isNextPageError,
+    canLoadMore: !isError && Boolean(queryResult.hasNextPage),
+    limitApplied: latestPage?.limit_applied ?? 1000,
+    isFetchingNextPage: queryResult.isFetchingNextPage,
+    fetchNextPage,
+    retryNextPage,
     exportDisabled: !canExportRows(rows, isError),
     selectedEvent,
     selectedEventKey: selectedEvent ? getExploreRowKey(selectedEvent) : undefined,
