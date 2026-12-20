@@ -149,10 +149,10 @@ export function PanelWrapper({
 
   const durationMs = queryResult.data?.duration_ms;
   const hasError = Boolean(queryResult.error);
-  const completeness = getQueryResultCompleteness(queryResult.data);
+  const hasData = Boolean(queryResult.data) && !hasError;
+  const completeness = hasData ? getQueryResultCompleteness(queryResult.data) : undefined;
   const isTruncated = completeness === "truncated";
-  const isCompletenessUnknown =
-    completeness === "unknown" && (queryResult.data?.rows?.length ?? 0) > 0;
+  const isCompletenessUnknown = completeness === "unknown";
 
   const [statusMessage, setStatusMessage] = useState<string>(() => {
     if (hasError) return "";
@@ -269,7 +269,11 @@ export function PanelWrapper({
               <Badge
                 variant="warning"
                 className="text-[10px] px-1.5 py-0 mr-1 shrink-0"
-                title={`Collector did not return truncation metadata for these ${(queryResult.data?.rows?.length ?? 0).toLocaleString()} rows; results may be capped at the server limit.`}
+                title={
+                  (queryResult.data?.rows?.length ?? 0) > 0
+                    ? `Collector did not return truncation metadata for these ${(queryResult.data?.rows?.length ?? 0).toLocaleString()} rows; results may be incomplete or capped at the server limit.`
+                    : "Collector did not return truncation metadata for this empty response; matching rows may still exist on the server."
+                }
               >
                 Completeness unknown
               </Badge>

@@ -78,7 +78,7 @@ function TablePanelContent({
   const hasHiddenColumns = allColumns.length > DEFAULT_TABLE_PANEL_COLUMNS;
   const completeness = getQueryResultCompleteness(data);
   const isTruncated = completeness === "truncated";
-  const isCompletenessUnknown = completeness === "unknown" && rows.length > 0;
+  const isCompletenessUnknown = completeness === "unknown";
 
   const toggleColumn = (col: string) => {
     setSelectedColumns((prev) => {
@@ -265,6 +265,21 @@ export function TablePanel({ panel, onEdit, onDelete, onDuplicate, onRowClick }:
         }
 
         if (!data || data.rows.length === 0) {
+          const isCompletenessUnknown =
+            Boolean(data) && getQueryResultCompleteness(data) === "unknown";
+          if (isCompletenessUnknown) {
+            return (
+              <div className="flex-1 flex flex-col items-center justify-center gap-2 text-center px-3">
+                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-status-warning-surface border border-status-warning-border text-status-warning text-[11px]">
+                  <AlertTriangle className="h-3 w-3 shrink-0" />
+                  Showing 0 rows (completeness unknown — response may be incomplete)
+                </span>
+                <p className="text-xs text-muted-foreground">
+                  Collector did not return truncation metadata; matching rows may still exist on the server.
+                </p>
+              </div>
+            );
+          }
           return (
             <div className="flex-1 flex items-center justify-center text-xs text-muted-foreground">
               No tabular data found.

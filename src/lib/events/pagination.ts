@@ -40,9 +40,9 @@ export interface MergedPaginatedRowsResult {
  *    joins, or expansions that legitimately emit identical rows across page
  *    boundaries never lose data.
  * 2. `isIncomplete` stays true whenever `hasMore` is true, completeness is
- *    unknown on non-empty legacy responses (absent truncation metadata), OR
- *    multiple offset pages were stitched together (`pages.length > 1`), so the
- *    UI never signals a guaranteed complete snapshot.
+ *    unknown on legacy responses (absent truncation metadata, including empty
+ *    successful responses), OR multiple offset pages were stitched together
+ *    (`pages.length > 1`), so the UI never signals a guaranteed complete snapshot.
  */
 export function mergePaginatedQueryRows(
   pages: readonly QueryResult[] | undefined,
@@ -62,10 +62,10 @@ export function mergePaginatedQueryRows(
   const latestPage = pages[pages.length - 1];
   const completeness = getQueryResultCompleteness(latestPage);
   const hasMore = completeness === "truncated";
+  const isCompletenessUnknown = completeness === "unknown";
 
   if (pages.length === 1) {
     const rows = pages[0]?.rows ?? EMPTY_ROWS;
-    const isCompletenessUnknown = completeness === "unknown" && rows.length > 0;
     return {
       rows,
       pageCount: 1,
@@ -90,7 +90,7 @@ export function mergePaginatedQueryRows(
     isOffsetPaginated: true,
     hasMore,
     completeness,
-    isCompletenessUnknown: completeness === "unknown" && mergedRows.length > 0,
+    isCompletenessUnknown,
     isIncomplete: true,
   };
 }

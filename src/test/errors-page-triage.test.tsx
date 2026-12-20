@@ -87,7 +87,7 @@ describe("ErrorsPage triage hardening", () => {
 
   it("shows distinct empty copy when search is empty vs non-empty", () => {
     useErrorGroupsMock.mockReturnValue({
-      data: { rows: [] },
+      data: { rows: [], has_more: false, truncated: false },
       isLoading: false,
       isError: false,
       error: null,

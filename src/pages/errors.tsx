@@ -68,11 +68,14 @@ export default function ErrorsPage() {
   });
 
   const rows = errorGroupsQuery.data?.rows ?? EMPTY_ROWS;
-  const completeness = getQueryResultCompleteness(errorGroupsQuery.data);
-  const hasMore = completeness === "truncated";
-  const isCompletenessUnknown = completeness === "unknown" && rows.length > 0;
-  const isIncomplete = hasMore || isCompletenessUnknown;
   const metricsUnavailable = errorGroupsQuery.isLoading || errorGroupsQuery.isError;
+  const hasErrorGroupsData = Boolean(errorGroupsQuery.data) && !metricsUnavailable;
+  const completeness = hasErrorGroupsData
+    ? getQueryResultCompleteness(errorGroupsQuery.data)
+    : undefined;
+  const hasMore = completeness === "truncated";
+  const isCompletenessUnknown = completeness === "unknown";
+  const isIncomplete = hasMore || isCompletenessUnknown;
   const kpiSummary = errorGroupsQuery.kpiSummary;
   const kpiLoading = !kpiSummary && errorGroupsQuery.isLoading;
   const kpiUnavailable = !kpiSummary && errorGroupsQuery.isError;
@@ -443,9 +446,11 @@ export default function ErrorsPage() {
             <div className="p-12 text-center text-xs text-muted-foreground border border-dashed border-border rounded-xl bg-card/40">
               {search.trim().length > 0
                 ? "No error groups matching search query."
-                : serviceFilter || environmentFilter
-                  ? "No error groups matching the current filters."
-                  : "No error events recorded in the active scope."}
+                : isCompletenessUnknown
+                  ? "No error groups returned, but collector did not report truncation metadata so results may be incomplete."
+                  : serviceFilter || environmentFilter
+                    ? "No error groups matching the current filters."
+                    : "No error events recorded in the active scope."}
             </div>
           ) : (
             <div className="space-y-2.5">

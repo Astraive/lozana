@@ -123,6 +123,33 @@ describe("queryLqlEvents cursor pagination & AbortSignal contract", () => {
     expect(merged.isIncomplete).toBe(true);
   });
 
+  it("preserves explicit unknown completeness on empty metadata-free legacy responses", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        columns: ["event_id", "service"],
+        rows: [],
+        duration_ms: 8,
+        row_count: 0,
+      }),
+    } as Response);
+
+    const result = await queryLqlEvents("from events | sort timestamp desc", {}, 1000);
+
+    expect(result.rows).toHaveLength(0);
+    expect(result.has_more).toBeUndefined();
+    expect(result.truncated).toBeUndefined();
+    expect(result.next_cursor).toBeUndefined();
+    expect(result.completeness).toBe("unknown");
+    expect(getQueryResultCompleteness(result)).toBe("unknown");
+
+    const merged = mergePaginatedQueryRows([result]);
+    expect(merged.completeness).toBe("unknown");
+    expect(merged.hasMore).toBe(false);
+    expect(merged.isCompletenessUnknown).toBe(true);
+    expect(merged.isIncomplete).toBe(true);
+  });
+
   it("queries server-side summarize aggregation in getErrorGroups without capping raw events", async () => {
     const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue({
       ok: true,
@@ -378,6 +405,54 @@ describe("TablePanel pagination, column selector, and truncation badge", () => {
     expect(screen.queryByText("Truncated")).toBeNull();
     expect(screen.getByText(/Showing 1–50 of 500 rows/)).toBeTruthy();
     expect(screen.getByText("Page 1 of 10")).toBeTruthy();
+  });
+
+  it("surfaces unknown completeness in header and empty panel state on empty metadata-free legacy responses", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        columns: ["event_id", "service", "level"],
+        rows: [],
+        duration_ms: 7,
+        row_count: 0,
+      }),
+    } as Response);
+
+    renderWithProviders(<TablePanel panel={panel} />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Completeness unknown")).toBeTruthy();
+    });
+
+    expect(
+      screen.getByText(/Showing 0 rows \(completeness unknown — response may be incomplete\)/),
+    ).toBeTruthy();
+    expect(screen.queryByText("No tabular data found.")).toBeNull();
+    expect(screen.queryByText("Truncated")).toBeNull();
+  });
+
+  it("shows standard empty panel state without completeness warning when empty response includes complete metadata", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        columns: ["event_id", "service", "level"],
+        rows: [],
+        duration_ms: 7,
+        row_count: 0,
+        has_more: false,
+        truncated: false,
+        next_cursor: "",
+      }),
+    } as Response);
+
+    renderWithProviders(<TablePanel panel={panel} />);
+
+    await waitFor(() => {
+      expect(screen.getByText("No tabular data found.")).toBeTruthy();
+    });
+
+    expect(screen.queryByText("Completeness unknown")).toBeNull();
+    expect(screen.queryByText("Truncated")).toBeNull();
   });
 });
 
@@ -742,6 +817,41 @@ describe("ExploreWorkspace cursor pagination and truncation banner", () => {
     expect(screen.queryByText("Truncated")).toBeNull();
     expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
   });
+
+  it("surfaces unknown completeness warning on empty metadata-free legacy responses in Explore", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("/database/connections")) {
+        return { ok: true, json: async () => ({ connections: [] }) } as Response;
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          columns: ["event_id", "service", "level"],
+          rows: [],
+          duration_ms: 9,
+          row_count: 0,
+        }),
+      } as Response;
+    });
+
+    renderWithProviders(
+      <ExplorePage />,
+      ['/explore?q=from%20events%20%7C%20where%20service%20%3D%20%22checkout%22'],
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(
+          /Showing 0 rows\. Collector did not return truncation metadata — results may be capped at the server limit and cannot be confirmed complete\./,
+        ),
+      ).toBeTruthy();
+    });
+
+    expect(screen.getByText("Completeness unknown")).toBeTruthy();
+    expect(screen.queryByText("Truncated")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+  });
 });
 
 describe("mergePaginatedQueryRows", () => {
@@ -1029,6 +1139,61 @@ describe("ErrorsPage server-aggregated KPIs and truncation disclosure", () => {
         "KPI totals based on loaded error groups only; collector did not report truncation metadata so totals may be incomplete.",
       ),
     ).toBeTruthy();
+    expect(screen.queryByText("Server counts; distinct counts may be approximate.")).toBeNull();
+  });
+
+  it("does not show definitive zero totals or empty confirmation on empty metadata-free legacy responses", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
+      const body = JSON.parse(String(init?.body ?? "{}"));
+      const q = String(body.query ?? "");
+      if (q.includes("summarize total_errors")) {
+        return {
+          ok: true,
+          json: async () => ({
+            columns: ["total_errors", "distinct_error_types", "failing_services"],
+            rows: [],
+            row_count: 0,
+          }),
+        } as Response;
+      }
+      if (q.includes("distinct service") || q.includes("distinct environment")) {
+        return {
+          ok: true,
+          json: async () => ({
+            columns: ["service"],
+            rows: [],
+          }),
+        } as Response;
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          columns: ["service", "error.type", "error.code", "event_count", "first_seen", "last_seen", "sample_message"],
+          rows: [],
+          row_count: 0,
+        }),
+      } as Response;
+    });
+
+    renderWithProviders(<ErrorsPage />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Completeness unknown")).toBeTruthy();
+    });
+
+    expect(screen.getAllByText("0+")).toHaveLength(3);
+    expect(screen.queryByText("0")).toBeNull();
+    expect(
+      screen.getByText(
+        "KPI totals based on loaded error groups only; collector did not report truncation metadata so totals may be incomplete.",
+      ),
+    ).toBeTruthy();
+    expect(
+      screen.getByText(
+        "No error groups returned, but collector did not report truncation metadata so results may be incomplete.",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByText("No error events recorded in the active scope.")).toBeNull();
     expect(screen.queryByText("Server counts; distinct counts may be approximate.")).toBeNull();
   });
 });
