@@ -361,6 +361,7 @@ duckdb:
   raw_column: raw
   store_raw: true
   schema:
+    collector: collector
     event_id: event_id
     timestamp: timestamp
     event: event

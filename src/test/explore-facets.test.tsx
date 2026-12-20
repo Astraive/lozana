@@ -4,8 +4,8 @@ import { act, cleanup, render, screen, fireEvent, within } from "@testing-librar
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 
-const { mockUseQueryEvents, mockToastSuccess, mockToastError } = vi.hoisted(() => ({
-  mockUseQueryEvents: vi.fn(),
+const { mockUseInfiniteQueryEvents, mockToastSuccess, mockToastError } = vi.hoisted(() => ({
+  mockUseInfiniteQueryEvents: vi.fn(),
   mockToastSuccess: vi.fn(),
   mockToastError: vi.fn(),
 }));
@@ -21,17 +21,14 @@ vi.mock("@/lib/api/events", () => ({
   checkLqlQuery: vi.fn().mockResolvedValue({ ok: true, diagnostics: [] }),
 }));
 
-vi.mock("@/lib/hooks", () => ({
-  queryEventsKey: (
-    scopeRevision: number,
-    query: string,
-    parameters: Record<string, unknown>,
-    limit: number,
-    connection?: string,
-  ) => ["scope", scopeRevision, "events", "lql", query, parameters, limit, connection],
-  useQueryEvents: (...args: unknown[]) => mockUseQueryEvents(...args),
-  useCollectorSchema: () => ({ data: undefined, isLoading: false, isError: false, error: null }),
-}));
+vi.mock("@/lib/hooks", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/hooks")>();
+  return {
+    ...actual,
+    useInfiniteQueryEvents: (...args: unknown[]) => mockUseInfiniteQueryEvents(...args),
+    useCollectorSchema: () => ({ data: undefined, isLoading: false, isError: false, error: null }),
+  };
+});
 
 vi.mock("sonner", () => ({
   toast: {
@@ -69,12 +66,24 @@ describe("ExplorePage instant facet execution", () => {
       activeTabId: "tab-1",
       history: [],
     });
-    mockUseQueryEvents.mockReturnValue({
+    mockUseInfiniteQueryEvents.mockReturnValue({
       data: {
-        rows: SAMPLE_ROWS,
-        columns: ["timestamp", "service", "level", "event"],
-        duration_ms: 18,
+        pages: [
+          {
+            rows: SAMPLE_ROWS,
+            columns: ["timestamp", "service", "level", "event"],
+            duration_ms: 18,
+            has_more: false,
+            truncated: false,
+            limit_applied: 1000,
+            next_cursor: "",
+          },
+        ],
+        pageParams: [undefined],
       },
+      hasNextPage: false,
+      isFetchingNextPage: false,
+      fetchNextPage: vi.fn(),
       isLoading: false,
       isFetching: false,
       isSuccess: true,
@@ -102,7 +111,7 @@ describe("ExplorePage instant facet execution", () => {
 
     const expectedQuery = 'from events | where service = "checkout" | limit 100';
     expect(useQueryStore.getState().getActiveQuery()).toBe(expectedQuery);
-    expect(mockUseQueryEvents).toHaveBeenLastCalledWith(
+    expect(mockUseInfiniteQueryEvents).toHaveBeenLastCalledWith(
       'from events | where timestamp >= ago(1h) | where service = "checkout" | limit 100',
       {},
       1000,
@@ -119,7 +128,7 @@ describe("ExplorePage instant facet execution", () => {
     fireEvent.click(removeChipBtn);
 
     expect(useQueryStore.getState().getActiveQuery()).toBe("from events | limit 100");
-    expect(mockUseQueryEvents).toHaveBeenLastCalledWith(
+    expect(mockUseInfiniteQueryEvents).toHaveBeenLastCalledWith(
       "from events | where timestamp >= ago(1h) | limit 100",
       {},
       1000,
@@ -151,7 +160,7 @@ describe("ExplorePage instant facet execution", () => {
 
     const replacedQuery = "from events | summarize count() by service | limit 50";
     expect(useQueryStore.getState().getActiveQuery()).toBe(replacedQuery);
-    expect(mockUseQueryEvents).toHaveBeenLastCalledWith(
+    expect(mockUseInfiniteQueryEvents).toHaveBeenLastCalledWith(
       "from events | where timestamp >= ago(1h) | summarize count() by service | limit 50",
       {},
       1000,
@@ -169,7 +178,7 @@ describe("ExplorePage instant facet execution", () => {
       toastOptions.action!.onClick();
     });
     expect(useQueryStore.getState().getActiveQuery()).toBe(initialAggQuery);
-    expect(mockUseQueryEvents).toHaveBeenLastCalledWith(
+    expect(mockUseInfiniteQueryEvents).toHaveBeenLastCalledWith(
       "from events | where timestamp >= ago(1h) | summarize count() by level | sort level asc | limit 50",
       {},
       1000,

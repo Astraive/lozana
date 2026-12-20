@@ -22,6 +22,7 @@ vi.mock("@/lib/hooks", async (importOriginal) => {
   return {
     ...actual,
     useQueryEvents: (...args: unknown[]) => mockUseQueryEvents(...args),
+    useInfiniteQueryEvents: (...args: unknown[]) => mockUseQueryEvents(...args),
     useCollectorSchema: () => mockUseCollectorSchema(),
   };
 });
@@ -130,14 +131,26 @@ describe("ExploreWorkspace stage-aware rewriter & docked inspector", () => {
     completionInputs.visual = [];
     mockUseQueryEvents.mockReturnValue({
       data: {
-        columns: ["timestamp", "service", "level", "event", "duration_ms", "status_code", "route"],
-        rows: sampleRows,
-        duration_ms: 42,
+        pages: [
+          {
+            columns: ["timestamp", "service", "level", "event", "duration_ms", "status_code", "route"],
+            rows: sampleRows,
+            duration_ms: 42,
+            has_more: false,
+            truncated: false,
+            limit_applied: 1000,
+          },
+        ],
+        pageParams: [undefined],
       },
       isLoading: false,
       isSuccess: true,
       isError: false,
       error: null,
+      hasNextPage: false,
+      isFetchingNextPage: false,
+      fetchNextPage: vi.fn(),
+      refetch: vi.fn(),
     });
   });
 
@@ -181,11 +194,29 @@ describe("ExploreWorkspace stage-aware rewriter & docked inspector", () => {
   it("never carries synthetic completion names across Collector query scopes", () => {
     const original = useAppStore.getState();
     const result = (attrs?: Record<string, unknown>) => ({
-      data: attrs ? { rows: [{ attrs }], columns: [], duration_ms: 1 } : undefined,
+      data: attrs
+        ? {
+            pages: [
+              {
+                rows: [{ attrs }],
+                columns: [],
+                duration_ms: 1,
+                has_more: false,
+                truncated: false,
+                limit_applied: 1000,
+              },
+            ],
+            pageParams: [undefined],
+          }
+        : undefined,
       isLoading: false,
       isError: false,
       isSuccess: Boolean(attrs),
       error: null,
+      hasNextPage: false,
+      isFetchingNextPage: false,
+      fetchNextPage: vi.fn(),
+      refetch: vi.fn(),
     });
     try {
       const scopeA = "synthetic-completion-a";

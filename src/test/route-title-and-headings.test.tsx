@@ -6,8 +6,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom";
 
-const { MOCK_QUERY_RESULT } = vi.hoisted(() => ({
-  MOCK_QUERY_RESULT: {
+const { MOCK_QUERY_RESULT, MOCK_INFINITE_QUERY_RESULT } = vi.hoisted(() => {
+  const queryResult = {
     isLoading: false,
     isFetching: false,
     isSuccess: true,
@@ -18,8 +18,21 @@ const { MOCK_QUERY_RESULT } = vi.hoisted(() => ({
       rows: [{ timestamp: "2026-01-01T00:00:00Z", service: "api", event_count: 10 }],
       duration_ms: 4,
     },
-  },
-}));
+  };
+  return {
+    MOCK_QUERY_RESULT: queryResult,
+    MOCK_INFINITE_QUERY_RESULT: {
+      ...queryResult,
+      isFetchingNextPage: false,
+      hasNextPage: false,
+      fetchNextPage: vi.fn(),
+      data: {
+        pages: [{ ...queryResult.data, has_more: false, truncated: false }],
+        pageParams: [undefined],
+      },
+    },
+  };
+});
 
 vi.mock("@/lib/hooks", () => ({
   useCollectorHealth: () => ({
@@ -70,6 +83,7 @@ vi.mock("@/lib/hooks", () => ({
     data: undefined,
   }),
   useQueryEvents: () => MOCK_QUERY_RESULT,
+  useInfiniteQueryEvents: () => MOCK_INFINITE_QUERY_RESULT,
   useTraceEvents: (traceId: string) => ({
     isLoading: false,
     isError: false,

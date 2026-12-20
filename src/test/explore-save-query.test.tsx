@@ -34,6 +34,17 @@ vi.mock("@/lib/hooks", () => ({
     isError: false,
     error: null,
   }),
+  useInfiniteQueryEvents: () => ({
+    data: { pages: [{ columns: [], rows: [], duration_ms: 0, has_more: false, truncated: false }], pageParams: [undefined] },
+    isLoading: false,
+    isFetching: false,
+    isFetchingNextPage: false,
+    isSuccess: false,
+    isError: false,
+    error: null,
+    hasNextPage: false,
+    fetchNextPage: vi.fn(),
+  }),
 }));
 
 vi.mock("@monaco-editor/react", () => ({

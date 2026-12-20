@@ -50,6 +50,7 @@ vi.mock("@/lib/hooks", async (importOriginal) => {
   return {
     ...actual,
     useQueryEvents: (...args: unknown[]) => mockUseQueryEvents(...args),
+    useInfiniteQueryEvents: (...args: unknown[]) => mockUseQueryEvents(...args),
   };
 });
 
@@ -139,12 +140,27 @@ describe("ExplorePage live check diagnostic binding", () => {
     ]);
 
     mockUseQueryEvents.mockReturnValue({
-      data: { columns: ["timestamp"], rows: [], duration_ms: 5 },
+      data: {
+        pages: [
+          {
+            columns: ["timestamp"],
+            rows: [],
+            duration_ms: 5,
+            has_more: false,
+            truncated: false,
+            limit_applied: 1000,
+          },
+        ],
+        pageParams: [undefined],
+      },
       isLoading: false,
       isFetching: false,
       isSuccess: true,
       isError: false,
       error: null,
+      hasNextPage: false,
+      isFetchingNextPage: false,
+      fetchNextPage: vi.fn(),
       refetch: vi.fn(),
     });
   });
