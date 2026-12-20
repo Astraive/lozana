@@ -35,6 +35,23 @@ vi.mock("@/lib/api/events", () => ({
   listDatabaseConnections: vi.fn().mockResolvedValue([]),
 }));
 
+const infiniteCache = new WeakMap<
+  object,
+  { pages: Array<typeof mockState.queryData & { has_more: boolean; truncated: boolean }>; pageParams: undefined[] }
+>();
+
+function getInfiniteData() {
+  let cached = infiniteCache.get(mockState.queryData);
+  if (!cached) {
+    cached = {
+      pages: [{ ...mockState.queryData, has_more: false, truncated: false }],
+      pageParams: [undefined],
+    };
+    infiniteCache.set(mockState.queryData, cached);
+  }
+  return cached;
+}
+
 vi.mock("@/lib/hooks", () => ({
   queryEventsKey: (...args: unknown[]) => ["events", "lql", ...args],
   useCollectorSchema: () => ({
@@ -51,6 +68,18 @@ vi.mock("@/lib/hooks", () => ({
     isSuccess: true,
     isError: false,
     error: null,
+    refetch: vi.fn(),
+  }),
+  useInfiniteQueryEvents: () => ({
+    data: getInfiniteData(),
+    isLoading: false,
+    isFetching: false,
+    isFetchingNextPage: false,
+    isSuccess: true,
+    isError: false,
+    error: null,
+    hasNextPage: false,
+    fetchNextPage: vi.fn(),
     refetch: vi.fn(),
   }),
 }));

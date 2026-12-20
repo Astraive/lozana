@@ -1,4 +1,4 @@
-import { useQuery, useMutation } from "@tanstack/react-query";
+import { useQuery, useInfiniteQuery, useMutation } from "@tanstack/react-query";
 import {
   queryLqlEvents,
   getTraceEvents,
@@ -7,6 +7,7 @@ import {
   getTopServices,
   getTopErrors,
   getErrorSummary,
+  getErrorKpiSummary,
   getErrorEvents,
   getErrorGroups,
   getErrorOccurrences,
@@ -14,7 +15,11 @@ import {
   getDistinctServices,
   getDistinctEnvironments,
 } from "@/lib/api/events";
-import type { ErrorGroupQueryParams, NormalizedErrorGroup } from "@/lib/errors/error-groups";
+import type {
+  ErrorGroupQueryParams,
+  ErrorKpiQueryParams,
+  NormalizedErrorGroup,
+} from "@/lib/errors/error-groups";
 import { getCollectorHealth, getCollectorSchema, getCollectorVersion } from "@/lib/api/collector";
 import { getIncidentsList, getServiceGraph, type ListIncidentsOptions } from "@/lib/api/cortex";
 import { isAbortError } from "@/lib/api/errors";
@@ -62,7 +67,45 @@ export function useQueryEvents(
   const effectiveRefetchInterval = useAutoRefreshInterval(refetchInterval);
   return useQuery<QueryResult>({
     queryKey,
-    queryFn: ({ signal }) => queryLqlEvents(query, parameters, limit, connection, signal),
+    queryFn: ({ signal }) => queryLqlEvents(query, parameters, limit, connection, { signal }),
+    enabled: enabled && query.trim().length > 0,
+    staleTime: 30_000,
+    refetchInterval: effectiveRefetchInterval,
+  });
+}
+
+export function infiniteQueryEventsKey(
+  scopeRevision: number,
+  query: string,
+  parameters: Record<string, { type?: string; value: unknown }> = {},
+  pageSize = 1000,
+  connection?: string,
+): readonly unknown[] {
+  return scopedQueryKey(scopeRevision, "events", "lql-infinite", query, parameters, pageSize, connection);
+}
+
+export function useInfiniteQueryEvents(
+  query: string,
+  parameters: Record<string, { type?: string; value: unknown }> = {},
+  pageSize = 1000,
+  enabled = true,
+  connection?: string,
+  refetchInterval?: number | false,
+) {
+  const scopeRevision = useAppStore((state) => state.queryScopeRevision);
+  const queryKey = infiniteQueryEventsKey(scopeRevision, query, parameters, pageSize, connection);
+  const effectiveRefetchInterval = useAutoRefreshInterval(refetchInterval);
+  return useInfiniteQuery<QueryResult>({
+    queryKey,
+    initialPageParam: "",
+    queryFn: ({ pageParam, signal }) =>
+      queryLqlEvents(query, parameters, pageSize, connection, {
+        cursor: typeof pageParam === "string" && pageParam ? pageParam : undefined,
+        pageSize,
+        signal,
+      }),
+    getNextPageParam: (lastPage) =>
+      lastPage.has_more === true && lastPage.next_cursor ? lastPage.next_cursor : undefined,
     enabled: enabled && query.trim().length > 0,
     staleTime: 30_000,
     refetchInterval: effectiveRefetchInterval,
@@ -178,8 +221,53 @@ export function useErrorEvents(
   const effectiveRefetchInterval = useAutoRefreshInterval(refetchInterval);
   return useQuery<QueryResult>({
     queryKey,
-    queryFn: ({ signal }) => getErrorEvents(limit, timeRange, signal),
+    queryFn: ({ signal }) => getErrorEvents(limit, timeRange, { signal }),
     refetchInterval: effectiveRefetchInterval,
+    staleTime: 5_000,
+  });
+}
+
+export function useInfiniteErrorEvents(
+  pageSize = 100,
+  timeRange?: TimeRange | string,
+  refetchInterval?: number | false,
+) {
+  const queryKey = useScopedQueryKey(
+    "events",
+    "errors-infinite",
+    pageSize,
+    ...(timeRange !== undefined ? [timeRange] : []),
+  );
+  const effectiveRefetchInterval = useAutoRefreshInterval(refetchInterval);
+  return useInfiniteQuery<QueryResult>({
+    queryKey,
+    initialPageParam: "",
+    queryFn: ({ pageParam, signal }) =>
+      getErrorEvents(pageSize, timeRange, {
+        cursor: typeof pageParam === "string" && pageParam ? pageParam : undefined,
+        pageSize,
+        signal,
+      }),
+    getNextPageParam: (lastPage) =>
+      lastPage.has_more === true && lastPage.next_cursor ? lastPage.next_cursor : undefined,
+    refetchInterval: effectiveRefetchInterval,
+    staleTime: 5_000,
+  });
+}
+
+export function useErrorKpiSummary(params: ErrorKpiQueryParams = {}) {
+  const queryKey = useScopedQueryKey(
+    "events",
+    "errors-kpi-summary",
+    params.service ?? "",
+    params.environment ?? "",
+    params.timeWindow ?? "24h",
+  );
+  const refetchInterval = useAutoRefreshInterval();
+  return useQuery({
+    queryKey,
+    queryFn: ({ signal }) => getErrorKpiSummary(params, signal),
+    refetchInterval,
     staleTime: 5_000,
   });
 }
@@ -195,12 +283,14 @@ export function useErrorGroups(params: ErrorGroupQueryParams = {}) {
     params.limit ?? 200,
   );
   const refetchInterval = useAutoRefreshInterval();
-  return useQuery<QueryResult>({
+  const { data, isLoading, isError, error } = useQuery<QueryResult>({
     queryKey,
     queryFn: ({ signal }) => getErrorGroups(params, signal),
     refetchInterval,
     staleTime: 10_000,
   });
+  const kpiQuery = useErrorKpiSummary(params);
+  return { data, isLoading, isError, error, kpiSummary: kpiQuery.isError ? undefined : kpiQuery.data };
 }
 
 export function useErrorOccurrences(
