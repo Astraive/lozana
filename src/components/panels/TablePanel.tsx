@@ -21,6 +21,7 @@ import {
 import { AlertTriangle, ChevronLeft, ChevronRight, Columns } from "lucide-react";
 import type { Panel } from "@/types/dashboard";
 import type { QueryResult } from "@/types/event";
+import { getQueryResultCompleteness } from "@/lib/events/pagination";
 
 const TABLE_PANEL_PAGE_SIZE = 50;
 const DEFAULT_TABLE_PANEL_COLUMNS = 6;
@@ -75,7 +76,9 @@ function TablePanelContent({
   const pageStart = safePage * TABLE_PANEL_PAGE_SIZE;
   const pageRows = rows.slice(pageStart, pageStart + TABLE_PANEL_PAGE_SIZE);
   const hasHiddenColumns = allColumns.length > DEFAULT_TABLE_PANEL_COLUMNS;
-  const isTruncated = Boolean(data.has_more || data.truncated);
+  const completeness = getQueryResultCompleteness(data);
+  const isTruncated = completeness === "truncated";
+  const isCompletenessUnknown = completeness === "unknown" && rows.length > 0;
 
   const toggleColumn = (col: string) => {
     setSelectedColumns((prev) => {
@@ -91,13 +94,19 @@ function TablePanelContent({
 
   return (
     <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
-      {(hasHiddenColumns || isTruncated) && (
+      {(hasHiddenColumns || isTruncated || isCompletenessUnknown) && (
         <div className="flex items-center justify-between gap-2 pb-2 mb-1 border-b border-border/50 flex-shrink-0">
           <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
             {isTruncated && (
               <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-status-warning-surface border border-status-warning-border text-status-warning">
                 <AlertTriangle className="h-3 w-3 shrink-0" />
                 Showing first {rows.length.toLocaleString()} rows (more on server)
+              </span>
+            )}
+            {isCompletenessUnknown && (
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-status-warning-surface border border-status-warning-border text-status-warning">
+                <AlertTriangle className="h-3 w-3 shrink-0" />
+                Showing {rows.length.toLocaleString()} rows (completeness unknown — may be capped)
               </span>
             )}
           </div>

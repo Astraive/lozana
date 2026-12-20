@@ -6,7 +6,7 @@ import {
   type LqlDiagnosticLabel,
   type LqlSpan,
 } from "./errors";
-import type { QueryResult } from "@/types/event";
+import type { QueryResult, QueryResultCompleteness } from "@/types/event";
 import type {
   DatabaseConnectionSummary,
   DatabaseConnectionTestResult,
@@ -108,17 +108,28 @@ export async function queryLqlEvents(
     const result = options.signal
       ? await postJSON<RawLqlQueryResponse>("/lql/query", body, { signal: options.signal })
       : await postJSON<RawLqlQueryResponse>("/lql/query", body);
-    const hasMore = Boolean(result.has_more);
+    const rawHasMore = typeof result.has_more === "boolean" ? result.has_more : undefined;
+    const rawTruncated = typeof result.truncated === "boolean" ? result.truncated : undefined;
+    const hasCompletenessMetadata = rawHasMore !== undefined || rawTruncated !== undefined;
+    const hasMore = rawHasMore !== undefined ? rawHasMore : rawTruncated;
+    const truncated = rawTruncated !== undefined ? rawTruncated : rawHasMore;
+    const completeness: QueryResultCompleteness = !hasCompletenessMetadata
+      ? "unknown"
+      : hasMore || truncated
+        ? "truncated"
+        : "complete";
+
     return {
       columns: result.columns || [],
       rows: (result.rows || []).map(normalizeQueryRow),
       duration_ms: result.duration_ms,
       row_count: result.row_count ?? result.rows?.length ?? 0,
       has_more: hasMore,
-      truncated: result.truncated ?? hasMore,
-      limit_applied: result.limit_applied,
-      total_count: result.total_count,
-      next_cursor: result.next_cursor ?? "",
+      truncated,
+      completeness,
+      limit_applied: typeof result.limit_applied === "number" ? result.limit_applied : undefined,
+      total_count: typeof result.total_count === "number" ? result.total_count : undefined,
+      next_cursor: typeof result.next_cursor === "string" ? result.next_cursor : undefined,
     };
   } catch (error) {
     if (error instanceof ApiError) {

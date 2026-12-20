@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { queryLqlEvents, getErrorGroups, getErrorKpiSummary } from "@/lib/api/events";
-import { mergePaginatedQueryRows } from "@/lib/events/pagination";
+import { getQueryResultCompleteness, mergePaginatedQueryRows } from "@/lib/events/pagination";
 import { EventDataGrid } from "@/components/explorer/EventDataGrid";
 import { TablePanel } from "@/components/panels/TablePanel";
 import ExplorePage from "@/pages/explore";
@@ -85,9 +85,42 @@ describe("queryLqlEvents cursor pagination & AbortSignal contract", () => {
 
     expect(result.has_more).toBe(true);
     expect(result.truncated).toBe(true);
+    expect(result.completeness).toBe("truncated");
     expect(result.limit_applied).toBe(500);
     expect(result.next_cursor).toBe("cur_page_2");
     expect(result.row_count).toBe(1);
+  });
+
+  it("preserves explicit unknown completeness when legacy collectors omit truncation metadata at the server limit", async () => {
+    const legacyRows = Array.from({ length: 1000 }, (_, idx) => ({
+      event_id: `legacy-evt-${idx + 1}`,
+      service: "checkout",
+    }));
+
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        columns: ["event_id", "service"],
+        rows: legacyRows,
+        duration_ms: 28,
+        row_count: 1000,
+      }),
+    } as Response);
+
+    const result = await queryLqlEvents("from events | sort timestamp desc", {}, 1000);
+
+    expect(result.rows).toHaveLength(1000);
+    expect(result.has_more).toBeUndefined();
+    expect(result.truncated).toBeUndefined();
+    expect(result.next_cursor).toBeUndefined();
+    expect(result.completeness).toBe("unknown");
+    expect(getQueryResultCompleteness(result)).toBe("unknown");
+
+    const merged = mergePaginatedQueryRows([result]);
+    expect(merged.completeness).toBe("unknown");
+    expect(merged.hasMore).toBe(false);
+    expect(merged.isCompletenessUnknown).toBe(true);
+    expect(merged.isIncomplete).toBe(true);
   });
 
   it("queries server-side summarize aggregation in getErrorGroups without capping raw events", async () => {
@@ -315,6 +348,36 @@ describe("TablePanel pagination, column selector, and truncation badge", () => {
     expect(screen.getByRole("columnheader", { name: "C" })).toBeTruthy();
     expect(screen.getByText("b-3")).toBeTruthy();
     expect(screen.getByText("c-3")).toBeTruthy();
+  });
+
+  it("surfaces unknown completeness warning on legacy responses at the 500-row panel limit without claiming complete results", async () => {
+    const legacyRows = Array.from({ length: 500 }, (_, idx) => ({
+      event_id: `legacy-row-${idx + 1}`,
+      service: "checkout",
+      level: "info",
+    }));
+
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        columns: ["event_id", "service", "level"],
+        rows: legacyRows,
+        duration_ms: 16,
+        row_count: 500,
+      }),
+    } as Response);
+
+    renderWithProviders(<TablePanel panel={panel} />);
+
+    await waitFor(() => {
+      expect(screen.getByText("legacy-row-1")).toBeTruthy();
+    });
+
+    expect(screen.getByText("Completeness unknown")).toBeTruthy();
+    expect(screen.getByText(/Showing 500 rows \(completeness unknown — may be capped\)/)).toBeTruthy();
+    expect(screen.queryByText("Truncated")).toBeNull();
+    expect(screen.getByText(/Showing 1–50 of 500 rows/)).toBeTruthy();
+    expect(screen.getByText("Page 1 of 10")).toBeTruthy();
   });
 });
 
@@ -638,6 +701,47 @@ describe("ExploreWorkspace cursor pagination and truncation banner", () => {
     expect(lqlCalls[0]?.cursor).toBeUndefined();
     expect(lqlCalls[lqlCalls.length - 1]?.cursor).toBe("cursor_page_2");
   });
+
+  it("warns when a legacy collector omits truncation metadata on a 1,000-row result at the server limit", async () => {
+    const legacyRows = Array.from({ length: 1000 }, (_, idx) => ({
+      event_id: `legacy-explore-${idx + 1}`,
+      service: "checkout",
+      level: "info",
+    }));
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("/database/connections")) {
+        return { ok: true, json: async () => ({ connections: [] }) } as Response;
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          columns: ["event_id", "service", "level"],
+          rows: legacyRows,
+          duration_ms: 35,
+          row_count: 1000,
+        }),
+      } as Response;
+    });
+
+    renderWithProviders(
+      <ExplorePage />,
+      ['/explore?q=from%20events%20%7C%20where%20service%20%3D%20%22checkout%22'],
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(
+          /Showing 1,000 rows\. Collector did not return truncation metadata — results may be capped at the server limit and cannot be confirmed complete\./,
+        ),
+      ).toBeTruthy();
+    });
+
+    expect(screen.getByText("Completeness unknown")).toBeTruthy();
+    expect(screen.queryByText("Truncated")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+  });
 });
 
 describe("mergePaginatedQueryRows", () => {
@@ -865,5 +969,66 @@ describe("ErrorsPage server-aggregated KPIs and truncation disclosure", () => {
     expect(aggregateQueries).toHaveLength(requests);
 
     expect(screen.getAllByText("TimeoutError")).toHaveLength(2);
+  });
+
+  it("does not claim complete error groups or KPI totals on legacy responses at the 200-group server limit", async () => {
+    const legacyGroupRows = Array.from({ length: 200 }, (_, idx) => ({
+      service: `svc-${idx % 10}`,
+      "error.type": `LegacyError_${idx + 1}`,
+      "error.code": `ERR_${idx + 1}`,
+      event_count: 5,
+      first_seen: "2026-12-11T08:00:00.000Z",
+      last_seen: "2026-12-11T10:00:00.000Z",
+      sample_message: `legacy failure ${idx + 1}`,
+    }));
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
+      const body = JSON.parse(String(init?.body ?? "{}"));
+      const q = String(body.query ?? "");
+      if (q.includes("summarize total_errors")) {
+        // Legacy collector response omits has_more/truncated/next_cursor
+        return {
+          ok: true,
+          json: async () => ({
+            columns: ["total_errors", "distinct_error_types", "failing_services"],
+            rows: [{ total_errors: 1000, distinct_error_types: 200, failing_services: 10 }],
+            row_count: 1,
+          }),
+        } as Response;
+      }
+      if (q.includes("distinct service") || q.includes("distinct environment")) {
+        return {
+          ok: true,
+          json: async () => ({
+            columns: ["service"],
+            rows: [],
+          }),
+        } as Response;
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          columns: ["service", "error.type", "error.code", "event_count", "first_seen", "last_seen", "sample_message"],
+          rows: legacyGroupRows,
+          row_count: 200,
+        }),
+      } as Response;
+    });
+
+    renderWithProviders(<ErrorsPage />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Completeness unknown")).toBeTruthy();
+    });
+
+    expect(screen.getByText("1,000+")).toBeTruthy();
+    expect(screen.getByText("200+")).toBeTruthy();
+    expect(screen.getByText("10+")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "KPI totals based on loaded error groups only; collector did not report truncation metadata so totals may be incomplete.",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByText("Server counts; distinct counts may be approximate.")).toBeNull();
   });
 });

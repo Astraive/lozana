@@ -25,6 +25,7 @@ import {
   type NormalizedErrorGroup,
 } from "@/lib/errors/error-groups";
 import { ErrorOccurrenceDrawer } from "@/components/errors/ErrorOccurrenceDrawer";
+import { getQueryResultCompleteness } from "@/lib/events/pagination";
 
 const EMPTY_ROWS: Record<string, unknown>[] = [];
 const EMPTY_OPTIONS: string[] = [];
@@ -67,7 +68,10 @@ export default function ErrorsPage() {
   });
 
   const rows = errorGroupsQuery.data?.rows ?? EMPTY_ROWS;
-  const hasMore = Boolean(errorGroupsQuery.data?.has_more || errorGroupsQuery.data?.truncated);
+  const completeness = getQueryResultCompleteness(errorGroupsQuery.data);
+  const hasMore = completeness === "truncated";
+  const isCompletenessUnknown = completeness === "unknown" && rows.length > 0;
+  const isIncomplete = hasMore || isCompletenessUnknown;
   const metricsUnavailable = errorGroupsQuery.isLoading || errorGroupsQuery.isError;
   const kpiSummary = errorGroupsQuery.kpiSummary;
   const kpiLoading = !kpiSummary && errorGroupsQuery.isLoading;
@@ -125,7 +129,7 @@ export default function ErrorsPage() {
   );
 
   const formatKpi = (serverCount: number | undefined, loaded: number) =>
-    serverCount !== undefined ? serverCount.toLocaleString() : `${loaded.toLocaleString()}${hasMore ? "+" : ""}`;
+    serverCount !== undefined ? serverCount.toLocaleString() : `${loaded.toLocaleString()}${isIncomplete ? "+" : ""}`;
 
   const serviceOptions = useMemo(() => {
     const set = new Set<string>(servicesQuery.data ?? EMPTY_OPTIONS);
@@ -375,7 +379,11 @@ export default function ErrorsPage() {
           Server counts; distinct counts may be approximate.
         </p>
       ) : errorGroupsQuery.data && !metricsUnavailable ? (
-        <p className="text-xs text-muted-foreground">KPI totals based on loaded error groups.</p>
+        <p className="text-xs text-muted-foreground">
+          {isCompletenessUnknown
+            ? "KPI totals based on loaded error groups only; collector did not report truncation metadata so totals may be incomplete."
+            : "KPI totals based on loaded error groups."}
+        </p>
       ) : null}
 
       {/* Master-Detail Workspace */}
@@ -400,6 +408,16 @@ export default function ErrorsPage() {
                 >
                   <AlertTriangle className="h-2.5 w-2.5" />
                   Partial sample
+                </Badge>
+              )}
+              {isCompletenessUnknown && (
+                <Badge
+                  variant="warning"
+                  className="text-[10px] px-1.5 py-0 gap-1"
+                  title="Collector did not report truncation metadata; additional error groups may exist on the server."
+                >
+                  <AlertTriangle className="h-2.5 w-2.5" />
+                  Completeness unknown
                 </Badge>
               )}
             </div>

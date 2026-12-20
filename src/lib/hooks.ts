@@ -105,7 +105,7 @@ export function useInfiniteQueryEvents(
         signal,
       }),
     getNextPageParam: (lastPage) =>
-      lastPage.has_more && lastPage.next_cursor ? lastPage.next_cursor : undefined,
+      lastPage.has_more === true && lastPage.next_cursor ? lastPage.next_cursor : undefined,
     enabled: enabled && query.trim().length > 0,
     staleTime: 30_000,
     refetchInterval: effectiveRefetchInterval,
@@ -249,7 +249,7 @@ export function useInfiniteErrorEvents(
         signal,
       }),
     getNextPageParam: (lastPage) =>
-      lastPage.has_more && lastPage.next_cursor ? lastPage.next_cursor : undefined,
+      lastPage.has_more === true && lastPage.next_cursor ? lastPage.next_cursor : undefined,
     refetchInterval: effectiveRefetchInterval,
     staleTime: 5_000,
   });

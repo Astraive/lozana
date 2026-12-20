@@ -8,6 +8,7 @@ import { useQueryStore } from "@/stores/query.store";
 import { applyTimeRangeToLql } from "@/lib/lql/query-contract";
 import { shouldSyncUrlQuery, resolveQueryError, type QueryErrorDisplay } from "@/lib/page-logic";
 import type { TimeRange } from "@/lib/time-range";
+import type { QueryResultCompleteness } from "@/types/event";
 import {
   canExportRows,
   computeExploreResultScopeKey,
@@ -48,6 +49,8 @@ export interface ExploreController {
   pageCount: number;
   isOffsetPaginated: boolean;
   hasMore: boolean;
+  completeness: QueryResultCompleteness;
+  isCompletenessUnknown: boolean;
   isIncomplete: boolean;
   canLoadMore: boolean;
   limitApplied: number;
@@ -504,6 +507,8 @@ export function useExploreController({
     pageCount: merged.pageCount,
     isOffsetPaginated: merged.isOffsetPaginated,
     hasMore: merged.hasMore,
+    completeness: merged.completeness,
+    isCompletenessUnknown: merged.isCompletenessUnknown,
     isIncomplete: merged.isIncomplete || isNextPageError,
     canLoadMore: !isError && Boolean(queryResult.hasNextPage),
     limitApplied: latestPage?.limit_applied ?? 1000,

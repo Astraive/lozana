@@ -252,6 +252,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     pageCount,
     isOffsetPaginated,
     hasMore,
+    isCompletenessUnknown,
     isIncomplete,
     canLoadMore,
     limitApplied,
@@ -811,6 +812,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
           durationMs={durationMs}
           rowCount={rows.length}
           isTruncated={hasMore}
+          isCompletenessUnknown={isCompletenessUnknown}
           isIncomplete={isIncomplete}
         />
       )}
@@ -844,6 +846,19 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                   </>
                 ) : (
                   <>Showing first {rows.length.toLocaleString()} rows. More matching events exist on the server.</>
+                )
+              ) : isCompletenessUnknown ? (
+                isOffsetPaginated ? (
+                  <>
+                    Loaded {rows.length.toLocaleString()} rows across {pageCount} offset-based pages. Collector did not
+                    return truncation metadata — results may be capped at the server limit, and events arriving between
+                    pages may be missing, shifted, or duplicated.
+                  </>
+                ) : (
+                  <>
+                    Showing {rows.length.toLocaleString()} rows. Collector did not return truncation metadata — results
+                    may be capped at the server limit and cannot be confirmed complete.
+                  </>
                 )
               ) : (
                 <>

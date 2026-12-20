@@ -33,6 +33,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import type { Panel } from "@/types/dashboard";
 import type { QueryResult } from "@/types/event";
+import { getQueryResultCompleteness } from "@/lib/events/pagination";
 import { isPanelQueryEnabled } from "./panel-query-enabled";
 import { usePanelLayout } from "./PanelLayoutContext";
 import {
@@ -148,6 +149,10 @@ export function PanelWrapper({
 
   const durationMs = queryResult.data?.duration_ms;
   const hasError = Boolean(queryResult.error);
+  const completeness = getQueryResultCompleteness(queryResult.data);
+  const isTruncated = completeness === "truncated";
+  const isCompletenessUnknown =
+    completeness === "unknown" && (queryResult.data?.rows?.length ?? 0) > 0;
 
   const [statusMessage, setStatusMessage] = useState<string>(() => {
     if (hasError) return "";
@@ -251,13 +256,22 @@ export function PanelWrapper({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            {(queryResult.data?.has_more || queryResult.data?.truncated) && (
+            {isTruncated && (
               <Badge
                 variant="warning"
                 className="text-[10px] px-1.5 py-0 mr-1 shrink-0"
-                title={`Showing first ${(queryResult.data.rows?.length ?? 0).toLocaleString()} rows. More matching rows exist on the server.`}
+                title={`Showing first ${(queryResult.data?.rows?.length ?? 0).toLocaleString()} rows. More matching rows exist on the server.`}
               >
                 Truncated
+              </Badge>
+            )}
+            {isCompletenessUnknown && (
+              <Badge
+                variant="warning"
+                className="text-[10px] px-1.5 py-0 mr-1 shrink-0"
+                title={`Collector did not return truncation metadata for these ${(queryResult.data?.rows?.length ?? 0).toLocaleString()} rows; results may be capped at the server limit.`}
+              >
+                Completeness unknown
               </Badge>
             )}
             {durationMs !== undefined && (
