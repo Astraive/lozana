@@ -158,6 +158,8 @@ function resetStores() {
     activeCollector: "",
     activeEnvironment: "production",
     activeDatabaseConnection: "",
+    timeRange: { type: "relative", preset: "1h" },
+    autoRefreshInterval: 0,
     queryScopeRevision: 0,
     connectionStateRevision: 0,
   });
@@ -604,5 +606,201 @@ describe("ExplorePage per-tab execution state, forced refresh, Save Query, and d
       );
       expect(markerCallsWithError.length).toBeGreaterThan(0);
     });
+  });
+
+  it("auto-refreshes only the active tab's last submitted query and scope, preserves unsubmitted drafts, avoids overlaps, and keeps manual Run executing the draft", async () => {
+    vi.useFakeTimers();
+    try {
+      useAppStore.setState({
+        activeDatabaseConnection: "analytics",
+        timeRange: { type: "relative", preset: "1h" },
+        autoRefreshInterval: 10,
+      });
+      useQueryStore.setState({
+        tabs: [
+          {
+            id: "tab-1",
+            title: "Error Rate",
+            query: 'from events | where level = "error"',
+            activeView: "table",
+            isVisualMode: false,
+          },
+          {
+            id: "tab-2",
+            title: "Payments",
+            query: 'from events | where service = "payments"',
+            activeView: "table",
+            isVisualMode: false,
+          },
+        ],
+        activeTabId: "tab-1",
+        tabExecution: {},
+      });
+
+      let resolveInFlight!: (value: {
+        columns: string[];
+        rows: Record<string, unknown>[];
+        duration_ms: number;
+      }) => void;
+
+      queryLqlEventsMock
+        // 1. Initial mount run on Tab 1
+        .mockResolvedValueOnce({
+          columns: ["event"],
+          rows: [{ event_id: "t1-1", event: "tab1_initial" }],
+          duration_ms: 10,
+        })
+        // 2. First auto-refresh poll on Tab 1 (while draft is edited)
+        .mockResolvedValueOnce({
+          columns: ["event"],
+          rows: [{ event_id: "t1-2", event: "tab1_polled" }],
+          duration_ms: 11,
+        })
+        // 3. Second auto-refresh poll on Tab 1 (stays in flight across next interval)
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              resolveInFlight = resolve;
+            }),
+        )
+        // 4. Manual Run on Tab 2
+        .mockResolvedValueOnce({
+          columns: ["event"],
+          rows: [{ event_id: "t2-1", event: "tab2_manual" }],
+          duration_ms: 12,
+        })
+        // 5. Auto-refresh poll on Tab 2 (while Tab 2 draft is edited)
+        .mockResolvedValueOnce({
+          columns: ["event"],
+          rows: [{ event_id: "t2-2", event: "tab2_polled" }],
+          duration_ms: 13,
+        })
+        // 6. Auto-refresh poll after switching back to Tab 1
+        .mockResolvedValueOnce({
+          columns: ["event"],
+          rows: [{ event_id: "t1-4", event: "tab1_polled_again" }],
+          duration_ms: 14,
+        })
+        // 7. Manual Run on Tab 1 executing the edited draft
+        .mockResolvedValueOnce({
+          columns: ["event"],
+          rows: [{ event_id: "t1-5", event: "tab1_draft_executed" }],
+          duration_ms: 15,
+        });
+
+      render(
+        <MemoryRouter initialEntries={["/explore"]}>
+          <ExplorePage />
+        </MemoryRouter>,
+      );
+
+      // Flush initial mount query for Tab 1
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(queryLqlEventsMock).toHaveBeenCalledTimes(1);
+      expect(queryLqlEventsMock.mock.calls[0]?.[0]).toContain('where level = "error"');
+      expect(queryLqlEventsMock.mock.calls[0]?.[3]).toBe("analytics");
+      expect(screen.getByText("tab1_initial")).toBeTruthy();
+
+      // Edit Tab 1 draft without clicking Run
+      const tab1Draft = 'from events | where service = "unsubmitted-draft"';
+      fireEvent.change(screen.getByLabelText("LQL Editor"), {
+        target: { value: tab1Draft },
+      });
+
+      // Advance one auto-refresh interval: must re-run Tab 1's submitted query, NOT the draft
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000);
+      });
+      expect(queryLqlEventsMock).toHaveBeenCalledTimes(2);
+      expect(queryLqlEventsMock.mock.calls[1]?.[0]).toContain('where level = "error"');
+      expect(queryLqlEventsMock.mock.calls[1]?.[0]).not.toContain("unsubmitted-draft");
+      expect(queryLqlEventsMock.mock.calls[1]?.[3]).toBe("analytics");
+      expect(screen.getByText("tab1_polled")).toBeTruthy();
+      expect((screen.getByLabelText("LQL Editor") as HTMLTextAreaElement).value).toBe(tab1Draft);
+      expect(useQueryStore.getState().tabs[0]?.query).toBe(tab1Draft);
+
+      // Next poll starts request #3 which stays in flight; subsequent tick must NOT overlap
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000);
+      });
+      expect(queryLqlEventsMock).toHaveBeenCalledTimes(3);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000);
+      });
+      expect(queryLqlEventsMock).toHaveBeenCalledTimes(3);
+
+      // Finish request #3
+      await act(async () => {
+        resolveInFlight({
+          columns: ["event"],
+          rows: [{ event_id: "t1-3", event: "tab1_inflight_done" }],
+          duration_ms: 12,
+        });
+        await Promise.resolve();
+      });
+      expect(screen.getByText("tab1_inflight_done")).toBeTruthy();
+
+      // Switch to Tab 2 (never submitted yet): polling must NOT execute its unsubmitted query
+      fireEvent.click(screen.getByRole("tab", { name: /Payments/i }));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000);
+      });
+      expect(queryLqlEventsMock).toHaveBeenCalledTimes(3);
+
+      // Manually run Tab 2, then edit its draft without submitting
+      fireEvent.click(screen.getByRole("button", { name: /Run LQL/i }));
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(queryLqlEventsMock).toHaveBeenCalledTimes(4);
+      expect(queryLqlEventsMock.mock.calls[3]?.[0]).toContain('where service = "payments"');
+      expect(queryLqlEventsMock.mock.calls[3]?.[3]).toBe("analytics");
+      expect(screen.getByText("tab2_manual")).toBeTruthy();
+
+      const tab2Draft = 'from events | where service = "payments-unsubmitted"';
+      fireEvent.change(screen.getByLabelText("LQL Editor"), {
+        target: { value: tab2Draft },
+      });
+
+      // Poll on Tab 2: must re-run Tab 2's submitted query and preserve Tab 2's draft
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000);
+      });
+      expect(queryLqlEventsMock).toHaveBeenCalledTimes(5);
+      expect(queryLqlEventsMock.mock.calls[4]?.[0]).toContain('where service = "payments"');
+      expect(queryLqlEventsMock.mock.calls[4]?.[0]).not.toContain("payments-unsubmitted");
+      expect(queryLqlEventsMock.mock.calls[4]?.[3]).toBe("analytics");
+      expect(screen.getByText("tab2_polled")).toBeTruthy();
+      expect((screen.getByLabelText("LQL Editor") as HTMLTextAreaElement).value).toBe(tab2Draft);
+
+      // Switch back to Tab 1: draft is still preserved and poll targets Tab 1's submitted query
+      fireEvent.click(screen.getByRole("tab", { name: /Error Rate/i }));
+      expect((screen.getByLabelText("LQL Editor") as HTMLTextAreaElement).value).toBe(tab1Draft);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000);
+      });
+      expect(queryLqlEventsMock).toHaveBeenCalledTimes(6);
+      expect(queryLqlEventsMock.mock.calls[5]?.[0]).toContain('where level = "error"');
+      expect(queryLqlEventsMock.mock.calls[5]?.[0]).not.toContain("unsubmitted-draft");
+      expect(queryLqlEventsMock.mock.calls[5]?.[3]).toBe("analytics");
+      expect(screen.getByText("tab1_polled_again")).toBeTruthy();
+      expect((screen.getByLabelText("LQL Editor") as HTMLTextAreaElement).value).toBe(tab1Draft);
+
+      // Manual Run on Tab 1 must execute the current draft
+      fireEvent.click(screen.getByRole("button", { name: /Run LQL/i }));
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(queryLqlEventsMock).toHaveBeenCalledTimes(7);
+      expect(queryLqlEventsMock.mock.calls[6]?.[0]).toContain('where service = "unsubmitted-draft"');
+      expect(queryLqlEventsMock.mock.calls[6]?.[3]).toBe("analytics");
+      expect(screen.getByText("tab1_draft_executed")).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

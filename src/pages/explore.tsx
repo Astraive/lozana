@@ -41,6 +41,7 @@ import { DiagnosticsPanel } from "@/components/lql/DiagnosticsPanel";
 import { SaveQueryDialog } from "@/components/lql/SaveQueryDialog";
 import {
   parseTimeRangeFromSearchParams,
+  resolveAutoRefreshInterval,
   timeRangeEquals,
   writeTimeRangeToSearchParams,
   type TimeRange,
@@ -307,6 +308,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     setDrawerOpen,
     setDiffModalOpen,
     executeQuery,
+    autoRefreshQuery,
     cancelQuery,
     retryQuery,
     refetchQuery,
@@ -336,19 +338,20 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     [updateActiveTabQuery, clearEditorMarkers, executeQuery],
   );
 
-  const handleExecuteRef = useRef(handleExecute);
+  const autoRefreshQueryRef = useRef(autoRefreshQuery);
   useEffect(() => {
-    handleExecuteRef.current = handleExecute;
-  }, [handleExecute]);
+    autoRefreshQueryRef.current = autoRefreshQuery;
+  }, [autoRefreshQuery]);
 
-  // Auto-refresh polling for the active tab when a relative time range is active
+  // Auto-refresh polling for the active tab's last submitted query when a relative time range is active
+  const refreshIntervalMs = resolveAutoRefreshInterval(autoRefreshInterval, timeRange);
   useEffect(() => {
-    if (autoRefreshInterval <= 0 || timeRange.type !== "relative") return;
+    if (refreshIntervalMs === false) return;
     const timer = window.setInterval(() => {
-      handleExecuteRef.current();
-    }, autoRefreshInterval * 1000);
+      autoRefreshQueryRef.current();
+    }, refreshIntervalMs);
     return () => window.clearInterval(timer);
-  }, [autoRefreshInterval, timeRange.type]);
+  }, [refreshIntervalMs]);
 
   // Global Ctrl+S / Cmd+S shortcut to open Save Query dialog
   useEffect(() => {

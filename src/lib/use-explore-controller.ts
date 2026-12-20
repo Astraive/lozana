@@ -73,6 +73,7 @@ export interface ExploreController {
   setDrawerOpen: (open: boolean) => void;
   setDiffModalOpen: (open: boolean) => void;
   executeQuery: (overrideQuery?: string, rangeOverride?: TimeRange) => void;
+  autoRefreshQuery: () => void;
   cancelQuery: () => void;
   retryQuery: () => void;
   refetchQuery: () => void;
@@ -259,6 +260,37 @@ export function useExploreController({
     const current = (getDraftQueryRef.current?.() ?? store.getActiveQuery()).trim();
     executeQuery(current);
   }, [executeQuery]);
+
+  const autoRefreshQuery = useCallback(() => {
+    const appState = useAppStore.getState();
+    const effectiveRange = timeRange ?? appState.timeRange;
+    if (effectiveRange && effectiveRange.type !== "relative") {
+      return;
+    }
+    const store = useQueryStore.getState();
+    const activeTab = store.tabs.find((t) => t.id === store.activeTabId) ?? store.tabs[0];
+    const tabId = activeTab?.id ?? store.activeTabId;
+    const exec = store.getTabExecution(tabId);
+    if (exec.status === "running" || exec.isFetchingNextPage) {
+      return;
+    }
+    const submitted = exec.submittedQuery.trim();
+    if (!submitted) {
+      return;
+    }
+    const connection = appState.activeDatabaseConnection || undefined;
+    const scoped = effectiveRange
+      ? applyTimeRangeToLql(submitted, effectiveRange)
+      : { query: submitted, parameters: {} };
+    void store.executeTabQuery(
+      tabId,
+      scoped.query,
+      connection,
+      exec.limit ?? 1000,
+      scoped.parameters,
+      submitted,
+    );
+  }, [timeRange]);
 
   const fetchNextPage = useCallback(() => {
     return useQueryStore.getState().fetchNextTabPage(resolvedTabId);
@@ -531,6 +563,7 @@ export function useExploreController({
     setDrawerOpen,
     setDiffModalOpen,
     executeQuery,
+    autoRefreshQuery,
     cancelQuery,
     retryQuery,
     refetchQuery,
