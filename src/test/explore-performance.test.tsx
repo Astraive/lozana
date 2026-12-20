@@ -226,6 +226,57 @@ describe("ExploreQueryEditor draft isolation", () => {
     expect(summary.textContent).toContain("Ln 1, Col 15");
     expect(screen.getByText("Query failed")).toBeTruthy();
   });
+
+  it("preserves pagination and completeness badges alongside the diagnostic summary chip", () => {
+    const baseProps = {
+      tabId: "tab-1",
+      storeQuery: "from events | badstage",
+      submittedQuery: "from events | badstage",
+      serverDiagnostics: [
+        {
+          code: "LQL102",
+          severity: "error" as const,
+          message: "unknown pipeline stage",
+          primary_span: { start: 14, end: 22 },
+        },
+      ],
+      activeDatabaseConnection: "",
+      databaseConnections: [],
+      onDatabaseConnectionChange: () => {},
+      onPersistDraft: () => {},
+      onExecute: () => {},
+      isLoading: false,
+      status: "ready" as const,
+      rowCount: 250,
+    };
+
+    const { rerender } = render(
+      <ExploreQueryEditor {...baseProps} isTruncated isIncomplete />,
+    );
+    expect(screen.getByTestId("lql-diagnostic-summary").textContent).toContain("1 error");
+    expect(screen.getByText("250 rows")).toBeTruthy();
+    expect(screen.getByText("Truncated")).toBeTruthy();
+
+    rerender(
+      <ExploreQueryEditor {...baseProps} isTruncated={false} isCompletenessUnknown isIncomplete />,
+    );
+    expect(screen.getByTestId("lql-diagnostic-summary").textContent).toContain("1 error");
+    expect(screen.getByText("Completeness unknown")).toBeTruthy();
+    expect(screen.queryByText("Truncated")).toBeNull();
+
+    rerender(
+      <ExploreQueryEditor
+        {...baseProps}
+        isTruncated={false}
+        isCompletenessUnknown={false}
+        isIncomplete
+      />,
+    );
+    expect(screen.getByTestId("lql-diagnostic-summary").textContent).toContain("1 error");
+    expect(screen.getByText("Incomplete")).toBeTruthy();
+    expect(screen.queryByText("Truncated")).toBeNull();
+    expect(screen.queryByText("Completeness unknown")).toBeNull();
+  });
 });
 
 describe("Closed overlay early guards", () => {
