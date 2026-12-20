@@ -249,15 +249,23 @@ export const EventDataGrid = memo(function EventDataGrid({
     [],
   );
 
-  // Determine all available columns
+  // Determine all available columns: prefer server-returned columns first, then
+  // scan every loaded row so sparse attributes appearing after row 100 are never dropped.
+  // When server-returned columns are provided, avoid re-introducing canonical columns
+  // that were intentionally omitted by a projection.
   const allColumns = useMemo(() => {
-    if (providedColumns && providedColumns.length > 0) {
-      return providedColumns;
-    }
     const cols = new Set<string>();
-    for (const evt of events.slice(0, 100)) {
+    const hasProvided = Boolean(providedColumns && providedColumns.length > 0);
+    if (providedColumns && providedColumns.length > 0) {
+      for (const col of providedColumns) {
+        cols.add(col);
+      }
+    }
+    for (const evt of events) {
       for (const k of Object.keys(evt)) {
-        cols.add(k);
+        if (!hasProvided || !CANONICAL_COLUMN_SET.has(k)) {
+          cols.add(k);
+        }
       }
     }
     return Array.from(cols);
@@ -801,11 +809,18 @@ export const EventDataGrid = memo(function EventDataGrid({
           {/* Column Visibility Selector */}
           <DropdownMenu>
             <DropdownMenuTrigger
-              // eslint-disable-next-line jsx-a11y/control-has-associated-label -- Base UI render prop receives text children from DropdownMenuTrigger
-              render={<Button variant="outline" size="sm" className="h-7 text-xs gap-1.5" />}
+              render={
+                // eslint-disable-next-line jsx-a11y/control-has-associated-label -- Base UI render prop receives text children from DropdownMenuTrigger
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-7 text-xs gap-1.5"
+                  title="Sparse fields discovered across all loaded rows"
+                />
+              }
             >
               <Columns className="h-3.5 w-3.5" />
-              Columns ({visibleColumns.length})
+              Columns ({visibleColumns.length} of {allColumns.length})
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-56 max-h-80 overflow-y-auto">
               <DropdownMenuLabel className="text-xs">Toggle Columns</DropdownMenuLabel>

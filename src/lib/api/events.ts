@@ -6,16 +6,22 @@ import {
   type LqlDiagnosticLabel,
   type LqlSpan,
 } from "./errors";
-import type { QueryResult } from "@/types/event";
+import type { QueryResult, QueryResultCompleteness } from "@/types/event";
 import type {
   DatabaseConnectionSummary,
   DatabaseConnectionTestResult,
   DatabaseQueryResult,
 } from "@/types/api";
 import { lqlStringLiteral, requireLqlDuration } from "@/lib/lql/query-contract";
-import type {
-  ErrorGroupTriageRecord,
-  ErrorGroupTriageStatus,
+import {
+  buildErrorGroupsLql,
+  buildErrorKpiSummaryLql,
+  parseErrorKpiSummary,
+  type ErrorGroupQueryParams,
+  type ErrorGroupTriageRecord,
+  type ErrorGroupTriageStatus,
+  type ErrorKpiQueryParams,
+  type ErrorKpiSummary,
 } from "@/lib/errors/error-groups";
 import { normalizeLozaEvent, normalizeQueryRow } from "@/lib/events/normalize";
 import {
@@ -48,28 +54,82 @@ function normalizePositive(value: number, fallback: number, max: number): number
   return Math.min(Math.max(1, value || fallback), max);
 }
 
+export interface LqlQueryOptions {
+  cursor?: string;
+  pageSize?: number;
+  signal?: AbortSignal;
+}
+
+interface RawLqlQueryResponse {
+  columns?: string[];
+  rows?: Record<string, unknown>[];
+  duration_ms?: number;
+  row_count?: number;
+  has_more?: boolean;
+  truncated?: boolean;
+  limit_applied?: number;
+  total_count?: number;
+  next_cursor?: string;
+}
+function normalizeLqlQueryOptions(
+  optionsOrSignal?: LqlQueryOptions | AbortSignal,
+): LqlQueryOptions {
+  if (!optionsOrSignal) return {};
+  if (typeof AbortSignal !== "undefined" && optionsOrSignal instanceof AbortSignal) {
+    return { signal: optionsOrSignal };
+  }
+  if ("aborted" in optionsOrSignal && typeof optionsOrSignal.addEventListener === "function") {
+    return { signal: optionsOrSignal as AbortSignal };
+  }
+  return optionsOrSignal as LqlQueryOptions;
+}
+
 export async function queryLqlEvents(
   query: string,
   parameters: Record<string, LqlQueryValue> = {},
   limit = 1000,
   connection?: string,
-  signal?: AbortSignal,
+  optionsOrSignal?: LqlQueryOptions | AbortSignal,
 ): Promise<QueryResult> {
   try {
+    const options = normalizeLqlQueryOptions(optionsOrSignal);
     const body: Record<string, unknown> = {
       query,
       parameters,
       limit: normalizeLimit(limit, 1000),
     };
     if (connection) body.connection = connection;
-    type RawLqlQueryResult = { columns?: string[]; rows?: Record<string, unknown>[]; duration_ms?: number };
-    const result = signal
-      ? await postJSON<RawLqlQueryResult>("/lql/query", body, { signal })
-      : await postJSON<RawLqlQueryResult>("/lql/query", body);
+    if (options.pageSize !== undefined) {
+      body.page_size = normalizeLimit(options.pageSize, 1000);
+    }
+    if (options.cursor) {
+      body.cursor = options.cursor;
+    }
+    const result = options.signal
+      ? await postJSON<RawLqlQueryResponse>("/lql/query", body, { signal: options.signal })
+      : await postJSON<RawLqlQueryResponse>("/lql/query", body);
+    const rawHasMore = typeof result.has_more === "boolean" ? result.has_more : undefined;
+    const rawTruncated = typeof result.truncated === "boolean" ? result.truncated : undefined;
+    const hasCompletenessMetadata = rawHasMore !== undefined || rawTruncated !== undefined;
+    const hasMore = rawHasMore !== undefined ? rawHasMore : rawTruncated;
+    const truncated = rawTruncated !== undefined ? rawTruncated : rawHasMore;
+    const completeness: QueryResultCompleteness = !hasCompletenessMetadata
+      ? "unknown"
+      : hasMore || truncated
+        ? "truncated"
+        : "complete";
+
     return {
       columns: result.columns || [],
       rows: (result.rows || []).map(normalizeQueryRow),
       duration_ms: result.duration_ms,
+      row_count: result.row_count ?? result.rows?.length ?? 0,
+      has_more: hasMore,
+      truncated,
+      completeness,
+      limit_applied: typeof result.limit_applied === "number" ? result.limit_applied : undefined,
+      total_count: typeof result.total_count === "number" ? result.total_count : undefined,
+      next_cursor: typeof result.next_cursor === "string" ? result.next_cursor : undefined,
     };
   } catch (error) {
     if (error instanceof ApiError) {
@@ -251,6 +311,15 @@ function isAbortSignal(value: unknown): value is AbortSignal {
   );
 }
 
+function isTimeRangeArg(value: unknown): value is TimeRange | string {
+  if (typeof value === "string") return true;
+  if (typeof value === "object" && value !== null && "type" in value) {
+    const t = (value as { type?: unknown }).type;
+    return t === "relative" || t === "absolute";
+  }
+  return false;
+}
+
 function buildTimeRangeClause(
   timeRange?: TimeRange | string,
 ): { clause: string; parameters: Record<string, LqlQueryValue> } {
@@ -285,19 +354,25 @@ function buildTimeRangeClause(
 
 export async function getErrorEvents(
   limit = 100,
-  timeRangeOrSignal?: TimeRange | string | AbortSignal,
-  signal?: AbortSignal,
+  timeRangeOrOptionsOrSignal?: TimeRange | string | LqlQueryOptions | AbortSignal,
+  optionsOrSignal?: LqlQueryOptions | AbortSignal,
 ): Promise<QueryResult> {
   const normalized = normalizeLimit(limit);
-  const resolvedSignal = isAbortSignal(timeRangeOrSignal) ? timeRangeOrSignal : signal;
-  const timeRange = isAbortSignal(timeRangeOrSignal) ? undefined : timeRangeOrSignal;
+  const timeRange = isTimeRangeArg(timeRangeOrOptionsOrSignal)
+    ? timeRangeOrOptionsOrSignal
+    : undefined;
+  const resolvedOptionsOrSignal =
+    timeRangeOrOptionsOrSignal === undefined || isTimeRangeArg(timeRangeOrOptionsOrSignal)
+      ? optionsOrSignal
+      : timeRangeOrOptionsOrSignal;
+  const options = normalizeLqlQueryOptions(resolvedOptionsOrSignal);
   const { clause, parameters } = buildTimeRangeClause(timeRange);
   return queryLqlEvents(
-    `from events${clause} | where level = "error" or level = "fatal" | sort timestamp desc | take ${normalized}`,
+    `from events${clause} | where level = "error" or level = "fatal" | sort timestamp desc`,
     parameters,
     normalized,
     undefined,
-    resolvedSignal
+    { ...options, pageSize: options.pageSize ?? normalized },
   );
 }
 
@@ -306,6 +381,37 @@ function buildErrorTimeRangeFilter(timeRange: TimeRange = DEFAULT_TIME_RANGE): s
     return `where timestamp >= ${lqlStringLiteral(timeRange.from)} and timestamp <= ${lqlStringLiteral(timeRange.to)}`;
   }
   return `where timestamp >= ago(${timeRange.preset})`;
+}
+
+export async function getErrorKpiSummary(
+  params: ErrorKpiQueryParams = {},
+  signal?: AbortSignal,
+): Promise<ErrorKpiSummary | null> {
+  // Unlike general query rows, a summary must prove it is a complete single result.
+  // Check raw metadata before the general query helper supplies backward-compatible defaults.
+  const result = await postJSON<RawLqlQueryResponse>(
+    "/lql/query",
+    { query: buildErrorKpiSummaryLql(params), parameters: {}, limit: 1 },
+    signal ? { signal } : undefined,
+  );
+  if (
+    !result ||
+    !Array.isArray(result.rows) ||
+    result.rows.length !== 1 ||
+    result.row_count !== 1 ||
+    result.has_more !== false ||
+    result.truncated !== false ||
+    result.next_cursor !== "" ||
+    (result.total_count !== undefined && result.total_count !== 1) ||
+    !Array.isArray(result.columns) ||
+    result.columns.length !== 3 ||
+    !["total_errors", "distinct_error_types", "failing_services"].every((column) =>
+      result.columns?.includes(column),
+    )
+  ) {
+    return null;
+  }
+  return parseErrorKpiSummary(result.rows[0]) ?? null;
 }
 
 function resolveTrendBucketInterval(timeRange: TimeRange = DEFAULT_TIME_RANGE): string {
@@ -339,16 +445,13 @@ function resolveTrendBucketInterval(timeRange: TimeRange = DEFAULT_TIME_RANGE): 
 
 export function buildErrorGroupsQuery(
   timeRange: TimeRange = DEFAULT_TIME_RANGE,
-  limit = 200,
 ): string {
-  const normalized = normalizePositive(limit, 200, 1000);
   return [
     "from events",
     'where level = "error" or level = "fatal"',
     buildErrorTimeRangeFilter(timeRange),
     "summarize event_count = count() by service, error.type",
     "sort event_count desc",
-    `take ${normalized}`,
   ].join(" | ");
 }
 
@@ -399,13 +502,42 @@ export function buildErrorGroupSamplesQuery(
   ].join(" | ");
 }
 
+function isTimeRangeObject(value: unknown): value is TimeRange {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "type" in value &&
+    ((value as TimeRange).type === "relative" || (value as TimeRange).type === "absolute")
+  );
+}
+
 export async function getErrorGroups(
-  timeRange: TimeRange = DEFAULT_TIME_RANGE,
-  limit = 200,
+  timeRangeOrParams: TimeRange | ErrorGroupQueryParams = DEFAULT_TIME_RANGE,
+  limitOrSignal?: number | AbortSignal,
   signal?: AbortSignal,
 ): Promise<QueryResult> {
-  const normalized = normalizePositive(limit, 200, 1000);
-  return queryLqlEvents(buildErrorGroupsQuery(timeRange, normalized), {}, normalized, undefined, signal);
+  if (isTimeRangeObject(timeRangeOrParams)) {
+    const limit = typeof limitOrSignal === "number" ? limitOrSignal : 200;
+    const resolvedSignal = typeof limitOrSignal === "number" ? signal : limitOrSignal;
+    const normalized = normalizePositive(limit, 200, 1000);
+    return queryLqlEvents(
+      buildErrorGroupsLql({ timeRange: timeRangeOrParams, limit: normalized }),
+      {},
+      normalized,
+      undefined,
+      resolvedSignal,
+    );
+  }
+  const params = timeRangeOrParams ?? {};
+  const resolvedSignal = isAbortSignal(limitOrSignal) ? limitOrSignal : signal;
+  const normalized = normalizePositive(params.limit ?? 200, 200, 1000);
+  return queryLqlEvents(
+    buildErrorGroupsLql({ ...params, limit: normalized }),
+    {},
+    normalized,
+    undefined,
+    resolvedSignal,
+  );
 }
 
 export async function getErrorTrends(

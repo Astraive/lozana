@@ -100,7 +100,7 @@ describe("ErrorsPage triage hardening", () => {
 
     const { rerender } = render(<ErrorsPage />);
     expect(screen.getByLabelText("Loading total error events")).toBeTruthy();
-    expect(screen.getByLabelText("Loading distinct error signatures")).toBeTruthy();
+    expect(screen.getByLabelText("Loading distinct error types")).toBeTruthy();
     expect(screen.getByLabelText("Loading failing services")).toBeTruthy();
 
     useErrorGroupsMock.mockReturnValue({
@@ -123,7 +123,7 @@ describe("ErrorsPage triage hardening", () => {
 
   it("shows distinct empty copy when search is empty vs non-empty", () => {
     useErrorGroupsMock.mockReturnValue({
-      data: { rows: [] },
+      data: { rows: [], has_more: false, truncated: false },
       isLoading: false,
       isError: false,
       error: null,

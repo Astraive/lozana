@@ -165,7 +165,7 @@ describe("error-groups normalization and regression detection", () => {
   });
 
   it("builds safe server-side LQL summarize and sample queries", () => {
-    const groupsQ = buildErrorGroupsQuery({ type: "relative", preset: "24h" }, 200);
+    const groupsQ = buildErrorGroupsQuery({ type: "relative", preset: "24h" });
     expect(groupsQ).toContain(
       "summarize event_count = count() by service, error.type",
     );

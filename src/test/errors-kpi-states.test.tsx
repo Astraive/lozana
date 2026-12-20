@@ -82,7 +82,7 @@ describe("ErrorsPage honest KPI states", () => {
     );
 
     expect(screen.getByLabelText("Loading total error events")).toBeTruthy();
-    expect(screen.getByLabelText("Loading distinct error signatures")).toBeTruthy();
+    expect(screen.getByLabelText("Loading distinct error types")).toBeTruthy();
     expect(screen.getByLabelText("Loading failing services")).toBeTruthy();
     expect(screen.queryByText("0")).toBeNull();
   });
@@ -112,12 +112,6 @@ describe("ErrorsPage honest KPI states", () => {
   });
 
   it("displays true server-aggregated total counts beyond 100 events", () => {
-    useErrorSummaryMock.mockReturnValue({
-      data: { rows: [{ event_count: 960 }] },
-      isLoading: false,
-      isError: false,
-      error: null,
-    });
     useErrorGroupsMock.mockReturnValue({
       data: {
         rows: [
@@ -138,6 +132,13 @@ describe("ErrorsPage honest KPI states", () => {
             last_seen: "2026-11-20T08:30:00.000Z",
           },
         ],
+        has_more: false,
+        truncated: false,
+      },
+      kpiSummary: {
+        totalErrors: 960,
+        distinctErrorTypes: 2,
+        failingServices: 2,
       },
       isLoading: false,
       isError: false,
@@ -165,14 +166,17 @@ describe("ErrorsPage honest KPI states", () => {
       last_seen: "2026-11-20T09:00:00.000Z",
     }));
 
-    useErrorSummaryMock.mockReturnValue({
-      data: { rows: [{ event_count: 4520 }] },
-      isLoading: false,
-      isError: false,
-      error: null,
-    });
     useErrorGroupsMock.mockReturnValue({
-      data: { rows: truncatedRows },
+      data: {
+        rows: truncatedRows,
+        has_more: true,
+        truncated: true,
+      },
+      kpiSummary: {
+        totalErrors: 4520,
+        distinctErrorTypes: 240,
+        failingServices: 8,
+      },
       isLoading: false,
       isError: false,
       error: null,
@@ -184,10 +188,10 @@ describe("ErrorsPage honest KPI states", () => {
       </MemoryRouter>
     );
 
-    // Server total (4,520) is shown rather than the truncated 200 * 10 = 2,000 sum.
+    // Server totals are shown rather than the truncated 200 * 10 = 2,000 sum.
     expect(screen.getByText("4,520")).toBeTruthy();
-    expect(screen.getByText("200+")).toBeTruthy();
-    expect(screen.getByText("5+")).toBeTruthy();
-    expect(screen.getByText("Showing top 200 groups")).toBeTruthy();
+    expect(screen.getByText("240")).toBeTruthy();
+    expect(screen.getByText("8")).toBeTruthy();
+    expect(screen.getByText("Partial sample")).toBeTruthy();
   });
 });

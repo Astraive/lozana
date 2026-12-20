@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   useErrorGroups,
-  useErrorSummary,
   useErrorTrends,
   useErrorGroupSamples,
   useErrorGroupTriage,
@@ -17,6 +16,7 @@ import { StatusBanner } from "@/components/ui/status-banner";
 import {
   buildSparklineMap,
   buildTrendTimestampBounds,
+  countLoadedErrorKpiValues,
   normalizeErrorGroupRows,
   normalizeErrorOccurrence,
   resolveEffectiveTriage,
@@ -24,10 +24,12 @@ import {
   type ErrorGroupWithTriage,
 } from "@/lib/errors/error-groups";
 import { buildErrorExploreQuery } from "@/lib/lql/explore-query";
+import { getQueryResultCompleteness } from "@/lib/events/pagination";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
+  AlertTriangle,
   Search,
   BrainCircuit,
   Bug,
@@ -129,14 +131,28 @@ export default function ErrorsPage() {
     };
   }, []);
 
-  const groupsQuery = useErrorGroups(timeRange, ERROR_GROUPS_LIMIT);
-  const summaryQuery = useErrorSummary(timeRange);
+  const groupsQuery = useErrorGroups({
+    timeRange,
+    service: serviceFilter !== "all" ? serviceFilter : undefined,
+    limit: ERROR_GROUPS_LIMIT,
+  });
   const trendsQuery = useErrorTrends(timeRange);
   const triageQuery = useErrorGroupTriage();
   const updateTriage = useUpdateErrorGroupTriage();
 
   const groupRows = groupsQuery.data?.rows ?? EMPTY_ROWS;
+  const metricsUnavailable = groupsQuery.isLoading || groupsQuery.isError;
+  const hasErrorGroupsData = Boolean(groupsQuery.data) && !metricsUnavailable;
+  const completeness = hasErrorGroupsData
+    ? getQueryResultCompleteness(groupsQuery.data)
+    : undefined;
+  const hasMore = completeness === "truncated";
+  const isCompletenessUnknown = completeness === "unknown";
   const isGroupListTruncated = groupRows.length >= ERROR_GROUPS_LIMIT;
+  const isIncomplete = hasMore || isCompletenessUnknown || isGroupListTruncated;
+  const kpiSummary = groupsQuery.kpiSummary ?? undefined;
+  const kpiLoading = !kpiSummary && groupsQuery.isLoading;
+  const kpiUnavailable = !kpiSummary && groupsQuery.isError;
   const trendRows = trendsQuery.data?.rows ?? EMPTY_ROWS;
   const triageMap = triageQuery.data;
 
@@ -159,18 +175,31 @@ export default function ErrorsPage() {
     });
   }, [groupRows, triageMap, sparklineMap, trendBoundsMap]);
 
-  const totalErrorEvents = useMemo(() => {
-    const rows = summaryQuery.data?.rows;
-    if (!rows) return null;
-    if (rows.length === 0) return 0;
-    const raw = Number(rows[0]?.event_count ?? rows[0]?.count ?? 0);
-    return Number.isFinite(raw) && raw >= 0 ? raw : 0;
-  }, [summaryQuery.data?.rows]);
-
-  const servicesList = useMemo(
-    () => Array.from(new Set(errorGroups.map((g) => g.service))).sort(),
+  const loadedTotalErrorEvents = useMemo(
+    () => errorGroups.reduce((sum, group) => sum + group.count, 0),
     [errorGroups],
   );
+
+  const distinctErrorTypesCount = useMemo(
+    () => countLoadedErrorKpiValues(groupRows, "error.type"),
+    [groupRows],
+  );
+
+  const failingServicesCount = useMemo(
+    () => countLoadedErrorKpiValues(groupRows, "service"),
+    [groupRows],
+  );
+
+  const formatKpi = (serverCount: number | undefined, loaded: number) =>
+    serverCount !== undefined
+      ? serverCount.toLocaleString()
+      : `${loaded.toLocaleString()}${isIncomplete ? "+" : ""}`;
+
+  const servicesList = useMemo(() => {
+    const set = new Set(errorGroups.map((g) => g.service));
+    if (serviceFilter !== "all") set.add(serviceFilter);
+    return Array.from(set).sort();
+  }, [errorGroups, serviceFilter]);
 
   const tabCounts = useMemo(() => {
     let unresolved = 0;
@@ -349,22 +378,22 @@ export default function ErrorsPage() {
       </div>
 
       {/* 2. Slim 3-Metric Summary Strip */}
-      <div className="mb-4 px-4 py-2.5 bg-card border border-border rounded-lg flex flex-wrap items-center gap-x-6 gap-y-2">
+      <div className="mb-2 px-4 py-2.5 bg-card border border-border rounded-lg flex flex-wrap items-center gap-x-6 gap-y-2">
         <div className="flex items-center gap-2">
           <span className="text-[11px] font-medium text-muted-foreground uppercase tracking-wider">
             Total Error Events:
           </span>
-          {summaryQuery.isLoading ? (
+          {kpiLoading ? (
             <div
               role="status"
               aria-label="Loading total error events"
               className="h-5 w-14 animate-pulse rounded bg-muted"
             />
-          ) : summaryQuery.isError || totalErrorEvents === null ? (
+          ) : kpiUnavailable ? (
             <span className="text-sm font-bold font-mono text-muted-foreground">--</span>
           ) : (
             <span className="text-sm font-bold font-mono text-status-error tabular-nums">
-              {totalErrorEvents.toLocaleString()}
+              {formatKpi(kpiSummary?.totalErrors, loadedTotalErrorEvents)}
             </span>
           )}
         </div>
@@ -373,27 +402,26 @@ export default function ErrorsPage() {
 
         <div className="flex items-center gap-2">
           <span className="text-[11px] font-medium text-muted-foreground uppercase tracking-wider">
-            Distinct Error Signatures:
+            Distinct Error Types:
           </span>
-          {groupsQuery.isLoading ? (
+          {kpiLoading ? (
             <div
               role="status"
-              aria-label="Loading distinct error signatures"
+              aria-label="Loading distinct error types"
               className="h-5 w-10 animate-pulse rounded bg-muted"
             />
-          ) : groupsQuery.isError ? (
+          ) : kpiUnavailable ? (
             <span className="text-sm font-bold font-mono text-muted-foreground">--</span>
           ) : (
             <span
               className="text-sm font-bold font-mono text-status-accent tabular-nums"
               title={
-                isGroupListTruncated
+                !kpiSummary && isIncomplete
                   ? `Showing top ${ERROR_GROUPS_LIMIT.toLocaleString()} error groups`
                   : undefined
               }
             >
-              {errorGroups.length.toLocaleString()}
-              {isGroupListTruncated ? "+" : ""}
+              {formatKpi(kpiSummary?.distinctErrorTypes, distinctErrorTypesCount)}
             </span>
           )}
         </div>
@@ -404,35 +432,60 @@ export default function ErrorsPage() {
           <span className="text-[11px] font-medium text-muted-foreground uppercase tracking-wider">
             Failing Services:
           </span>
-          {groupsQuery.isLoading ? (
+          {kpiLoading ? (
             <div
               role="status"
               aria-label="Loading failing services"
               className="h-5 w-8 animate-pulse rounded bg-muted"
             />
-          ) : groupsQuery.isError ? (
+          ) : kpiUnavailable ? (
             <span className="text-sm font-bold font-mono text-muted-foreground">--</span>
           ) : (
             <span
               className="text-sm font-bold font-mono text-status-warning tabular-nums"
               title={
-                isGroupListTruncated
+                !kpiSummary && isIncomplete
                   ? `Services across top ${ERROR_GROUPS_LIMIT.toLocaleString()} error groups`
                   : undefined
               }
             >
-              {servicesList.length.toLocaleString()}
-              {isGroupListTruncated ? "+" : ""}
+              {formatKpi(kpiSummary?.failingServices, failingServicesCount)}
             </span>
           )}
         </div>
 
-        {isGroupListTruncated && (
+        {hasMore ? (
+          <Badge variant="warning" className="ml-auto text-[10px] px-1.5 py-0 gap-1">
+            <AlertTriangle className="h-2.5 w-2.5" />
+            Partial sample
+          </Badge>
+        ) : isCompletenessUnknown ? (
+          <Badge
+            variant="warning"
+            className="ml-auto text-[10px] px-1.5 py-0 gap-1"
+            title="Collector did not report truncation metadata; additional error groups may exist on the server."
+          >
+            <AlertTriangle className="h-2.5 w-2.5" />
+            Completeness unknown
+          </Badge>
+        ) : isGroupListTruncated ? (
           <span className="ml-auto text-[11px] text-muted-foreground">
             Showing top {ERROR_GROUPS_LIMIT.toLocaleString()} groups
           </span>
-        )}
+        ) : null}
       </div>
+
+      {kpiSummary ? (
+        <p className="mb-3 text-xs text-muted-foreground">
+          Server counts; distinct counts may be approximate.
+        </p>
+      ) : hasErrorGroupsData ? (
+        <p className="mb-3 text-xs text-muted-foreground">
+          {isCompletenessUnknown
+            ? "KPI totals based on loaded error groups only; collector did not report truncation metadata so totals may be incomplete."
+            : "KPI totals based on loaded error groups."}
+        </p>
+      ) : null}
 
       {/* 3. Status Filter Tab Bar & Service Filter */}
       <div className="border-b border-border flex flex-wrap items-center justify-between gap-3">
@@ -502,9 +555,11 @@ export default function ErrorsPage() {
             <div className="mt-4 p-12 text-center text-xs text-muted-foreground border border-dashed border-border rounded-xl bg-card/40">
               {search.trim().length > 0
                 ? "No error groups matching search query."
-                : errorGroups.length === 0
-                  ? "No error events recorded in the selected time range."
-                  : "No error groups matching the current filters."}
+                : isCompletenessUnknown
+                  ? "No error groups returned, but collector did not report truncation metadata so results may be incomplete."
+                  : errorGroups.length === 0
+                    ? "No error events recorded in the selected time range."
+                    : "No error groups matching the current filters."}
             </div>
           ) : (
             <table className="w-full text-left border-collapse">
