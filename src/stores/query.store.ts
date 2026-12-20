@@ -126,8 +126,14 @@ export type TabExecutionStatus = "idle" | "running" | "success" | "error";
 
 export interface TabExecutionState {
   submittedQuery: string;
+  parameters?: Record<string, LqlQueryValue>;
+  limit?: number;
+  connection?: string;
   status: TabExecutionStatus;
   data: QueryResult | null;
+  pages?: QueryResult[];
+  isFetchingNextPage?: boolean;
+  nextPageError?: unknown | null;
   error: unknown | null;
   lastExecutedAt: number | null;
   requestSeq: number;
@@ -137,6 +143,9 @@ export const EMPTY_TAB_EXECUTION: TabExecutionState = {
   submittedQuery: "",
   status: "idle",
   data: null,
+  pages: [],
+  isFetchingNextPage: false,
+  nextPageError: null,
   error: null,
   lastExecutedAt: null,
   requestSeq: 0,
@@ -274,6 +283,7 @@ interface QueryStoreState {
     limit?: number,
     parameters?: Record<string, LqlQueryValue>
   ) => Promise<void>;
+  fetchNextTabPage: (tabId: string) => Promise<void>;
   cancelTabExecution: (tabId: string) => void;
   invalidateExecutionScope: () => void;
 
@@ -532,23 +542,41 @@ export const useQueryStore = create<QueryStoreState>()(
       cancelTabExecution: (tabId) => {
         abortTabExecution(tabId);
         const prev = get().tabExecution[tabId];
-        if (!prev || prev.status !== "running") return;
-        const requestSeq = allocateExecutionRequestSeq(prev.requestSeq);
-        set((s) => {
-          const current = s.tabExecution[tabId];
-          if (!current || current.status !== "running") return s;
-          return {
-            tabExecution: {
-              ...s.tabExecution,
-              [tabId]: {
-                ...current,
-                status: current.data ? "success" : "idle",
-                error: null,
-                requestSeq,
+        if (!prev) return;
+        if (prev.status === "running") {
+          const requestSeq = allocateExecutionRequestSeq(prev.requestSeq);
+          set((s) => {
+            const current = s.tabExecution[tabId];
+            if (!current || current.status !== "running") return s;
+            return {
+              tabExecution: {
+                ...s.tabExecution,
+                [tabId]: {
+                  ...current,
+                  status: current.data ? "success" : "idle",
+                  isFetchingNextPage: false,
+                  nextPageError: null,
+                  error: null,
+                  requestSeq,
+                },
               },
-            },
-          };
-        });
+            };
+          });
+        } else if (prev.isFetchingNextPage) {
+          set((s) => {
+            const current = s.tabExecution[tabId];
+            if (!current || !current.isFetchingNextPage) return s;
+            return {
+              tabExecution: {
+                ...s.tabExecution,
+                [tabId]: {
+                  ...current,
+                  isFetchingNextPage: false,
+                },
+              },
+            };
+          });
+        }
       },
 
       executeTabQuery: async (tabId, query, connection, limit = 1000, parameters = {}) => {
@@ -582,7 +610,12 @@ export const useQueryStore = create<QueryStoreState>()(
             [tabId]: {
               ...prev,
               submittedQuery: trimmed,
+              parameters,
+              limit,
+              connection,
               status: "running",
+              isFetchingNextPage: false,
+              nextPageError: null,
               error: null,
               requestSeq,
             },
@@ -613,7 +646,11 @@ export const useQueryStore = create<QueryStoreState>()(
                 parameters,
                 limit,
                 connection,
-                controller.signal
+                {
+                  cursor: undefined,
+                  pageSize: limit,
+                  signal: controller.signal,
+                }
               );
               break;
             } catch (err) {
@@ -642,8 +679,14 @@ export const useQueryStore = create<QueryStoreState>()(
               ...s.tabExecution,
               [tabId]: {
                 submittedQuery: trimmed,
+                parameters,
+                limit,
+                connection,
                 status: "success",
                 data: result,
+                pages: [result],
+                isFetchingNextPage: false,
+                nextPageError: null,
                 error: null,
                 lastExecutedAt: Date.now(),
                 requestSeq,
@@ -671,8 +714,14 @@ export const useQueryStore = create<QueryStoreState>()(
               ...s.tabExecution,
               [tabId]: {
                 submittedQuery: trimmed,
+                parameters,
+                limit,
+                connection,
                 status: "error",
                 data: latest.data,
+                pages: latest.pages,
+                isFetchingNextPage: false,
+                nextPageError: null,
                 error: err,
                 lastExecutedAt: Date.now(),
                 requestSeq,
@@ -685,6 +734,159 @@ export const useQueryStore = create<QueryStoreState>()(
             durationMs: 0,
             rowCount: 0,
             error: err instanceof Error ? err.message : "Execution error",
+          });
+        } finally {
+          if (activeTabControllers.get(tabId) === controller) {
+            activeTabControllers.delete(tabId);
+          }
+        }
+      },
+
+      fetchNextTabPage: async (tabId) => {
+        const current = get().tabExecution[tabId];
+        if (!current || current.status !== "success" || current.isFetchingNextPage) {
+          return;
+        }
+        const existingPages =
+          current.pages && current.pages.length > 0
+            ? current.pages
+            : current.data
+              ? [current.data]
+              : [];
+        const latestPage = existingPages[existingPages.length - 1];
+        const nextCursor =
+          latestPage?.has_more === true && latestPage.next_cursor
+            ? latestPage.next_cursor
+            : undefined;
+        if (!nextCursor || !current.submittedQuery.trim()) {
+          return;
+        }
+
+        const expectedRequestSeq = current.requestSeq;
+        const scopeVersion = currentExecutionScopeVersion;
+        const appState = useAppStore.getState();
+        const queryScopeRevision = appState.queryScopeRevision;
+        const scopeKey = getAppQueryScopeKey(appState);
+        const pageSize = current.limit ?? 1000;
+        const parameters = current.parameters ?? {};
+        const connection = current.connection;
+
+        abortTabExecution(tabId);
+        const controller = new AbortController();
+        activeTabControllers.set(tabId, controller);
+
+        set((s) => {
+          const latest = s.tabExecution[tabId];
+          if (!latest || latest.requestSeq !== expectedRequestSeq) return s;
+          return {
+            tabExecution: {
+              ...s.tabExecution,
+              [tabId]: {
+                ...latest,
+                isFetchingNextPage: true,
+                nextPageError: null,
+              },
+            },
+          };
+        });
+
+        const isStaleOrAborted = () => {
+          if (
+            controller.signal.aborted ||
+            scopeVersion !== currentExecutionScopeVersion ||
+            scopeKey !== getAppQueryScopeKey()
+          ) {
+            return true;
+          }
+          const latest = get().tabExecution[tabId];
+          if (!latest || latest.requestSeq !== expectedRequestSeq) return true;
+          if (!get().tabs.some((t) => t.id === tabId)) return true;
+          return false;
+        };
+
+        try {
+          let attempt = 0;
+          let result: QueryResult;
+          while (true) {
+            try {
+              result = await queryLqlEvents(
+                current.submittedQuery,
+                parameters,
+                pageSize,
+                connection,
+                {
+                  cursor: nextCursor,
+                  pageSize,
+                  signal: controller.signal,
+                }
+              );
+              break;
+            } catch (err) {
+              if (isAbortError(err) || isStaleOrAborted()) {
+                return;
+              }
+              if (shouldRetryQuery(attempt, err)) {
+                const delayMs = getRetryDelayMs(attempt);
+                attempt += 1;
+                if (delayMs > 0) {
+                  await waitWithAbort(delayMs, controller.signal);
+                }
+                if (isStaleOrAborted()) {
+                  return;
+                }
+                continue;
+              }
+              throw err;
+            }
+          }
+
+          if (isStaleOrAborted()) return;
+
+          set((s) => {
+            const latest = s.tabExecution[tabId];
+            if (!latest || latest.requestSeq !== expectedRequestSeq) return s;
+            const prevPages =
+              latest.pages && latest.pages.length > 0
+                ? latest.pages
+                : latest.data
+                  ? [latest.data]
+                  : [];
+            return {
+              tabExecution: {
+                ...s.tabExecution,
+                [tabId]: {
+                  ...latest,
+                  status: "success",
+                  data: result,
+                  pages: [...prevPages, result],
+                  isFetchingNextPage: false,
+                  nextPageError: null,
+                  lastExecutedAt: Date.now(),
+                },
+              },
+            };
+          });
+
+          if (result.rows?.length) {
+            get().cacheAttributesFromRows(result.rows, queryScopeRevision);
+          }
+        } catch (err) {
+          if (isAbortError(err) || isStaleOrAborted()) {
+            return;
+          }
+          set((s) => {
+            const latest = s.tabExecution[tabId];
+            if (!latest || latest.requestSeq !== expectedRequestSeq) return s;
+            return {
+              tabExecution: {
+                ...s.tabExecution,
+                [tabId]: {
+                  ...latest,
+                  isFetchingNextPage: false,
+                  nextPageError: err,
+                },
+              },
+            };
           });
         } finally {
           if (activeTabControllers.get(tabId) === controller) {

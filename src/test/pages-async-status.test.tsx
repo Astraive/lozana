@@ -18,6 +18,7 @@ const mockUseErrorSummary = vi.fn();
 const mockUseEventsOverTime = vi.fn();
 const mockUseQueryEvents = vi.fn();
 const mockQueryLqlEvents = vi.fn();
+const mockUseInfiniteQueryEvents = vi.fn();
 const mockUseTraceEvents = vi.fn();
 const mockUseDistinctServices = vi.fn();
 const mockUseServiceGraph = vi.fn();
@@ -35,6 +36,7 @@ vi.mock("@/lib/hooks", async () => {
     useErrorSummary: () => mockUseErrorSummary(),
     useEventsOverTime: () => mockUseEventsOverTime(),
     useQueryEvents: () => mockUseQueryEvents(),
+    useInfiniteQueryEvents: () => mockUseInfiniteQueryEvents(),
     useTraceEvents: () => mockUseTraceEvents(),
     useDistinctServices: () => mockUseDistinctServices(),
     useServiceGraph: () => mockUseServiceGraph(),
@@ -81,6 +83,18 @@ beforeEach(() => {
     isLoading: false,
     isError: false,
     error: null,
+    refetch: vi.fn(),
+  });
+  mockUseInfiniteQueryEvents.mockReturnValue({
+    data: { pages: [{ columns: [], rows: [], duration_ms: 12, has_more: false, truncated: false, next_cursor: "" }], pageParams: [""] },
+    isLoading: false,
+    isFetching: false,
+    isSuccess: false,
+    isError: false,
+    error: null,
+    hasNextPage: false,
+    isFetchingNextPage: false,
+    fetchNextPage: vi.fn(),
     refetch: vi.fn(),
   });
   mockUseTraceEvents.mockReturnValue({
@@ -154,6 +168,8 @@ describe("Async status and alert regions across pages", () => {
       columns: ["event_id"],
       rows: [{ event_id: "1" }],
       duration_ms: 25,
+      has_more: false,
+      truncated: false,
     });
 
     const queryClient = new QueryClient();

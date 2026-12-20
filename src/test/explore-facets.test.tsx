@@ -80,6 +80,8 @@ describe("ExplorePage instant facet execution", () => {
       rows: SAMPLE_ROWS,
       columns: ["timestamp", "service", "level", "event"],
       duration_ms: 18,
+      has_more: false,
+      truncated: false,
     });
   });
 
@@ -111,7 +113,11 @@ describe("ExplorePage instant facet execution", () => {
         {},
         1000,
         undefined,
-        expect.any(AbortSignal),
+        {
+          cursor: undefined,
+          pageSize: 1000,
+          signal: expect.any(AbortSignal),
+        },
       );
     });
 
@@ -130,7 +136,11 @@ describe("ExplorePage instant facet execution", () => {
         {},
         1000,
         undefined,
-        expect.any(AbortSignal),
+        {
+          cursor: undefined,
+          pageSize: 1000,
+          signal: expect.any(AbortSignal),
+        },
       );
     });
   });
@@ -170,7 +180,11 @@ describe("ExplorePage instant facet execution", () => {
         {},
         1000,
         undefined,
-        expect.any(AbortSignal),
+        {
+          cursor: undefined,
+          pageSize: 1000,
+          signal: expect.any(AbortSignal),
+        },
       );
     });
 
@@ -190,7 +204,11 @@ describe("ExplorePage instant facet execution", () => {
         {},
         1000,
         undefined,
-        expect.any(AbortSignal),
+        {
+          cursor: undefined,
+          pageSize: 1000,
+          signal: expect.any(AbortSignal),
+        },
       );
     });
   });

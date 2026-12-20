@@ -125,6 +125,18 @@ vi.mock("@/lib/hooks", () => ({
     isError: false,
     error: null,
   }),
+  useInfiniteQueryEvents: () => ({
+    data: { pages: [{ rows: [], columns: [], duration_ms: 0, has_more: false, truncated: false, next_cursor: "" }], pageParams: [""] },
+    isLoading: false,
+    isFetching: false,
+    isSuccess: false,
+    isError: false,
+    error: null,
+    hasNextPage: false,
+    isFetchingNextPage: false,
+    fetchNextPage: vi.fn(),
+    refetch: vi.fn(),
+  }),
 }));
 
 vi.mock("@/lib/api/events", () => ({

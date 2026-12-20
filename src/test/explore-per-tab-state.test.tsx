@@ -409,8 +409,9 @@ describe("ExplorePage per-tab execution state, forced refresh, Save Query, and d
         duration_ms: 18,
       })
       // 3. Re-run on Tab 2 (production) that stays in flight while scope changes
-      .mockImplementationOnce((_q, _p, _l, _c, signal?: AbortSignal) => {
-        inFlightSignal = signal;
+      .mockImplementationOnce((_q, _p, _l, _c, optionsOrSignal?: AbortSignal | { signal?: AbortSignal }) => {
+        inFlightSignal =
+          optionsOrSignal instanceof AbortSignal ? optionsOrSignal : optionsOrSignal?.signal;
         return new Promise((resolve) => {
           resolveInFlightProd = resolve;
         });

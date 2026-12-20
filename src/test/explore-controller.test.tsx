@@ -134,7 +134,7 @@ describe("Explore unified query controller & UI regressions", () => {
     expect(screen.getByText("event_count")).toBeTruthy();
     expect(screen.getByText("p95_duration_ms")).toBeTruthy();
     expect(screen.getByText("Aggregate")).toBeTruthy();
-    expect(screen.getByText("Columns (3)")).toBeTruthy();
+    expect(screen.getByText("Columns (3 of 3)")).toBeTruthy();
   });
 
   it("refetches live POST /lql/query when Run LQL is clicked on an unchanged query and disables Run LQL while fetching", async () => {
@@ -207,7 +207,11 @@ describe("Explore unified query controller & UI regressions", () => {
         {},
         1000,
         undefined,
-        expect.any(AbortSignal),
+        {
+          cursor: undefined,
+          pageSize: 1000,
+          signal: expect.any(AbortSignal),
+        },
       );
       expect(useQueryStore.getState().getActiveQuery()).toBe(
         'from events | where service = "checkout-api" | limit 100',
@@ -224,7 +228,11 @@ describe("Explore unified query controller & UI regressions", () => {
         {},
         1000,
         undefined,
-        expect.any(AbortSignal),
+        {
+          cursor: undefined,
+          pageSize: 1000,
+          signal: expect.any(AbortSignal),
+        },
       );
       expect(useQueryStore.getState().getActiveQuery()).toBe(
         'from events | where service = "checkout-api" | summarize count() by service | limit 100',
@@ -402,7 +410,11 @@ describe("Explore unified query controller & UI regressions", () => {
         {},
         1000,
         "analytics-ch",
-        expect.any(AbortSignal),
+        {
+          cursor: undefined,
+          pageSize: 1000,
+          signal: expect.any(AbortSignal),
+        },
       );
       expect(screen.queryByRole("button", { name: /Compare \(/i })).toBeNull();
     });

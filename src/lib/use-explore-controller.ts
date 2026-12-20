@@ -1,10 +1,12 @@
 import { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import { isAbortError } from "@/lib/api/errors";
+import { mergePaginatedQueryRows } from "@/lib/events/pagination";
 import { useAppStore } from "@/stores/app.store";
 import { EMPTY_TAB_EXECUTION, useQueryStore } from "@/stores/query.store";
 import { applyTimeRangeToLql } from "@/lib/lql/query-contract";
 import { shouldSyncUrlQuery, resolveQueryError, type QueryErrorDisplay } from "@/lib/page-logic";
 import { timeRangeEquals, type TimeRange } from "@/lib/time-range";
+import type { QueryResultCompleteness } from "@/types/event";
 import {
   canExportRows,
   computeExploreResultScopeKey,
@@ -19,7 +21,6 @@ import {
   type ExploreRow,
 } from "@/lib/explore-state";
 
-const EMPTY_ROWS: Record<string, unknown>[] = [];
 const EMPTY_COLUMNS: string[] = [];
 
 export interface UseExploreControllerOptions {
@@ -43,11 +44,24 @@ export interface ExploreController {
   isFetching: boolean;
   isLoading: boolean;
   isError: boolean;
+  isNextPageError: boolean;
   queryErrorDisplay: QueryErrorDisplay | null;
   errorMessage: string | undefined;
+  nextPageErrorMessage: string | undefined;
   durationMs: number | undefined;
   rows: Record<string, unknown>[];
   columns: string[];
+  pageCount: number;
+  isOffsetPaginated: boolean;
+  hasMore: boolean;
+  completeness: QueryResultCompleteness;
+  isCompletenessUnknown: boolean;
+  isIncomplete: boolean;
+  canLoadMore: boolean;
+  limitApplied: number;
+  isFetchingNextPage: boolean;
+  fetchNextPage: () => Promise<unknown>;
+  retryNextPage: () => Promise<unknown>;
   exportDisabled: boolean;
   selectedEvent: ExploreRow | null;
   selectedEventKey: string | undefined;
@@ -246,22 +260,33 @@ export function useExploreController({
     executeQuery(current);
   }, [executeQuery]);
 
+  const fetchNextPage = useCallback(() => {
+    return useQueryStore.getState().fetchNextTabPage(resolvedTabId);
+  }, [resolvedTabId]);
+
+  const retryNextPage = useCallback(() => {
+    return useQueryStore.getState().fetchNextTabPage(resolvedTabId);
+  }, [resolvedTabId]);
+
   const submittedQuery = currentExecution.submittedQuery;
-  const isFetching = currentExecution.status === "running";
-  const isLoading = currentExecution.status === "running" && !currentExecution.data;
+  const isFetchingNextPage = Boolean(currentExecution.isFetchingNextPage);
+  const isFetching = currentExecution.status === "running" || isFetchingNextPage;
   const isError =
     currentExecution.status === "error" && !isAbortError(currentExecution.error);
-  const hasData = Boolean(currentExecution.data);
+  const pages = useMemo(() => {
+    if (isError) return undefined;
+    if (currentExecution.pages && currentExecution.pages.length > 0) {
+      return currentExecution.pages;
+    }
+    return currentExecution.data ? [currentExecution.data] : undefined;
+  }, [isError, currentExecution.pages, currentExecution.data]);
+  const hasLoadedPages = Boolean(pages && pages.length > 0);
+  const latestPage = hasLoadedPages && pages ? pages[pages.length - 1] : undefined;
+  const isLoading = currentExecution.status === "running" && !hasLoadedPages;
+  const isNextPageError = Boolean(
+    currentExecution.nextPageError && hasLoadedPages && !isAbortError(currentExecution.nextPageError),
+  );
   const queryEnabled = Boolean(submittedQuery) || currentExecution.status !== "idle";
-
-  const rows: Record<string, unknown>[] = useMemo(
-    () => (isError ? EMPTY_ROWS : (currentExecution.data?.rows ?? EMPTY_ROWS)),
-    [isError, currentExecution.data?.rows],
-  );
-  const columns: string[] = useMemo(
-    () => (isError ? EMPTY_COLUMNS : (currentExecution.data?.columns ?? EMPTY_COLUMNS)),
-    [isError, currentExecution.data?.columns],
-  );
 
   const resultScopeKey = useMemo(
     () =>
@@ -284,6 +309,22 @@ export function useExploreController({
     ],
   );
 
+  const merged = useMemo(
+    () => mergePaginatedQueryRows(isError ? undefined : pages),
+    [isError, pages],
+  );
+  const rows = merged.rows;
+  const columns: string[] = useMemo(() => {
+    if (isError || !pages || pages.length === 0) return EMPTY_COLUMNS;
+    if (pages.length === 1) return pages[0]?.columns ?? EMPTY_COLUMNS;
+    const cols = new Set<string>();
+    for (const page of pages) {
+      for (const col of page.columns) {
+        cols.add(col);
+      }
+    }
+    return Array.from(cols);
+  }, [isError, pages]);
   // Track a monotonic revision across all scope transitions so A -> B -> A
   // scope changes always invalidate and clear previous comparison and drawer selections.
   const [scopeTracker, setScopeTracker] = useState<{
@@ -430,18 +471,25 @@ export function useExploreController({
     (event: ExploreRow | null) => (event ? isEventInDiff(diffEvents, event) : false),
     [diffEvents],
   );
-
   const queryErrorDisplay = useMemo(
     () => resolveQueryError(isError ? currentExecution.error : null),
     [isError, currentExecution.error],
   );
+  const nextPageErrorDisplay = useMemo(
+    () => resolveQueryError(isNextPageError ? currentExecution.nextPageError : null),
+    [isNextPageError, currentExecution.nextPageError],
+  );
   const errorMessage = queryErrorDisplay?.messages[0];
+  const nextPageErrorMessage = isNextPageError
+    ? (nextPageErrorDisplay?.messages[0] ?? "Failed to load next page")
+    : undefined;
+  const hasNextPage = Boolean(latestPage?.has_more === true && latestPage.next_cursor);
   const status = getExploreResultStatus({
     enabled: queryEnabled,
     isLoading,
     isFetching,
     isError,
-    hasData,
+    hasData: hasLoadedPages,
   });
 
   return {
@@ -454,11 +502,24 @@ export function useExploreController({
     isFetching,
     isLoading,
     isError,
+    isNextPageError,
     queryErrorDisplay,
     errorMessage,
-    durationMs: isError ? undefined : currentExecution.data?.duration_ms,
+    nextPageErrorMessage,
+    durationMs: isError ? undefined : latestPage?.duration_ms,
     rows,
     columns,
+    pageCount: merged.pageCount,
+    isOffsetPaginated: merged.isOffsetPaginated,
+    hasMore: merged.hasMore,
+    completeness: merged.completeness,
+    isCompletenessUnknown: merged.isCompletenessUnknown,
+    isIncomplete: merged.isIncomplete || isNextPageError,
+    canLoadMore: !isError && hasNextPage,
+    limitApplied: latestPage?.limit_applied ?? 1000,
+    isFetchingNextPage,
+    fetchNextPage,
+    retryNextPage,
     exportDisabled: !canExportRows(rows, isError),
     selectedEvent,
     selectedEventKey: selectedEvent ? getExploreRowKey(selectedEvent) : undefined,

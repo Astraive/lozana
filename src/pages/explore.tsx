@@ -279,11 +279,23 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     isFetching,
     isLoading,
     isError,
+    isNextPageError,
     queryErrorDisplay,
     errorMessage,
+    nextPageErrorMessage,
     durationMs,
     rows,
     columns,
+    pageCount,
+    isOffsetPaginated,
+    hasMore,
+    isCompletenessUnknown,
+    isIncomplete,
+    canLoadMore,
+    limitApplied,
+    isFetchingNextPage,
+    fetchNextPage,
+    retryNextPage,
     exportDisabled,
     selectedEvent,
     selectedEventKey,
@@ -715,7 +727,10 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
             {tabs.map((t) => {
               const isActive = t.id === resolvedTabId;
               const exec = tabExecution[t.id];
-              const tabRowCount = exec?.data?.rows.length;
+              const tabRowCount =
+                exec?.pages && exec.pages.length > 0
+                  ? exec.pages.reduce((sum, page) => sum + (page.rows?.length ?? 0), 0)
+                  : exec?.data?.rows.length;
               return (
                 <div
                   key={t.id}
@@ -899,6 +914,9 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
           status={status}
           durationMs={durationMs}
           rowCount={rows.length}
+          isTruncated={hasMore}
+          isCompletenessUnknown={isCompletenessUnknown}
+          isIncomplete={isIncomplete}
         />
       )}
 
@@ -910,6 +928,81 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
           byteOffsetDelta={diagnosticsByteDelta}
           onJumpToRange={isVisualMode ? undefined : handleJumpToDiagnostic}
         />
+      )}
+
+      {/* Truncation & Offset-Pagination Incompleteness Notice Bar */}
+      {isIncomplete && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex items-center justify-between gap-3 px-3.5 py-2 rounded-lg bg-status-warning-surface border border-status-warning-border text-status-warning text-xs flex-shrink-0"
+        >
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 shrink-0" />
+            <span>
+              {hasMore ? (
+                isOffsetPaginated ? (
+                  <>
+                    Showing first {rows.length.toLocaleString()} rows across {pageCount} offset-based pages. More
+                    matching events exist on the server, and events arriving between pages may be missing, shifted, or
+                    duplicated.
+                  </>
+                ) : (
+                  <>Showing first {rows.length.toLocaleString()} rows. More matching events exist on the server.</>
+                )
+              ) : isCompletenessUnknown ? (
+                isOffsetPaginated ? (
+                  <>
+                    Loaded {rows.length.toLocaleString()} rows across {pageCount} offset-based pages. Collector did not
+                    return truncation metadata — results may be capped at the server limit, and events arriving between
+                    pages may be missing, shifted, or duplicated.
+                  </>
+                ) : (
+                  <>
+                    Showing {rows.length.toLocaleString()} rows. Collector did not return truncation metadata — results
+                    may be capped at the server limit and cannot be confirmed complete.
+                  </>
+                )
+              ) : (
+                <>
+                  Loaded {rows.length.toLocaleString()} rows across {pageCount} offset-based pages. Offset
+                  pagination is not snapshot-isolated — events arriving between pages may be missing, shifted, or
+                  duplicated.
+                </>
+              )}
+              {isNextPageError && (
+                <span className="ml-1.5 font-medium text-status-error">
+                  Failed to load next page{nextPageErrorMessage ? `: ${nextPageErrorMessage}` : "."}
+                </span>
+              )}
+            </span>
+          </div>
+          {hasMore && canLoadMore ? (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void (isNextPageError ? retryNextPage() : fetchNextPage())}
+              disabled={isFetchingNextPage}
+              className="h-7 text-xs border-status-warning-border bg-transparent text-status-warning hover:bg-status-warning-surface shrink-0"
+            >
+              {isFetchingNextPage
+                ? "Loading..."
+                : isNextPageError
+                  ? `Retry next ${limitApplied.toLocaleString()}`
+                  : `Load next ${limitApplied.toLocaleString()}`}
+            </Button>
+          ) : !hasMore && isOffsetPaginated ? (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={refetchQuery}
+              disabled={isFetching}
+              className="h-7 text-xs border-status-warning-border bg-transparent text-status-warning hover:bg-status-warning-surface shrink-0"
+            >
+              {isFetching ? "Refreshing..." : "Refresh"}
+            </Button>
+          ) : null}
+        </div>
       )}
 
       {/* Results Workspace: Facet Sidebar + Visualizations + Docked Inspector */}
@@ -1211,6 +1304,38 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
               </>
             )}
           </div>
+
+          {/* Sticky Pagination Footer Bar */}
+          {rows.length > 0 && hasMore && (
+            <div className="flex items-center justify-between px-4 py-2 border-t border-border bg-card/80 flex-shrink-0">
+              <span className="font-mono text-xs text-muted-foreground tabular-nums">
+                {isNextPageError ? (
+                  <span role="alert" className="text-status-error">
+                    Loaded {rows.length.toLocaleString()} rows · Failed to load next page
+                    {nextPageErrorMessage ? `: ${nextPageErrorMessage}` : ""}
+                  </span>
+                ) : (
+                  <>
+                    Loaded {rows.length.toLocaleString()} rows · {canLoadMore ? "Cursor ready" : "More rows on server"}
+                  </>
+                )}
+              </span>
+              {canLoadMore && (
+                <Button
+                  size="sm"
+                  onClick={() => void (isNextPageError ? retryNextPage() : fetchNextPage())}
+                  disabled={isFetchingNextPage}
+                  className="h-7 text-xs bg-primary text-primary-foreground font-medium"
+                >
+                  {isFetchingNextPage
+                    ? "Loading..."
+                    : isNextPageError
+                      ? "Retry next page"
+                      : "Load more"}
+                </Button>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Docked Event Inspector (Desktop >= 1024px) */}

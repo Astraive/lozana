@@ -22,6 +22,29 @@ vi.mock("@/lib/api/events", () => ({
     rows: [],
     duration_ms: 4,
   }),
+  useInfiniteQueryEvents: () => ({
+    data: {
+      pages: [
+        {
+          columns: ["timestamp", "service"],
+          rows: [],
+          duration_ms: 4,
+          has_more: false,
+          truncated: false,
+          next_cursor: "",
+        },
+      ],
+      pageParams: [""],
+    },
+    isLoading: false,
+    isFetching: false,
+    isFetchingNextPage: false,
+    hasNextPage: false,
+    fetchNextPage: vi.fn(),
+    isSuccess: false,
+    isError: false,
+    error: null,
+  }),
   useCollectorSchema: () => ({
     data: undefined,
     isLoading: false,

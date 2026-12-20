@@ -680,17 +680,20 @@ describe("Query store connection and query scope invalidation", () => {
     const stagingTab1 = createDeferred<QueryResult>();
     const signals: Array<AbortSignal | undefined> = [];
 
+    const extractSignal = (optionsOrSignal?: AbortSignal | { signal?: AbortSignal }) =>
+      optionsOrSignal instanceof AbortSignal ? optionsOrSignal : optionsOrSignal?.signal;
+
     vi.spyOn(eventsApi, "queryLqlEvents")
-      .mockImplementationOnce((_q, _p, _l, _c, signal) => {
-        signals.push(signal);
+      .mockImplementationOnce((_q, _p, _l, _c, optionsOrSignal) => {
+        signals.push(extractSignal(optionsOrSignal));
         return prodTab1.promise;
       })
-      .mockImplementationOnce((_q, _p, _l, _c, signal) => {
-        signals.push(signal);
+      .mockImplementationOnce((_q, _p, _l, _c, optionsOrSignal) => {
+        signals.push(extractSignal(optionsOrSignal));
         return prodTab2.promise;
       })
-      .mockImplementationOnce((_q, _p, _l, _c, signal) => {
-        signals.push(signal);
+      .mockImplementationOnce((_q, _p, _l, _c, optionsOrSignal) => {
+        signals.push(extractSignal(optionsOrSignal));
         return stagingTab1.promise;
       });
 
