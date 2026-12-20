@@ -187,6 +187,8 @@ describe("ErrorsPage triage workspace", () => {
             last_seen: "2026-12-12T15:24:00.000Z",
           },
         ],
+        has_more: false,
+        truncated: false,
       },
       isLoading: false,
       isError: false,
