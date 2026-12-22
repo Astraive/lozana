@@ -154,7 +154,7 @@ export function useExploreController({
         connectionOverride !== undefined
           ? connectionOverride
           : (targetTab?.connection ?? useAppStore.getState().activeDatabaseConnection ?? "");
-      const connection = rawConnection.trim() || undefined;
+      const connection = rawConnection.trim();
       if (!trimmed) {
         void store.executeTabQuery(tabId, "", connection);
         return;
@@ -321,7 +321,7 @@ export function useExploreController({
     if (!submitted) {
       return;
     }
-    const connection = exec.connection || undefined;
+    const connection = exec.connection ?? "";
     const scoped = effectiveRange
       ? applyTimeRangeToLql(submitted, effectiveRange)
       : { query: submitted, parameters: {} };

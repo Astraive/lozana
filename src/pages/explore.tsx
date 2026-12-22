@@ -10,6 +10,7 @@ import {
   useQueryStore,
   orderTabs,
   isTabResultStale,
+  normalizeConnectionScopeKey,
   type QueryTab,
 } from "@/stores/query.store";
 import type { ExploreViewMode } from "@/stores/saved-queries.store";
@@ -122,6 +123,7 @@ function ChartLoadingFallback() {
 }
 
 const EMPTY_DIAGNOSTICS: LqlDiagnostic[] = [];
+const EMPTY_ROWS: Record<string, unknown>[] = [];
 
 export default function ExplorePage() {
   const [searchParams] = useSearchParams();
@@ -151,9 +153,6 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const tabExecution = useQueryStore((s) => s.tabExecution);
   const tabVisualState = useQueryStore((s) => s.tabVisualState);
   const pinnedFacets = useQueryStore((s) => s.pinnedFacets);
-  const cachedAttributes = useQueryStore((s) =>
-    s.cachedAttributesRevision === queryScopeRevision ? s.cachedAttributes : undefined
-  );
   const addTab = useQueryStore((s) => s.addTab);
   const closeTab = useQueryStore((s) => s.closeTab);
   const setActiveTabId = useQueryStore((s) => s.setActiveTabId);
@@ -173,6 +172,12 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const activeView: ExploreViewMode = activeTab?.activeView ?? "table";
   const isVisualMode = Boolean(activeTab?.isVisualMode);
   const activeConnection = activeTab?.connection ?? activeDatabaseConnection ?? "";
+  const effectiveConnectionKey = normalizeConnectionScopeKey(activeConnection);
+  const cachedAttributes = useQueryStore((s) =>
+    s.cachedAttributesRevision === queryScopeRevision
+      ? s.cachedAttributesByConnection[effectiveConnectionKey]
+      : undefined
+  );
 
   // Inline tab rename state
   const [editingTabId, setEditingTabId] = useState<string | null>(null);
@@ -422,21 +427,34 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   }, []);
 
   const collectorSchema = useCollectorSchema(activeConnection || undefined);
+  const rowsForCustomAttributes = useMemo(() => {
+    if (!currentTabExecution || rows.length === 0) return EMPTY_ROWS;
+    const dataConnectionKey = normalizeConnectionScopeKey(
+      currentTabExecution.dataConnection ?? currentTabExecution.connection,
+    );
+    return dataConnectionKey === effectiveConnectionKey ? rows : EMPTY_ROWS;
+  }, [currentTabExecution, effectiveConnectionKey, rows]);
   const availableCustomAttributes = useMemo(
     () =>
       mergeCustomAttributes(
         [...(collectorSchema.data?.custom_attributes ?? []), ...(cachedAttributes ?? [])],
-        rows,
+        rowsForCustomAttributes,
       ),
-    [collectorSchema.data?.custom_attributes, cachedAttributes, rows],
+    [collectorSchema.data?.custom_attributes, cachedAttributes, rowsForCustomAttributes],
   );
-  const getCustomAttributes = useCallback(
-    () =>
-      useAppStore.getState().queryScopeRevision === queryScopeRevision
-        ? availableCustomAttributes
-        : [],
-    [availableCustomAttributes, queryScopeRevision],
-  );
+  const getCustomAttributes = useCallback(() => {
+    const appState = useAppStore.getState();
+    if (appState.queryScopeRevision !== queryScopeRevision) {
+      return [];
+    }
+    const queryState = useQueryStore.getState();
+    const currentTab =
+      queryState.tabs.find((t) => t.id === queryState.activeTabId) ?? queryState.tabs[0];
+    const liveConnectionKey = normalizeConnectionScopeKey(
+      currentTab?.connection ?? appState.activeDatabaseConnection,
+    );
+    return liveConnectionKey === effectiveConnectionKey ? availableCustomAttributes : [];
+  }, [availableCustomAttributes, effectiveConnectionKey, queryScopeRevision]);
 
   // Monaco Editor Mount
   const handleEditorDidMount = useCallback(

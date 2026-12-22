@@ -30,6 +30,7 @@ const initialState = {
   activeTabId: "tab-1",
   history: [],
   cachedAttributes: [],
+  cachedAttributesByConnection: {},
   cachedAttributesRevision: null,
   pinnedFacets: [...DEFAULT_PINNED_FACETS],
   savedQueries: [],
@@ -825,5 +826,152 @@ describe("Query store connection and query scope invalidation", () => {
     expect(failedEntry.connection).toBe("analytics-pg");
     expect(failedEntry.durationMs).toBeGreaterThan(0);
     expect(failedEntry.error).toBe("Unknown column 'bad_col' in where clause");
+  });
+
+  it("isolates cached attributes across two per-tab connections and preserves per-tab pagination", async () => {
+    vi.spyOn(eventsApi, "queryLqlEvents")
+      .mockResolvedValueOnce({
+        columns: ["event_id"],
+        rows: [{ event_id: "a-1", attrs: { only_a_page1: "1" } }],
+        duration_ms: 10,
+        has_more: true,
+        next_cursor: "cursor-a-2",
+      })
+      .mockResolvedValueOnce({
+        columns: ["event_id"],
+        rows: [{ event_id: "b-1", attrs: { only_b: "1" } }],
+        duration_ms: 12,
+        has_more: false,
+      })
+      .mockResolvedValueOnce({
+        columns: ["event_id"],
+        rows: [{ event_id: "a-2", attrs: { only_a_page2: "2" } }],
+        duration_ms: 9,
+        has_more: false,
+      });
+
+    useQueryStore.getState().updateActiveTabConnection("conn-a");
+    await useQueryStore.getState().executeTabQuery("tab-1", "from events | take 1", "conn-a");
+
+    expect(useQueryStore.getState().getCachedAttributes("conn-a")).toEqual(["attrs.only_a_page1"]);
+    expect(useQueryStore.getState().cachedAttributes).toEqual(["attrs.only_a_page1"]);
+
+    // Add Tab 2 on conn-b: switching to conn-b must not suggest conn-a attributes
+    const tab2Id = useQueryStore
+      .getState()
+      .addTab("from events | take 1", "Query 2", { connection: "conn-b" });
+    expect(useQueryStore.getState().cachedAttributes).toEqual([]);
+    expect(useQueryStore.getState().getCachedAttributes("conn-b")).toEqual([]);
+
+    await useQueryStore.getState().executeTabQuery(tab2Id, "from events | take 1", "conn-b");
+    expect(useQueryStore.getState().cachedAttributes).toEqual(["attrs.only_b"]);
+    expect(useQueryStore.getState().getCachedAttributes("conn-b")).toEqual(["attrs.only_b"]);
+    expect(useQueryStore.getState().getCachedAttributes("conn-a")).toEqual(["attrs.only_a_page1"]);
+
+    // Paginate Tab 1 (conn-a) while preserving both pages and without contaminating conn-b
+    await useQueryStore.getState().fetchNextTabPage("tab-1");
+    expect(useQueryStore.getState().getTabExecution("tab-1").pages).toHaveLength(2);
+    expect(useQueryStore.getState().getCachedAttributes("conn-a")).toEqual([
+      "attrs.only_a_page1",
+      "attrs.only_a_page2",
+    ]);
+    expect(useQueryStore.getState().getCachedAttributes("conn-b")).toEqual(["attrs.only_b"]);
+    expect(useQueryStore.getState().cachedAttributes).toEqual(["attrs.only_b"]);
+
+    // Switching back to Tab 1 restores conn-a suggestions
+    useQueryStore.getState().setActiveTabId("tab-1");
+    expect(useQueryStore.getState().cachedAttributes).toEqual([
+      "attrs.only_a_page1",
+      "attrs.only_a_page2",
+    ]);
+
+    // Collector/environment scope change clears all connection buckets
+    useAppStore.getState().setActiveEnvironment("staging");
+    expect(useQueryStore.getState().cachedAttributes).toEqual([]);
+    expect(useQueryStore.getState().cachedAttributesByConnection).toEqual({});
+    expect(useQueryStore.getState().getCachedAttributes("conn-a")).toEqual([]);
+    expect(useQueryStore.getState().getCachedAttributes("conn-b")).toEqual([]);
+  });
+
+  it("prevents late out-of-order responses from connection A from contaminating connection B", async () => {
+    const slowConnA = createDeferred<QueryResult>();
+    const fastConnB = createDeferred<QueryResult>();
+    const sameTabSlowA = createDeferred<QueryResult>();
+    const sameTabFastB = createDeferred<QueryResult>();
+
+    vi.spyOn(eventsApi, "queryLqlEvents")
+      .mockReturnValueOnce(slowConnA.promise)
+      .mockReturnValueOnce(fastConnB.promise)
+      .mockReturnValueOnce(sameTabSlowA.promise)
+      .mockReturnValueOnce(sameTabFastB.promise);
+
+    // 1. Two tabs: Tab 1 starts slow query on conn-a, user switches to Tab 2 on conn-b
+    useQueryStore.getState().updateActiveTabConnection("conn-a");
+    const tab1Promise = useQueryStore
+      .getState()
+      .executeTabQuery("tab-1", "from events | take 5", "conn-a");
+
+    const tab2Id = useQueryStore
+      .getState()
+      .addTab("from events | take 5", "Query 2", { connection: "conn-b" });
+    const tab2Promise = useQueryStore
+      .getState()
+      .executeTabQuery(tab2Id, "from events | take 5", "conn-b");
+
+    fastConnB.resolve({
+      columns: ["event_id"],
+      rows: [{ event_id: "b-fast", attrs: { b_only_attr: "yes" } }],
+      duration_ms: 7,
+    });
+    await tab2Promise;
+
+    // Late conn-a response resolves while Tab 2 (conn-b) is active
+    slowConnA.resolve({
+      columns: ["event_id"],
+      rows: [{ event_id: "a-late", attrs: { a_late_attr: "yes" } }],
+      duration_ms: 85,
+    });
+    await tab1Promise;
+
+    // conn-b stays uncontaminated; conn-a keeps its own bucket
+    expect(useQueryStore.getState().cachedAttributes).toEqual(["attrs.b_only_attr"]);
+    expect(useQueryStore.getState().getCachedAttributes("conn-b")).toEqual(["attrs.b_only_attr"]);
+    expect(useQueryStore.getState().getCachedAttributes("conn-a")).toEqual(["attrs.a_late_attr"]);
+
+    // 2. Same tab switches connection from conn-a to conn-b while conn-a is in flight:
+    //    superseded conn-a response is discarded and never enters any attribute bucket
+    useQueryStore.getState().setActiveTabId("tab-1");
+    const supersededA = useQueryStore
+      .getState()
+      .executeTabQuery("tab-1", "from events | take 10", "conn-a");
+
+    useQueryStore.getState().updateActiveTabConnection("conn-b");
+    const newerB = useQueryStore
+      .getState()
+      .executeTabQuery("tab-1", "from events | take 10", "conn-b");
+
+    sameTabFastB.resolve({
+      columns: ["event_id"],
+      rows: [{ event_id: "b-newer", attrs: { b_newer_attr: "ok" } }],
+      duration_ms: 6,
+    });
+    await newerB;
+
+    sameTabSlowA.resolve({
+      columns: ["event_id"],
+      rows: [{ event_id: "a-superseded", attrs: { a_superseded_leak: "bad" } }],
+      duration_ms: 140,
+    });
+    await supersededA;
+
+    expect(useQueryStore.getState().getCachedAttributes("conn-b")).toEqual([
+      "attrs.b_newer_attr",
+      "attrs.b_only_attr",
+    ]);
+    expect(useQueryStore.getState().getCachedAttributes("conn-a")).toEqual(["attrs.a_late_attr"]);
+    expect(useQueryStore.getState().cachedAttributes).toEqual([
+      "attrs.b_newer_attr",
+      "attrs.b_only_attr",
+    ]);
   });
 });
