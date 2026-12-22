@@ -124,6 +124,20 @@ function ChartLoadingFallback() {
   );
 }
 
+const EMPTY_TIMESERIES_RESULT = {
+  data: [] as Record<string, unknown>[],
+  series: [] as { key: string; label: string; color: string }[],
+  totalSeriesCount: 0,
+  truncatedSeriesCount: 0,
+};
+const EMPTY_BAR_RESULT = {
+  data: [] as Record<string, unknown>[],
+  series: [] as { key: string; label: string; color: string }[],
+};
+const EMPTY_PIE_RESULT = {
+  data: [] as { name: string; value: number }[],
+  otherCount: 0,
+};
 const EMPTY_DIAGNOSTICS: LqlDiagnostic[] = [];
 const EMPTY_ROWS: Record<string, unknown>[] = [];
 
@@ -226,6 +240,10 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     status: "idle",
     diagnostics: [],
   });
+  const liveCheckStateRef = useRef(liveCheckState);
+  useEffect(() => {
+    liveCheckStateRef.current = liveCheckState;
+  }, [liveCheckState]);
   const liveCheckRequestIdRef = useRef(0);
   const liveCheckAbortRef = useRef<AbortController | null>(null);
   const liveCheckTimerRef = useRef<ReturnType<typeof globalThis.setTimeout> | undefined>(undefined);
@@ -397,12 +415,13 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
       }
       setDraftSnapshot(null);
       setMarkersClearedFor(null);
+      const latestLiveCheck = liveCheckStateRef.current;
       const hasMatchingLiveDiagnostics =
-        liveCheckState.tabId === resolvedTabId &&
-        liveCheckState.connection === activeConnection &&
-        liveCheckState.scopeRevision === queryScopeRevision &&
-        liveCheckState.query === raw &&
-        liveCheckState.diagnostics.length > 0;
+        latestLiveCheck.tabId === resolvedTabId &&
+        latestLiveCheck.connection === activeConnection &&
+        latestLiveCheck.scopeRevision === queryScopeRevision &&
+        latestLiveCheck.query === raw &&
+        latestLiveCheck.diagnostics.length > 0;
       if (!hasMatchingLiveDiagnostics) {
         clearEditorMarkers();
       }
@@ -412,7 +431,6 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
       updateActiveTabQuery,
       clearEditorMarkers,
       executeQuery,
-      liveCheckState,
       resolvedTabId,
       activeConnection,
       queryScopeRevision,
@@ -749,6 +767,22 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     [handleExecute],
   );
 
+  const handleMobileAddFilterFromFacet = useCallback(
+    (field: string, operator: "=" | "!=", value: string) => {
+      handleAddFilterFromFacet(field, operator, value);
+      setFacetsOpen(false);
+    },
+    [handleAddFilterFromFacet],
+  );
+
+  const handleMobileGroupByFromFacet = useCallback(
+    (field: string) => {
+      handleGroupByFromFacet(field);
+      setFacetsOpen(false);
+    },
+    [handleGroupByFromFacet],
+  );
+
   const handleRemoveQueryChip = useCallback(
     (stageIndex: number) => {
       const baseQuery =
@@ -821,6 +855,11 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     [navigate],
   );
 
+  const selectedEventId = useMemo(
+    () => (selectedEvent ? String(selectedEvent.event_id || "") : undefined),
+    [selectedEvent],
+  );
+
   const handleReconstructCortex = useCallback(
     (id: string) => {
       navigate(`/incidents?incident_id=${encodeURIComponent(id)}`);
@@ -838,10 +877,12 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
 
   const handleCloseTab = useCallback(
     (tabId: string) => {
-      editorHandleRef.current?.flushDraft();
+      if (tabId !== activeTabId) {
+        editorHandleRef.current?.flushDraft();
+      }
       closeTab(tabId);
     },
-    [closeTab],
+    [activeTabId, closeTab],
   );
 
   const handleAddTab = useCallback(() => {
@@ -884,38 +925,41 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     ? activeView
     : "table";
 
-  // Build chart data lazily only when the corresponding view is active
-  const timeSeriesResult = useMemo(() => {
-    if (effectiveView !== "timeseries") {
-      return { data: [], series: [], totalSeriesCount: 0, truncatedSeriesCount: 0 };
-    }
-    return buildExploreTimeSeriesData(rows, {
-      xField: chartConfig.timeseries.xField,
-      yFields: chartConfig.timeseries.yFields,
-      seriesField: chartConfig.timeseries.seriesField || undefined,
-    });
-  }, [effectiveView, rows, chartConfig.timeseries]);
+  // Convert row data to chart-friendly format only when the corresponding view is active
+  const timeSeriesResult = useMemo(
+    () =>
+      effectiveView === "timeseries"
+        ? buildExploreTimeSeriesData(rows, {
+            xField: chartConfig.timeseries.xField,
+            yFields: chartConfig.timeseries.yFields,
+            seriesField: chartConfig.timeseries.seriesField || undefined,
+          })
+        : EMPTY_TIMESERIES_RESULT,
+    [effectiveView, rows, chartConfig.timeseries]
+  );
 
-  const barResult = useMemo(() => {
-    if (effectiveView !== "bar") {
-      return { data: [], series: [] };
-    }
-    return buildExploreBarData(rows, {
-      xField: chartConfig.bar.xField,
-      yFields: chartConfig.bar.yFields,
-    });
-  }, [effectiveView, rows, chartConfig.bar]);
+  const barResult = useMemo(
+    () =>
+      effectiveView === "bar"
+        ? buildExploreBarData(rows, {
+            xField: chartConfig.bar.xField,
+            yFields: chartConfig.bar.yFields,
+          })
+        : EMPTY_BAR_RESULT,
+    [effectiveView, rows, chartConfig.bar]
+  );
 
-  const pieResult = useMemo(() => {
-    if (effectiveView !== "pie") {
-      return { data: [], otherCount: 0 };
-    }
-    return buildExplorePieData(rows, {
-      categoryField: chartConfig.pie.categoryField,
-      valueField: chartConfig.pie.valueField,
-      topN: chartConfig.pie.topN,
-    });
-  }, [effectiveView, rows, chartConfig.pie]);
+  const pieResult = useMemo(
+    () =>
+      effectiveView === "pie"
+        ? buildExplorePieData(rows, {
+            categoryField: chartConfig.pie.categoryField,
+            valueField: chartConfig.pie.valueField,
+            topN: chartConfig.pie.topN,
+          })
+        : EMPTY_PIE_RESULT,
+    [effectiveView, rows, chartConfig.pie]
+  );
 
   const exportTooltip = isError
     ? "Export unavailable while query has errors"
@@ -1632,7 +1676,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                       onViewTrace={handleViewTrace}
                       onFilterByValue={handleAddFilterFromFacet}
                       onGroupBy={handleGroupByFromFacet}
-                      selectedEventId={selectedEvent ? String(selectedEvent.event_id || "") : undefined}
+                      selectedEventId={selectedEventId}
                       selectedEventKey={selectedEventKey}
                       selectedForDiff={diffEvents}
                       onToggleDiffSelect={toggleDiffEvent}
@@ -1780,14 +1824,8 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
           <FacetSidebar
             key={resolvedTabId}
             events={rows}
-            onAddFilter={(field, op, value) => {
-              handleAddFilterFromFacet(field, op, value);
-              setFacetsOpen(false);
-            }}
-            onGroupBy={(field) => {
-              handleGroupByFromFacet(field);
-              setFacetsOpen(false);
-            }}
+            onAddFilter={handleMobileAddFilterFromFacet}
+            onGroupBy={handleMobileGroupByFromFacet}
             isLoading={isLoading}
             isError={isError}
             errorMessage={errorMessage}

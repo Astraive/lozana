@@ -77,6 +77,7 @@ const DEFAULT_VISIBLE_COLUMNS = [
 const ROW_HEIGHT = 36;
 const OVERSCAN = 10;
 const DEFAULT_VIEWPORT_HEIGHT = 600;
+const EMPTY_DIFF_EVENTS: (LozaEvent | Record<string, unknown>)[] = [];
 
 const CANONICAL_COLUMN_SET = new Set([
   "event_id",
@@ -126,21 +127,6 @@ const CANONICAL_COLUMN_SET = new Set([
   "resource",
 ]);
 
-function serializeStableValue(val: unknown, seen = new WeakSet<object>()): string {
-  if (val === null) return "null";
-  if (val === undefined) return "undefined";
-  if (typeof val !== "object") return JSON.stringify(val);
-  if (seen.has(val)) return '"[Circular]"';
-  seen.add(val);
-  if (Array.isArray(val)) {
-    return `[${val.map((item) => serializeStableValue(item, seen)).join(",")}]`;
-  }
-  const entries = Object.entries(val as Record<string, unknown>).sort(([a], [b]) =>
-    a.localeCompare(b),
-  );
-  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${serializeStableValue(v, seen)}`).join(",")}}`;
-}
-
 /**
  * Stable identifier for a grid row. Both the row's rendered identity and the
  * copy-success feedback use this so they always agree, including for events
@@ -152,8 +138,6 @@ export function getEventRowId(
 ): string {
   return String(event.event_id || index);
 }
-
-const EMPTY_DIFF_EVENTS: (LozaEvent | Record<string, unknown>)[] = [];
 
 /**
  * Deterministic selection/diff key for any query row. Uses `event_id` when
@@ -168,7 +152,7 @@ export function getStableRowKey(
   if (rawId !== undefined && rawId !== null && String(rawId).trim() !== "") {
     return String(rawId);
   }
-  return `row:${serializeStableValue(event)}`;
+  return getExploreRowKey(event);
 }
 
 function resolveDefaultVisibleColumns(allColumns: string[]): string[] {
@@ -348,6 +332,27 @@ export const EventDataGrid = memo(function EventDataGrid({
         : String(bVal).localeCompare(String(aVal));
     });
   }, [events, effectiveSortColumn, sortDirection]);
+
+  const rowKeyCache = useMemo(
+    () => new WeakMap<LozaEvent | Record<string, unknown>, string>(),
+    [],
+  );
+
+  const getCachedRowKey = useCallback(
+    (evt: LozaEvent | Record<string, unknown>) => {
+      const cached = rowKeyCache.get(evt);
+      if (cached !== undefined) return cached;
+      const key = getExploreRowKey(evt);
+      rowKeyCache.set(evt, key);
+      return key;
+    },
+    [rowKeyCache],
+  );
+
+  const selectedDiffKeys = useMemo(
+    () => new Set(selectedForDiff.map((evt) => getCachedRowKey(evt))),
+    [selectedForDiff, getCachedRowKey],
+  );
 
   // Measure scroll viewport height for row virtualization
   useEffect(() => {
@@ -746,11 +751,6 @@ export const EventDataGrid = memo(function EventDataGrid({
     );
   };
 
-  const diffSelectedKeys = useMemo(
-    () => new Set(selectedForDiff.map((d) => getExploreRowKey(d))),
-    [selectedForDiff],
-  );
-
   return (
     <div className="flex flex-col h-full overflow-hidden bg-card border border-border rounded-lg shadow-sm">
       {/* Table Action Bar */}
@@ -970,8 +970,8 @@ export const EventDataGrid = memo(function EventDataGrid({
                 {visibleRows.map((evt, offset) => {
                   const idx = startIndex + offset;
                   const eventId = getEventRowId(evt, idx);
-                  const rowKey = getExploreRowKey(evt);
-                  const stableKey = getStableRowKey(evt);
+                  const rowKey = getCachedRowKey(evt);
+                  const stableKey = rowKey.startsWith("id:") ? String(evt.event_id) : rowKey;
                   const isSelected = selectedEventKey
                     ? selectedEventKey === rowKey
                     : Boolean(
@@ -979,7 +979,7 @@ export const EventDataGrid = memo(function EventDataGrid({
                           (selectedEventId === stableKey || selectedEventId === eventId),
                       );
                   const isFocused = idx === activeFocusedIndex;
-                  const isDiffSelected = diffSelectedKeys.has(rowKey);
+                  const isDiffSelected = selectedDiffKeys.has(rowKey);
 
                   return (
                     <TableRow

@@ -11,6 +11,7 @@ import {
 import type { OnMount } from "@monaco-editor/react";
 import type * as MonacoType from "monaco-editor";
 import { LqlCodeEditor } from "@/components/lql/LqlCodeEditor";
+import { flushQueryStorePersistence } from "@/stores/query.store";
 import type { LqlDiagnostic } from "@/lib/api/events";
 import {
   LQL_MARKER_OWNER,
@@ -115,9 +116,18 @@ export const ExploreQueryEditor = memo(
     ref,
   ) {
     const isRunning = isFetching ?? isLoading;
+    const [draftState, setDraftState] = useState({
+      tabId,
+      baseQuery: storeQuery,
+      value: storeQuery,
+    });
+    const draftValue =
+      draftState.tabId === tabId && draftState.baseQuery === storeQuery
+        ? draftState.value
+        : storeQuery;
     const editorRef = useRef<MonacoType.editor.IStandaloneCodeEditor | null>(null);
     const monacoRef = useRef<typeof MonacoType | null>(null);
-    const draftRef = useRef<string>(storeQuery);
+    const draftRef = useRef<string>(draftValue);
     const lastPersistedRef = useRef<string>(storeQuery);
     const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
     const wasmTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -126,7 +136,7 @@ export const ExploreQueryEditor = memo(
     const onExecuteRef = useRef(onExecute);
     const onEditorMountRef = useRef(onEditorMount);
     const onDraftEditRef = useRef(onDraftEdit);
-    const blurDisposableRef = useRef<MonacoType.IDisposable | null>(null);
+    const blurDisposablesRef = useRef<MonacoType.IDisposable[]>([]);
 
     const [editorReady, setEditorReady] = useState(false);
     const [wasmState, setWasmState] = useState<{
@@ -202,6 +212,11 @@ export const ExploreQueryEditor = memo(
         clearDebounce();
         draftRef.current = nextQuery;
         lastPersistedRef.current = nextQuery;
+        setDraftState({
+          tabId,
+          baseQuery: storeQuery,
+          value: nextQuery,
+        });
         const editor = editorRef.current;
         if (
           editor &&
@@ -212,7 +227,7 @@ export const ExploreQueryEditor = memo(
         }
         scheduleWasmValidation(tabId, nextQuery);
       },
-      [clearDebounce, scheduleWasmValidation, tabId],
+      [clearDebounce, scheduleWasmValidation, tabId, storeQuery],
     );
 
     useImperativeHandle(
@@ -244,18 +259,28 @@ export const ExploreQueryEditor = memo(
       };
     }, [tabId, storeQuery, clearDebounce, scheduleWasmValidation, clearWasmTimer]);
 
-    // Flush unsaved draft on page unload and unmount to preserve tab recovery
+    // Flush unsaved draft on page unload, hide, and unmount to preserve tab recovery
     useEffect(() => {
       const handleUnload = () => {
         flushDraft();
+        flushQueryStorePersistence();
+      };
+      const handleVisibilityChange = () => {
+        if (document.visibilityState === "hidden") {
+          handleUnload();
+        }
       };
       window.addEventListener("beforeunload", handleUnload);
       window.addEventListener("pagehide", handleUnload);
+      document.addEventListener("visibilitychange", handleVisibilityChange);
       return () => {
         window.removeEventListener("beforeunload", handleUnload);
         window.removeEventListener("pagehide", handleUnload);
-        blurDisposableRef.current?.dispose();
-        blurDisposableRef.current = null;
+        document.removeEventListener("visibilitychange", handleVisibilityChange);
+        for (const d of blurDisposablesRef.current) {
+          d.dispose();
+        }
+        blurDisposablesRef.current = [];
         clearWasmTimer();
         flushDraft();
       };
@@ -263,7 +288,13 @@ export const ExploreQueryEditor = memo(
 
     const handleChange = useCallback(
       (val: string) => {
+        if (val === draftRef.current) return;
         draftRef.current = val;
+        setDraftState({
+          tabId,
+          baseQuery: storeQuery,
+          value: val,
+        });
         onDraftEditRef.current?.(val);
         scheduleWasmValidation(tabId, val);
         clearDebounce();
@@ -277,7 +308,7 @@ export const ExploreQueryEditor = memo(
           }, debounceMs);
         }
       },
-      [clearDebounce, debounceMs, scheduleWasmValidation, tabId],
+      [clearDebounce, debounceMs, scheduleWasmValidation, tabId, storeQuery],
     );
 
     const handleRunClick = useCallback(() => {
@@ -296,18 +327,30 @@ export const ExploreQueryEditor = memo(
 
         if (
           typeof editor.setValue === "function" &&
-          (typeof editor.getValue !== "function" || editor.getValue() !== draftRef.current)
+          typeof editor.getValue === "function" &&
+          editor.getValue() !== draftRef.current
         ) {
           editor.setValue(draftRef.current);
         }
 
-        blurDisposableRef.current?.dispose();
-        blurDisposableRef.current =
-          typeof editor.onDidBlurEditorText === "function"
-            ? editor.onDidBlurEditorText(() => {
-                flushDraft();
-              })
-            : null;
+        for (const d of blurDisposablesRef.current) {
+          d.dispose();
+        }
+        blurDisposablesRef.current = [];
+        if (typeof editor.onDidBlurEditorText === "function") {
+          blurDisposablesRef.current.push(
+            editor.onDidBlurEditorText(() => {
+              flushDraft();
+            }),
+          );
+        }
+        if (typeof editor.onDidBlurEditorWidget === "function") {
+          blurDisposablesRef.current.push(
+            editor.onDidBlurEditorWidget(() => {
+              flushDraft();
+            }),
+          );
+        }
 
         setEditorReady(true);
         onEditorMountRef.current?.(editor, monaco);
@@ -416,9 +459,15 @@ export const ExploreQueryEditor = memo(
 
     return (
       <Card className="bg-card border-border shadow-sm flex-shrink-0">
-        <CardContent className="p-3">
+        <CardContent
+          className="p-3"
+          onBlur={(e) => {
+            if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+            flushDraft();
+          }}
+        >
           <LqlCodeEditor
-            value={storeQuery}
+            value={draftValue}
             onChange={handleChange}
             ariaLabel="LQL query editor"
             editorClassName="h-28"

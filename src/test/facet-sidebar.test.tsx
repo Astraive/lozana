@@ -108,6 +108,36 @@ describe("FacetSidebar", () => {
     expect(onAddFilter).toHaveBeenCalledWith("attrs.region", "=", "us-east");
   });
 
+  it("memoizes facetGroups across re-renders when pinnedFacets is omitted", () => {
+    const onAddFilter = vi.fn();
+    let attrsReads = 0;
+    const event: Record<string, unknown> = {
+      service: "checkout",
+      level: "error",
+    };
+    Object.defineProperty(event, "attrs", {
+      enumerable: true,
+      get() {
+        attrsReads += 1;
+        return { region: "us-east" };
+      },
+    });
+    const events = [event];
+
+    const { rerender } = render(
+      <FacetSidebar events={events} onAddFilter={onAddFilter} className="w-64" />,
+    );
+    const readsAfterMount = attrsReads;
+    expect(readsAfterMount).toBeGreaterThan(0);
+
+    // Re-rendering with a different className (forcing component body to run)
+    // but the same events and omitted pinnedFacets must NOT recompute facetGroups
+    rerender(
+      <FacetSidebar events={events} onAddFilter={onAddFilter} className="w-72" />,
+    );
+    expect(attrsReads).toBe(readsAfterMount);
+  });
+
   it("discovers host/http.host and error_type/error.type rows and emits canonical LQL fields", () => {
     const onAddFilter = vi.fn();
     const onGroupBy = vi.fn();
