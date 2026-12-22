@@ -22,6 +22,7 @@ vi.mock("@/lib/api/events", () => ({
   queryLqlEvents: mocks.queryLqlEvents,
   listDatabaseConnections: mocks.listDatabaseConnections,
   testDatabaseConnection: mocks.testDatabaseConnection,
+  checkLqlQuery: vi.fn().mockResolvedValue({ ok: true, diagnostics: [] }),
 }));
 
 vi.mock("@/lib/api/cortex", () => ({

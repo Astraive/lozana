@@ -68,6 +68,7 @@ describe("API Client & Scoped Routing", () => {
 
   it("resolves unscoped path when no active collector is set", () => {
     expect(resolveCollectorPath("/lql/query")).toBe("/lql/query");
+    expect(resolveCollectorPath("/lql/check")).toBe("/lql/check");
     expect(resolveCollectorPath("/database/connections")).toBe("/database/connections");
     expect(resolveCollectorPath("/schema")).toBe("/schema");
     expect(resolveCollectorPath("/status")).toBe("/status");
@@ -77,6 +78,7 @@ describe("API Client & Scoped Routing", () => {
     useAppStore.setState({ activeCollector: "edge-us-east" });
 
     expect(resolveCollectorPath("/lql/query")).toBe("/collectors/edge-us-east/lql/query");
+    expect(resolveCollectorPath("/lql/check")).toBe("/collectors/edge-us-east/lql/check");
     expect(resolveCollectorPath("/database/query")).toBe("/collectors/edge-us-east/database/query");
     expect(resolveCollectorPath("/schema")).toBe("/collectors/edge-us-east/schema");
     expect(resolveCollectorPath("/status")).toBe("/collectors/edge-us-east/status");

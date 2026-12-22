@@ -23,6 +23,7 @@ vi.mock("@/lib/api/events", async (importOriginal) => {
     ...actual,
     listDatabaseConnections: vi.fn().mockResolvedValue([]),
     queryLqlEvents: (...args: unknown[]) => mockQueryLqlEvents(...args),
+    checkLqlQuery: vi.fn().mockResolvedValue({ ok: true, diagnostics: [] }),
   };
 });
 
@@ -125,6 +126,9 @@ describe("ExploreWorkspace stage-aware rewriter & docked inspector", () => {
       tabs: [{ id: "tab-1", title: "Query 1", query: "from events | limit 100", isPinned: false }],
       activeTabId: "tab-1",
       history: [],
+      cachedAttributes: [],
+      cachedAttributesByConnection: {},
+      cachedAttributesRevision: null,
       pinnedFacets: [...DEFAULT_PINNED_FACETS],
       tabExecution: {},
       tabVisualState: {},
@@ -250,6 +254,108 @@ describe("ExploreWorkspace stage-aware rewriter & docked inspector", () => {
       cleanup();
       original.setActiveDatabaseConnection(original.activeDatabaseConnection);
     }
+  });
+
+  it("isolates autocomplete suggestions across per-tab connections and rejects late cross-connection contamination", async () => {
+    let resolveSlowConnA!: (val: {
+      rows: Record<string, unknown>[];
+      columns: string[];
+      duration_ms: number;
+    }) => void;
+
+    useQueryStore.setState({
+      tabs: [
+        {
+          id: "tab-1",
+          title: "Conn A Tab",
+          query: "from events | limit 100",
+          isPinned: false,
+          connection: "conn-a",
+        },
+      ],
+      activeTabId: "tab-1",
+      history: [],
+      cachedAttributes: [],
+      cachedAttributesByConnection: {},
+      cachedAttributesRevision: null,
+      pinnedFacets: [...DEFAULT_PINNED_FACETS],
+      tabExecution: {},
+      tabVisualState: {},
+    });
+
+    mockUseCollectorSchema.mockReturnValue({ data: undefined });
+    mockQueryLqlEvents
+      .mockResolvedValueOnce({
+        rows: [{ attrs: { conn_a_only: "v1" } }],
+        columns: ["attrs"],
+        duration_ms: 10,
+      })
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveSlowConnA = resolve;
+          }),
+      )
+      .mockResolvedValueOnce({
+        rows: [{ attrs: { conn_b_only: "v2" } }],
+        columns: ["attrs"],
+        duration_ms: 8,
+      });
+
+    renderExplore();
+
+    await waitFor(() => {
+      expect(completionInputs.editor?.()).toEqual(["attrs.conn_a_only"]);
+    });
+
+    // Start a second slow query on Tab 1 (conn-a)
+    fireEvent.click(screen.getByRole("button", { name: /run lql/i }));
+
+    // Capture the conn-a getter before switching to Tab 2 (conn-b)
+    const connAGetter = completionInputs.editor;
+    let tab2Id = "";
+    act(() => {
+      tab2Id = useQueryStore
+        .getState()
+        .addTab("from events | limit 100", "Conn B Tab", { connection: "conn-b" });
+      // Even synchronously before React re-renders, the previous conn-a getter must not leak
+      expect(connAGetter?.()).toEqual([]);
+    });
+
+    // Tab 2 on conn-b must not suggest conn-a attributes
+    expect(completionInputs.editor?.()).toEqual([]);
+
+    // Execute Tab 2 on conn-b
+    act(() => {
+      void useQueryStore.getState().executeTabQuery(tab2Id, "from events | limit 100", "conn-b");
+    });
+    await waitFor(() => {
+      expect(completionInputs.editor?.()).toEqual(["attrs.conn_b_only"]);
+    });
+
+    // Late conn-a response resolves while Tab 2 (conn-b) is active — must not contaminate conn-b
+    await act(async () => {
+      resolveSlowConnA({
+        rows: [{ attrs: { conn_a_late: "late" } }],
+        columns: ["attrs"],
+        duration_ms: 95,
+      });
+      await Promise.resolve();
+    });
+
+    expect(completionInputs.editor?.()).toEqual(["attrs.conn_b_only"]);
+
+    // Switching Tab 2's connection to conn-c without executing yet must not leak conn-b's loaded rows
+    act(() => {
+      useQueryStore.getState().updateActiveTabConnection("conn-c");
+    });
+    expect(completionInputs.editor?.()).toEqual([]);
+
+    // Switching back to Tab 1 (conn-a) preserves conn-a suggestions (including the late Tab 1 result)
+    act(() => {
+      useQueryStore.getState().setActiveTabId("tab-1");
+    });
+    expect(completionInputs.editor?.()).toEqual(["attrs.conn_a_late", "attrs.conn_a_only"]);
   });
 
   it("pins and unpins facets via query store", async () => {

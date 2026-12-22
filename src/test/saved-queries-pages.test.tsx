@@ -17,10 +17,24 @@ vi.mock("sonner", () => ({
 
 vi.mock("@/lib/api/events", () => ({
   listDatabaseConnections: vi.fn().mockResolvedValue([]),
+  checkLqlQuery: vi.fn().mockResolvedValue({ ok: true, diagnostics: [] }),
   queryLqlEvents: vi.fn().mockResolvedValue({
     columns: ["timestamp", "service"],
     rows: [],
     duration_ms: 4,
+  }),
+}));
+
+vi.mock("@/lib/hooks", () => ({
+  queryEventsKey: (...args: unknown[]) => ["events", "lql", ...args],
+  useQueryEvents: () => ({
+    data: { columns: ["timestamp", "service"], rows: [], duration_ms: 4 },
+    isLoading: false,
+    isFetching: false,
+    isSuccess: false,
+    isError: false,
+    error: null,
+    refetch: vi.fn(),
   }),
   useInfiniteQueryEvents: () => ({
     data: {

@@ -141,6 +141,7 @@ vi.mock("@/lib/hooks", () => ({
 
 vi.mock("@/lib/api/events", () => ({
   listDatabaseConnections: () => Promise.resolve([]),
+  checkLqlQuery: () => Promise.resolve({ ok: true, diagnostics: [] }),
   queryLqlEvents: () => Promise.resolve({ columns: [], rows: [], duration_ms: 0 }),
 }));
 

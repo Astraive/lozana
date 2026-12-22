@@ -17,6 +17,7 @@ const SCREENSHOT_DIR = process.env.LOZANA_E2E_SCREENSHOT_DIR || "";
 const API_PATH_PREFIXES = [
   "/status",
   "/lql/query",
+  "/lql/check",
   "/query",
   "/database/",
   "/sinks",
@@ -85,6 +86,11 @@ function attachStrictGuards(
     if (msg.location().url.endsWith("/dlq") && text.includes("500")) {
       return;
     }
+    // ExplorePage optionally queries /lql/check and degrades to "Live check: unavailable" on
+    // collectors that do not yet expose POST /lql/check (HTTP 404).
+    if (msg.location().url.endsWith("/lql/check") && text.includes("404")) {
+      return;
+    }
     // In Vite dev proxy mode, React <StrictMode> double-mounts abort the initial
     // AbortSignal-enabled /lql/query fetch mid-compile, briefly triggering
     // loza-collector's lql subprocess restart backoff (HTTP 503) before React Query retries.
@@ -104,6 +110,10 @@ function attachStrictGuards(
     }
 
     if ((url.pathname === "/dlq" || url.pathname === "/api/collector/dlq") && status === 500) {
+      return;
+    }
+
+    if (url.pathname.endsWith("/lql/check") && status === 404 && !contentType.includes("text/html")) {
       return;
     }
 
@@ -326,6 +336,7 @@ test.describe(`Lozana live E2E suite (${MODE} mode)`, () => {
     await collectorInput.fill(UI_COLLECTOR_URL);
     await wsInput.fill(WS_URL);
     await apiKeyInput.fill(ADMIN_KEY);
+    await page.getByRole("button", { name: /^production$/i }).click();
 
     const statusPingPromise = page.waitForResponse(
       (res) => new URL(res.url()).pathname.endsWith("/status") && res.status() === 200
@@ -413,7 +424,7 @@ test.describe(`Lozana live E2E suite (${MODE} mode)`, () => {
     const errorsJson = await errorsResp.json();
     expect(errorsJson.rows.length).toBeGreaterThanOrEqual(2);
     await expect(
-      page.getByText(/PaymentGatewayTimeout|SignatureMismatchError|checkout_payment_failed/).first()
+      page.getByRole("region", { name: "Error groups" }).getByText(/PaymentGatewayTimeout|SignatureMismatchError|payments-svc/).first()
     ).toBeVisible();
     await page.waitForLoadState("networkidle", { timeout: 10_000 }).catch(() => {});
     assertGuardsClean(guards, "/errors");

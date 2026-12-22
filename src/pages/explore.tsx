@@ -1,12 +1,19 @@
 import { lazy, Suspense, useState, useCallback, useEffect, useMemo, useRef } from "react";
 import { useSearchParams, useNavigate, useLocation } from "react-router-dom";
 import type * as MonacoType from "monaco-editor";
-import { listDatabaseConnections, type LqlDiagnostic } from "@/lib/api/events";
+import { listDatabaseConnections, checkLqlQuery, type LqlDiagnostic } from "@/lib/api/events";
 import { useExploreController } from "@/lib/use-explore-controller";
 import { getExploreRowKey, type ExploreRow } from "@/lib/explore-state";
-import { isAbortError } from "@/lib/api/errors";
+import { ApiError, isAbortError } from "@/lib/api/errors";
+import { isLatestRequest, type QueryErrorDisplay } from "@/lib/page-logic";
 import { useCollectorSchema } from "@/lib/hooks";
-import { useQueryStore } from "@/stores/query.store";
+import {
+  useQueryStore,
+  orderTabs,
+  isTabResultStale,
+  normalizeConnectionScopeKey,
+  type QueryTab,
+} from "@/stores/query.store";
 import type { ExploreViewMode } from "@/stores/saved-queries.store";
 import { useAppStore } from "@/stores/app.store";
 import { mergeCustomAttributes } from "@/lib/lql/completion-context";
@@ -36,6 +43,7 @@ import {
 import {
   ExploreQueryEditor,
   type ExploreQueryEditorHandle,
+  type LiveCheckStatus,
 } from "@/components/lql/ExploreQueryEditor";
 import { DiagnosticsPanel } from "@/components/lql/DiagnosticsPanel";
 import { SaveQueryDialog } from "@/components/lql/SaveQueryDialog";
@@ -63,6 +71,13 @@ import { ToggleButton } from "@/components/ui/toggle-button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+} from "@/components/ui/dropdown-menu";
+import {
   Terminal,
   History,
   Sparkles,
@@ -77,6 +92,7 @@ import {
   X,
   Pin,
   Split,
+  MoreHorizontal,
   RefreshCw,
   Bookmark,
   Filter,
@@ -123,6 +139,7 @@ const EMPTY_PIE_RESULT = {
   otherCount: 0,
 };
 const EMPTY_DIAGNOSTICS: LqlDiagnostic[] = [];
+const EMPTY_ROWS: Record<string, unknown>[] = [];
 
 export default function ExplorePage() {
   const [searchParams] = useSearchParams();
@@ -139,7 +156,6 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const location = useLocation();
   const activeDatabaseConnection = useAppStore((s) => s.activeDatabaseConnection);
   const queryScopeRevision = useAppStore((s) => s.queryScopeRevision);
-  const setActiveDatabaseConnection = useAppStore((s) => s.setActiveDatabaseConnection);
   const collectorUrl = useAppStore((s) => s.collectorUrl);
   const apiKey = useAppStore((s) => s.apiKey);
   const activeCollector = useAppStore((s) => s.activeCollector);
@@ -153,23 +169,35 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const tabExecution = useQueryStore((s) => s.tabExecution);
   const tabVisualState = useQueryStore((s) => s.tabVisualState);
   const pinnedFacets = useQueryStore((s) => s.pinnedFacets);
-  const cachedAttributes = useQueryStore((s) =>
-    s.cachedAttributesRevision === queryScopeRevision ? s.cachedAttributes : undefined
-  );
   const addTab = useQueryStore((s) => s.addTab);
   const closeTab = useQueryStore((s) => s.closeTab);
   const setActiveTabId = useQueryStore((s) => s.setActiveTabId);
   const updateActiveTabQuery = useQueryStore((s) => s.updateActiveTabQuery);
+  const updateActiveTabConnection = useQueryStore((s) => s.updateActiveTabConnection);
   const setTabActiveView = useQueryStore((s) => s.setTabActiveView);
   const setTabVisualMode = useQueryStore((s) => s.setTabVisualMode);
   const setTabVisualState = useQueryStore((s) => s.setTabVisualState);
+  const renameTab = useQueryStore((s) => s.renameTab);
+  const pinTab = useQueryStore((s) => s.pinTab);
   const togglePinFacet = useQueryStore((s) => s.togglePinFacet);
+  const orderedTabs = useMemo(() => orderTabs(tabs), [tabs]);
   const activeTab = useMemo(
     () => tabs.find((t) => t.id === activeTabId) ?? tabs[0],
     [tabs, activeTabId],
   );
   const activeView: ExploreViewMode = activeTab?.activeView ?? "table";
   const isVisualMode = Boolean(activeTab?.isVisualMode);
+  const activeConnection = activeTab?.connection ?? activeDatabaseConnection ?? "";
+  const effectiveConnectionKey = normalizeConnectionScopeKey(activeConnection);
+  const cachedAttributes = useQueryStore((s) =>
+    s.cachedAttributesRevision === queryScopeRevision
+      ? s.cachedAttributesByConnection[effectiveConnectionKey]
+      : undefined
+  );
+
+  // Inline tab rename state
+  const [editingTabId, setEditingTabId] = useState<string | null>(null);
+  const [editingTitle, setEditingTitle] = useState("");
 
   // Drawers & Modals
   const [snippetsOpen, setSnippetsOpen] = useState(false);
@@ -194,6 +222,32 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const editorRef = useRef<MonacoType.editor.IStandaloneCodeEditor | null>(null);
   const monacoRef = useRef<typeof MonacoType | null>(null);
   const [markersClearedFor, setMarkersClearedFor] = useState<string | null>(null);
+  const [draftSnapshot, setDraftSnapshot] = useState<{ tabId: string; query: string } | null>(null);
+
+  // Live dry-run validation state
+  const [liveCheckState, setLiveCheckState] = useState<{
+    tabId: string;
+    connection: string;
+    scopeRevision: number;
+    query: string;
+    status: LiveCheckStatus;
+    diagnostics: LqlDiagnostic[];
+  }>({
+    tabId: "",
+    connection: "",
+    scopeRevision: -1,
+    query: "",
+    status: "idle",
+    diagnostics: [],
+  });
+  const liveCheckStateRef = useRef(liveCheckState);
+  useEffect(() => {
+    liveCheckStateRef.current = liveCheckState;
+  }, [liveCheckState]);
+  const liveCheckRequestIdRef = useRef(0);
+  const liveCheckAbortRef = useRef<AbortController | null>(null);
+  const liveCheckTimerRef = useRef<ReturnType<typeof globalThis.setTimeout> | undefined>(undefined);
+  const lastScheduledCheckKeyRef = useRef<string>("");
 
   const [databaseConnections, setDatabaseConnections] = useState<{ name: string; backend: string }[]>([]);
   useEffect(() => {
@@ -209,7 +263,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     return () => {
       controller.abort();
     };
-  }, [collectorUrl, apiKey, activeCollector, activeEnvironment]);
+  }, [queryScopeRevision, collectorUrl, apiKey, activeCollector, activeEnvironment]);
 
   // Synchronize global time range with URL search params without remounting Monaco.
   // Reads live store state via getState() so React StrictMode double-effects remain idempotent.
@@ -276,7 +330,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
 
   const controller = useExploreController({
     urlQuery,
-    activeDatabaseConnection,
+    activeDatabaseConnection: activeConnection,
     timeRange,
     initialTimeRange,
     runTabId: navState?.runTabId,
@@ -331,8 +385,22 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     isSelectedForDiff,
   } = controller;
 
+  const currentTabExecution = tabExecution[resolvedTabId];
   const executionKey = `${resolvedTabId}:${executionRevision}`;
   const markersClearedByEdit = markersClearedFor === executionKey;
+
+  const handleConnectionChange = useCallback(
+    (nextConnection: string) => {
+      updateActiveTabConnection(nextConnection);
+      const state = useQueryStore.getState();
+      const currentTab = state.tabs.find((t) => t.id === state.activeTabId) ?? state.tabs[0];
+      const currentExec = state.getTabExecution(currentTab.id);
+      if (currentExec.submittedQuery.trim()) {
+        executeQuery(currentExec.submittedQuery, undefined, nextConnection);
+      }
+    },
+    [updateActiveTabConnection, executeQuery],
+  );
 
   // Execute query handler — always forces a fresh /lql/query request for the active tab
   const handleExecute = useCallback(
@@ -345,12 +413,186 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
         updateActiveTabQuery(explicitQuery);
         editorHandleRef.current?.setDraft(explicitQuery);
       }
+      setDraftSnapshot(null);
       setMarkersClearedFor(null);
-      clearEditorMarkers();
+      const latestLiveCheck = liveCheckStateRef.current;
+      const hasMatchingLiveDiagnostics =
+        latestLiveCheck.tabId === resolvedTabId &&
+        latestLiveCheck.connection === activeConnection &&
+        latestLiveCheck.scopeRevision === queryScopeRevision &&
+        latestLiveCheck.query === raw &&
+        latestLiveCheck.diagnostics.length > 0;
+      if (!hasMatchingLiveDiagnostics) {
+        clearEditorMarkers();
+      }
       executeQuery(raw);
     },
-    [updateActiveTabQuery, clearEditorMarkers, executeQuery],
+    [
+      updateActiveTabQuery,
+      clearEditorMarkers,
+      executeQuery,
+      resolvedTabId,
+      activeConnection,
+      queryScopeRevision,
+    ],
   );
+
+  // Debounced live dry-run validation via POST /lql/check
+  const scheduleLiveCheck = useCallback(
+    (query: string, tabId: string, connection: string, scopeRevision: number) => {
+      const checkKey = `${scopeRevision}\0${tabId}\0${connection}\0${query}`;
+      if (checkKey === lastScheduledCheckKeyRef.current) {
+        return;
+      }
+      lastScheduledCheckKeyRef.current = checkKey;
+
+      if (liveCheckTimerRef.current !== undefined) {
+        globalThis.clearTimeout(liveCheckTimerRef.current);
+        liveCheckTimerRef.current = undefined;
+      }
+      liveCheckAbortRef.current?.abort();
+      liveCheckAbortRef.current = null;
+      const requestId = ++liveCheckRequestIdRef.current;
+
+      const hasQuery = Boolean(query.trim());
+      setLiveCheckState({
+        tabId,
+        connection,
+        scopeRevision,
+        query,
+        status: hasQuery ? "checking" : "idle",
+        diagnostics: [],
+      });
+      if (!hasQuery) return;
+
+      liveCheckTimerRef.current = globalThis.setTimeout(() => {
+        liveCheckTimerRef.current = undefined;
+        const controller = new AbortController();
+        const isCurrentCheck = () => {
+          if (
+            !isLatestRequest(requestId, liveCheckRequestIdRef.current) ||
+            controller.signal.aborted
+          ) {
+            return false;
+          }
+          const appState = useAppStore.getState();
+          if (appState.queryScopeRevision !== scopeRevision) {
+            return false;
+          }
+          const queryState = useQueryStore.getState();
+          const currentTab =
+            queryState.tabs.find((t) => t.id === queryState.activeTabId) ?? queryState.tabs[0];
+          const currentTabId = currentTab?.id ?? "";
+          const currentConnection =
+            currentTab?.connection ?? appState.activeDatabaseConnection ?? "";
+          return currentTabId === tabId && currentConnection === connection;
+        };
+        if (!isCurrentCheck()) return;
+        liveCheckAbortRef.current = controller;
+
+        void checkLqlQuery(query, {
+          connection: connection || undefined,
+          signal: controller.signal,
+        })
+          .then((result) => {
+            if (!isCurrentCheck()) return;
+            setLiveCheckState({
+              tabId,
+              connection,
+              scopeRevision,
+              query,
+              diagnostics: result.diagnostics,
+              status: result.ok && result.diagnostics.length === 0 ? "valid" : "error",
+            });
+          })
+          .catch((error: unknown) => {
+            if (!isCurrentCheck()) return;
+            if (isAbortError(error)) {
+              return;
+            }
+            if (
+              error instanceof ApiError &&
+              error.status === 503 &&
+              error.body.includes("lql_compiler_busy")
+            ) {
+              // Keep diagnostics only when they already belong to this exact tab, connection, and query.
+              setLiveCheckState((prev) => {
+                const matchesExactTarget =
+                  prev.tabId === tabId &&
+                  prev.connection === connection &&
+                  prev.scopeRevision === scopeRevision &&
+                  prev.query === query;
+                return {
+                  tabId,
+                  connection,
+                  scopeRevision,
+                  query,
+                  diagnostics: matchesExactTarget ? prev.diagnostics : [],
+                  status: "busy",
+                };
+              });
+              return;
+            }
+            // Old Go collectors return the default mux 404 for the missing route.
+            // Do not treat a structured 404 or an authorization error as an old collector.
+            let status: LiveCheckStatus = "failed";
+            if (error instanceof ApiError) {
+              if (error.status === 404 && error.body.trim() === "404 page not found") {
+                status = "unavailable";
+              } else if (error.status === 401 || error.status === 403) {
+                status = "denied";
+              }
+            }
+            // Execution remains explicit; a failed dry run never creates query diagnostics.
+            setLiveCheckState({
+              tabId,
+              connection,
+              scopeRevision,
+              query,
+              diagnostics: [],
+              status,
+            });
+          });
+      }, 300);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    const query = editorHandleRef.current?.getDraft() ?? activeQuery;
+    scheduleLiveCheck(query, resolvedTabId, activeConnection, queryScopeRevision);
+  }, [activeQuery, resolvedTabId, activeConnection, queryScopeRevision, scheduleLiveCheck]);
+
+  useEffect(() => {
+    return () => {
+      // React development Strict Mode replays effects on the same refs.
+      lastScheduledCheckKeyRef.current = "";
+      if (liveCheckTimerRef.current !== undefined) {
+        globalThis.clearTimeout(liveCheckTimerRef.current);
+        liveCheckTimerRef.current = undefined;
+      }
+      liveCheckAbortRef.current?.abort();
+      liveCheckAbortRef.current = null;
+    };
+  }, []);
+
+  const startRenamingTab = (tab: QueryTab) => {
+    setEditingTabId(tab.id);
+    setEditingTitle(tab.title);
+  };
+
+  const commitRename = () => {
+    if (editingTabId) {
+      renameTab(editingTabId, editingTitle);
+    }
+    setEditingTabId(null);
+    setEditingTitle("");
+  };
+
+  const cancelRename = () => {
+    setEditingTabId(null);
+    setEditingTitle("");
+  };
 
   const autoRefreshQueryRef = useRef(autoRefreshQuery);
   useEffect(() => {
@@ -380,22 +622,35 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, []);
 
-  const collectorSchema = useCollectorSchema(activeDatabaseConnection || undefined);
+  const collectorSchema = useCollectorSchema(activeConnection || undefined);
+  const rowsForCustomAttributes = useMemo(() => {
+    if (!currentTabExecution || rows.length === 0) return EMPTY_ROWS;
+    const dataConnectionKey = normalizeConnectionScopeKey(
+      currentTabExecution.dataConnection ?? currentTabExecution.connection,
+    );
+    return dataConnectionKey === effectiveConnectionKey ? rows : EMPTY_ROWS;
+  }, [currentTabExecution, effectiveConnectionKey, rows]);
   const availableCustomAttributes = useMemo(
     () =>
       mergeCustomAttributes(
         [...(collectorSchema.data?.custom_attributes ?? []), ...(cachedAttributes ?? [])],
-        rows,
+        rowsForCustomAttributes,
       ),
-    [collectorSchema.data?.custom_attributes, cachedAttributes, rows],
+    [collectorSchema.data?.custom_attributes, cachedAttributes, rowsForCustomAttributes],
   );
-  const getCustomAttributes = useCallback(
-    () =>
-      useAppStore.getState().queryScopeRevision === queryScopeRevision
-        ? availableCustomAttributes
-        : [],
-    [availableCustomAttributes, queryScopeRevision],
-  );
+  const getCustomAttributes = useCallback(() => {
+    const appState = useAppStore.getState();
+    if (appState.queryScopeRevision !== queryScopeRevision) {
+      return [];
+    }
+    const queryState = useQueryStore.getState();
+    const currentTab =
+      queryState.tabs.find((t) => t.id === queryState.activeTabId) ?? queryState.tabs[0];
+    const liveConnectionKey = normalizeConnectionScopeKey(
+      currentTab?.connection ?? appState.activeDatabaseConnection,
+    );
+    return liveConnectionKey === effectiveConnectionKey ? availableCustomAttributes : [];
+  }, [availableCustomAttributes, effectiveConnectionKey, queryScopeRevision]);
 
   // Monaco Editor Mount
   const handleEditorDidMount = useCallback(
@@ -414,10 +669,36 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     [],
   );
 
-  const handleDraftEdit = useCallback(() => {
-    setMarkersClearedFor(executionKey);
-    clearEditorMarkers();
-  }, [executionKey, clearEditorMarkers]);
+  const handleDraftEdit = useCallback(
+    (draft: string) => {
+      setMarkersClearedFor(executionKey);
+      clearEditorMarkers();
+      setDraftSnapshot((prev) =>
+        prev && prev.tabId === resolvedTabId && prev.query === draft
+          ? prev
+          : { tabId: resolvedTabId, query: draft },
+      );
+      scheduleLiveCheck(draft, resolvedTabId, activeConnection, queryScopeRevision);
+    },
+    [
+      executionKey,
+      clearEditorMarkers,
+      resolvedTabId,
+      scheduleLiveCheck,
+      activeConnection,
+      queryScopeRevision,
+    ],
+  );
+
+  const liveDraftQuery =
+    draftSnapshot?.tabId === resolvedTabId ? draftSnapshot.query : undefined;
+  const isStale =
+    !isFetching &&
+    isTabResultStale(activeTab, currentTabExecution, activeDatabaseConnection, liveDraftQuery);
+  const queryChanged =
+    Boolean(submittedQuery.trim()) &&
+    (liveDraftQuery ?? activeQuery).trim() !== submittedQuery.trim();
+  const staleDurationMs = currentTabExecution?.durationMs ?? durationMs;
 
   const selectedEventIndex = useMemo(() => {
     if (!selectedEvent) return -1;
@@ -686,12 +967,28 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     ? "No rows available to export"
     : undefined;
 
-  const diagnosticsSourceQuery =
-    activeQuery.trim() === submittedQuery
+  const hasActiveQuery = activeQuery.trim().length > 0;
+  const liveStateMatchesContext =
+    liveCheckState.tabId === resolvedTabId &&
+    liveCheckState.connection === activeConnection &&
+    liveCheckState.scopeRevision === queryScopeRevision;
+  const liveCheckStatus: LiveCheckStatus =
+    !hasActiveQuery && (!liveStateMatchesContext || !liveCheckState.query.trim())
+      ? "idle"
+      : liveStateMatchesContext
+        ? liveCheckState.status
+        : "checking";
+  const liveDiagnostics = liveStateMatchesContext ? liveCheckState.diagnostics : EMPTY_DIAGNOSTICS;
+  const usingLiveDiagnostics = liveDiagnostics.length > 0;
+
+  const diagnosticsSourceQuery = usingLiveDiagnostics
+    ? liveCheckState.query
+    : activeQuery.trim() === submittedQuery
       ? activeQuery
       : submittedQuery;
-  const diagnosticsByteDelta =
-    activeQuery.trim() === submittedQuery
+  const diagnosticsByteDelta = usingLiveDiagnostics
+    ? 0
+    : activeQuery.trim() === submittedQuery
       ? computeLeadingTrimByteOffset(activeQuery, submittedQuery)
       : 0;
 
@@ -708,6 +1005,14 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     queryErrorDisplay,
   ]);
 
+  const panelErrorDisplay: QueryErrorDisplay | null = usingLiveDiagnostics
+    ? {
+        title: "LQL Diagnostic Errors",
+        messages: liveDiagnostics.map((d) => d.message),
+        diagnostics: liveDiagnostics,
+      }
+    : queryErrorDisplay;
+
   const handleJumpToRange = useCallback((range: LqlMonacoRange) => {
     const editor = editorRef.current;
     if (!editor) return;
@@ -719,7 +1024,6 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     editor.setSelection(range);
     editor.revealRangeInCenter(range);
   }, []);
-
   return (
     <>
       <h1 className="sr-only">Explore</h1>
@@ -732,8 +1036,9 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-border pb-2 px-1">
         <div className="flex items-center gap-1.5 overflow-x-auto min-w-0 flex-1">
           <TabsList className="h-auto bg-transparent border-0 p-0 gap-1.5">
-            {tabs.map((t) => {
+            {orderedTabs.map((t) => {
               const isActive = t.id === resolvedTabId;
+              const isEditing = editingTabId === t.id;
               const exec = tabExecution[t.id];
               const tabRowCount =
                 exec?.pages && exec.pages.length > 0
@@ -743,45 +1048,153 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
                 <div
                   key={t.id}
                   role="presentation"
-                  className={`flex items-center rounded-md border transition-colors shrink-0 ${
+                  className={`flex items-center gap-1 rounded-md border transition-colors shrink-0 ${
                     isActive
                       ? "bg-card text-foreground border-primary/50 shadow-sm"
                       : "bg-muted/40 text-muted-foreground border-border/50 hover:bg-muted/70 hover:text-foreground"
                   }`}
                 >
-                  <TabsTrigger
-                    value={t.id}
-                    className="gap-2 px-3 py-1.5 text-xs font-medium rounded-none rounded-l-md border-0 shadow-none bg-transparent hover:bg-transparent text-inherit"
-                  >
-                    <Terminal
-                      className={`h-3 w-3 ${isActive ? "text-primary" : "text-muted-foreground"}`}
-                      aria-hidden="true"
-                    />
-                    <span>{t.title}</span>
-                    {exec?.status === "running" ? (
-                      <RefreshCw className="h-3 w-3 animate-spin text-primary" aria-label="Running" />
-                    ) : exec?.status === "error" ? (
-                      <AlertTriangle className="h-3 w-3 text-destructive" aria-label="Error" />
-                    ) : tabRowCount !== undefined ? (
+                  {isEditing ? (
+                    <div className="flex items-center gap-1.5 px-2.5 py-1">
+                      {t.isPinned ? (
+                        <Pin className="h-3 w-3 text-primary shrink-0" aria-label="Pinned tab" />
+                      ) : (
+                        <Terminal
+                          className={`h-3 w-3 shrink-0 ${isActive ? "text-primary" : "text-muted-foreground"}`}
+                          aria-hidden="true"
+                        />
+                      )}
+                      <input
+                        aria-label="Rename tab"
+                        value={editingTitle}
+                        onChange={(e) => setEditingTitle(e.target.value)}
+                        onClick={(e) => e.stopPropagation()}
+                        onBlur={commitRename}
+                        onKeyDown={(e) => {
+                          e.stopPropagation();
+                          if (e.key === "Enter") {
+                            commitRename();
+                          } else if (e.key === "Escape") {
+                            cancelRename();
+                          }
+                        }}
+                        autoFocus
+                        className="w-28 bg-background border border-primary/50 rounded px-1.5 py-0.5 text-xs text-foreground outline-none"
+                      />
+                    </div>
+                  ) : (
+                    <TabsTrigger
+                      value={t.id}
+                      className="gap-1.5 pl-2.5 pr-1.5 py-1.5 text-xs font-medium rounded-none rounded-l-md border-0 shadow-none bg-transparent hover:bg-transparent text-inherit"
+                    >
+                      {t.isPinned ? (
+                        <Pin className="h-3 w-3 text-primary shrink-0" aria-label="Pinned tab" />
+                      ) : (
+                        <Terminal
+                          className={`h-3 w-3 shrink-0 ${isActive ? "text-primary" : "text-muted-foreground"}`}
+                          aria-hidden="true"
+                        />
+                      )}
                       <span
-                        className={`px-1.5 py-0.5 rounded text-[10px] font-mono ${
-                          isActive
-                            ? "bg-primary/20 text-violet-300"
-                            : "bg-muted text-muted-foreground"
-                        }`}
+                        onDoubleClick={(e) => {
+                          e.stopPropagation();
+                          startRenamingTab(t);
+                        }}
+                        title="Double-click to rename"
+                        className="max-w-[140px] truncate select-none"
                       >
-                        {tabRowCount} rows
+                        {t.title}
                       </span>
-                    ) : null}
-                    {t.isPinned && <Pin className="h-2.5 w-2.5 text-primary" aria-hidden="true" />}
-                  </TabsTrigger>
-                  {tabs.length > 1 && (
+                      {exec?.status === "running" ? (
+                        <RefreshCw className="h-3 w-3 animate-spin text-primary shrink-0" aria-label="Running" />
+                      ) : exec?.status === "error" ? (
+                        <AlertTriangle className="h-3 w-3 text-destructive shrink-0" aria-label="Error" />
+                      ) : tabRowCount !== undefined ? (
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-mono ${
+                            isActive
+                              ? "bg-primary/20 text-violet-300"
+                              : "bg-muted text-muted-foreground"
+                          }`}
+                        >
+                          {tabRowCount} rows
+                        </span>
+                      ) : null}
+                    </TabsTrigger>
+                  )}
+
+                  <DropdownMenu>
+                    <DropdownMenuTrigger
+                      aria-label={`Tab options for ${t.title}`}
+                      onClick={(e) => e.stopPropagation()}
+                      className="p-0.5 mr-0.5 rounded text-muted-foreground hover:text-foreground hover:bg-muted/80 transition-colors"
+                    >
+                      <MoreHorizontal className="h-3 w-3" aria-hidden="true" />
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="start" className="w-36 text-xs">
+                      <DropdownMenuItem
+                        className="text-xs"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          startRenamingTab(t);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.stopPropagation();
+                            startRenamingTab(t);
+                          }
+                        }}
+                      >
+                        Rename tab
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        className="text-xs"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          pinTab(t.id);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.stopPropagation();
+                            pinTab(t.id);
+                          }
+                        }}
+                      >
+                        {t.isPinned ? "Unpin tab" : "Pin tab"}
+                      </DropdownMenuItem>
+                      {!t.isPinned && tabs.length > 1 && (
+                        <>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem
+                            className="text-xs text-destructive hover:text-destructive focus-visible:text-destructive"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleCloseTab(t.id);
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" || e.key === " ") {
+                                e.stopPropagation();
+                                handleCloseTab(t.id);
+                              }
+                            }}
+                          >
+                            Close tab
+                          </DropdownMenuItem>
+                        </>
+                      )}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+
+                  {tabs.length > 1 && !t.isPinned && (
                     <IconButton
                       label={`Close ${t.title}`}
                       variant="ghost"
                       size="sm"
-                      onClick={() => handleCloseTab(t.id)}
-                      className="h-auto w-auto text-muted-foreground hover:text-destructive p-1 mr-1 rounded"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleCloseTab(t.id);
+                      }}
+                      className="h-auto w-auto text-muted-foreground hover:text-destructive p-0.5 mr-1 rounded"
                     >
                       <X className="h-3 w-3" />
                     </IconButton>
@@ -906,9 +1319,9 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
           ref={editorHandleRef}
           tabId={resolvedTabId}
           storeQuery={activeQuery}
-          activeDatabaseConnection={activeDatabaseConnection}
+          activeDatabaseConnection={activeConnection}
           databaseConnections={databaseConnections}
-          onDatabaseConnectionChange={setActiveDatabaseConnection}
+          onDatabaseConnectionChange={handleConnectionChange}
           onPersistDraft={updateActiveTabQuery}
           onExecute={handleExecute}
           onCancel={cancelQuery}
@@ -923,16 +1336,53 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
           status={status}
           durationMs={durationMs}
           rowCount={rows.length}
+          liveCheckStatus={liveCheckStatus}
+          liveDiagnosticCount={liveDiagnostics.length}
+          liveDiagnostics={liveDiagnostics}
+          liveDiagnosticsQuery={liveStateMatchesContext ? liveCheckState.query : undefined}
           isTruncated={hasMore}
           isCompletenessUnknown={isCompletenessUnknown}
           isIncomplete={isIncomplete}
         />
       )}
 
-      {/* Diagnostics / Error Panel (LQL diagnostics and generic/network failures) */}
-      {queryErrorDisplay && (
+      {/* Inline Stale-Result Notice */}
+      {isStale && (
+        <div
+          role="status"
+          className="flex items-center justify-between gap-3 px-3 py-1.5 rounded-md bg-amber-500/10 border border-amber-500/30 text-amber-700 dark:text-amber-200 text-xs flex-shrink-0"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <AlertTriangle className="h-3.5 w-3.5 text-amber-500 dark:text-amber-400 shrink-0" />
+            <span className="truncate">
+              {queryChanged
+                ? "Query edited since last run."
+                : "Connection changed since last run."}{" "}
+              {isError
+                ? `Showing error from previous run${
+                    staleDurationMs !== undefined ? ` (${staleDurationMs}ms)` : ""
+                  }.`
+                : `Showing results from previous run (${
+                    staleDurationMs !== undefined ? `${staleDurationMs}ms, ` : ""
+                  }${rows.length} rows).`}
+            </span>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => handleExecute()}
+            className="h-6 px-2.5 text-xs bg-amber-500/15 hover:bg-amber-500/25 border-amber-500/40 text-amber-800 dark:text-amber-200 shrink-0"
+          >
+            Re-run
+          </Button>
+        </div>
+      )}
+
+      {/* Diagnostics / Error Panel (live check diagnostics, execution diagnostics, and generic/network failures) */}
+      {panelErrorDisplay && (
         <DiagnosticsPanel
-          errorDisplay={queryErrorDisplay}
+          errorDisplay={panelErrorDisplay}
           sourceQuery={diagnosticsSourceQuery}
           byteOffsetDelta={diagnosticsByteDelta}
           onJumpToRange={isVisualMode ? undefined : handleJumpToRange}
@@ -1398,7 +1848,16 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
       <QueryHistoryDrawer
         open={historyOpen}
         onOpenChange={setHistoryOpen}
-        onSelectQuery={handleExecute}
+        onSelectQuery={(q, connection) => {
+          const targetConnection = connection ?? "";
+          updateActiveTabQuery(q);
+          updateActiveTabConnection(targetConnection);
+          editorHandleRef.current?.setDraft(q);
+          setDraftSnapshot(null);
+          setMarkersClearedFor(null);
+          clearEditorMarkers();
+          executeQuery(q, undefined, targetConnection);
+        }}
       />
 
       {!isDesktopViewport && (
