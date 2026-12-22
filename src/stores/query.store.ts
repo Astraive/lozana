@@ -7,6 +7,7 @@ import type { QueryResult } from "@/types/event";
 import { isLqlIdentifier, type VisualQueryState } from "@/lib/lql/query-contract";
 import { useAppStore, type AppState } from "@/stores/app.store";
 import type { ExploreViewMode } from "@/stores/saved-queries.store";
+import { timeRangeEquals, type TimeRange } from "@/lib/time-range";
 
 export const MAX_QUERY_TABS = 20;
 export const QUERY_STORE_PERSIST_DEBOUNCE_MS = 300;
@@ -130,6 +131,7 @@ export interface TabExecutionState {
   parameters?: Record<string, LqlQueryValue>;
   limit?: number;
   connection?: string;
+  timeRange?: TimeRange;
   status: TabExecutionStatus;
   data: QueryResult | null;
   pages?: QueryResult[];
@@ -283,11 +285,13 @@ interface QueryStoreState {
     connection?: string,
     limit?: number,
     parameters?: Record<string, LqlQueryValue>,
-    displayQuery?: string
+    displayQuery?: string,
+    timeRange?: TimeRange
   ) => Promise<void>;
   fetchNextTabPage: (tabId: string) => Promise<void>;
   cancelTabExecution: (tabId: string) => void;
   invalidateExecutionScope: () => void;
+  invalidateTimeRangeExecutions: (expectedRange?: TimeRange) => void;
 
   // Facet actions
   togglePinFacet: (facetKey: string) => void;
@@ -541,6 +545,39 @@ export const useQueryStore = create<QueryStoreState>()(
         });
       },
 
+      invalidateTimeRangeExecutions: (expectedRange) => {
+        const state = get();
+        if (!expectedRange) {
+          allocateExecutionRequestSeq();
+          abortAllTabExecutions();
+          if (Object.keys(state.tabExecution).length === 0) {
+            return;
+          }
+          set({ tabExecution: {} });
+          return;
+        }
+
+        const staleTabIds: string[] = [];
+        for (const [tabId, exec] of Object.entries(state.tabExecution)) {
+          if (exec.timeRange && !timeRangeEquals(exec.timeRange, expectedRange)) {
+            staleTabIds.push(tabId);
+          }
+        }
+        if (staleTabIds.length === 0) return;
+
+        allocateExecutionRequestSeq();
+        for (const tabId of staleTabIds) {
+          abortTabExecution(tabId);
+        }
+        set((s) => {
+          const nextExecution = { ...s.tabExecution };
+          for (const tabId of staleTabIds) {
+            delete nextExecution[tabId];
+          }
+          return { tabExecution: nextExecution };
+        });
+      },
+
       cancelTabExecution: (tabId) => {
         abortTabExecution(tabId);
         const prev = get().tabExecution[tabId];
@@ -588,6 +625,7 @@ export const useQueryStore = create<QueryStoreState>()(
         limit = 1000,
         parameters = {},
         displayQuery,
+        timeRange,
       ) => {
         abortTabExecution(tabId);
         const prev = get().tabExecution[tabId] ?? EMPTY_TAB_EXECUTION;
@@ -624,6 +662,7 @@ export const useQueryStore = create<QueryStoreState>()(
               parameters,
               limit,
               connection,
+              timeRange,
               status: "running",
               isFetchingNextPage: false,
               nextPageError: null,
@@ -694,6 +733,7 @@ export const useQueryStore = create<QueryStoreState>()(
                 parameters,
                 limit,
                 connection,
+                timeRange,
                 status: "success",
                 data: result,
                 pages: [result],
@@ -730,6 +770,7 @@ export const useQueryStore = create<QueryStoreState>()(
                 parameters,
                 limit,
                 connection,
+                timeRange,
                 status: "error",
                 data: latest.data,
                 pages: latest.pages,

@@ -803,4 +803,273 @@ describe("ExplorePage per-tab execution state, forced refresh, Save Query, and d
       vi.useRealTimers();
     }
   });
+
+  it("targets the active tab's last submitted query on retry, refetch, and time-range change while preserving unsubmitted drafts across tab switches", async () => {
+    vi.useFakeTimers();
+    try {
+      useAppStore.setState({
+        activeDatabaseConnection: "analytics",
+        timeRange: { type: "relative", preset: "1h" },
+        autoRefreshInterval: 0,
+      });
+      useQueryStore.setState({
+        tabs: [
+          {
+            id: "tab-1",
+            title: "Error Rate",
+            query: 'from events | where level = "error"',
+            activeView: "table",
+            isVisualMode: false,
+          },
+          {
+            id: "tab-2",
+            title: "Payments",
+            query: 'from events | where service = "payments"',
+            activeView: "table",
+            isVisualMode: false,
+          },
+        ],
+        activeTabId: "tab-1",
+        tabExecution: {},
+      });
+
+      queryLqlEventsMock
+        // 1. Initial mount run on Tab 1 fails with non-retryable LQL error so Retry button is rendered
+        .mockRejectedValueOnce(new LqlQueryError("Collector query failed", 400, []))
+        // 2. Retry on Tab 1 succeeds using submitted query (not edited draft)
+        .mockResolvedValueOnce({
+          columns: ["event"],
+          rows: [{ event_id: "t1-retry", event: "tab1_after_retry" }],
+          duration_ms: 11,
+        })
+        // 3. Refetch (Refresh now) on Tab 1 uses submitted query (not edited draft)
+        .mockResolvedValueOnce({
+          columns: ["event"],
+          rows: [{ event_id: "t1-refetch", event: "tab1_after_refetch" }],
+          duration_ms: 12,
+        })
+        // 4. Time-range change to 24h on Tab 1 uses submitted query with ago(24h)
+        .mockResolvedValueOnce({
+          columns: ["event"],
+          rows: [{ event_id: "t1-24h", event: "tab1_after_24h" }],
+          duration_ms: 13,
+        })
+        // 5. Manual Run on Tab 2
+        .mockResolvedValueOnce({
+          columns: ["event"],
+          rows: [{ event_id: "t2-run", event: "tab2_initial_6h" }],
+          duration_ms: 14,
+        })
+        // 6. Refetch on Tab 2 uses Tab 2's submitted query (not Tab 2's edited draft)
+        .mockResolvedValueOnce({
+          columns: ["event"],
+          rows: [{ event_id: "t2-refetch", event: "tab2_refetched_6h" }],
+          duration_ms: 15,
+        });
+
+      render(
+        <MemoryRouter initialEntries={["/explore"]}>
+          <ExplorePage />
+        </MemoryRouter>,
+      );
+
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(queryLqlEventsMock).toHaveBeenCalledTimes(1);
+      expect(screen.getAllByRole("button", { name: /Retry/i }).length).toBeGreaterThan(0);
+
+      // Modify Tab 1 draft without running it (flush 750ms draft debounce into store)
+      const tab1Draft = 'from events | where service = "unsubmitted-tab1-draft"';
+      fireEvent.change(screen.getByLabelText("LQL Editor"), {
+        target: { value: tab1Draft },
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(800);
+      });
+
+      // Click Retry: must execute Tab 1's submitted query, preserve draft, and keep analytics scope
+      fireEvent.click(screen.getAllByRole("button", { name: /Retry/i })[0]);
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(queryLqlEventsMock).toHaveBeenCalledTimes(2);
+      expect(screen.getByText("tab1_after_retry")).toBeTruthy();
+      expect(queryLqlEventsMock.mock.calls[1]?.[0]).toContain("timestamp >= ago(1h)");
+      expect(queryLqlEventsMock.mock.calls[1]?.[0]).toContain('where level = "error"');
+      expect(queryLqlEventsMock.mock.calls[1]?.[0]).not.toContain("unsubmitted-tab1-draft");
+      expect(queryLqlEventsMock.mock.calls[1]?.[3]).toBe("analytics");
+      expect((screen.getByLabelText("LQL Editor") as HTMLTextAreaElement).value).toBe(tab1Draft);
+      expect(useQueryStore.getState().tabs[0]?.query).toBe(tab1Draft);
+
+      // Click Refresh now (refetchQuery): must also target submitted query and preserve draft
+      fireEvent.click(screen.getByRole("button", { name: "Refresh now" }));
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(queryLqlEventsMock).toHaveBeenCalledTimes(3);
+      expect(screen.getByText("tab1_after_refetch")).toBeTruthy();
+      expect(queryLqlEventsMock.mock.calls[2]?.[0]).toContain("timestamp >= ago(1h)");
+      expect(queryLqlEventsMock.mock.calls[2]?.[0]).toContain('where level = "error"');
+      expect(queryLqlEventsMock.mock.calls[2]?.[0]).not.toContain("unsubmitted-tab1-draft");
+      expect(queryLqlEventsMock.mock.calls[2]?.[3]).toBe("analytics");
+      expect((screen.getByLabelText("LQL Editor") as HTMLTextAreaElement).value).toBe(tab1Draft);
+
+      // Change global timeRange to 24h: must re-run Tab 1's submitted query with ago(24h) and preserve draft
+      act(() => {
+        useAppStore.getState().setTimeRange({ type: "relative", preset: "24h" });
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(queryLqlEventsMock).toHaveBeenCalledTimes(4);
+      expect(screen.getByText("tab1_after_24h")).toBeTruthy();
+      expect(queryLqlEventsMock.mock.calls[3]?.[0]).toContain("timestamp >= ago(24h)");
+      expect(queryLqlEventsMock.mock.calls[3]?.[0]).toContain('where level = "error"');
+      expect(queryLqlEventsMock.mock.calls[3]?.[0]).not.toContain("unsubmitted-tab1-draft");
+      expect(queryLqlEventsMock.mock.calls[3]?.[3]).toBe("analytics");
+      expect((screen.getByLabelText("LQL Editor") as HTMLTextAreaElement).value).toBe(tab1Draft);
+
+      // Switch to Tab 2 (never submitted): Refresh and time-range change must NOT execute its unsubmitted draft
+      fireEvent.click(screen.getByRole("tab", { name: /Payments/i }));
+      fireEvent.click(screen.getByRole("button", { name: "Refresh now" }));
+      act(() => {
+        useAppStore.getState().setTimeRange({ type: "relative", preset: "6h" });
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(queryLqlEventsMock).toHaveBeenCalledTimes(4);
+
+      // Manually run Tab 2, then edit its draft and click Refresh now
+      fireEvent.click(screen.getByRole("button", { name: /Run LQL/i }));
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(queryLqlEventsMock).toHaveBeenCalledTimes(5);
+      expect(screen.getByText("tab2_initial_6h")).toBeTruthy();
+      expect(queryLqlEventsMock.mock.calls[4]?.[0]).toContain("timestamp >= ago(6h)");
+      expect(queryLqlEventsMock.mock.calls[4]?.[0]).toContain('where service = "payments"');
+
+      const tab2Draft = 'from events | where service = "payments-unsubmitted-draft"';
+      fireEvent.change(screen.getByLabelText("LQL Editor"), {
+        target: { value: tab2Draft },
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(800);
+      });
+
+      fireEvent.click(screen.getByRole("button", { name: "Refresh now" }));
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(queryLqlEventsMock).toHaveBeenCalledTimes(6);
+      expect(screen.getByText("tab2_refetched_6h")).toBeTruthy();
+      expect(queryLqlEventsMock.mock.calls[5]?.[0]).toContain("timestamp >= ago(6h)");
+      expect(queryLqlEventsMock.mock.calls[5]?.[0]).toContain('where service = "payments"');
+      expect(queryLqlEventsMock.mock.calls[5]?.[0]).not.toContain("payments-unsubmitted-draft");
+      expect(queryLqlEventsMock.mock.calls[5]?.[3]).toBe("analytics");
+      expect((screen.getByLabelText("LQL Editor") as HTMLTextAreaElement).value).toBe(tab2Draft);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("invalidates inactive submitted tab results when the global time range changes so stale rows are not shown after switching tabs", async () => {
+    useAppStore.setState({
+      activeDatabaseConnection: "",
+      timeRange: { type: "relative", preset: "1h" },
+      autoRefreshInterval: 0,
+    });
+    useQueryStore.setState({
+      tabs: [
+        {
+          id: "tab-1",
+          title: "Error Rate",
+          query: 'from events | where level = "error"',
+          activeView: "table",
+          isVisualMode: false,
+        },
+        {
+          id: "tab-2",
+          title: "Payments",
+          query: 'from events | where service = "payments"',
+          activeView: "table",
+          isVisualMode: false,
+        },
+      ],
+      activeTabId: "tab-1",
+      tabExecution: {},
+    });
+
+    queryLqlEventsMock
+      // 1. Tab 1 initial run under 1h
+      .mockResolvedValueOnce({
+        columns: ["event"],
+        rows: [{ event_id: "t1-1h", event: "tab1_stale_1h_row" }],
+        duration_ms: 10,
+      })
+      // 2. Tab 2 run under 1h
+      .mockResolvedValueOnce({
+        columns: ["event"],
+        rows: [{ event_id: "t2-1h", event: "tab2_old_1h_row" }],
+        duration_ms: 11,
+      })
+      // 3. Tab 2 auto-rerun under 24h after global time range changes
+      .mockResolvedValueOnce({
+        columns: ["event"],
+        rows: [{ event_id: "t2-24h", event: "tab2_fresh_24h_row" }],
+        duration_ms: 12,
+      })
+      // 4. Tab 1 manual run under 24h after switching back
+      .mockResolvedValueOnce({
+        columns: ["event"],
+        rows: [{ event_id: "t1-24h", event: "tab1_fresh_24h_row" }],
+        duration_ms: 13,
+      });
+
+    render(
+      <MemoryRouter initialEntries={["/explore"]}>
+        <ExplorePage />
+      </MemoryRouter>,
+    );
+
+    // Tab 1 executes under 1h
+    await waitFor(() => {
+      expect(screen.getByText("tab1_stale_1h_row")).toBeTruthy();
+    });
+
+    // Switch to Tab 2 and run it under 1h
+    fireEvent.click(screen.getByRole("tab", { name: /Payments/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Run LQL/i }));
+    await waitFor(() => {
+      expect(screen.getByText("tab2_old_1h_row")).toBeTruthy();
+    });
+
+    // Change global time range from 1h -> 24h while on Tab 2
+    act(() => {
+      useAppStore.getState().setTimeRange({ type: "relative", preset: "24h" });
+    });
+    await waitFor(() => {
+      expect(queryLqlEventsMock).toHaveBeenCalledTimes(3);
+      expect(screen.getByText("tab2_fresh_24h_row")).toBeTruthy();
+    });
+    expect(queryLqlEventsMock.mock.calls[2]?.[0]).toContain("timestamp >= ago(24h)");
+    expect(queryLqlEventsMock.mock.calls[2]?.[0]).toContain('where service = "payments"');
+
+    // Switch back to inactive Tab 1: old 1h rows must NOT be displayed under 24h
+    fireEvent.click(screen.getByRole("tab", { name: /Error Rate/i }));
+    expect(screen.queryByText("tab1_stale_1h_row")).toBeNull();
+    expect(useQueryStore.getState().getTabExecution("tab-1").status).toBe("idle");
+    expect(useQueryStore.getState().getTabExecution("tab-1").data).toBeNull();
+
+    // Running Tab 1 now executes it under 24h
+    fireEvent.click(screen.getByRole("button", { name: /Run LQL/i }));
+    await waitFor(() => {
+      expect(queryLqlEventsMock).toHaveBeenCalledTimes(4);
+      expect(screen.getByText("tab1_fresh_24h_row")).toBeTruthy();
+    });
+    expect(queryLqlEventsMock.mock.calls[3]?.[0]).toContain("timestamp >= ago(24h)");
+    expect(queryLqlEventsMock.mock.calls[3]?.[0]).toContain('where level = "error"');
+  });
 });

@@ -136,7 +136,7 @@ export function useExploreController({
   }, [getDraftQuery, onScopeReset, onSyncUrlQuery]);
 
   const executeScopedTabQuery = useCallback(
-    (tabId: string, rawQuery: string, rangeOverride?: TimeRange) => {
+    (tabId: string, rawQuery: string, rangeOverride?: TimeRange, limit = 1000) => {
       const store = useQueryStore.getState();
       const trimmed = rawQuery.trim();
       const connection = useAppStore.getState().activeDatabaseConnection || undefined;
@@ -148,7 +148,15 @@ export function useExploreController({
       const scoped = effectiveRange
         ? applyTimeRangeToLql(trimmed, effectiveRange)
         : { query: trimmed, parameters: {} };
-      void store.executeTabQuery(tabId, scoped.query, connection, 1000, scoped.parameters, trimmed);
+      void store.executeTabQuery(
+        tabId,
+        scoped.query,
+        connection,
+        limit,
+        scoped.parameters,
+        trimmed,
+        effectiveRange,
+      );
     },
     [timeRange],
   );
@@ -185,6 +193,9 @@ export function useExploreController({
     if (!hasAutoRunInitialRef.current) {
       hasAutoRunInitialRef.current = true;
       const store = useQueryStore.getState();
+      if (effectiveRange) {
+        store.invalidateTimeRangeExecutions(effectiveRange);
+      }
       const tabId = store.activeTabId;
       const exec = store.getTabExecution(tabId);
       const initial = store.getActiveQuery().trim();
@@ -211,7 +222,9 @@ export function useExploreController({
     }
   }, [queryScopeRevision, executeScopedTabQuery]);
 
-  // Re-run only the active tab when global timeRange changes while mounted.
+  // Re-run only the active tab's last submitted query when global timeRange changes while mounted,
+  // and invalidate all tabs' cached results from the previous time range so inactive tabs never
+  // display stale rows under the new global range.
   const lastTimeRangeRef = useRef<TimeRange | undefined>(initialTimeRange ?? timeRange);
   useEffect(() => {
     if (!timeRange) return;
@@ -221,10 +234,16 @@ export function useExploreController({
     lastTimeRangeRef.current = timeRange;
 
     const store = useQueryStore.getState();
-    const tabId = store.activeTabId;
-    const current = (getDraftQueryRef.current?.() ?? store.getActiveQuery()).trim();
-    if (current) {
-      executeScopedTabQuery(tabId, current, timeRange);
+    const currentTab = store.tabs.find((t) => t.id === store.activeTabId) ?? store.tabs[0];
+    const tabId = currentTab?.id ?? store.activeTabId;
+    const exec = store.getTabExecution(tabId);
+    const submitted = exec.submittedQuery.trim();
+    const limit = exec.limit ?? 1000;
+
+    store.invalidateTimeRangeExecutions();
+
+    if (submitted) {
+      executeScopedTabQuery(tabId, submitted, timeRange, limit);
     }
   }, [timeRange, executeScopedTabQuery]);
 
@@ -249,17 +268,25 @@ export function useExploreController({
     [executeScopedTabQuery],
   );
 
-  const retryQuery = useCallback(() => {
+  const rerunSubmittedQuery = useCallback(() => {
     const store = useQueryStore.getState();
-    const current = (getDraftQueryRef.current?.() ?? store.getActiveQuery()).trim();
-    executeQuery(current);
-  }, [executeQuery]);
+    const currentTab = store.tabs.find((t) => t.id === store.activeTabId) ?? store.tabs[0];
+    const tabId = currentTab?.id ?? store.activeTabId;
+    const exec = store.getTabExecution(tabId);
+    const submitted = exec.submittedQuery.trim();
+    if (!submitted) {
+      return;
+    }
+    executeScopedTabQuery(tabId, submitted, timeRange, exec.limit ?? 1000);
+  }, [timeRange, executeScopedTabQuery]);
+
+  const retryQuery = useCallback(() => {
+    rerunSubmittedQuery();
+  }, [rerunSubmittedQuery]);
 
   const refetchQuery = useCallback(() => {
-    const store = useQueryStore.getState();
-    const current = (getDraftQueryRef.current?.() ?? store.getActiveQuery()).trim();
-    executeQuery(current);
-  }, [executeQuery]);
+    rerunSubmittedQuery();
+  }, [rerunSubmittedQuery]);
 
   const autoRefreshQuery = useCallback(() => {
     const appState = useAppStore.getState();
@@ -289,6 +316,7 @@ export function useExploreController({
       exec.limit ?? 1000,
       scoped.parameters,
       submitted,
+      effectiveRange,
     );
   }, [timeRange]);
 
