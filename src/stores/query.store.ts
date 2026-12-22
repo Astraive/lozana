@@ -1,7 +1,8 @@
 import { create } from "zustand";
 import { createJSONStorage, persist, type StateStorage } from "zustand/middleware";
 import { queryLqlEvents, type LqlQueryValue } from "@/lib/api/events";
-import { isAbortError } from "@/lib/api/errors";
+import { isAbortError, LqlQueryError } from "@/lib/api/errors";
+import { errorMessage } from "@/lib/page-logic";
 import { onScopeInvalidation, shouldRetryQuery } from "@/lib/query-client";
 import type { QueryResult } from "@/types/event";
 import { isLqlIdentifier, type VisualQueryState } from "@/lib/lql/query-contract";
@@ -127,6 +128,7 @@ export interface QueryTab {
   query: string;
   isPinned?: boolean;
   activeView?: ExploreViewMode;
+  connection?: string;
   isVisualMode?: boolean;
 }
 
@@ -138,12 +140,14 @@ export interface TabExecutionState {
   parameters?: Record<string, LqlQueryValue>;
   limit?: number;
   connection?: string;
+  dataConnection?: string;
   timeRange?: TimeRange;
   status: TabExecutionStatus;
   data: QueryResult | null;
   pages?: QueryResult[];
   isFetchingNextPage?: boolean;
   nextPageError?: unknown | null;
+  durationMs?: number;
   error: unknown | null;
   lastExecutedAt: number | null;
   requestSeq: number;
@@ -156,6 +160,7 @@ export const EMPTY_TAB_EXECUTION: TabExecutionState = {
   pages: [],
   isFetchingNextPage: false,
   nextPageError: null,
+  durationMs: undefined,
   error: null,
   lastExecutedAt: null,
   requestSeq: 0,
@@ -167,7 +172,47 @@ export interface QueryHistoryEntry {
   executedAt: string;
   durationMs: number;
   rowCount: number;
+  connection?: string;
   error?: string;
+}
+
+/**
+ * Stably sorts pinned tabs ahead of unpinned tabs while preserving relative order.
+ */
+export function orderTabs(tabs: QueryTab[]): QueryTab[] {
+  const pinned: QueryTab[] = [];
+  const unpinned: QueryTab[] = [];
+  for (const tab of tabs) {
+    if (tab.isPinned) {
+      pinned.push(tab);
+    } else {
+      unpinned.push(tab);
+    }
+  }
+  return [...pinned, ...unpinned];
+}
+
+/**
+ * Returns true when a tab's current draft query or connection differs from its
+ * last completed execution.
+ */
+export function isTabResultStale(
+  tab: QueryTab | undefined,
+  execution: TabExecutionState | undefined,
+  fallbackConnection = "",
+  draftQuery?: string,
+): boolean {
+  if (!tab || !execution) return false;
+  if (execution.status === "idle" || execution.status === "running") return false;
+  const submitted = execution.submittedQuery.trim();
+  if (!submitted) return false;
+
+  const effectiveQuery = (draftQuery ?? tab.query).trim();
+  if (effectiveQuery !== submitted) return true;
+
+  const effectiveConnection = (tab.connection ?? fallbackConnection).trim();
+  const submittedConnection = (execution.connection ?? "").trim();
+  return effectiveConnection !== submittedConnection;
 }
 
 export interface QuerySnippet {
@@ -266,6 +311,7 @@ interface QueryStoreState {
   tabExecution: Record<string, TabExecutionState>;
   tabVisualState: Record<string, VisualQueryState>;
   cachedAttributes: string[];
+  cachedAttributesByConnection: Record<string, string[]>;
   cachedAttributesRevision: number | null;
   pinnedFacets: string[];
   savedQueries: SavedQuery[];
@@ -276,11 +322,12 @@ interface QueryStoreState {
   addTab: (
     query?: string,
     title?: string,
-    options?: { activeView?: ExploreViewMode; isVisualMode?: boolean }
+    options?: { activeView?: ExploreViewMode; isVisualMode?: boolean; connection?: string }
   ) => string;
   closeTab: (id: string) => void;
   setActiveTabId: (id: string) => void;
   updateActiveTabQuery: (query: string) => void;
+  updateActiveTabConnection: (connection: string) => void;
   setTabActiveView: (id: string, activeView: ExploreViewMode) => void;
   setTabVisualMode: (id: string, isVisualMode: boolean) => void;
   setTabVisualState: (id: string, state: VisualQueryState | null) => void;
@@ -310,8 +357,13 @@ interface QueryStoreState {
   addHistoryEntry: (entry: Omit<QueryHistoryEntry, "id" | "executedAt">) => void;
   clearHistory: () => void;
 
-  // Session attribute cache tagged with the scope that produced its rows
-  cacheAttributesFromRows: (rows: Record<string, unknown>[], scopeRevision?: number) => void;
+  // Session attribute cache tagged with the scope and effective connection that produced its rows
+  cacheAttributesFromRows: (
+    rows: Record<string, unknown>[],
+    scopeRevision?: number,
+    connection?: string
+  ) => void;
+  getCachedAttributes: (connection?: string, scopeRevision?: number) => string[];
 
   // Saved query actions
   addSavedQuery: (input: SavedQueryInput) => string;
@@ -346,6 +398,46 @@ function abortAllTabExecutions(): void {
     controller.abort();
   }
   activeTabControllers.clear();
+}
+
+export function normalizeConnectionScopeKey(connection?: string): string {
+  return (connection ?? "").trim();
+}
+
+function resolveActiveTabAttributeConnectionKey(
+  tabs: QueryTab[],
+  activeTabId: string,
+  tabExecution: Record<string, TabExecutionState>,
+): string {
+  const activeTab = tabs.find((t) => t.id === activeTabId) ?? tabs[0];
+  if (activeTab?.connection !== undefined) {
+    return normalizeConnectionScopeKey(activeTab.connection);
+  }
+  const activeExec = activeTab ? tabExecution[activeTab.id] : undefined;
+  if (activeExec && activeExec.status === "success") {
+    return normalizeConnectionScopeKey(activeExec.dataConnection ?? activeExec.connection);
+  }
+  const activeDatabaseConnection =
+    typeof useAppStore.getState === "function"
+      ? useAppStore.getState().activeDatabaseConnection
+      : undefined;
+  return normalizeConnectionScopeKey(activeDatabaseConnection);
+}
+
+function selectActiveCachedAttributes(
+  tabs: QueryTab[],
+  activeTabId: string,
+  tabExecution: Record<string, TabExecutionState>,
+  cachedAttributesByConnection: Record<string, string[]>,
+  cachedAttributesRevision: number | null,
+): string[] {
+  if (cachedAttributesRevision === null) return [];
+  const activeConnectionKey = resolveActiveTabAttributeConnectionKey(
+    tabs,
+    activeTabId,
+    tabExecution,
+  );
+  return cachedAttributesByConnection[activeConnectionKey] ?? [];
 }
 
 function getAppQueryScopeKey(state?: AppState): string {
@@ -401,6 +493,7 @@ export const useQueryStore = create<QueryStoreState>()(
       tabExecution: {},
       tabVisualState: {},
       cachedAttributes: [],
+      cachedAttributesByConnection: {},
       cachedAttributesRevision: null,
       pinnedFacets: DEFAULT_PINNED_FACETS,
       savedQueries: [],
@@ -432,7 +525,9 @@ export const useQueryStore = create<QueryStoreState>()(
           id: nextId,
           title: title || `Query ${tabCount}`,
           query,
+          isPinned: false,
           activeView: options?.activeView ?? "table",
+          ...(options?.connection !== undefined ? { connection: options.connection } : {}),
           isVisualMode: options?.isVisualMode ?? false,
         };
         set((s) => {
@@ -443,11 +538,19 @@ export const useQueryStore = create<QueryStoreState>()(
             delete nextExecution[evictedId];
             delete nextVisual[evictedId];
           }
+          const nextOrderedTabs = orderTabs([...nextTabs, newTab]);
           return {
-            tabs: [...nextTabs, newTab],
+            tabs: nextOrderedTabs,
             activeTabId: nextId,
             tabExecution: nextExecution,
             tabVisualState: nextVisual,
+            cachedAttributes: selectActiveCachedAttributes(
+              nextOrderedTabs,
+              nextId,
+              nextExecution,
+              s.cachedAttributesByConnection,
+              s.cachedAttributesRevision,
+            ),
           };
         });
         return nextId;
@@ -455,16 +558,27 @@ export const useQueryStore = create<QueryStoreState>()(
 
       closeTab: (id) => {
         const currentTabs = get().tabs;
+        const target = currentTabs.find((t) => t.id === id);
+        if (target?.isPinned) {
+          return;
+        }
         if (currentTabs.length <= 1) {
           abortAllTabExecutions();
           allocateExecutionRequestSeq();
-          // Reset single tab
-          set({
-            tabs: [{ ...DEFAULT_TAB }],
+          const resetTabs = [{ ...DEFAULT_TAB }];
+          set((s) => ({
+            tabs: resetTabs,
             activeTabId: "tab-1",
             tabExecution: {},
             tabVisualState: {},
-          });
+            cachedAttributes: selectActiveCachedAttributes(
+              resetTabs,
+              "tab-1",
+              {},
+              s.cachedAttributesByConnection,
+              s.cachedAttributesRevision,
+            ),
+          }));
           return;
         }
 
@@ -485,11 +599,28 @@ export const useQueryStore = create<QueryStoreState>()(
             activeTabId: nextActiveId,
             tabExecution: nextExecution,
             tabVisualState: nextVisual,
+            cachedAttributes: selectActiveCachedAttributes(
+              nextTabs,
+              nextActiveId,
+              nextExecution,
+              s.cachedAttributesByConnection,
+              s.cachedAttributesRevision,
+            ),
           };
         });
       },
 
-      setActiveTabId: (activeTabId) => set({ activeTabId }),
+      setActiveTabId: (activeTabId) =>
+        set((s) => ({
+          activeTabId,
+          cachedAttributes: selectActiveCachedAttributes(
+            s.tabs,
+            activeTabId,
+            s.tabExecution,
+            s.cachedAttributesByConnection,
+            s.cachedAttributesRevision,
+          ),
+        })),
 
       updateActiveTabQuery: (query) => {
         const { activeTabId, tabs } = get();
@@ -501,6 +632,25 @@ export const useQueryStore = create<QueryStoreState>()(
           return {
             tabs: s.tabs.map((t) => (t.id === activeTabId ? { ...t, query } : t)),
             tabVisualState: nextVisual,
+          };
+        });
+      },
+
+      updateActiveTabConnection: (connection) => {
+        const { activeTabId, tabs } = get();
+        const activeTab = tabs.find((t) => t.id === activeTabId);
+        if (activeTab && activeTab.connection === connection) return;
+        set((s) => {
+          const nextTabs = s.tabs.map((t) => (t.id === activeTabId ? { ...t, connection } : t));
+          return {
+            tabs: nextTabs,
+            cachedAttributes: selectActiveCachedAttributes(
+              nextTabs,
+              activeTabId,
+              s.tabExecution,
+              s.cachedAttributesByConnection,
+              s.cachedAttributesRevision,
+            ),
           };
         });
       },
@@ -530,14 +680,18 @@ export const useQueryStore = create<QueryStoreState>()(
       },
 
       renameTab: (id, title) => {
+        const trimmed = title.trim();
+        if (!trimmed) return;
         set((s) => ({
-          tabs: s.tabs.map((t) => (t.id === id ? { ...t, title } : t)),
+          tabs: s.tabs.map((t) => (t.id === id ? { ...t, title: trimmed } : t)),
         }));
       },
 
       pinTab: (id) => {
         set((s) => ({
-          tabs: s.tabs.map((t) => (t.id === id ? { ...t, isPinned: !t.isPinned } : t)),
+          tabs: orderTabs(
+            s.tabs.map((t) => (t.id === id ? { ...t, isPinned: !t.isPinned } : t))
+          ),
         }));
       },
 
@@ -549,6 +703,7 @@ export const useQueryStore = create<QueryStoreState>()(
         if (
           Object.keys(state.tabExecution).length === 0 &&
           state.cachedAttributes.length === 0 &&
+          Object.keys(state.cachedAttributesByConnection).length === 0 &&
           state.cachedAttributesRevision === null
         ) {
           return;
@@ -556,6 +711,7 @@ export const useQueryStore = create<QueryStoreState>()(
         set({
           tabExecution: {},
           cachedAttributes: [],
+          cachedAttributesByConnection: {},
           cachedAttributesRevision: null,
         });
       },
@@ -649,6 +805,13 @@ export const useQueryStore = create<QueryStoreState>()(
         const appState = useAppStore.getState();
         const queryScopeRevision = appState.queryScopeRevision;
         const scopeKey = getAppQueryScopeKey(appState);
+        const targetTab = get().tabs.find((t) => t.id === tabId);
+        const effectiveConnectionKey = normalizeConnectionScopeKey(
+          connection !== undefined
+            ? connection
+            : (targetTab?.connection ?? appState.activeDatabaseConnection),
+        );
+        const resolvedConnection = effectiveConnectionKey || undefined;
         const executedQuery = query.trim();
         const submittedQuery = (displayQuery ?? query).trim();
         if (!executedQuery) {
@@ -676,7 +839,7 @@ export const useQueryStore = create<QueryStoreState>()(
               executedQuery,
               parameters,
               limit,
-              connection,
+              connection: resolvedConnection,
               timeRange,
               status: "running",
               isFetchingNextPage: false,
@@ -701,6 +864,8 @@ export const useQueryStore = create<QueryStoreState>()(
           return false;
         };
 
+        const startedAt = performance.now();
+
         try {
           let attempt = 0;
           let result: QueryResult;
@@ -710,7 +875,7 @@ export const useQueryStore = create<QueryStoreState>()(
                 executedQuery,
                 parameters,
                 limit,
-                connection,
+                resolvedConnection,
                 {
                   cursor: undefined,
                   pageSize: limit,
@@ -739,6 +904,12 @@ export const useQueryStore = create<QueryStoreState>()(
 
           if (isStaleOrAborted()) return;
 
+          const elapsedMs = Math.max(1, Math.round(performance.now() - startedAt));
+          const durationMs =
+            typeof result.duration_ms === "number" && result.duration_ms > 0
+              ? result.duration_ms
+              : elapsedMs;
+
           set((s) => ({
             tabExecution: {
               ...s.tabExecution,
@@ -747,13 +918,15 @@ export const useQueryStore = create<QueryStoreState>()(
                 executedQuery,
                 parameters,
                 limit,
-                connection,
+                connection: resolvedConnection,
+                dataConnection: resolvedConnection,
                 timeRange,
                 status: "success",
                 data: result,
                 pages: [result],
                 isFetchingNextPage: false,
                 nextPageError: null,
+                durationMs,
                 error: null,
                 lastExecutedAt: Date.now(),
                 requestSeq,
@@ -763,11 +936,12 @@ export const useQueryStore = create<QueryStoreState>()(
 
           get().addHistoryEntry({
             query: submittedQuery,
-            durationMs: result.duration_ms || 0,
+            durationMs,
             rowCount: result.rows?.length || 0,
+            ...(resolvedConnection ? { connection: resolvedConnection } : {}),
           });
           if (result.rows?.length) {
-            get().cacheAttributesFromRows(result.rows, queryScopeRevision);
+            get().cacheAttributesFromRows(result.rows, queryScopeRevision, effectiveConnectionKey);
           }
         } catch (err) {
           if (isAbortError(err) || isStaleOrAborted()) {
@@ -775,6 +949,12 @@ export const useQueryStore = create<QueryStoreState>()(
           }
           const latest = get().tabExecution[tabId];
           if (!latest || latest.requestSeq !== requestSeq) return;
+
+          const durationMs = Math.max(1, Math.round(performance.now() - startedAt));
+          const diagnosticMessage =
+            err instanceof LqlQueryError && err.diagnostics?.[0]?.message
+              ? err.diagnostics[0].message
+              : errorMessage(err);
 
           set((s) => ({
             tabExecution: {
@@ -784,13 +964,15 @@ export const useQueryStore = create<QueryStoreState>()(
                 executedQuery,
                 parameters,
                 limit,
-                connection,
+                connection: resolvedConnection,
+                dataConnection: latest.dataConnection,
                 timeRange,
                 status: "error",
                 data: latest.data,
                 pages: latest.pages,
                 isFetchingNextPage: false,
                 nextPageError: null,
+                durationMs,
                 error: err,
                 lastExecutedAt: Date.now(),
                 requestSeq,
@@ -800,9 +982,10 @@ export const useQueryStore = create<QueryStoreState>()(
 
           get().addHistoryEntry({
             query: submittedQuery,
-            durationMs: 0,
+            durationMs,
             rowCount: 0,
-            error: err instanceof Error ? err.message : "Execution error",
+            ...(resolvedConnection ? { connection: resolvedConnection } : {}),
+            error: diagnosticMessage,
           });
         } finally {
           if (activeTabControllers.get(tabId) === controller) {
@@ -928,6 +1111,7 @@ export const useQueryStore = create<QueryStoreState>()(
                   ...latest,
                   status: "success",
                   data: result,
+                  dataConnection: connection,
                   pages: [...prevPages, result],
                   isFetchingNextPage: false,
                   nextPageError: null,
@@ -938,7 +1122,7 @@ export const useQueryStore = create<QueryStoreState>()(
           });
 
           if (result.rows?.length) {
-            get().cacheAttributesFromRows(result.rows, queryScopeRevision);
+            get().cacheAttributesFromRows(result.rows, queryScopeRevision, connection);
           }
         } catch (err) {
           if (isAbortError(err) || isStaleOrAborted()) {
@@ -1004,12 +1188,19 @@ export const useQueryStore = create<QueryStoreState>()(
 
       clearHistory: () => set({ history: [] }),
 
-      cacheAttributesFromRows: (rows, scopeRevision) => {
+      cacheAttributesFromRows: (rows, scopeRevision, connection = "") => {
         if (!Array.isArray(rows) || rows.length === 0) return;
         const revision = scopeRevision ?? getCurrentQueryScopeRevision();
         const state = get();
-        const existing =
-          state.cachedAttributesRevision === revision ? state.cachedAttributes : [];
+        if (state.cachedAttributesRevision !== null && revision < state.cachedAttributesRevision) {
+          return;
+        }
+        const connectionKey = normalizeConnectionScopeKey(connection);
+        const baseByConnection =
+          state.cachedAttributesRevision === revision
+            ? state.cachedAttributesByConnection
+            : {};
+        const existing = baseByConnection[connectionKey] ?? [];
         const discovered = new Set(existing);
 
         for (const row of rows) {
@@ -1035,13 +1226,33 @@ export const useQueryStore = create<QueryStoreState>()(
         }
 
         if (discovered.size > existing.length) {
-          set({
-            cachedAttributesRevision: revision,
-            cachedAttributes: Array.from(discovered)
+          const nextByConnection: Record<string, string[]> = {
+            ...baseByConnection,
+            [connectionKey]: Array.from(discovered)
               .sort()
               .slice(0, MAX_CACHED_ATTRIBUTES),
-          });
+          };
+          set((s) => ({
+            cachedAttributesRevision: revision,
+            cachedAttributesByConnection: nextByConnection,
+            cachedAttributes: selectActiveCachedAttributes(
+              s.tabs,
+              s.activeTabId,
+              s.tabExecution,
+              nextByConnection,
+              revision,
+            ),
+          }));
         }
+      },
+
+      getCachedAttributes: (connection = "", scopeRevision) => {
+        const state = get();
+        const expectedRevision = scopeRevision ?? useAppStore.getState().queryScopeRevision;
+        if (state.cachedAttributesRevision !== expectedRevision) {
+          return [];
+        }
+        return state.cachedAttributesByConnection[normalizeConnectionScopeKey(connection)] ?? [];
       },
 
       addSavedQuery: (input) => {
@@ -1144,6 +1355,7 @@ export const useQueryStore = create<QueryStoreState>()(
           ...currentState,
           ...persisted,
           cachedAttributes: currentState.cachedAttributes,
+          cachedAttributesByConnection: currentState.cachedAttributesByConnection,
           cachedAttributesRevision: currentState.cachedAttributesRevision,
           discoveredAttributes: currentState.discoveredAttributes,
           discoveredAttributesRevision: currentState.discoveredAttributesRevision,
