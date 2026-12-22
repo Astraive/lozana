@@ -67,8 +67,6 @@ describe("Explore multi-tab runtime state, tab controls, and Query History", () 
       ],
       activeTabId: "tab-1",
       history: [],
-      tabRuntimes: {},
-      tabGenerations: {},
       tabExecution: {},
       tabVisualState: {},
     });
@@ -151,33 +149,81 @@ describe("Explore multi-tab runtime state, tab controls, and Query History", () 
     expect(useQueryStore.getState().history).toHaveLength(2);
   });
 
-  it("shows stale-result notice when editing query or connection and clears it on Re-run", async () => {
-    vi.spyOn(eventsApi, "queryLqlEvents").mockResolvedValue({
-      columns: ["event_id", "service"],
-      rows: [{ event_id: "evt-1", service: "checkout-api" }],
-      duration_ms: 24,
-    });
+  it("shows stale-result notice when editing query or connection, keeps Refresh targeting submitted query/connection, and clears notice on Re-run", async () => {
+    const queryMock = vi
+      .spyOn(eventsApi, "queryLqlEvents")
+      .mockResolvedValue({
+        columns: ["event_id", "service"],
+        rows: [{ event_id: "evt-1", service: "checkout-api" }],
+        duration_ms: 24,
+      });
 
     renderExplore();
 
     await waitFor(() => {
       expect(screen.getAllByText("checkout-api").length).toBeGreaterThan(0);
     });
+    await waitFor(() => {
+      expect(screen.getByRole("option", { name: /analytics-pg/i })).toBeTruthy();
+    });
     expect(screen.queryByText(/Query edited since last run/i)).toBeNull();
+    expect(screen.queryByText(/Connection changed since last run/i)).toBeNull();
 
-    // Edit query -> stale banner appears
+    // Edit query -> stale banner appears without auto-running
     fireEvent.change(screen.getByLabelText("LQL Editor"), {
       target: { value: 'from events | where level == "error" | limit 50' },
     });
     expect(
       screen.getByText(/Query edited since last run\. Showing results from previous run \(24ms, 1 rows\)\./i)
     ).toBeTruthy();
+    expect(queryMock).toHaveBeenCalledTimes(1);
 
-    // Click Re-run -> stale banner disappears
+    // Change tab connection while draft is edited -> re-runs last submitted query on new connection,
+    // preserving the unsubmitted draft and keeping the stale-result notice visible
+    fireEvent.change(screen.getByLabelText("Database connection"), {
+      target: { value: "analytics-pg" },
+    });
+    await waitFor(() => {
+      expect(queryMock).toHaveBeenCalledTimes(2);
+    });
+    expect(queryMock).toHaveBeenLastCalledWith(
+      'from events | where timestamp >= ago(1h) | where level == "error"',
+      {},
+      1000,
+      "analytics-pg",
+      { cursor: undefined, pageSize: 1000, signal: expect.any(AbortSignal) },
+    );
+    expect(
+      screen.getByText(/Query edited since last run\. Showing results from previous run \(24ms, 1 rows\)\./i)
+    ).toBeTruthy();
+
+    // Clicking Refresh now targets the last submitted query & connection, preserving draft & stale state
+    fireEvent.click(screen.getByRole("button", { name: /refresh now/i }));
+    await waitFor(() => {
+      expect(queryMock).toHaveBeenCalledTimes(3);
+    });
+    expect(queryMock).toHaveBeenLastCalledWith(
+      'from events | where timestamp >= ago(1h) | where level == "error"',
+      {},
+      1000,
+      "analytics-pg",
+      { cursor: undefined, pageSize: 1000, signal: expect.any(AbortSignal) },
+    );
+
+    // Click Re-run -> executes the edited draft query on the new connection and clears stale banner
     fireEvent.click(screen.getByRole("button", { name: /re-run/i }));
     await waitFor(() => {
+      expect(queryMock).toHaveBeenCalledTimes(4);
       expect(screen.queryByText(/Query edited since last run/i)).toBeNull();
+      expect(screen.queryByText(/Connection changed since last run/i)).toBeNull();
     });
+    expect(queryMock).toHaveBeenLastCalledWith(
+      'from events | where timestamp >= ago(1h) | where level == "error" | limit 50',
+      {},
+      1000,
+      "analytics-pg",
+      { cursor: undefined, pageSize: 1000, signal: expect.any(AbortSignal) },
+    );
   });
 
   it("supports tab menu rename/pin/close protection and double-click inline rename", async () => {

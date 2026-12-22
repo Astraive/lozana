@@ -236,7 +236,6 @@ import { RouteTitleSync } from "@/app/app";
 import { ROUTE_TITLES, resolveRouteTitle, useDocumentTitle } from "@/lib/document-title";
 import { CardTitle } from "@/components/ui/card";
 import { useDashboardStore } from "@/stores/dashboard.store";
-import { EMPTY_TAB_RUNTIME, useQueryStore } from "@/stores/query.store";
 import OverviewPage from "@/pages/overview";
 import ExplorePage from "@/pages/explore";
 import TracesPage from "@/pages/traces";
@@ -423,18 +422,6 @@ describe("Page heading outlines and dynamic titles", () => {
   });
 
   it("ExplorePage exposes sr-only h1 and h2 chart/builder headings", async () => {
-    const activeTabId = useQueryStore.getState().activeTabId;
-    useQueryStore.setState({
-      tabRuntimes: {
-        [activeTabId]: {
-          ...EMPTY_TAB_RUNTIME,
-          submittedQuery: "from events | take 100",
-          columns: MOCK_QUERY_RESULT.data.columns,
-          rows: MOCK_QUERY_RESULT.data.rows,
-          durationMs: MOCK_QUERY_RESULT.data.duration_ms,
-        },
-      },
-    });
     const queryClient = new QueryClient();
     const { container } = render(
       <QueryClientProvider client={queryClient}>

@@ -11,7 +11,6 @@ import { TablePanel } from "@/components/panels/TablePanel";
 import ExplorePage from "@/pages/explore";
 import ErrorsPage from "@/pages/errors";
 import { useAppStore } from "@/stores/app.store";
-import { useQueryStore } from "@/stores/query.store";
 import type { Panel } from "@/types/dashboard";
 
 vi.mock("@monaco-editor/react", () => ({
@@ -45,13 +44,6 @@ beforeEach(() => {
     apiKey: "",
     cortexApiKey: "",
     queryScopeRevision: 0,
-  });
-  useQueryStore.setState({
-    tabs: [{ id: "tab-1", title: "Query 1", query: "from events | limit 100", isPinned: false }],
-    activeTabId: "tab-1",
-    history: [],
-    tabRuntimes: {},
-    tabGenerations: {},
   });
 });
 

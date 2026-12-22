@@ -254,11 +254,12 @@ export function useExploreController({
     const exec = store.getTabExecution(tabId);
     const submitted = exec.submittedQuery.trim();
     const limit = exec.limit ?? 1000;
+    const submittedConnection = exec.connection ?? "";
 
     store.invalidateTimeRangeExecutions();
 
     if (submitted) {
-      executeScopedTabQuery(tabId, submitted, timeRange, limit);
+      executeScopedTabQuery(tabId, submitted, timeRange, limit, submittedConnection);
     }
   }, [timeRange, executeScopedTabQuery]);
 
@@ -292,7 +293,7 @@ export function useExploreController({
     if (!submitted) {
       return;
     }
-    executeScopedTabQuery(tabId, submitted, timeRange, exec.limit ?? 1000);
+    executeScopedTabQuery(tabId, submitted, timeRange, exec.limit ?? 1000, exec.connection ?? "");
   }, [timeRange, executeScopedTabQuery]);
 
   const retryQuery = useCallback(() => {
@@ -320,8 +321,7 @@ export function useExploreController({
     if (!submitted) {
       return;
     }
-    const rawConnection = activeTab?.connection ?? appState.activeDatabaseConnection ?? "";
-    const connection = rawConnection.trim() || undefined;
+    const connection = exec.connection || undefined;
     const scoped = effectiveRange
       ? applyTimeRangeToLql(submitted, effectiveRange)
       : { query: submitted, parameters: {} };
@@ -364,12 +364,12 @@ export function useExploreController({
   );
   const queryEnabled = Boolean(submittedQuery) || currentExecution.status !== "idle";
 
-  const effectiveConnection = activeTab?.connection ?? activeDatabaseConnection ?? "";
+  const submittedConnection = currentExecution.connection ?? activeDatabaseConnection;
   const resultScopeKey = useMemo(
     () =>
       computeExploreResultScopeKey({
         query: `${resolvedTabId}:${submittedQuery}`,
-        connection: effectiveConnection,
+        connection: submittedConnection,
         timeRange,
         queryScopeRevision,
         executionRevision,
@@ -378,7 +378,7 @@ export function useExploreController({
     [
       resolvedTabId,
       submittedQuery,
-      effectiveConnection,
+      submittedConnection,
       timeRange,
       queryScopeRevision,
       executionRevision,
