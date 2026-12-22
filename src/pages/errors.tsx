@@ -14,6 +14,7 @@ import { FormField } from "@/components/ui/form-field";
 import { Select } from "@/components/ui/select";
 import { StatusBanner } from "@/components/ui/status-banner";
 import {
+  ERROR_TRENDS_LIMIT,
   buildSparklineMap,
   buildTrendTimestampBounds,
   countLoadedErrorKpiValues,
@@ -24,6 +25,7 @@ import {
   type ErrorGroupWithTriage,
 } from "@/lib/errors/error-groups";
 import { buildErrorExploreQuery } from "@/lib/lql/explore-query";
+import { ApiError } from "@/lib/api/errors";
 import { getQueryResultCompleteness } from "@/lib/events/pagination";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -136,7 +138,10 @@ export default function ErrorsPage() {
     service: serviceFilter !== "all" ? serviceFilter : undefined,
     limit: ERROR_GROUPS_LIMIT,
   });
-  const trendsQuery = useErrorTrends(timeRange);
+  const trendsQuery = useErrorTrends({
+    timeRange,
+    service: serviceFilter !== "all" ? serviceFilter : undefined,
+  });
   const triageQuery = useErrorGroupTriage();
   const updateTriage = useUpdateErrorGroupTriage();
 
@@ -154,10 +159,42 @@ export default function ErrorsPage() {
   const kpiLoading = !kpiSummary && groupsQuery.isLoading;
   const kpiUnavailable = !kpiSummary && groupsQuery.isError;
   const trendRows = trendsQuery.data?.rows ?? EMPTY_ROWS;
+  const trendsFailed = trendsQuery.isError;
+  const trendCompleteness =
+    trendsQuery.data && !trendsQuery.isLoading && !trendsFailed
+      ? getQueryResultCompleteness(trendsQuery.data)
+      : undefined;
+  const trendsTruncated =
+    !trendsFailed &&
+    Boolean(trendsQuery.data) &&
+    (trendCompleteness === "truncated" || trendRows.length >= ERROR_TRENDS_LIMIT);
+  const trendsUnknownCompleteness =
+    !trendsFailed &&
+    !trendsTruncated &&
+    Boolean(trendsQuery.data) &&
+    trendCompleteness === "unknown" &&
+    trendRows.length > 0;
+  const canTrustTrendData =
+    !trendsQuery.isLoading &&
+    !trendsFailed &&
+    !trendsTruncated &&
+    !trendsUnknownCompleteness;
   const triageMap = triageQuery.data;
+  const triageUnsupported =
+    triageQuery.isError &&
+    triageQuery.error instanceof ApiError &&
+    (triageQuery.error.status === 404 ||
+      triageQuery.error.status === 405 ||
+      triageQuery.error.status === 501);
 
-  const sparklineMap = useMemo(() => buildSparklineMap(trendRows, 8), [trendRows]);
-  const trendBoundsMap = useMemo(() => buildTrendTimestampBounds(trendRows), [trendRows]);
+  const sparklineMap = useMemo(
+    () => (canTrustTrendData ? buildSparklineMap(trendRows, 8) : new Map<string, number[]>()),
+    [canTrustTrendData, trendRows],
+  );
+  const trendBoundsMap = useMemo(
+    () => (canTrustTrendData ? buildTrendTimestampBounds(trendRows) : new Map()),
+    [canTrustTrendData, trendRows],
+  );
 
   const errorGroups: ErrorGroupWithTriage[] = useMemo(() => {
     const normalized = normalizeErrorGroupRows(groupRows);
@@ -487,6 +524,42 @@ export default function ErrorsPage() {
         </p>
       ) : null}
 
+      {trendsFailed ? (
+        <StatusBanner
+          variant="warning"
+          className="mb-3 py-2 px-3 rounded-lg text-xs"
+          title="Trend data unavailable"
+          description="Trend query failed; sparklines and trend-derived last seen / regression checks are withheld."
+        />
+      ) : trendsTruncated ? (
+        <StatusBanner
+          variant="warning"
+          className="mb-3 py-2 px-3 rounded-lg text-xs"
+          title="Trend data incomplete"
+          description={`Trend query hit the ${ERROR_TRENDS_LIMIT.toLocaleString()}-bucket limit; sparklines and trend-derived last seen / regression checks are suppressed to avoid incomplete data. Filter by service or narrow the time range.`}
+        />
+      ) : trendsUnknownCompleteness ? (
+        <StatusBanner
+          variant="warning"
+          className="mb-3 py-2 px-3 rounded-lg text-xs"
+          title="Trend completeness unknown"
+          description="Collector did not report trend truncation metadata; sparklines and trend-derived last seen / regression checks are withheld."
+        />
+      ) : null}
+
+      {triageQuery.isError && (
+        <StatusBanner
+          variant="warning"
+          className="mb-3 py-2 px-3 rounded-lg text-xs"
+          title="Shared triage state unavailable"
+          description={
+            triageUnsupported
+              ? "Collector does not support shared error triage; showing default unresolved status."
+              : `Failed to load shared triage state (${errorMessage(triageQuery.error)}); showing default unresolved status.`
+          }
+        />
+      )}
+
       {/* 3. Status Filter Tab Bar & Service Filter */}
       <div className="border-b border-border flex flex-wrap items-center justify-between gap-3">
         <div role="tablist" aria-label="Error triage status" className="flex items-center gap-5">
@@ -659,7 +732,35 @@ export default function ErrorsPage() {
                       </td>
 
                       <td className="py-2.5 px-3">
-                        <Sparkline buckets={group.sparkline} />
+                        {trendsQuery.isLoading ? (
+                          <div
+                            role="status"
+                            aria-label="Loading error volume trend"
+                            className="h-5 w-16 animate-pulse rounded bg-muted"
+                          />
+                        ) : trendsFailed ? (
+                          <span
+                            aria-label="Trend unavailable"
+                            title="Trend query failed; sparklines and trend-derived timestamps are unavailable."
+                            className="text-[11px] font-mono text-muted-foreground"
+                          >
+                            Unavailable
+                          </span>
+                        ) : trendsTruncated || trendsUnknownCompleteness ? (
+                          <span
+                            aria-label="Trend incomplete"
+                            title={
+                              trendsTruncated
+                                ? "Trend query was truncated; sparkline withheld to avoid incomplete volume data."
+                                : "Collector did not report trend truncation metadata; sparkline withheld."
+                            }
+                            className="text-[11px] font-mono text-status-warning"
+                          >
+                            Incomplete
+                          </span>
+                        ) : (
+                          <Sparkline buckets={group.sparkline} />
+                        )}
                       </td>
 
                       <td className="py-2.5 px-3 text-right font-mono text-xs font-semibold tabular-nums">

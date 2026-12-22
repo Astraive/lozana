@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildErrorGroupsLql,
   buildSparklineMap,
   buildTrendTimestampBounds,
   normalizeErrorGroupRows,
@@ -164,25 +165,155 @@ describe("error-groups normalization and regression detection", () => {
     });
   });
 
-  it("builds safe server-side LQL summarize and sample queries", () => {
+  it("builds safe server-side LQL summarize and sample queries with consistent error.code grouping", () => {
     const groupsQ = buildErrorGroupsQuery({ type: "relative", preset: "24h" });
     expect(groupsQ).toContain(
-      "summarize event_count = count() by service, error.type",
+      "summarize event_count = count() by service, error.type, error.code",
     );
     expect(groupsQ).toContain("where timestamp >= ago(24h)");
 
-    const trendsQ = buildErrorTrendsQuery({ type: "relative", preset: "24h" });
-    expect(trendsQ).toContain(
-      "summarize event_count = count() by service, error.type, bin(timestamp, 2h)",
+    const scopedGroupsLql = buildErrorGroupsLql({
+      timeRange: { type: "relative", preset: "6h" },
+      service: "checkout-api",
+      environment: "prod",
+    });
+    expect(scopedGroupsLql).toContain(
+      "summarize event_count = count() by service, error.type, error.code",
     );
+    expect(scopedGroupsLql).toContain('service = "checkout-api"');
+    expect(scopedGroupsLql).toContain('environment = "prod"');
+
+    const trendsQ = buildErrorTrendsQuery({
+      timeRange: { type: "relative", preset: "24h" },
+      service: "checkout-api",
+      environment: "prod",
+    });
+    expect(trendsQ).toContain(
+      "summarize event_count = count() by service, error.type, error.code, bin(timestamp, 2h)",
+    );
+    expect(trendsQ).toContain('service = "checkout-api"');
+    expect(trendsQ).toContain('environment = "prod"');
+    expect(trendsQ).toContain("sort bin desc");
+    expect(trendsQ).not.toContain("take 1000");
 
     const samplesQ = buildErrorGroupSamplesQuery(
-      { service: 'svc"quote', errorType: "TypeError", errorCode: "ERR_500" },
+      { service: 'svc"quote', errorType: "TypeError", errorCode: "ERR_500", environment: "staging" },
       { type: "relative", preset: "1h" },
       10,
     );
     expect(samplesQ).toContain('service = "svc\\"quote"');
+    expect(samplesQ).toContain('environment = "staging"');
     expect(samplesQ).toContain('error.type = "TypeError"');
     expect(samplesQ).toContain('error.code = "ERR_500"');
+    expect(samplesQ).toContain("where timestamp >= ago(1h)");
+  });
+
+  it("preserves explicit isempty(error.type) and isempty(error.code) predicates for missing fields", () => {
+    const missingBoth = buildErrorGroupSamplesQuery(
+      { service: "checkout-api", errorType: null, errorCode: null, environment: "prod" },
+      { type: "absolute", from: "2026-11-20T00:00:00.000Z", to: "2026-11-20T12:00:00.000Z" },
+      15,
+    );
+    expect(missingBoth).toContain('service = "checkout-api"');
+    expect(missingBoth).toContain('environment = "prod"');
+    expect(missingBoth).toContain("isempty(error.type)");
+    expect(missingBoth).toContain("isempty(error.code)");
+    expect(missingBoth).toContain(
+      'where timestamp >= "2026-11-20T00:00:00.000Z" and timestamp <= "2026-11-20T12:00:00.000Z"',
+    );
+    expect(missingBoth).toContain("take 15");
+
+    const missingCodeOnly = buildErrorGroupSamplesQuery(
+      { service: "checkout-api", errorType: "TimeoutError", errorCode: "   " },
+      { type: "relative", preset: "24h" },
+      10,
+    );
+    expect(missingCodeOnly).toContain('error.type = "TimeoutError"');
+    expect(missingCodeOnly).toContain("isempty(error.code)");
+    expect(missingCodeOnly).not.toContain("isempty(error.type)");
+  });
+
+  it("keeps same-service/type events with distinct or missing error.code values separate across counts, fingerprints, sparklines, bounds, and samples", () => {
+    const groups = normalizeErrorGroupRows([
+      {
+        service: "checkout-api",
+        "error.type": "UpstreamError",
+        "error.code": "ERR_502",
+        event_count: 14,
+      },
+      {
+        service: "checkout-api",
+        "error.type": "UpstreamError",
+        "error.code": "ERR_504",
+        event_count: 42,
+      },
+      {
+        service: "checkout-api",
+        "error.type": "UpstreamError",
+        "error.code": null,
+        event_count: 7,
+      },
+    ]);
+
+    expect(groups).toHaveLength(3);
+    expect(groups.map((g) => ({ fp: g.fingerprint, count: g.count, rawCode: g.raw_error_code }))).toEqual([
+      { fp: "checkout-api::UpstreamError::ERR_504", count: 42, rawCode: "ERR_504" },
+      { fp: "checkout-api::UpstreamError::ERR_502", count: 14, rawCode: "ERR_502" },
+      { fp: "checkout-api::UpstreamError::ERR_500", count: 7, rawCode: null },
+    ]);
+
+    const trendRows = [
+      {
+        service: "checkout-api",
+        "error.type": "UpstreamError",
+        "error.code": "ERR_504",
+        bin: "2026-11-20T08:00:00Z",
+        event_count: 10,
+      },
+      {
+        service: "checkout-api",
+        "error.type": "UpstreamError",
+        "error.code": "ERR_504",
+        bin: "2026-11-20T10:00:00Z",
+        event_count: 32,
+      },
+      {
+        service: "checkout-api",
+        "error.type": "UpstreamError",
+        "error.code": "ERR_502",
+        bin: "2026-11-20T09:00:00Z",
+        event_count: 14,
+      },
+      {
+        service: "checkout-api",
+        "error.type": "UpstreamError",
+        "error.code": null,
+        bin: "2026-11-20T08:00:00Z",
+        event_count: 7,
+      },
+    ];
+
+    const sparklines = buildSparklineMap(trendRows);
+    expect(sparklines.get("checkout-api::UpstreamError::ERR_504")).toEqual([10, 0, 32]);
+    expect(sparklines.get("checkout-api::UpstreamError::ERR_502")).toEqual([0, 14, 0]);
+    expect(sparklines.get("checkout-api::UpstreamError::ERR_500")).toEqual([7, 0, 0]);
+
+    const bounds = buildTrendTimestampBounds(trendRows);
+    expect(bounds.get("checkout-api::UpstreamError::ERR_504")?.lastSeen).toBe("2026-11-20T10:00:00Z");
+    expect(bounds.get("checkout-api::UpstreamError::ERR_502")?.lastSeen).toBe("2026-11-20T09:00:00Z");
+    expect(bounds.get("checkout-api::UpstreamError::ERR_500")?.lastSeen).toBe("2026-11-20T08:00:00Z");
+
+    const sample504 = buildErrorGroupSamplesQuery({
+      service: groups[0].service,
+      errorType: groups[0].raw_error_type,
+      errorCode: groups[0].raw_error_code,
+    });
+    const sampleMissing = buildErrorGroupSamplesQuery({
+      service: groups[2].service,
+      errorType: groups[2].raw_error_type,
+      errorCode: groups[2].raw_error_code,
+    });
+    expect(sample504).toContain('error.code = "ERR_504"');
+    expect(sampleMissing).toContain("isempty(error.code)");
   });
 });

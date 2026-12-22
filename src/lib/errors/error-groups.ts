@@ -2,6 +2,8 @@ import { getServiceName } from "@/lib/events/normalize";
 import { lqlStringLiteral } from "@/lib/lql/query-contract";
 import { DEFAULT_TIME_RANGE, type TimeRange } from "@/lib/time-range";
 
+export const ERROR_TRENDS_LIMIT = 1000;
+
 export type ErrorGroupTriageStatus = "unresolved" | "resolved" | "ignored";
 
 export interface ErrorGroupTriageRecord {
@@ -443,7 +445,7 @@ function errorFilterPredicates(params: ErrorKpiQueryParams = {}): string[] {
 export function buildErrorGroupsLql(params: ErrorGroupQueryParams = {}): string {
   return (
     `from events | where ${errorFilterPredicates(params).join(" and ")}` +
-    ` | summarize event_count = count() by service, error.type` +
+    ` | summarize event_count = count() by service, error.type, error.code` +
     ` | sort event_count desc`
   );
 }

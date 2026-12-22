@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type * as ReactRouterDOM from "react-router-dom";
 import ErrorsPage from "@/pages/errors";
+import { ApiError } from "@/lib/api/errors";
 
 const {
   navigateMock,
@@ -301,5 +302,207 @@ describe("ErrorsPage triage hardening", () => {
     await waitFor(() => {
       expect(toastSuccessMock).toHaveBeenCalledWith("Copied to clipboard");
     });
+  });
+
+  it("discloses truncated high-cardinality trends and withholds sparklines and trend-derived regression state", () => {
+    useErrorGroupsMock.mockReturnValue({
+      data: {
+        rows: [
+          {
+            service: "checkout-api",
+            "error.type": "UpstreamTimeout",
+            "error.code": "ERR_504",
+            event_count: 85,
+          },
+        ],
+        has_more: false,
+        truncated: false,
+      },
+      isLoading: false,
+      isError: false,
+      error: null,
+    });
+    // High-cardinality truncated trend response with a bucket newer than resolved_at
+    useErrorTrendsMock.mockReturnValue({
+      data: {
+        rows: [
+          {
+            service: "checkout-api",
+            "error.type": "UpstreamTimeout",
+            "error.code": "ERR_504",
+            bin: "2026-12-11T12:00:00.000Z",
+            event_count: 10,
+          },
+        ],
+        has_more: true,
+        truncated: true,
+      },
+      isLoading: false,
+      isError: false,
+      error: null,
+    });
+    useErrorGroupTriageMock.mockReturnValue({
+      data: {
+        "checkout-api::UpstreamTimeout::ERR_504": {
+          fingerprint: "checkout-api::UpstreamTimeout::ERR_504",
+          status: "resolved",
+          resolved_at: "2026-12-11T11:00:00.000Z",
+        },
+      },
+      isLoading: false,
+      isError: false,
+      error: null,
+    });
+
+    render(<ErrorsPage />);
+
+    // Truncation banner is disclosed
+    expect(screen.getByText("Trend data incomplete")).toBeTruthy();
+    // Group remains in Resolved tab because truncated trend data must not infer last_seen / regression
+    expect(screen.getByText("Resolved (1)")).toBeTruthy();
+    expect(screen.getByText("Unresolved (0)")).toBeTruthy();
+    expect(screen.queryByText("Regressed")).toBeNull();
+
+    // Switch to Resolved tab and confirm Incomplete label is shown instead of a sparkline
+    fireEvent.click(screen.getByRole("tab", { name: "Resolved (1)" }));
+    expect(screen.getByLabelText("Trend incomplete")).toBeTruthy();
+    expect(screen.queryByLabelText("Error volume trend")).toBeNull();
+  });
+
+  it("discloses failed trend queries and does not render silent zero sparklines", () => {
+    useErrorGroupsMock.mockReturnValue({
+      data: {
+        rows: [
+          {
+            service: "checkout-api",
+            "error.type": "TimeoutError",
+            "error.code": "ERR_504",
+            event_count: 12,
+          },
+        ],
+        has_more: false,
+        truncated: false,
+      },
+      isLoading: false,
+      isError: false,
+      error: null,
+    });
+    useErrorTrendsMock.mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      isError: true,
+      error: new Error("trend query timed out"),
+    });
+
+    render(<ErrorsPage />);
+
+    expect(screen.getByText("Trend data unavailable")).toBeTruthy();
+    expect(screen.getByLabelText("Trend unavailable")).toBeTruthy();
+    expect(screen.queryByLabelText("Error volume trend")).toBeNull();
+  });
+
+  it("handles older collectors without /error-groups/triage gracefully with a non-blocking warning", () => {
+    useErrorGroupsMock.mockReturnValue({
+      data: {
+        rows: [
+          {
+            service: "checkout-api",
+            "error.type": "TimeoutError",
+            "error.code": "ERR_504",
+            event_count: 12,
+          },
+        ],
+        has_more: false,
+        truncated: false,
+      },
+      isLoading: false,
+      isError: false,
+      error: null,
+    });
+    useErrorGroupTriageMock.mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      isError: true,
+      error: new ApiError("Not Found", 404, "/error-groups/triage"),
+    });
+
+    render(<ErrorsPage />);
+
+    expect(screen.getByText("Shared triage state unavailable")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "Collector does not support shared error triage; showing default unresolved status.",
+      ),
+    ).toBeTruthy();
+    // Error groups still render normally
+    expect(screen.getByText("TimeoutError")).toBeTruthy();
+  });
+
+  it("keeps same-service/type groups with distinct error codes separate through rendering, sparklines, and sample filters", () => {
+    useErrorGroupsMock.mockReturnValue({
+      data: {
+        rows: [
+          {
+            service: "checkout-api",
+            "error.type": "GatewayError",
+            "error.code": "ERR_502",
+            event_count: 30,
+          },
+          {
+            service: "checkout-api",
+            "error.type": "GatewayError",
+            "error.code": "ERR_504",
+            event_count: 10,
+          },
+        ],
+        has_more: false,
+        truncated: false,
+      },
+      isLoading: false,
+      isError: false,
+      error: null,
+    });
+    useErrorTrendsMock.mockReturnValue({
+      data: {
+        rows: [
+          {
+            service: "checkout-api",
+            "error.type": "GatewayError",
+            "error.code": "ERR_502",
+            bin: "2026-12-11T10:00:00.000Z",
+            event_count: 30,
+          },
+          {
+            service: "checkout-api",
+            "error.type": "GatewayError",
+            "error.code": "ERR_504",
+            bin: "2026-12-11T11:00:00.000Z",
+            event_count: 10,
+          },
+        ],
+        has_more: false,
+        truncated: false,
+      },
+      isLoading: false,
+      isError: false,
+      error: null,
+    });
+
+    render(<ErrorsPage />);
+
+    expect(screen.getByText("ERR_502")).toBeTruthy();
+    expect(screen.getByText("ERR_504")).toBeTruthy();
+    expect(screen.getAllByLabelText("Error volume trend")).toHaveLength(2);
+
+    fireEvent.click(screen.getByText("ERR_504"));
+    expect(useErrorGroupSamplesMock).toHaveBeenLastCalledWith(
+      {
+        service: "checkout-api",
+        errorType: "GatewayError",
+        errorCode: "ERR_504",
+      },
+      expect.anything(),
+      10,
+    );
   });
 });

@@ -343,12 +343,32 @@ export function useErrorGroups(
   };
 }
 
-export function useErrorTrends(timeRange: TimeRange = DEFAULT_TIME_RANGE) {
-  const queryKey = useScopedQueryKey("events", "error-trends", timeRange);
+function isTimeRangeParam(value: TimeRange | ErrorKpiQueryParams): value is TimeRange {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "type" in value &&
+    (value.type === "relative" || value.type === "absolute")
+  );
+}
+
+export function useErrorTrends(
+  timeRangeOrParams: TimeRange | ErrorKpiQueryParams = DEFAULT_TIME_RANGE,
+) {
+  const params: ErrorKpiQueryParams = isTimeRangeParam(timeRangeOrParams)
+    ? { timeRange: timeRangeOrParams }
+    : timeRangeOrParams;
+  const queryKey = useScopedQueryKey(
+    "events",
+    "error-trends",
+    params.timeRange ?? params.timeWindow ?? "24h",
+    params.service ?? "",
+    params.environment ?? "",
+  );
   const refetchInterval = useAutoRefreshInterval();
   return useQuery<QueryResult>({
     queryKey,
-    queryFn: ({ signal }) => getErrorTrends(timeRange, signal),
+    queryFn: ({ signal }) => getErrorTrends(params, signal),
     refetchInterval,
     staleTime: 15_000,
   });
@@ -363,8 +383,9 @@ export function useErrorGroupSamples(
     "events",
     "error-group-samples",
     filter?.service ?? "",
-    filter?.errorType ?? "",
-    filter?.errorCode ?? "",
+    filter?.errorType ?? null,
+    filter?.errorCode ?? null,
+    filter?.environment ?? "",
     timeRange,
     limit,
   );
@@ -389,8 +410,8 @@ export function useErrorGroupTriage() {
 
 export function useUpdateErrorGroupTriage() {
   const queryClient = useQueryClient();
-  const queryKey = useScopedQueryKey("error-groups", "triage");
   return useMutation({
+    onMutate: () => ({ scopeRevision: useAppStore.getState().queryScopeRevision }),
     mutationFn: ({
       fingerprint,
       payload,
@@ -398,7 +419,15 @@ export function useUpdateErrorGroupTriage() {
       fingerprint: string;
       payload: UpdateErrorGroupTriagePayload;
     }) => updateErrorGroupTriage(fingerprint, payload),
-    onSuccess: (updatedRecord) => {
+    onSuccess: (updatedRecord, _variables, context) => {
+      const scopeRevision = context?.scopeRevision;
+      if (
+        scopeRevision === undefined ||
+        useAppStore.getState().queryScopeRevision !== scopeRevision
+      ) {
+        return;
+      }
+      const queryKey = scopedQueryKey(scopeRevision, "error-groups", "triage");
       queryClient.setQueryData<Record<string, ErrorGroupTriageRecord>>(
         queryKey,
         (previous) => ({
