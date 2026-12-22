@@ -72,7 +72,11 @@ export interface ExploreController {
   setSelectedEvent: (event: ExploreRow | null) => void;
   setDrawerOpen: (open: boolean) => void;
   setDiffModalOpen: (open: boolean) => void;
-  executeQuery: (overrideQuery?: string, rangeOverride?: TimeRange) => void;
+  executeQuery: (
+    overrideQuery?: string,
+    rangeOverride?: TimeRange,
+    connectionOverride?: string,
+  ) => void;
   autoRefreshQuery: () => void;
   cancelQuery: () => void;
   retryQuery: () => void;
@@ -136,10 +140,21 @@ export function useExploreController({
   }, [getDraftQuery, onScopeReset, onSyncUrlQuery]);
 
   const executeScopedTabQuery = useCallback(
-    (tabId: string, rawQuery: string, rangeOverride?: TimeRange, limit = 1000) => {
+    (
+      tabId: string,
+      rawQuery: string,
+      rangeOverride?: TimeRange,
+      limit = 1000,
+      connectionOverride?: string,
+    ) => {
       const store = useQueryStore.getState();
+      const targetTab = store.tabs.find((t) => t.id === tabId);
       const trimmed = rawQuery.trim();
-      const connection = useAppStore.getState().activeDatabaseConnection || undefined;
+      const rawConnection =
+        connectionOverride !== undefined
+          ? connectionOverride
+          : (targetTab?.connection ?? useAppStore.getState().activeDatabaseConnection ?? "");
+      const connection = rawConnection.trim();
       if (!trimmed) {
         void store.executeTabQuery(tabId, "", connection);
         return;
@@ -239,11 +254,12 @@ export function useExploreController({
     const exec = store.getTabExecution(tabId);
     const submitted = exec.submittedQuery.trim();
     const limit = exec.limit ?? 1000;
+    const submittedConnection = exec.connection ?? "";
 
     store.invalidateTimeRangeExecutions();
 
     if (submitted) {
-      executeScopedTabQuery(tabId, submitted, timeRange, limit);
+      executeScopedTabQuery(tabId, submitted, timeRange, limit, submittedConnection);
     }
   }, [timeRange, executeScopedTabQuery]);
 
@@ -252,18 +268,18 @@ export function useExploreController({
   }, [resolvedTabId]);
 
   const executeQuery = useCallback(
-    (overrideQuery?: string, rangeOverride?: TimeRange) => {
+    (overrideQuery?: string, rangeOverride?: TimeRange, connectionOverride?: string) => {
       const store = useQueryStore.getState();
       const tabId = store.activeTabId;
       const current = (overrideQuery ?? store.getActiveQuery()).trim();
       if (!current) {
-        executeScopedTabQuery(tabId, "", rangeOverride);
+        executeScopedTabQuery(tabId, "", rangeOverride, 1000, connectionOverride);
         return;
       }
 
       lastSyncedUrlQueryRef.current = current;
       onSyncUrlQueryRef.current(current);
-      executeScopedTabQuery(tabId, current, rangeOverride);
+      executeScopedTabQuery(tabId, current, rangeOverride, 1000, connectionOverride);
     },
     [executeScopedTabQuery],
   );
@@ -277,7 +293,7 @@ export function useExploreController({
     if (!submitted) {
       return;
     }
-    executeScopedTabQuery(tabId, submitted, timeRange, exec.limit ?? 1000);
+    executeScopedTabQuery(tabId, submitted, timeRange, exec.limit ?? 1000, exec.connection ?? "");
   }, [timeRange, executeScopedTabQuery]);
 
   const retryQuery = useCallback(() => {
@@ -305,7 +321,7 @@ export function useExploreController({
     if (!submitted) {
       return;
     }
-    const connection = appState.activeDatabaseConnection || undefined;
+    const connection = exec.connection ?? "";
     const scoped = effectiveRange
       ? applyTimeRangeToLql(submitted, effectiveRange)
       : { query: submitted, parameters: {} };
@@ -348,11 +364,12 @@ export function useExploreController({
   );
   const queryEnabled = Boolean(submittedQuery) || currentExecution.status !== "idle";
 
+  const submittedConnection = currentExecution.connection ?? activeDatabaseConnection;
   const resultScopeKey = useMemo(
     () =>
       computeExploreResultScopeKey({
         query: `${resolvedTabId}:${submittedQuery}`,
-        connection: activeDatabaseConnection,
+        connection: submittedConnection,
         timeRange,
         queryScopeRevision,
         executionRevision,
@@ -361,7 +378,7 @@ export function useExploreController({
     [
       resolvedTabId,
       submittedQuery,
-      activeDatabaseConnection,
+      submittedConnection,
       timeRange,
       queryScopeRevision,
       executionRevision,
