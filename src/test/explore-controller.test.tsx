@@ -88,6 +88,9 @@ beforeEach(() => {
     history: [],
     tabRuntimes: {},
     tabGenerations: {},
+    tabExecution: {},
+    tabVisualState: {},
+    cachedAttributes: [],
   });
 });
 

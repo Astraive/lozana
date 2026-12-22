@@ -195,6 +195,37 @@ describe("ExploreQueryEditor draft isolation", () => {
     expect(onPersistDraft).toHaveBeenCalledTimes(2);
     expect(onPersistDraft).toHaveBeenLastCalledWith(updated);
   });
+
+  it("renders the clickable diagnostic summary chip alongside Query failed status", () => {
+    render(
+      <ExploreQueryEditor
+        tabId="tab-1"
+        storeQuery="from events | badstage"
+        submittedQuery="from events | badstage"
+        serverDiagnostics={[
+          {
+            code: "LQL102",
+            severity: "error",
+            message: "unknown pipeline stage",
+            primary_span: { start: 14, end: 22 },
+          },
+        ]}
+        activeDatabaseConnection=""
+        databaseConnections={[]}
+        onDatabaseConnectionChange={() => {}}
+        onPersistDraft={() => {}}
+        onExecute={() => {}}
+        isLoading={false}
+        status="error"
+        rowCount={0}
+      />,
+    );
+
+    const summary = screen.getByTestId("lql-diagnostic-summary");
+    expect(summary.textContent).toContain("1 error");
+    expect(summary.textContent).toContain("Ln 1, Col 15");
+    expect(screen.getByText("Query failed")).toBeTruthy();
+  });
 });
 
 describe("Closed overlay early guards", () => {

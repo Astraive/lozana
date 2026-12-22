@@ -22,6 +22,7 @@ export interface LqlCodeEditorProps {
   onMount?: OnMount;
   options?: MonacoType.editor.IStandaloneEditorConstructionOptions;
   getCustomAttributes?: () => string[];
+  disableDiagnostics?: boolean;
   renderFooter?: (controls: LqlCodeEditorFooterControls) => ReactNode;
 }
 
@@ -52,6 +53,7 @@ export function LqlCodeEditor({
   onMount,
   options,
   getCustomAttributes,
+  disableDiagnostics,
   renderFooter,
 }: LqlCodeEditorProps) {
   const descriptionId = useId();
@@ -214,6 +216,7 @@ export function LqlCodeEditor({
           onMount={handleMount}
           options={mergedOptions}
           getCustomAttributes={getCustomAttributes}
+          disableDiagnostics={disableDiagnostics}
         />
       </div>
 

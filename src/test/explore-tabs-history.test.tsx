@@ -68,6 +68,9 @@ describe("Explore multi-tab runtime state, tab controls, and Query History", () 
       activeTabId: "tab-1",
       history: [],
       tabRuntimes: {},
+      tabGenerations: {},
+      tabExecution: {},
+      tabVisualState: {},
     });
     vi.spyOn(eventsApi, "listDatabaseConnections").mockResolvedValue([
       {
@@ -292,7 +295,12 @@ describe("Explore multi-tab runtime state, tab controls, and Query History", () 
           new Promise((resolve) => {
             resolveStale = resolve;
           })
-      );
+      )
+      .mockResolvedValueOnce({
+        columns: ["event_id", "service"],
+        rows: [{ event_id: "stg-evt-1", service: "staging-checkout" }],
+        duration_ms: 15,
+      });
 
     renderExplore();
 
@@ -303,16 +311,18 @@ describe("Explore multi-tab runtime state, tab controls, and Query History", () 
     // Start a second query in the current scope that stays in flight
     fireEvent.click(screen.getByRole("button", { name: /run lql/i }));
 
-    // Switch app environment -> increments queryScopeRevision and clears old-scope results
+    // Switch app environment -> increments queryScopeRevision, clears old-scope results,
+    // and re-runs the active tab in the new scope
     act(() => {
       useAppStore.getState().setActiveEnvironment("staging");
     });
 
     await waitFor(() => {
       expect(screen.queryByText("prod-checkout")).toBeNull();
+      expect(screen.getAllByText("staging-checkout").length).toBeGreaterThan(0);
     });
 
-    // Resolve the stale in-flight request from the previous scope — UI must remain cleared
+    // Resolve the stale in-flight request from the previous scope — UI must remain on staging
     await act(async () => {
       resolveStale({
         columns: ["event_id", "service"],
@@ -323,6 +333,6 @@ describe("Explore multi-tab runtime state, tab controls, and Query History", () 
     });
 
     expect(screen.queryByText("prod-late-leak")).toBeNull();
-    expect(useQueryStore.getState().tabRuntimes).toEqual({});
+    expect(screen.getAllByText("staging-checkout").length).toBeGreaterThan(0);
   });
 });

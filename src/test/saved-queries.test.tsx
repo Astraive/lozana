@@ -31,9 +31,13 @@ vi.mock("@/lib/lql/monaco-lql", async (importOriginal) => {
   };
 });
 
-vi.mock("@/lib/lql/completion-provider", () => ({
-  registerLqlCompletionProvider: registerLqlCompletionProviderMock,
-}));
+vi.mock("@/lib/lql/completion-provider", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/lql/completion-provider")>();
+  return {
+    ...actual,
+    registerLqlCompletionProvider: registerLqlCompletionProviderMock,
+  };
+});
 
 vi.mock("@monaco-editor/react", () => ({
   default: function MockMonacoEditor({
@@ -135,14 +139,10 @@ vi.mock("@/lib/hooks", () => ({
   }),
 }));
 
-vi.mock("@/lib/api/events", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/lib/api/events")>();
-  return {
-    ...actual,
-    listDatabaseConnections: () => Promise.resolve([]),
-    queryLqlEvents: () => Promise.resolve({ rows: [], columns: [], duration_ms: 0 }),
-  };
-});
+vi.mock("@/lib/api/events", () => ({
+  listDatabaseConnections: () => Promise.resolve([]),
+  queryLqlEvents: () => Promise.resolve({ columns: [], rows: [], duration_ms: 0 }),
+}));
 
 import QueriesPage from "@/pages/queries";
 import ExplorePage from "@/pages/explore";

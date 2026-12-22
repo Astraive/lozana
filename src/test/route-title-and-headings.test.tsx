@@ -178,7 +178,7 @@ vi.mock("@/lib/api/events", () => ({
     { name: "primary", backend: "duckdb", health: "healthy", primary: true },
   ]),
   testDatabaseConnection: vi.fn().mockResolvedValue({ healthy: true, duration_ms: 5 }),
-  queryLqlEvents: vi.fn().mockResolvedValue({ columns: ["service"], rows: [{ service: "api" }] }),
+  queryLqlEvents: vi.fn().mockResolvedValue(MOCK_QUERY_RESULT.data),
   buildTraceSearchQuery: vi.fn(() => "from events | where is_not_null(trace_id) | take 25"),
 }));
 
@@ -447,6 +447,10 @@ describe("Page heading outlines and dynamic titles", () => {
     expect(h1?.textContent).toBe("Explore");
     expect(h1?.className).toContain("sr-only");
     assertValidHeadingOutline(container);
+
+    await waitFor(() => {
+      expect((screen.getByRole("button", { name: "Time Series" }) as HTMLButtonElement).disabled).toBe(false);
+    });
 
     for (const label of ["Time Series", "Bar", "Pie"]) {
       fireEvent.click(screen.getByRole("button", { name: label }));
