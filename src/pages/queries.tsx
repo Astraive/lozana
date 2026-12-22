@@ -11,8 +11,10 @@ import { SaveQueryDialog } from "@/components/lql/SaveQueryDialog";
 import { useDashboardStore } from "@/stores/dashboard.store";
 import {
   useSavedQueriesStore,
+  type ExploreViewMode,
   type SavedQuery,
 } from "@/stores/saved-queries.store";
+import type { PanelType } from "@/types/dashboard";
 import { cn } from "@/lib/utils";
 import {
   Plus,
@@ -29,6 +31,19 @@ function formatUpdatedLabel(isoTimestamp: string): string {
   const parsed = new Date(isoTimestamp);
   if (Number.isNaN(parsed.getTime())) return "";
   return formatDistanceToNow(parsed, { addSuffix: true });
+}
+
+function viewModeToPanelType(viewMode?: ExploreViewMode): PanelType {
+  switch (viewMode) {
+    case "timeseries":
+      return "timeseries";
+    case "bar":
+      return "bar";
+    case "pie":
+      return "pie";
+    default:
+      return "table";
+  }
 }
 
 /* -- Page ------------------------------------------------------------------ */
@@ -110,7 +125,7 @@ export default function QueriesPage() {
     addPanelToActiveDashboard({
       title: item.name,
       description: item.description || undefined,
-      type: "table",
+      type: viewModeToPanelType(item.viewMode),
       query: item.query,
       position: { x: 0, y: 0, w: 6, h: 4 },
     });
