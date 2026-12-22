@@ -23,6 +23,7 @@ vi.mock("@/lib/api/events", async (importOriginal) => {
     ...actual,
     listDatabaseConnections: vi.fn().mockResolvedValue([]),
     queryLqlEvents: (...args: unknown[]) => mockQueryLqlEvents(...args),
+    checkLqlQuery: vi.fn().mockResolvedValue({ ok: true, diagnostics: [] }),
   };
 });
 

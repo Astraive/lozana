@@ -258,6 +258,7 @@ export function resolveCollectorPath(path: string, collectorOverride?: string): 
   // Scoped routes
   if (
     path.startsWith("/lql/query") ||
+    path.startsWith("/lql/check") ||
     path.startsWith("/database") ||
     path.startsWith("/schema") ||
     path.startsWith("/status") ||

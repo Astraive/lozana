@@ -14,21 +14,25 @@ import {
   diagnosticsToMarkers,
   diagnosticsToMonacoMarkers,
   extractCustomAttributes,
+  formatDiagnosticLocation,
   formatDiagnosticMessage,
   mergeDiagnostics,
   spanToMonacoRange,
   utf8ByteOffsetToLineColumn,
   utf8ByteOffsetToMonacoPosition,
   utf8ByteOffsetToPosition,
+  utf8ByteOffsetToUtf16Offset,
   utf8ByteSpanToRange,
+  utf8SpanToMonacoRange,
 } from "@/lib/lql/diagnostics";
+import { checkLqlQuery, type LqlDiagnostic } from "@/lib/api/events";
+import { useAppStore } from "@/stores/app.store";
 import {
   loadLqlWasmValidator,
   parseWasmDiagnostics,
   setLqlWasmValidatorForTests,
   validateLqlWithWasm,
 } from "@/lib/lql/wasm-validator";
-import type { LqlDiagnostic } from "@/lib/api/events";
 import {
   LQL_CATALOG,
   __resetLqlWasmForTests,
@@ -248,6 +252,22 @@ function utf8ByteIndex(source: string, needle: string): { start: number; end: nu
 }
 
 describe("UTF-8 byte span to Monaco UTF-16 position conversion", () => {
+  it("converts ASCII == span to exact 1-based line and column range", () => {
+    const query = 'from events | where service == "api"';
+    const startByte = new TextEncoder().encode("from events | where service ").length; // 28
+    const range = utf8SpanToMonacoRange(query, { start: startByte, end: startByte + 2 });
+
+    expect(range).toEqual({
+      startLineNumber: 1,
+      startColumn: 29,
+      endLineNumber: 1,
+      endColumn: 31,
+    });
+    expect(formatDiagnosticLocation(query, { start: startByte, end: startByte + 2 })).toBe(
+      "Ln 1, Col 29"
+    );
+  });
+
   it("maps ASCII multi-line offsets to 1-based line and column", () => {
     const query = 'from events\n| where service = "api" | summarize count() by servce';
     const span = utf8ByteIndex(query, "servce");
@@ -293,6 +313,29 @@ describe("UTF-8 byte span to Monaco UTF-16 position conversion", () => {
     expect(utf8ByteOffsetToLineColumn(source, 999)).toEqual({ lineNumber: 2, column: 2 });
   });
 
+  it("handles 2-byte UTF-8 accented characters and 4-byte emoji surrogate pairs", () => {
+    // 'é' is 2 UTF-8 bytes / 1 UTF-16 code unit
+    // '🚀' is 4 UTF-8 bytes / 2 UTF-16 code units (surrogate pair)
+    const prefix = 'from events | where msg = "héllo 🚀" and service ';
+    const query = `${prefix}== "api"`;
+    const prefixBytes = new TextEncoder().encode(prefix).length;
+
+    expect(utf8ByteOffsetToUtf16Offset(query, prefixBytes)).toBe(prefix.length);
+
+    const range = utf8SpanToMonacoRange(query, {
+      start: prefixBytes,
+      end: prefixBytes + 2,
+    });
+
+    expect(range).toEqual({
+      startLineNumber: 1,
+      startColumn: prefix.length + 1,
+      endLineNumber: 1,
+      endColumn: prefix.length + 3,
+    });
+    expect(query.slice(range.startColumn - 1, range.endColumn - 1)).toBe("==");
+  });
+
   it("converts multi-byte UTF-8 and astral emoji offsets accurately to UTF-16 columns", () => {
     // 'é' = 2 UTF-8 bytes / 1 UTF-16 unit
     // '日' = 3 UTF-8 bytes / 1 UTF-16 unit
@@ -332,6 +375,39 @@ describe("UTF-8 byte span to Monaco UTF-16 position conversion", () => {
       endLineNumber: 1,
       endColumn: prefix.length + "bad_col".length + 1,
     });
+  });
+
+  it("handles multiline queries with multi-byte characters on earlier lines", () => {
+    const line1 = 'from events | where msg = "日本語"';
+    const line2Prefix = "| where service ";
+    const query = `${line1}\n${line2Prefix}== "api"`;
+    const startByte = new TextEncoder().encode(`${line1}\n${line2Prefix}`).length;
+
+    const range = utf8SpanToMonacoRange(query, { start: startByte, end: startByte + 2 });
+    expect(range).toEqual({
+      startLineNumber: 2,
+      startColumn: line2Prefix.length + 1,
+      endLineNumber: 2,
+      endColumn: line2Prefix.length + 3,
+    });
+    expect(formatDiagnosticLocation(query, { start: startByte, end: startByte + 2 })).toBe(
+      `Ln 2, Col ${line2Prefix.length + 1}`
+    );
+  });
+
+  it("clamps out-of-bounds and zero-width spans safely", () => {
+    const query = "from events";
+    const zeroWidth = utf8SpanToMonacoRange(query, { start: 5, end: 5 });
+    expect(zeroWidth).toEqual({
+      startLineNumber: 1,
+      startColumn: 6,
+      endLineNumber: 1,
+      endColumn: 7,
+    });
+
+    const outOfBounds = utf8SpanToMonacoRange(query, { start: 999, end: 1005 });
+    expect(outOfBounds.startLineNumber).toBe(1);
+    expect(outOfBounds.startColumn).toBe(query.length + 1);
   });
 
   it("snaps mid-character byte offsets and clamps out-of-range offsets safely", () => {
@@ -491,6 +567,69 @@ describe("UTF-8 byte span to Monaco UTF-16 position conversion", () => {
       endLineNumber: 1,
       endColumn: 12,
     });
+  });
+});
+
+describe("checkLqlQuery abort cancellation and response parsing", () => {
+  beforeEach(() => {
+    useAppStore.setState({
+      collectorUrl: "http://localhost:9308",
+      activeCollector: "",
+      apiKey: "",
+    });
+    vi.restoreAllMocks();
+  });
+
+  it("sends POST /lql/check and parses structured diagnostics", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          ok: false,
+          diagnostics: [
+            {
+              code: "LQL003",
+              severity: "error",
+              message: "unexpected token '=='",
+              primary_span: { start: 28, end: 30 },
+              labels: [],
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      )
+    );
+
+    const res = await checkLqlQuery('from events | where service == "api"', {
+      connection: "primary",
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(fetchMock.mock.calls[0]?.[0])).toBe("http://localhost:9308/lql/check");
+    expect(res.ok).toBe(false);
+    expect(res.diagnostics).toHaveLength(1);
+    expect(res.diagnostics[0].primary_span).toEqual({ start: 28, end: 30 });
+  });
+
+  it("aborts an in-flight checkLqlQuery request when the AbortController aborts", async () => {
+    const controller = new AbortController();
+    let capturedSignal: AbortSignal | undefined;
+
+    vi.spyOn(globalThis, "fetch").mockImplementation((_url, init) => {
+      capturedSignal = init?.signal ?? undefined;
+      return new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => {
+          reject(new DOMException("Aborted", "AbortError"));
+        });
+      });
+    });
+
+    const promise = checkLqlQuery('from events | where service = "api"', {
+      signal: controller.signal,
+    });
+    controller.abort();
+
+    await expect(promise).rejects.toThrow(/Aborted/i);
+    expect(capturedSignal?.aborted).toBe(true);
   });
 });
 

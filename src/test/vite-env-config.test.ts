@@ -58,7 +58,7 @@ describe("vite dev proxy target reads .env files", () => {
       string,
       { target?: string; ws?: boolean }
     >;
-    for (const route of ["/database", "/ws/tail", "/collectors", "/lql/query", "/status"]) {
+    for (const route of ["/database", "/ws/tail", "/collectors", "/lql/query", "/lql/check", "/status"]) {
       expect(proxy[route], `missing proxy route ${route}`).toBeDefined();
     }
     expect(proxy["/ws/tail"]?.ws).toBe(true);

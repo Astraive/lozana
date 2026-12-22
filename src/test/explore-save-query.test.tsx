@@ -21,6 +21,7 @@ vi.mock("@/lib/api/events", async (importOriginal) => {
     ...actual,
     listDatabaseConnections: () => Promise.resolve([]),
     queryLqlEvents: () => Promise.resolve({ columns: [], rows: [], duration_ms: 0 }),
+    checkLqlQuery: () => Promise.resolve({ ok: true, diagnostics: [] }),
   };
 });
 

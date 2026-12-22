@@ -179,6 +179,7 @@ vi.mock("@/lib/api/events", () => ({
   ]),
   testDatabaseConnection: vi.fn().mockResolvedValue({ healthy: true, duration_ms: 5 }),
   queryLqlEvents: vi.fn().mockResolvedValue(MOCK_QUERY_RESULT.data),
+  checkLqlQuery: vi.fn().mockResolvedValue({ ok: true, diagnostics: [] }),
   buildTraceSearchQuery: vi.fn(() => "from events | where is_not_null(trace_id) | take 25"),
 }));
 
