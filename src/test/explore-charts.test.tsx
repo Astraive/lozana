@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ChartSeriesDescriptor } from "@/lib/explore-schema";
@@ -31,59 +31,29 @@ vi.mock("@monaco-editor/react", () => ({
   default: ({ value }: { value: string }) => <textarea readOnly value={value} />,
 }));
 
-vi.mock("@/lib/api/events", () => ({
-  listDatabaseConnections: vi.fn().mockResolvedValue([]),
-  checkLqlQuery: vi.fn().mockResolvedValue({ ok: true, diagnostics: [] }),
-}));
+vi.mock("@/lib/api/events", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api/events")>();
+  return {
+    ...actual,
+    listDatabaseConnections: vi.fn().mockResolvedValue([]),
+    queryLqlEvents: vi.fn(() => Promise.resolve(mockState.queryData)),
+    checkLqlQuery: vi.fn().mockResolvedValue({ ok: true, diagnostics: [] }),
+  };
+});
 
-const infiniteCache = new WeakMap<
-  object,
-  { pages: Array<typeof mockState.queryData & { has_more: boolean; truncated: boolean }>; pageParams: undefined[] }
->();
-
-function getInfiniteData() {
-  let cached = infiniteCache.get(mockState.queryData);
-  if (!cached) {
-    cached = {
-      pages: [{ ...mockState.queryData, has_more: false, truncated: false }],
-      pageParams: [undefined],
-    };
-    infiniteCache.set(mockState.queryData, cached);
-  }
-  return cached;
-}
-
-vi.mock("@/lib/hooks", () => ({
-  queryEventsKey: (...args: unknown[]) => ["events", "lql", ...args],
-  useCollectorSchema: () => ({
-    data: undefined,
-    isLoading: false,
-    isSuccess: false,
-    isError: false,
-    error: null,
-  }),
-  useQueryEvents: () => ({
-    data: mockState.queryData,
-    isLoading: false,
-    isFetching: false,
-    isSuccess: true,
-    isError: false,
-    error: null,
-    refetch: vi.fn(),
-  }),
-  useInfiniteQueryEvents: () => ({
-    data: getInfiniteData(),
-    isLoading: false,
-    isFetching: false,
-    isFetchingNextPage: false,
-    isSuccess: true,
-    isError: false,
-    error: null,
-    hasNextPage: false,
-    fetchNextPage: vi.fn(),
-    refetch: vi.fn(),
-  }),
-}));
+vi.mock("@/lib/hooks", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/hooks")>();
+  return {
+    ...actual,
+    useCollectorSchema: () => ({
+      data: undefined,
+      isLoading: false,
+      isSuccess: false,
+      isError: false,
+      error: null,
+    }),
+  };
+});
 
 vi.mock("@/components/charts/TimeSeriesChart", () => ({
   TimeSeriesChart: (props: {
@@ -115,8 +85,28 @@ vi.mock("@/components/charts/PieChart", () => ({
 }));
 
 import ExplorePage from "@/pages/explore";
+import { useQueryStore } from "@/stores/query.store";
+
+function seedQueryResult(data: typeof mockState.queryData) {
+  mockState.queryData = data;
+  const tabId = useQueryStore.getState().activeTabId;
+  useQueryStore.setState((state) => ({
+    tabExecution: {
+      ...state.tabExecution,
+      [tabId]: {
+        submittedQuery: "from events",
+        status: "success",
+        data,
+        error: null,
+        lastExecutedAt: Date.now(),
+        requestSeq: (state.tabExecution[tabId]?.requestSeq ?? 0) + 1,
+      },
+    },
+  }));
+}
 
 function renderExplore() {
+  seedQueryResult(mockState.queryData);
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -135,6 +125,20 @@ beforeEach(() => {
   mockState.timeSeriesProps = null;
   mockState.barProps = null;
   mockState.pieProps = null;
+  useQueryStore.setState({
+    tabs: [
+      {
+        id: "tab-1",
+        title: "Query 1",
+        query: "from events",
+        activeView: "table",
+        isVisualMode: false,
+      },
+    ],
+    activeTabId: "tab-1",
+    tabExecution: {},
+    tabVisualState: {},
+  });
 });
 
 describe("Explore page schema gating and interactive chart selectors", () => {
@@ -254,11 +258,13 @@ describe("Explore page schema gating and interactive chart selectors", () => {
     expect(await screen.findByTestId("mock-timeseries-chart")).toBeTruthy();
 
     // Update query result to raw events
-    mockState.queryData = {
-      columns: ["event_id", "timestamp", "service", "level", "event"],
-      rows: [{ event_id: "e1", timestamp: "14:00", service: "api", level: "info", event: "req" }],
-      duration_ms: 8,
-    };
+    act(() => {
+      seedQueryResult({
+        columns: ["event_id", "timestamp", "service", "level", "event"],
+        rows: [{ event_id: "e1", timestamp: "14:00", service: "api", level: "info", event: "req" }],
+        duration_ms: 8,
+      });
+    });
 
     rerender(
       <QueryClientProvider client={queryClient}>

@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen, fireEvent, within } from "@testing-library/react";
+import { act, cleanup, render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 
-const { mockUseInfiniteQueryEvents, mockToastSuccess, mockToastError } = vi.hoisted(() => ({
-  mockUseInfiniteQueryEvents: vi.fn(),
+const { mockQueryLqlEvents, mockToastSuccess, mockToastError } = vi.hoisted(() => ({
+  mockQueryLqlEvents: vi.fn(),
   mockToastSuccess: vi.fn(),
   mockToastError: vi.fn(),
 }));
@@ -16,17 +16,26 @@ vi.mock("@monaco-editor/react", () => ({
   ),
 }));
 
-vi.mock("@/lib/api/events", () => ({
-  listDatabaseConnections: vi.fn().mockResolvedValue([]),
-  checkLqlQuery: vi.fn().mockResolvedValue({ ok: true, diagnostics: [] }),
-}));
+vi.mock("@/lib/api/events", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api/events")>();
+  return {
+    ...actual,
+    queryLqlEvents: (...args: unknown[]) => mockQueryLqlEvents(...args),
+    listDatabaseConnections: vi.fn().mockResolvedValue([]),
+    checkLqlQuery: vi.fn().mockResolvedValue({ ok: true, diagnostics: [] }),
+  };
+});
 
 vi.mock("@/lib/hooks", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/hooks")>();
   return {
     ...actual,
-    useInfiniteQueryEvents: (...args: unknown[]) => mockUseInfiniteQueryEvents(...args),
-    useCollectorSchema: () => ({ data: undefined, isLoading: false, isError: false, error: null }),
+    useCollectorSchema: () => ({
+      data: undefined,
+      isLoading: false,
+      isError: false,
+      error: null,
+    }),
   };
 });
 
@@ -65,35 +74,19 @@ describe("ExplorePage instant facet execution", () => {
       tabs: [{ id: "tab-1", title: "Query 1", query: "from events | limit 100", isPinned: false }],
       activeTabId: "tab-1",
       history: [],
+      tabExecution: {},
+      tabVisualState: {},
     });
-    mockUseInfiniteQueryEvents.mockReturnValue({
-      data: {
-        pages: [
-          {
-            rows: SAMPLE_ROWS,
-            columns: ["timestamp", "service", "level", "event"],
-            duration_ms: 18,
-            has_more: false,
-            truncated: false,
-            limit_applied: 1000,
-            next_cursor: "",
-          },
-        ],
-        pageParams: [undefined],
-      },
-      hasNextPage: false,
-      isFetchingNextPage: false,
-      fetchNextPage: vi.fn(),
-      isLoading: false,
-      isFetching: false,
-      isSuccess: true,
-      isError: false,
-      error: null,
-      refetch: vi.fn(),
+    mockQueryLqlEvents.mockResolvedValue({
+      rows: SAMPLE_ROWS,
+      columns: ["timestamp", "service", "level", "event"],
+      duration_ms: 18,
+      has_more: false,
+      truncated: false,
     });
   });
 
-  it("rewrites where before limit 100, executes immediately, and supports one-click chip removal", () => {
+  it("rewrites where before limit 100, executes immediately, and supports one-click chip removal", async () => {
     const queryClient = new QueryClient();
     render(
       <QueryClientProvider client={queryClient}>
@@ -103,6 +96,10 @@ describe("ExplorePage instant facet execution", () => {
       </QueryClientProvider>,
     );
 
+    await waitFor(() => {
+      expect(screen.getAllByText("checkout").length).toBeGreaterThan(0);
+    });
+
     // Click include (+) on service = checkout
     const checkoutRow = screen.getAllByText("checkout")[0].closest("div");
     const includeBtn = checkoutRow?.querySelector('button[title="Filter include"]');
@@ -111,13 +108,19 @@ describe("ExplorePage instant facet execution", () => {
 
     const expectedQuery = 'from events | where service = "checkout" | limit 100';
     expect(useQueryStore.getState().getActiveQuery()).toBe(expectedQuery);
-    expect(mockUseInfiniteQueryEvents).toHaveBeenLastCalledWith(
-      'from events | where timestamp >= ago(1h) | where service = "checkout" | limit 100',
-      {},
-      1000,
-      true,
-      undefined,
-    );
+    await waitFor(() => {
+      expect(mockQueryLqlEvents).toHaveBeenLastCalledWith(
+        'from events | where timestamp >= ago(1h) | where service = "checkout" | limit 100',
+        {},
+        1000,
+        undefined,
+        {
+          cursor: undefined,
+          pageSize: 1000,
+          signal: expect.any(AbortSignal),
+        },
+      );
+    });
 
     // Active filter chip should be visible
     const chipStrip = screen.getByTestId("active-query-chips");
@@ -128,21 +131,29 @@ describe("ExplorePage instant facet execution", () => {
     fireEvent.click(removeChipBtn);
 
     expect(useQueryStore.getState().getActiveQuery()).toBe("from events | limit 100");
-    expect(mockUseInfiniteQueryEvents).toHaveBeenLastCalledWith(
-      "from events | where timestamp >= ago(1h) | limit 100",
-      {},
-      1000,
-      true,
-      undefined,
-    );
+    await waitFor(() => {
+      expect(mockQueryLqlEvents).toHaveBeenLastCalledWith(
+        "from events | where timestamp >= ago(1h) | limit 100",
+        {},
+        1000,
+        undefined,
+        {
+          cursor: undefined,
+          pageSize: 1000,
+          signal: expect.any(AbortSignal),
+        },
+      );
+    });
   });
 
-  it("replaces an active summarize stage on Group by and restores the prior query via Undo", () => {
+  it("replaces an active summarize stage on Group by and restores the prior query via Undo", async () => {
     const initialAggQuery = "from events | summarize count() by level | sort level asc | limit 50";
     useQueryStore.setState({
       tabs: [{ id: "tab-1", title: "Query 1", query: initialAggQuery, isPinned: false }],
       activeTabId: "tab-1",
       history: [],
+      tabExecution: {},
+      tabVisualState: {},
     });
 
     const queryClient = new QueryClient();
@@ -154,19 +165,29 @@ describe("ExplorePage instant facet execution", () => {
       </QueryClientProvider>,
     );
 
+    await waitFor(() => {
+      expect(screen.getByTitle("Group by service")).toBeTruthy();
+    });
+
     // Click Group by on service
     const groupByServiceBtn = screen.getByTitle("Group by service");
     fireEvent.click(groupByServiceBtn);
 
     const replacedQuery = "from events | summarize count() by service | limit 50";
     expect(useQueryStore.getState().getActiveQuery()).toBe(replacedQuery);
-    expect(mockUseInfiniteQueryEvents).toHaveBeenLastCalledWith(
-      "from events | where timestamp >= ago(1h) | summarize count() by service | limit 50",
-      {},
-      1000,
-      true,
-      undefined,
-    );
+    await waitFor(() => {
+      expect(mockQueryLqlEvents).toHaveBeenLastCalledWith(
+        "from events | where timestamp >= ago(1h) | summarize count() by service | limit 50",
+        {},
+        1000,
+        undefined,
+        {
+          cursor: undefined,
+          pageSize: 1000,
+          signal: expect.any(AbortSignal),
+        },
+      );
+    });
 
     // Toast should offer an Undo action that restores the previous query
     expect(mockToastSuccess).toHaveBeenCalled();
@@ -178,13 +199,19 @@ describe("ExplorePage instant facet execution", () => {
       toastOptions.action!.onClick();
     });
     expect(useQueryStore.getState().getActiveQuery()).toBe(initialAggQuery);
-    expect(mockUseInfiniteQueryEvents).toHaveBeenLastCalledWith(
-      "from events | where timestamp >= ago(1h) | summarize count() by level | sort level asc | limit 50",
-      {},
-      1000,
-      true,
-      undefined,
-    );
+    await waitFor(() => {
+      expect(mockQueryLqlEvents).toHaveBeenLastCalledWith(
+        "from events | where timestamp >= ago(1h) | summarize count() by level | sort level asc | limit 50",
+        {},
+        1000,
+        undefined,
+        {
+          cursor: undefined,
+          pageSize: 1000,
+          signal: expect.any(AbortSignal),
+        },
+      );
+    });
   });
 
   it("uses action names without a pressed state when switching editor modes", () => {

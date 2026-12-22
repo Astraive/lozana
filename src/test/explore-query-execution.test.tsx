@@ -59,9 +59,13 @@ vi.mock("@/lib/lql/monaco-lql", async (importOriginal) => {
   };
 });
 
-vi.mock("@/lib/lql/completion-provider", () => ({
-  registerLqlCompletionProvider: vi.fn(),
-}));
+vi.mock("@/lib/lql/completion-provider", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/lql/completion-provider")>();
+  return {
+    ...actual,
+    registerLqlCompletionProvider: vi.fn(),
+  };
+});
 
 import ExplorePage from "@/pages/explore";
 
@@ -129,6 +133,8 @@ describe("Explore LQL query cancellation, rerun, retry, and loading states", () 
       tabs: [{ id: "tab-1", title: "Query 1", query: "from events | limit 100" }],
       activeTabId: "tab-1",
       history: [],
+      tabExecution: {},
+      tabVisualState: {},
     });
   });
 

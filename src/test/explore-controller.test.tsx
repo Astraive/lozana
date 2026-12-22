@@ -86,6 +86,9 @@ beforeEach(() => {
     tabs: [{ id: "tab-1", title: "Query 1", query: "from events | limit 100" }],
     activeTabId: "tab-1",
     history: [],
+    tabExecution: {},
+    tabVisualState: {},
+    cachedAttributes: [],
   });
 });
 

@@ -10,7 +10,7 @@ import { useAppStore } from "@/stores/app.store";
 import { ApiError } from "@/lib/api/errors";
 import { LQL_MARKER_OWNER } from "@/lib/lql/diagnostics";
 
-const mockUseQueryEvents = vi.fn();
+const mockQueryLqlEvents = vi.fn();
 const mockCheckLqlQuery = vi.fn();
 const mockListDatabaseConnections = vi.fn();
 const mockSetModelMarkers = vi.fn();
@@ -49,8 +49,12 @@ vi.mock("@/lib/hooks", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/hooks")>();
   return {
     ...actual,
-    useQueryEvents: (...args: unknown[]) => mockUseQueryEvents(...args),
-    useInfiniteQueryEvents: (...args: unknown[]) => mockUseQueryEvents(...args),
+    useCollectorSchema: () => ({
+      data: undefined,
+      isLoading: false,
+      isError: false,
+      error: null,
+    }),
   };
 });
 
@@ -59,6 +63,7 @@ vi.mock("@/lib/api/events", async (importOriginal) => {
   return {
     ...actual,
     listDatabaseConnections: (...args: unknown[]) => mockListDatabaseConnections(...args),
+    queryLqlEvents: (...args: unknown[]) => mockQueryLqlEvents(...args),
     checkLqlQuery: (...args: unknown[]) => mockCheckLqlQuery(...args),
   };
 });
@@ -129,6 +134,8 @@ describe("ExplorePage live check diagnostic binding", () => {
       activeTabId: "tab-1",
       history: [],
       pinnedFacets: [...DEFAULT_PINNED_FACETS],
+      tabExecution: {},
+      tabVisualState: {},
     });
 
     useAppStore.setState({
@@ -139,29 +146,13 @@ describe("ExplorePage live check diagnostic binding", () => {
       { name: "analytics", backend: "clickhouse" },
     ]);
 
-    mockUseQueryEvents.mockReturnValue({
-      data: {
-        pages: [
-          {
-            columns: ["timestamp"],
-            rows: [],
-            duration_ms: 5,
-            has_more: false,
-            truncated: false,
-            limit_applied: 1000,
-          },
-        ],
-        pageParams: [undefined],
-      },
-      isLoading: false,
-      isFetching: false,
-      isSuccess: true,
-      isError: false,
-      error: null,
-      hasNextPage: false,
-      isFetchingNextPage: false,
-      fetchNextPage: vi.fn(),
-      refetch: vi.fn(),
+    mockQueryLqlEvents.mockResolvedValue({
+      columns: ["timestamp"],
+      rows: [],
+      duration_ms: 5,
+      has_more: false,
+      truncated: false,
+      limit_applied: 1000,
     });
   });
 
@@ -333,9 +324,10 @@ describe("ExplorePage live check diagnostic binding", () => {
       await vi.advanceTimersByTimeAsync(350);
     });
 
-    const ranDraft = () => mockUseQueryEvents.mock.calls.some(
-      ([query, , , enabled]) => typeof query === "string" && query.includes("take 7") && enabled === true,
-    );
+    const ranDraft = () =>
+      mockQueryLqlEvents.mock.calls.some(
+        ([query]) => typeof query === "string" && query.includes("take 7"),
+      );
     expect(ranDraft()).toBe(false);
 
     fireEvent.click(screen.getByRole("button", { name: "Run LQL" }));
