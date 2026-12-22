@@ -450,10 +450,25 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
       liveCheckTimerRef.current = globalThis.setTimeout(() => {
         liveCheckTimerRef.current = undefined;
         const controller = new AbortController();
-        const isCurrentCheck = () =>
-          isLatestRequest(requestId, liveCheckRequestIdRef.current) &&
-          !controller.signal.aborted &&
-          useAppStore.getState().queryScopeRevision === scopeRevision;
+        const isCurrentCheck = () => {
+          if (
+            !isLatestRequest(requestId, liveCheckRequestIdRef.current) ||
+            controller.signal.aborted
+          ) {
+            return false;
+          }
+          const appState = useAppStore.getState();
+          if (appState.queryScopeRevision !== scopeRevision) {
+            return false;
+          }
+          const queryState = useQueryStore.getState();
+          const currentTab =
+            queryState.tabs.find((t) => t.id === queryState.activeTabId) ?? queryState.tabs[0];
+          const currentTabId = currentTab?.id ?? "";
+          const currentConnection =
+            currentTab?.connection ?? appState.activeDatabaseConnection ?? "";
+          return currentTabId === tabId && currentConnection === connection;
+        };
         if (!isCurrentCheck()) return;
         liveCheckAbortRef.current = controller;
 
@@ -656,11 +671,6 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
       queryScopeRevision,
     ],
   );
-
-  // Clear markers when switching tabs or database connections
-  useEffect(() => {
-    clearEditorMarkers();
-  }, [resolvedTabId, activeConnection, clearEditorMarkers]);
 
   const liveDraftQuery =
     draftSnapshot?.tabId === resolvedTabId ? draftSnapshot.query : undefined;

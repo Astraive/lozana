@@ -14,6 +14,7 @@ const mockQueryLqlEvents = vi.fn();
 const mockCheckLqlQuery = vi.fn();
 const mockListDatabaseConnections = vi.fn();
 const mockSetModelMarkers = vi.fn();
+const mockValidateLqlWithWasm = vi.fn();
 
 let currentModelValue = "";
 let mountedOnce = false;
@@ -70,6 +71,10 @@ vi.mock("@/lib/api/events", async (importOriginal) => {
 
 vi.mock("@/lib/lql/setup", () => ({
   initializeLqlMonaco: vi.fn(),
+}));
+
+vi.mock("@/lib/lql/wasm-validator", () => ({
+  validateLqlWithWasm: (...args: unknown[]) => mockValidateLqlWithWasm(...args),
 }));
 
 vi.mock("@monaco-editor/react", () => ({
@@ -145,6 +150,7 @@ describe("ExplorePage live check diagnostic binding", () => {
     mockListDatabaseConnections.mockResolvedValue([
       { name: "analytics", backend: "clickhouse" },
     ]);
+    mockValidateLqlWithWasm.mockResolvedValue(null);
 
     mockQueryLqlEvents.mockResolvedValue({
       columns: ["timestamp"],
@@ -484,5 +490,164 @@ describe("ExplorePage live check diagnostic binding", () => {
     });
 
     expect(screen.getByTestId("live-check-status").textContent).toContain("Live check: error");
+  });
+
+  it("discards a late /lql/check response after switching tabs", async () => {
+    useQueryStore.setState({
+      tabs: [
+        {
+          id: "tab-1",
+          title: "Query 1",
+          query: 'from events | where service == "api"',
+          isPinned: false,
+        },
+        {
+          id: "tab-2",
+          title: "Query 2",
+          query: "from events | limit 10",
+          isPinned: false,
+        },
+      ],
+      activeTabId: "tab-1",
+    });
+
+    let resolveTab1!: (value: unknown) => void;
+    mockCheckLqlQuery
+      .mockReturnValueOnce(new Promise((resolve) => { resolveTab1 = resolve; }))
+      .mockResolvedValueOnce({ ok: true, diagnostics: [] });
+
+    renderExplore();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(350);
+    });
+    const tab1Signal = mockCheckLqlQuery.mock.calls[0][1].signal as AbortSignal;
+
+    act(() => {
+      useQueryStore.getState().setActiveTabId("tab-2");
+    });
+    expect(tab1Signal.aborted).toBe(true);
+
+    await act(async () => {
+      resolveTab1({
+        ok: false,
+        diagnostics: [
+          {
+            code: "LQL003",
+            severity: "error",
+            message: "tab-1 only error",
+            primary_span: { start: 28, end: 30 },
+          },
+        ],
+      });
+      await Promise.resolve();
+    });
+
+    expect(screen.queryByRole("alert", { name: "LQL Diagnostic Errors" })).toBeNull();
+    expect(screen.getByTestId("live-check-status").textContent).toContain("Live check: checking");
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(350);
+    });
+    expect(mockCheckLqlQuery).toHaveBeenCalledTimes(2);
+    expect(mockCheckLqlQuery).toHaveBeenLastCalledWith(
+      "from events | limit 10",
+      expect.objectContaining({ connection: undefined }),
+    );
+    expect(screen.getByTestId("live-check-status").textContent).toContain("Live check: valid");
+    expect(screen.queryByRole("alert", { name: "LQL Diagnostic Errors" })).toBeNull();
+  });
+
+  it("discards a late /lql/check response after switching database connections", async () => {
+    let resolvePrimary!: (value: unknown) => void;
+    mockCheckLqlQuery
+      .mockReturnValueOnce(new Promise((resolve) => { resolvePrimary = resolve; }))
+      .mockResolvedValueOnce({ ok: true, diagnostics: [] });
+
+    renderExplore();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(350);
+    });
+    const primarySignal = mockCheckLqlQuery.mock.calls[0][1].signal as AbortSignal;
+
+    fireEvent.change(screen.getByLabelText("Database connection"), {
+      target: { value: "analytics" },
+    });
+    expect(primarySignal.aborted).toBe(true);
+
+    await act(async () => {
+      resolvePrimary({
+        ok: false,
+        diagnostics: [
+          {
+            code: "LQL102",
+            severity: "error",
+            message: "primary-only schema error",
+            primary_span: { start: 20, end: 27 },
+          },
+        ],
+      });
+      await Promise.resolve();
+    });
+
+    expect(screen.queryByRole("alert", { name: "LQL Diagnostic Errors" })).toBeNull();
+    expect(screen.getByTestId("live-check-status").textContent).toContain("Live check: checking");
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(350);
+    });
+    expect(mockCheckLqlQuery).toHaveBeenCalledTimes(2);
+    expect(mockCheckLqlQuery).toHaveBeenLastCalledWith(
+      'from events | where service == "api"',
+      expect.objectContaining({ connection: "analytics" }),
+    );
+    expect(screen.getByTestId("live-check-status").textContent).toContain("Live check: valid");
+    expect(screen.queryByRole("alert", { name: "LQL Diagnostic Errors" })).toBeNull();
+  });
+
+  it("preserves WASM diagnostics when /lql/check is unavailable and across database connection switches", async () => {
+    const wasmDiag = {
+      code: "LQL003",
+      severity: "error",
+      message: "unexpected token '=='",
+      primary_span: { start: 28, end: 30 },
+    };
+    mockValidateLqlWithWasm.mockResolvedValue([wasmDiag]);
+    mockCheckLqlQuery
+      .mockRejectedValueOnce(new ApiError("HTTP 404", 404, "404 page not found\n"))
+      .mockRejectedValueOnce(new ApiError("HTTP 404", 404, "404 page not found\n"));
+
+    renderExplore();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(350);
+    });
+
+    expect(screen.getByTestId("live-check-status").textContent).toContain("Live check: unavailable");
+    expect(screen.getByTestId("lql-diagnostic-summary").textContent).toContain("1 error");
+    expect(mockSetModelMarkers).toHaveBeenLastCalledWith(
+      mockModel,
+      LQL_MARKER_OWNER,
+      expect.arrayContaining([
+        expect.objectContaining({
+          code: "LQL003",
+          startLineNumber: 1,
+          startColumn: 29,
+          endColumn: 31,
+        }),
+      ]),
+    );
+
+    mockSetModelMarkers.mockClear();
+    fireEvent.change(screen.getByLabelText("Database connection"), {
+      target: { value: "analytics" },
+    });
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(350);
+    });
+
+    // Switching connections must not wipe valid WASM syntax diagnostics.
+    expect(mockSetModelMarkers).not.toHaveBeenCalledWith(mockModel, LQL_MARKER_OWNER, []);
+    expect(screen.getByTestId("lql-diagnostic-summary").textContent).toContain("1 error");
+    expect(screen.getByTestId("live-check-status").textContent).toContain("Live check: unavailable");
   });
 });
