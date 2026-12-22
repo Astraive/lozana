@@ -316,4 +316,107 @@ describe("error-groups normalization and regression detection", () => {
     expect(sample504).toContain('error.code = "ERR_504"');
     expect(sampleMissing).toContain("isempty(error.code)");
   });
+
+  it("handles null and missing error.type with distinct or missing error.code across normalization, sparklines, bounds, and samples", () => {
+    const groups = normalizeErrorGroupRows([
+      {
+        service: "worker-api",
+        "error.type": null,
+        "error.code": "ERR_503",
+        event_count: 11,
+      },
+      {
+        service: "worker-api",
+        "error.type": null,
+        "error.code": null,
+        event_count: 5,
+      },
+    ]);
+
+    expect(groups).toHaveLength(2);
+    expect(
+      groups.map((g) => ({
+        fp: g.fingerprint,
+        rawType: g.raw_error_type,
+        rawCode: g.raw_error_code,
+        count: g.count,
+      })),
+    ).toEqual([
+      {
+        fp: "worker-api::UnhandledException::ERR_503",
+        rawType: null,
+        rawCode: "ERR_503",
+        count: 11,
+      },
+      {
+        fp: "worker-api::UnhandledException::ERR_500",
+        rawType: null,
+        rawCode: null,
+        count: 5,
+      },
+    ]);
+
+    const trendRows = [
+      {
+        service: "worker-api",
+        "error.type": null,
+        "error.code": "ERR_503",
+        bin: "2026-11-20T08:00:00Z",
+        event_count: 4,
+      },
+      {
+        service: "worker-api",
+        "error.type": null,
+        "error.code": "ERR_503",
+        bin: "2026-11-20T09:00:00Z",
+        event_count: 7,
+      },
+      {
+        service: "worker-api",
+        "error.type": null,
+        "error.code": null,
+        bin: "2026-11-20T09:00:00Z",
+        event_count: 5,
+      },
+    ];
+
+    const sparklines = buildSparklineMap(trendRows);
+    expect(sparklines.get("worker-api::UnhandledException::ERR_503")).toEqual([4, 7]);
+    expect(sparklines.get("worker-api::UnhandledException::ERR_500")).toEqual([0, 5]);
+
+    const bounds = buildTrendTimestampBounds(trendRows);
+    expect(bounds.get("worker-api::UnhandledException::ERR_503")).toEqual({
+      firstSeen: "2026-11-20T08:00:00Z",
+      lastSeen: "2026-11-20T09:00:00Z",
+    });
+    expect(bounds.get("worker-api::UnhandledException::ERR_500")).toEqual({
+      firstSeen: "2026-11-20T09:00:00Z",
+      lastSeen: "2026-11-20T09:00:00Z",
+    });
+
+    const sampleMissingTypeWithCode = buildErrorGroupSamplesQuery(
+      {
+        service: groups[0].service,
+        errorType: groups[0].raw_error_type,
+        errorCode: groups[0].raw_error_code,
+        environment: "prod",
+      },
+      { type: "relative", preset: "6h" },
+    );
+    expect(sampleMissingTypeWithCode).toContain("isempty(error.type)");
+    expect(sampleMissingTypeWithCode).toContain('error.code = "ERR_503"');
+    expect(sampleMissingTypeWithCode).toContain('environment = "prod"');
+    expect(sampleMissingTypeWithCode).toContain("where timestamp >= ago(6h)");
+
+    const sampleMissingBoth = buildErrorGroupSamplesQuery(
+      {
+        service: groups[1].service,
+        errorType: groups[1].raw_error_type,
+        errorCode: groups[1].raw_error_code,
+      },
+      { type: "relative", preset: "6h" },
+    );
+    expect(sampleMissingBoth).toContain("isempty(error.type)");
+    expect(sampleMissingBoth).toContain("isempty(error.code)");
+  });
 });

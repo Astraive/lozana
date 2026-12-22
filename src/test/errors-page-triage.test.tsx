@@ -597,4 +597,58 @@ describe("ErrorsPage triage hardening", () => {
       10,
     );
   });
+
+  it("passes null errorType and errorCode to useErrorGroupSamples when selecting a group with missing type and code", () => {
+    useErrorGroupsMock.mockReturnValue({
+      data: {
+        rows: [
+          {
+            service: "worker-api",
+            "error.type": null,
+            "error.code": null,
+            event_count: 9,
+          },
+        ],
+        has_more: false,
+        truncated: false,
+      },
+      isLoading: false,
+      isError: false,
+      error: null,
+    });
+    useErrorTrendsMock.mockReturnValue({
+      data: {
+        rows: [
+          {
+            service: "worker-api",
+            "error.type": null,
+            "error.code": null,
+            bin: "2026-12-11T10:00:00.000Z",
+            event_count: 9,
+          },
+        ],
+        has_more: false,
+        truncated: false,
+      },
+      isLoading: false,
+      isError: false,
+      error: null,
+    });
+
+    render(<ErrorsPage />);
+
+    expect(screen.getByText("UnhandledException")).toBeTruthy();
+    expect(screen.getByLabelText("Error volume trend")).toBeTruthy();
+
+    fireEvent.click(screen.getByText("UnhandledException"));
+    expect(useErrorGroupSamplesMock).toHaveBeenLastCalledWith(
+      {
+        service: "worker-api",
+        errorType: null,
+        errorCode: null,
+      },
+      expect.anything(),
+      10,
+    );
+  });
 });
