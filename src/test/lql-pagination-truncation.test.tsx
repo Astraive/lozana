@@ -11,6 +11,7 @@ import { TablePanel } from "@/components/panels/TablePanel";
 import ExplorePage from "@/pages/explore";
 import ErrorsPage from "@/pages/errors";
 import { useAppStore } from "@/stores/app.store";
+import { DEFAULT_TAB_QUERY, useQueryStore } from "@/stores/query.store";
 import type { Panel } from "@/types/dashboard";
 
 vi.mock("@monaco-editor/react", () => ({
@@ -44,6 +45,22 @@ beforeEach(() => {
     apiKey: "",
     cortexApiKey: "",
     queryScopeRevision: 0,
+  });
+  useQueryStore.getState().invalidateExecutionScope();
+  useQueryStore.setState({
+    tabs: [
+      {
+        id: "tab-1",
+        title: "Query 1",
+        query: DEFAULT_TAB_QUERY,
+        isPinned: false,
+        activeView: "table",
+        isVisualMode: false,
+      },
+    ],
+    activeTabId: "tab-1",
+    tabExecution: {},
+    tabVisualState: {},
   });
 });
 

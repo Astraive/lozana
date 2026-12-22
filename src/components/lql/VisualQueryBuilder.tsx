@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { ToggleButton } from "@/components/ui/toggle-button";
@@ -15,6 +15,7 @@ import {
   parseVisualLql,
   type VisualQueryAggregate,
   type VisualQueryFilter,
+  type VisualQueryState,
 } from "@/lib/lql/query-contract";
 import {
   Plus,
@@ -67,6 +68,10 @@ export type QueryAggregate = VisualQueryAggregate;
 interface VisualQueryBuilderProps {
   /** Active LQL query to hydrate the builder from on mount. Unsupported clauses are ignored. */
   initialQuery?: string;
+  /** Optional per-tab saved visual builder state; takes precedence over parsing initialQuery. */
+  savedState?: VisualQueryState;
+  /** Called whenever the builder's internal state changes so tabs can preserve uncommitted edits. */
+  onStateChange?: (state: VisualQueryState) => void;
   onApply: (query: string) => void;
   onCancel?: () => void;
   availableCustomAttributes?: string[];
@@ -74,15 +79,16 @@ interface VisualQueryBuilderProps {
 
 export function VisualQueryBuilder({
   initialQuery,
+  savedState,
+  onStateChange,
   onApply,
   onCancel,
   availableCustomAttributes = [],
 }: VisualQueryBuilderProps) {
-  // Hydrate once on mount from the query that was active when the builder was
-  // opened; previously initialQuery was declared but never read, so switching
-  // to GUI mode silently replaced the active query with hardcoded defaults.
+  // Hydrate once on mount from saved tab state or the query that was active when
+  // the builder was opened.
   const [{ initialState, originalQuery }] = useState(() => ({
-    initialState: parseVisualLql(initialQuery),
+    initialState: savedState ?? parseVisualLql(initialQuery),
     originalQuery: initialQuery?.trim() ?? "",
   }));
   const [source] = useState(initialState.source);
@@ -96,10 +102,13 @@ export function VisualQueryBuilder({
   const [sortField, setSortField] = useState<string>(initialState.sortField);
   const [sortDir, setSortDir] = useState<"asc" | "desc">(initialState.sortDir);
   const [limit, setLimit] = useState<number>(initialState.limit);
-  const [hasEdits, setHasEdits] = useState(false);
+  const [hasEdits, setHasEdits] = useState(() => Boolean(savedState));
   const [sortTouched, setSortTouched] = useState(false);
   const [limitTouched, setLimitTouched] = useState(false);
-  const preservedClauses = initialState.preservedClauses;
+  const preservedClauses = useMemo(
+    () => initialState.preservedClauses ?? [],
+    [initialState.preservedClauses],
+  );
   const protectStructure = preservedClauses.some(
     (clause) => clause.placement !== "where" || !/^where\b/i.test(clause.raw),
   ) || (initialState.isAggregate && Boolean(initialState.stageOrder?.some((slot) => slot.kind === "sort")));
@@ -115,6 +124,55 @@ export function VisualQueryBuilder({
   const timeBucketCheckboxId = useId();
   const timeBucketSelectId = useId();
   const sortFieldId = useId();
+
+  const onStateChangeRef = useRef(onStateChange);
+  useEffect(() => {
+    onStateChangeRef.current = onStateChange;
+  }, [onStateChange]);
+
+  useEffect(() => {
+    onStateChangeRef.current?.({
+      source,
+      timePreset,
+      filters,
+      isAggregate,
+      aggregates,
+      groupByField,
+      timeBucket,
+      useTimeBucket,
+      sortField,
+      sortDir,
+      limit,
+      preservedClauses,
+      preservedAggregates: initialState.preservedAggregates,
+      extraGroupByFields: initialState.extraGroupByFields,
+      hasPreservedSort: initialState.hasPreservedSort,
+      stageOrder: initialState.stageOrder,
+      omitDefaultSort: !sortTouched && initialState.omitDefaultSort,
+      omitDefaultLimit: !limitTouched && initialState.omitDefaultLimit,
+    });
+  }, [
+    source,
+    timePreset,
+    filters,
+    isAggregate,
+    aggregates,
+    groupByField,
+    timeBucket,
+    useTimeBucket,
+    sortField,
+    sortDir,
+    limit,
+    preservedClauses,
+    initialState.preservedAggregates,
+    initialState.extraGroupByFields,
+    initialState.hasPreservedSort,
+    initialState.stageOrder,
+    initialState.omitDefaultSort,
+    initialState.omitDefaultLimit,
+    sortTouched,
+    limitTouched,
+  ]);
 
   const allFields = Array.from(
     new Set([

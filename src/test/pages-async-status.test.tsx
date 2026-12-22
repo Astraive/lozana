@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import * as React from "react";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,6 +9,7 @@ import ExplorePage from "@/pages/explore";
 import TracesPage from "@/pages/traces";
 import ServicesPage from "@/pages/services";
 import IncidentsPage from "@/pages/incidents";
+import { useQueryStore } from "@/stores/query.store";
 
 const mockUseCollectorHealth = vi.fn();
 const mockUseTopServices = vi.fn();
@@ -16,6 +17,7 @@ const mockUseTopErrors = vi.fn();
 const mockUseErrorSummary = vi.fn();
 const mockUseEventsOverTime = vi.fn();
 const mockUseQueryEvents = vi.fn();
+const mockQueryLqlEvents = vi.fn();
 const mockUseInfiniteQueryEvents = vi.fn();
 const mockUseTraceEvents = vi.fn();
 const mockUseDistinctServices = vi.fn();
@@ -46,6 +48,7 @@ vi.mock("@/lib/api/events", async () => {
   return {
     ...actual,
     listDatabaseConnections: vi.fn().mockResolvedValue([]),
+    queryLqlEvents: (...args: unknown[]) => mockQueryLqlEvents(...args),
   };
 });
 
@@ -113,6 +116,19 @@ beforeEach(() => {
     error: null,
     refetch: vi.fn(),
   });
+  mockQueryLqlEvents.mockReset();
+  mockQueryLqlEvents.mockResolvedValue({
+    columns: ["event_id"],
+    rows: [],
+    duration_ms: 12,
+  });
+  useQueryStore.setState({
+    tabs: [{ id: "tab-1", title: "Query 1", query: "from events | limit 100" }],
+    activeTabId: "tab-1",
+    history: [],
+    tabExecution: {},
+    tabVisualState: {},
+  });
   mockReconstructIncident.mockReset();
   mockGetIncidentGraph.mockReset();
 });
@@ -147,25 +163,17 @@ describe("Async status and alert regions across pages", () => {
     expect(alerts.some((el) => el.textContent?.includes("Cannot connect to collector"))).toBe(true);
   });
 
-  it("ExplorePage exposes role=status for query metrics/loading and role=alert on query error", () => {
-    mockUseInfiniteQueryEvents.mockReturnValue({
-      data: {
-        pages: [{ columns: ["event_id"], rows: [{ event_id: "1" }], duration_ms: 25, has_more: false, truncated: false, next_cursor: "" }],
-        pageParams: [""],
-      },
-      isLoading: false,
-      isFetching: false,
-      isSuccess: true,
-      isError: false,
-      error: null,
-      hasNextPage: false,
-      isFetchingNextPage: false,
-      fetchNextPage: vi.fn(),
-      refetch: vi.fn(),
+  it("ExplorePage exposes role=status for query metrics/loading and role=alert on query error", async () => {
+    mockQueryLqlEvents.mockResolvedValueOnce({
+      columns: ["event_id"],
+      rows: [{ event_id: "1" }],
+      duration_ms: 25,
+      has_more: false,
+      truncated: false,
     });
 
     const queryClient = new QueryClient();
-    const { rerender } = render(
+    render(
       <QueryClientProvider client={queryClient}>
         <MemoryRouter initialEntries={["/explore"]}>
           <ExplorePage />
@@ -173,32 +181,20 @@ describe("Async status and alert regions across pages", () => {
       </QueryClientProvider>
     );
 
-    const statuses = screen.getAllByRole("status");
-    const metricsStatus = statuses.find(
-      (el) => el.textContent?.includes("25ms") && el.textContent?.includes("1 rows")
-    );
-    expect(metricsStatus).toBeDefined();
-
-    mockUseInfiniteQueryEvents.mockReturnValue({
-      data: undefined,
-      isLoading: false,
-      isFetching: false,
-      isSuccess: false,
-      isError: true,
-      error: new Error("Query timed out"),
-      hasNextPage: false,
-      isFetchingNextPage: false,
-      fetchNextPage: vi.fn(),
-      refetch: vi.fn(),
+    await waitFor(() => {
+      const statuses = screen.getAllByRole("status");
+      const metricsStatus = statuses.find(
+        (el) => el.textContent?.includes("25ms") && el.textContent?.includes("1 rows")
+      );
+      expect(metricsStatus).toBeDefined();
     });
-    rerender(
-      <QueryClientProvider client={queryClient}>
-        <MemoryRouter initialEntries={["/explore"]}>
-          <ExplorePage />
-        </MemoryRouter>
-      </QueryClientProvider>
-    );
-    expect(screen.getByRole("alert").textContent).toContain("Query timed out");
+
+    mockQueryLqlEvents.mockRejectedValue(new Error("Query timed out"));
+    fireEvent.click(screen.getByRole("button", { name: /Run LQL/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("alert").textContent).toContain("Query timed out");
+    });
   });
 
   it("TracesPage exposes role=status while loading and role=alert on trace error", () => {

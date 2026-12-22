@@ -28,6 +28,7 @@ export interface LqlEditorProps {
   options?: MonacoType.editor.IStandaloneEditorConstructionOptions;
   readOnly?: boolean;
   getCustomAttributes?: () => string[];
+  disableDiagnostics?: boolean;
 }
 
 const DEFAULT_OPTIONS: MonacoType.editor.IStandaloneEditorConstructionOptions = {
@@ -67,6 +68,7 @@ export function LqlEditor({
   options,
   readOnly,
   getCustomAttributes,
+  disableDiagnostics = false,
 }: LqlEditorProps) {
   const { resolvedTheme } = useTheme();
   const monacoTheme = resolveMonacoLqlTheme(resolvedTheme);
@@ -158,8 +160,13 @@ export function LqlEditor({
   ]);
 
   const diagnosticsDisposableRef = useRef<{ dispose: () => void } | null>(null);
+  const disableDiagnosticsRef = useRef(disableDiagnostics);
+  useEffect(() => {
+    disableDiagnosticsRef.current = disableDiagnostics;
+  }, [disableDiagnostics]);
 
-  const clearMarkers = () => {
+  const clearMarkers = useCallback(() => {
+    if (disableDiagnosticsRef.current) return;
     const editor = editorRef.current;
     const monaco = monacoRef.current;
     if (!editor || !monaco || typeof monaco.editor?.setModelMarkers !== "function") return;
@@ -167,11 +174,12 @@ export function LqlEditor({
     if (model) {
       monaco.editor.setModelMarkers(model, LQL_MARKER_OWNER, []);
     }
-  };
+  }, []);
 
   // Sync diagnostics -> Monaco inline markers. Automatically clears when
   // diagnostics become empty or undefined (e.g. after a valid query runs).
   useEffect(() => {
+    if (disableDiagnostics) return;
     const editor = editorRef.current;
     const monaco = monacoRef.current;
     if (!editor || !monaco || typeof monaco.editor?.setModelMarkers !== "function") return;
@@ -188,7 +196,7 @@ export function LqlEditor({
       markerSeverity: monaco.MarkerSeverity,
     });
     monaco.editor.setModelMarkers(model, LQL_MARKER_OWNER, markers);
-  }, [diagnostics, executedQuery]);
+  }, [diagnostics, executedQuery, disableDiagnostics]);
 
   // Unregister per-model dynamic attributes, dispose WASM diagnostics, and clear markers on unmount.
   useEffect(() => {
@@ -201,7 +209,7 @@ export function LqlEditor({
       clearModelUriRegistration();
       editorRef.current = null;
     };
-  }, [clearModelUriRegistration]);
+  }, [clearMarkers, clearModelUriRegistration]);
 
   const handleBeforeMount: BeforeMount = (monaco) => {
     initializeLqlMonaco(monaco);
@@ -223,13 +231,10 @@ export function LqlEditor({
         })
       : null;
     diagnosticsDisposableRef.current?.dispose();
-    diagnosticsDisposableRef.current = attachLqlDiagnostics(editor, monaco);
-
-    if (
-      typeof editor?.addCommand === "function" &&
-      monaco?.KeyMod &&
-      monaco?.KeyCode
-    ) {
+    diagnosticsDisposableRef.current = disableDiagnostics
+      ? null
+      : attachLqlDiagnostics(editor, monaco);
+    if (typeof editor?.addCommand === "function" && monaco?.KeyMod && monaco?.KeyCode) {
       editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
         onExecuteRef.current?.();
       });
@@ -237,6 +242,7 @@ export function LqlEditor({
 
     // Apply any diagnostics already present when the editor finishes mounting.
     if (
+      !disableDiagnostics &&
       model &&
       diagnostics &&
       diagnostics.length > 0 &&

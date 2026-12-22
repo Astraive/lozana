@@ -18,6 +18,7 @@ import { useQueryStore } from "@/stores/query.store";
 import {
   parseTagsInput,
   useSavedQueriesStore,
+  type ExploreViewMode,
   type SavedQuery,
 } from "@/stores/saved-queries.store";
 
@@ -34,6 +35,7 @@ interface SaveQueryDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   initialQuery?: string;
+  initialViewMode?: ExploreViewMode;
   editingQuery?: SavedQuery | null;
   customAttributes?: readonly string[];
   onSaved?: (saved: SavedQuery) => void;
@@ -41,6 +43,7 @@ interface SaveQueryDialogProps {
 
 interface SaveQueryFormProps {
   initialQuery?: string;
+  initialViewMode?: ExploreViewMode;
   editingQuery?: SavedQuery | null;
   customAttributes?: readonly string[];
   onClose: () => void;
@@ -49,6 +52,7 @@ interface SaveQueryFormProps {
 
 function SaveQueryForm({
   initialQuery = "",
+  initialViewMode = "table",
   editingQuery,
   customAttributes,
   onClose,
@@ -111,6 +115,7 @@ function SaveQueryForm({
         description: description.trim(),
         query: trimmedQuery,
         tags,
+        viewMode: initialViewMode,
       });
       toast.success(`Saved query "${trimmedName}"`);
       onSaved?.(created);
@@ -215,6 +220,7 @@ export function SaveQueryDialog({
   open,
   onOpenChange,
   initialQuery = "",
+  initialViewMode = "table",
   editingQuery = null,
   customAttributes,
   onSaved,
@@ -239,8 +245,9 @@ export function SaveQueryDialog({
         </DialogHeader>
         {open && (
           <SaveQueryForm
-            key={`${editingQuery?.id ?? "new"}:${initialQuery}`}
+            key={`${editingQuery?.id ?? "new"}:${initialQuery}:${initialViewMode}`}
             initialQuery={initialQuery}
+            initialViewMode={initialViewMode}
             editingQuery={editingQuery}
             customAttributes={customAttributes}
             onClose={() => onOpenChange(false)}

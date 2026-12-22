@@ -1,5 +1,7 @@
 import type * as MonacoType from "monaco-editor";
-import type { LqlDiagnostic as ServerLqlDiagnostic, LqlSpan } from "@/lib/api/events";
+import type { LqlDiagnostic, LqlSpan } from "@/lib/api/events";
+import { isLqlIdentifier } from "@/lib/lql/query-contract";
+import type { LozaEvent } from "@/types/event";
 import {
   initLqlWasm,
   validateLqlQuery,
@@ -26,6 +28,13 @@ export interface LqlMonacoRange {
 
 export type MonacoRange = LqlMonacoRange;
 
+export interface ResolvedLqlDiagnostic {
+  diagnostic: LqlDiagnostic;
+  range: LqlMonacoRange;
+  severity: "error" | "warning" | "info";
+  formattedMessage: string;
+}
+
 export interface MarkerSeverityEnum {
   Error: number;
   Warning: number;
@@ -45,12 +54,12 @@ export const DEFAULT_MARKER_SEVERITY: MarkerSeverityEnum = {
  * `LqlQueryError`) without requiring `instanceof` checks against runtime class
  * exports.
  */
-export function extractLqlDiagnostics(error: unknown): ServerLqlDiagnostic[] {
+export function extractLqlDiagnostics(error: unknown): LqlDiagnostic[] {
   if (!error || typeof error !== "object") return [];
   const candidate = (error as { diagnostics?: unknown }).diagnostics;
   if (!Array.isArray(candidate)) return [];
   return candidate.filter(
-    (item): item is ServerLqlDiagnostic =>
+    (item): item is LqlDiagnostic =>
       Boolean(item) && typeof item === "object" && typeof (item as { message?: unknown }).message === "string",
   );
 }
@@ -92,7 +101,7 @@ function offsetToPosition(
   };
 }
 
-function resolveSeverity(
+function resolveMarkerSeverity(
   severity: string | undefined,
   severityEnum: MarkerSeverityEnum = DEFAULT_MARKER_SEVERITY,
 ): MonacoType.MarkerSeverity {
@@ -250,7 +259,7 @@ function extractRangeFromSpan(
  */
 export function mapLqlDiagnosticsToMarkers(
   query: string,
-  diagnostics: readonly ServerLqlDiagnostic[],
+  diagnostics: readonly LqlDiagnostic[],
   options: {
     executedQuery?: string;
     markerSeverity?: typeof MonacoType.MarkerSeverity;
@@ -271,7 +280,7 @@ export function mapLqlDiagnosticsToMarkers(
       };
 
     return {
-      severity: resolveSeverity(diag.severity, severityEnum),
+      severity: resolveMarkerSeverity(diag.severity, severityEnum),
       message: diag.code ? `[${diag.code}] ${diag.message}` : diag.message,
       code: diag.code,
       source: "LQL",
@@ -357,6 +366,7 @@ export function utf8ByteOffsetToLineColumn(
   return { lineNumber, column };
 }
 
+export const utf8ByteOffsetToMonacoPosition = utf8ByteOffsetToLineColumn;
 export const utf8ByteOffsetToPosition = utf8ByteOffsetToLineColumn;
 
 /** Convert a UTF-8 byte `LqlSpan` into a 1-based Monaco range. */
@@ -375,6 +385,19 @@ export function spanToMonacoRange(
     endLineNumber: end.lineNumber,
     endColumn: end.column,
   };
+}
+
+function ensureVisibleRange(range: LqlMonacoRange): LqlMonacoRange {
+  if (
+    range.startLineNumber === range.endLineNumber &&
+    range.endColumn <= range.startColumn
+  ) {
+    return {
+      ...range,
+      endColumn: range.startColumn + 1,
+    };
+  }
+  return range;
 }
 
 /**
@@ -401,7 +424,7 @@ export function utf8ByteSpanToRange(source: string, span: LqlSpan | null): Monac
  */
 export function diagnosticPrimaryRange(
   source: string,
-  diagnostic: ServerLqlDiagnostic,
+  diagnostic: LqlDiagnostic,
   byteOffsetDelta = 0
 ): LqlMonacoRange | null {
   if (isValidSpan(diagnostic.primary_span)) {
@@ -417,34 +440,107 @@ export function diagnosticPrimaryRange(
   return null;
 }
 
-function ensureVisibleRange(range: LqlMonacoRange): LqlMonacoRange {
-  if (
-    range.startLineNumber === range.endLineNumber &&
-    range.endColumn <= range.startColumn
-  ) {
-    return {
-      ...range,
-      endColumn: range.startColumn + 1,
-    };
+/**
+ * Convert an `LqlDiagnostic` into a 1-based Monaco range.
+ *
+ * Diagnostics without a `primary_span` or label span (such as unexpected EOF)
+ * are anchored at the end of the query so the squiggle and cursor jump target
+ * stay useful.
+ */
+export function diagnosticToMonacoRange(
+  source: string,
+  diagnostic: LqlDiagnostic,
+  byteOffsetDelta = 0
+): LqlMonacoRange {
+  const primary = diagnosticPrimaryRange(source, diagnostic, byteOffsetDelta);
+  if (primary) {
+    return ensureVisibleRange(primary);
   }
-  return range;
+
+  const endOfDoc = utf8ByteOffsetToLineColumn(source, Number.MAX_SAFE_INTEGER);
+  const startColumn = Math.max(1, endOfDoc.column - 1);
+  return {
+    startLineNumber: endOfDoc.lineNumber,
+    startColumn,
+    endLineNumber: endOfDoc.lineNumber,
+    endColumn: Math.max(startColumn + 1, endOfDoc.column),
+  };
+}
+
+export function normalizeDiagnosticSeverity(
+  severity?: string
+): "error" | "warning" | "info" {
+  const normalized = (severity ?? "error").toLowerCase();
+  if (normalized === "warning" || normalized === "warn") return "warning";
+  if (normalized === "info" || normalized === "hint") return "info";
+  return "error";
+}
+
+export function formatDiagnosticMessage(diagnostic: LqlDiagnostic): string {
+  const code = diagnostic.code?.trim();
+  const message = diagnostic.message?.trim() || "LQL diagnostic error";
+  if (!code) return message;
+  if (message.startsWith(`${code}:`) || message.includes(`[${code}]`)) {
+    return message;
+  }
+  return `${code}: ${message}`;
+}
+
+export function resolveDiagnostics(
+  source: string,
+  diagnostics: LqlDiagnostic[],
+  byteOffsetDelta = 0
+): ResolvedLqlDiagnostic[] {
+  return diagnostics.map((diagnostic) => ({
+    diagnostic,
+    range: diagnosticToMonacoRange(source, diagnostic, byteOffsetDelta),
+    severity: normalizeDiagnosticSeverity(diagnostic.severity),
+    formattedMessage: formatDiagnosticMessage(diagnostic),
+  }));
+}
+
+function extractSeverityEnum(
+  monacoOrSeverity?: typeof MonacoType | MarkerSeverityEnum
+): MarkerSeverityEnum {
+  if (!monacoOrSeverity) return DEFAULT_MARKER_SEVERITY;
+  if (
+    "MarkerSeverity" in monacoOrSeverity &&
+    monacoOrSeverity.MarkerSeverity
+  ) {
+    return monacoOrSeverity.MarkerSeverity;
+  }
+  return monacoOrSeverity as MarkerSeverityEnum;
+}
+
+function resolveSeverity(
+  severity: string | undefined,
+  severityEnum: MarkerSeverityEnum
+): number {
+  const normalized = normalizeDiagnosticSeverity(severity);
+  if (normalized === "warning") return severityEnum.Warning;
+  if (normalized === "info") return severityEnum.Info;
+  return severityEnum.Error;
 }
 
 /**
- * Map server `LqlDiagnostic` entries (`primary_span` and `labels`) to Monaco
+ * Map `LqlDiagnostic` entries (`primary_span` and `labels`) to Monaco
  * `IMarkerData` objects suitable for `monaco.editor.setModelMarkers`.
  */
 export function diagnosticsToMonacoMarkers(
   source: string,
-  diagnostics: ServerLqlDiagnostic[],
-  severityEnum: MarkerSeverityEnum = DEFAULT_MARKER_SEVERITY,
+  diagnostics: LqlDiagnostic[],
+  monacoOrSeverity: typeof MonacoType | MarkerSeverityEnum = DEFAULT_MARKER_SEVERITY,
   byteOffsetDelta = 0
 ): MonacoType.editor.IMarkerData[] {
+  const severityEnum = extractSeverityEnum(monacoOrSeverity);
   const markers: MonacoType.editor.IMarkerData[] = [];
 
   for (const diagnostic of diagnostics) {
     const primarySeverity = resolveSeverity(diagnostic.severity, severityEnum);
     const hasPrimary = isValidSpan(diagnostic.primary_span);
+    const validLabels = Array.isArray(diagnostic.labels)
+      ? diagnostic.labels.filter((label) => label && isValidSpan(label.span))
+      : [];
 
     if (hasPrimary && diagnostic.primary_span) {
       const range = ensureVisibleRange(
@@ -452,40 +548,132 @@ export function diagnosticsToMonacoMarkers(
       );
       markers.push({
         severity: primarySeverity,
-        source: "lql",
+        source: LQL_MARKER_OWNER,
         code: diagnostic.code,
-        message: diagnostic.message,
+        message: diagnostic.message?.trim() || "LQL diagnostic error",
+        ...range,
+      });
+    } else if (validLabels.length === 0) {
+      const range = diagnosticToMonacoRange(source, diagnostic, byteOffsetDelta);
+      markers.push({
+        severity: primarySeverity,
+        source: LQL_MARKER_OWNER,
+        code: diagnostic.code,
+        message: diagnostic.message?.trim() || "LQL diagnostic error",
         ...range,
       });
     }
 
-    if (Array.isArray(diagnostic.labels)) {
-      for (const label of diagnostic.labels) {
-        if (!label || !isValidSpan(label.span)) continue;
-        if (
-          hasPrimary &&
-          diagnostic.primary_span &&
-          label.span.start === diagnostic.primary_span.start &&
-          label.span.end === diagnostic.primary_span.end &&
-          (!label.message || label.message === diagnostic.message)
-        ) {
-          continue;
-        }
-        const range = ensureVisibleRange(
-          spanToMonacoRange(source, label.span, byteOffsetDelta)
-        );
-        markers.push({
-          severity: hasPrimary ? severityEnum.Info : primarySeverity,
-          source: "lql",
-          code: diagnostic.code,
-          message: label.message || diagnostic.message,
-          ...range,
-        });
+    for (const label of validLabels) {
+      if (
+        hasPrimary &&
+        diagnostic.primary_span &&
+        label.span.start === diagnostic.primary_span.start &&
+        label.span.end === diagnostic.primary_span.end &&
+        (!label.message || label.message === diagnostic.message)
+      ) {
+        continue;
       }
+      const range = ensureVisibleRange(
+        spanToMonacoRange(source, label.span, byteOffsetDelta)
+      );
+      markers.push({
+        severity: hasPrimary ? severityEnum.Info : primarySeverity,
+        source: LQL_MARKER_OWNER,
+        code: diagnostic.code,
+        message: label.message || diagnostic.message || "LQL diagnostic error",
+        ...range,
+      });
     }
   }
 
   return markers;
+}
+
+function shiftDiagnosticSpans(
+  diagnostic: LqlDiagnostic,
+  byteOffsetDelta: number
+): LqlDiagnostic {
+  if (byteOffsetDelta === 0) return diagnostic;
+  return {
+    ...diagnostic,
+    primary_span: isValidSpan(diagnostic.primary_span)
+      ? {
+          start: diagnostic.primary_span.start + byteOffsetDelta,
+          end: diagnostic.primary_span.end + byteOffsetDelta,
+        }
+      : diagnostic.primary_span,
+    labels: Array.isArray(diagnostic.labels)
+      ? diagnostic.labels.map((label) =>
+          label && isValidSpan(label.span)
+            ? {
+                ...label,
+                span: {
+                  start: label.span.start + byteOffsetDelta,
+                  end: label.span.end + byteOffsetDelta,
+                },
+              }
+            : label
+        )
+      : diagnostic.labels,
+  };
+}
+
+/**
+ * Merge client-side WASM diagnostics with server-returned `/lql/query`
+ * diagnostics, deduplicating identical spans and messages.
+ */
+export function mergeDiagnostics(
+  clientDiagnostics: LqlDiagnostic[],
+  serverDiagnostics: LqlDiagnostic[],
+  serverByteOffsetDelta = 0
+): LqlDiagnostic[] {
+  const merged: LqlDiagnostic[] = [];
+  const seen = new Set<string>();
+
+  const shiftedServer =
+    serverByteOffsetDelta !== 0
+      ? serverDiagnostics.map((d) => shiftDiagnosticSpans(d, serverByteOffsetDelta))
+      : serverDiagnostics;
+
+  for (const diagnostic of [...clientDiagnostics, ...shiftedServer]) {
+    const span = isValidSpan(diagnostic.primary_span)
+      ? `${diagnostic.primary_span.start}:${diagnostic.primary_span.end}`
+      : "none";
+    const key = `${diagnostic.code ?? ""}|${normalizeDiagnosticSeverity(diagnostic.severity)}|${diagnostic.message}|${span}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push(diagnostic);
+  }
+
+  return merged;
+}
+
+/**
+ * Extract valid, deduplicated `attrs.*` field paths from loaded event rows.
+ * Only keys that pass `isLqlIdentifier` are returned so autocomplete never
+ * inserts invalid LQL syntax.
+ */
+export function extractCustomAttributes(
+  events: (LozaEvent | Record<string, unknown>)[]
+): string[] {
+  if (!events || events.length === 0) return [];
+
+  const keys = new Set<string>();
+  for (const event of events) {
+    if (!event || typeof event !== "object") continue;
+    const attrs = (event as Record<string, unknown>).attrs;
+    if (!attrs || typeof attrs !== "object" || Array.isArray(attrs)) continue;
+
+    for (const attrKey of Object.keys(attrs as Record<string, unknown>)) {
+      const fullKey = attrKey.startsWith("attrs.") ? attrKey : `attrs.${attrKey}`;
+      if (isLqlIdentifier(fullKey)) {
+        keys.add(fullKey);
+      }
+    }
+  }
+
+  return Array.from(keys).sort();
 }
 
 function toMarkerSeverity(
