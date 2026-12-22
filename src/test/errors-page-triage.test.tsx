@@ -369,6 +369,98 @@ describe("ErrorsPage triage hardening", () => {
     expect(screen.queryByLabelText("Error volume trend")).toBeNull();
   });
 
+  it("treats high-cardinality 1000-row trend responses without metadata as truncated and withholds sparklines and regression inference", () => {
+    useErrorGroupsMock.mockReturnValue({
+      data: {
+        rows: [
+          {
+            service: "checkout-api",
+            "error.type": "UpstreamTimeout",
+            "error.code": "ERR_504",
+            event_count: 85,
+          },
+        ],
+        has_more: false,
+        truncated: false,
+      },
+      isLoading: false,
+      isError: false,
+      error: null,
+    });
+    const highCardinalityRows = Array.from({ length: 1000 }, (_, idx) => ({
+      service: idx === 0 ? "checkout-api" : `svc-${idx}`,
+      "error.type": idx === 0 ? "UpstreamTimeout" : "OtherError",
+      "error.code": idx === 0 ? "ERR_504" : `ERR_${idx}`,
+      bin: "2026-12-11T12:00:00.000Z",
+      event_count: 1,
+    }));
+    useErrorTrendsMock.mockReturnValue({
+      data: {
+        rows: highCardinalityRows,
+      },
+      isLoading: false,
+      isError: false,
+      error: null,
+    });
+    useErrorGroupTriageMock.mockReturnValue({
+      data: {
+        "checkout-api::UpstreamTimeout::ERR_504": {
+          fingerprint: "checkout-api::UpstreamTimeout::ERR_504",
+          status: "resolved",
+          resolved_at: "2026-12-11T11:00:00.000Z",
+        },
+      },
+      isLoading: false,
+      isError: false,
+      error: null,
+    });
+
+    render(<ErrorsPage />);
+
+    expect(screen.getByText("Trend data incomplete")).toBeTruthy();
+    expect(screen.getByText("Resolved (1)")).toBeTruthy();
+    expect(screen.getByText("Unresolved (0)")).toBeTruthy();
+    expect(screen.queryByText("Regressed")).toBeNull();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Resolved (1)" }));
+    expect(screen.getByLabelText("Trend incomplete")).toBeTruthy();
+    expect(screen.queryByLabelText("Error volume trend")).toBeNull();
+  });
+
+  it("discloses metadata-free trend responses as unknown completeness and withholds sparklines and regression inference", () => {
+    useErrorGroupsMock.mockReturnValue({
+      data: {
+        rows: [
+          {
+            service: "checkout-api",
+            "error.type": "UpstreamTimeout",
+            "error.code": "ERR_504",
+            event_count: 15,
+          },
+        ],
+        has_more: false,
+        truncated: false,
+      },
+      isLoading: false,
+      isError: false,
+      error: null,
+    });
+    useErrorTrendsMock.mockReturnValue({
+      data: {
+        rows: [],
+      },
+      isLoading: false,
+      isError: false,
+      error: null,
+    });
+
+    render(<ErrorsPage />);
+
+    expect(screen.getByText("Trend completeness unknown")).toBeTruthy();
+    expect(screen.getByLabelText("Trend incomplete")).toBeTruthy();
+    expect(screen.queryByLabelText("Error volume trend")).toBeNull();
+  });
+
   it("discloses failed trend queries and does not render silent zero sparklines", () => {
     useErrorGroupsMock.mockReturnValue({
       data: {

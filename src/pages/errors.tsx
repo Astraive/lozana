@@ -172,9 +172,9 @@ export default function ErrorsPage() {
     !trendsFailed &&
     !trendsTruncated &&
     Boolean(trendsQuery.data) &&
-    trendCompleteness === "unknown" &&
-    trendRows.length > 0;
+    trendCompleteness === "unknown";
   const canTrustTrendData =
+    Boolean(trendsQuery.data) &&
     !trendsQuery.isLoading &&
     !trendsFailed &&
     !trendsTruncated &&
