@@ -80,9 +80,21 @@ export const queryClient = new QueryClient({
 
 attachQueryCacheEviction(queryClient, MAX_QUERY_CACHE_ENTRIES);
 
+const scopeInvalidationListeners = new Set<() => void>();
+
+export function onScopeInvalidation(listener: () => void): () => void {
+  scopeInvalidationListeners.add(listener);
+  return () => {
+    scopeInvalidationListeners.delete(listener);
+  };
+}
+
 export function removeScopeQueries(): void {
   void queryClient.cancelQueries({ queryKey: ["scope"] });
   queryClient.removeQueries({ queryKey: ["scope"] });
+  for (const listener of scopeInvalidationListeners) {
+    listener();
+  }
 }
 
 export function scopedQueryKey(scopeRevision: number, ...parts: readonly unknown[]): readonly unknown[] {
