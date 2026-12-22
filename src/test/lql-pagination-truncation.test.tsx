@@ -961,14 +961,22 @@ describe("mergePaginatedQueryRows", () => {
 
 describe("ErrorsPage server-aggregated KPIs and truncation disclosure", () => {
   it("uses scoped server KPIs and labels the group sample when a summary is incomplete", async () => {
+    useAppStore.setState({ timeRange: { type: "relative", preset: "24h" } });
     const aggregateQueries: string[] = [];
     const groupQueries: string[] = [];
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes("/error-groups/triage")) {
+        return {
+          ok: true,
+          json: async () => ({ triage: {} }),
+        } as Response;
+      }
       const body = JSON.parse(String(init?.body ?? "{}"));
       const q = String(body.query ?? "");
       if (q.includes("summarize total_errors")) {
         aggregateQueries.push(q);
-        const scoped = q.includes('service = "checkout"') && q.includes('environment = "production"');
+        const scoped = q.includes('service = "checkout"');
         const invalid = q.includes("ago(1h)");
         const row = invalid
           ? { total_errors: 9999, distinct_error_types: 1, failing_services: 2 }
@@ -985,24 +993,13 @@ describe("ErrorsPage server-aggregated KPIs and truncation disclosure", () => {
           }),
         } as Response;
       }
-      if (q.includes("distinct service")) {
+      if (q.includes("bin(timestamp")) {
         return {
           ok: true,
           json: async () => ({
-            columns: ["service"],
-            rows: [{ service: "checkout" }, { service: "payments" }],
-            has_more: false,
-            truncated: false,
-            next_cursor: "",
-          }),
-        } as Response;
-      }
-      if (q.includes("distinct environment")) {
-        return {
-          ok: true,
-          json: async () => ({
-            columns: ["environment"],
-            rows: [{ environment: "production" }],
+            columns: ["service", "error.type", "bin", "event_count"],
+            rows: [],
+            row_count: 0,
             has_more: false,
             truncated: false,
             next_cursor: "",
@@ -1047,38 +1044,35 @@ describe("ErrorsPage server-aggregated KPIs and truncation disclosure", () => {
 
     await waitFor(() => expect(screen.getByText("3,201")).toBeTruthy());
     expect(screen.queryByText("2,450+")).toBeNull();
-    const typeCard = screen.getByText("Distinct Error Types").parentElement;
-    expect(typeCard?.textContent).toBe("Distinct Error Types1");
+    const typeCard = screen.getByText("Distinct Error Types:").parentElement;
+    expect(typeCard?.textContent).toBe("Distinct Error Types:1");
     expect(screen.getByText("Server counts; distinct counts may be approximate.")).toBeTruthy();
     expect(screen.getByText("Partial sample")).toBeTruthy();
+    expect(screen.getAllByText("TimeoutError")).toHaveLength(2);
 
     fireEvent.change(screen.getByLabelText("Filter by service"), { target: { value: "checkout" } });
-    await waitFor(() =>
-      expect(aggregateQueries.some((q) => q.includes('service = "checkout"'))).toBe(true),
-    );
-    fireEvent.change(screen.getByLabelText("Filter by environment"), { target: { value: "production" } });
     await waitFor(() => expect(screen.getByText("101")).toBeTruthy());
 
-    const scopedWhere = '(level = "error" or level = "fatal") and timestamp >= ago(24h) and service = "checkout" and environment = "production"';
+    const scopedWhere = '(level = "error" or level = "fatal") and timestamp >= ago(24h) and service = "checkout"';
     expect(aggregateQueries.some((q) => q.includes(`where ${scopedWhere} | summarize`))).toBe(true);
     expect(groupQueries.some((q) => q.includes(`where ${scopedWhere} | summarize`))).toBe(true);
 
-    fireEvent.change(screen.getByLabelText("Time window"), { target: { value: "1h" } });
+    useAppStore.setState({ timeRange: { type: "relative", preset: "1h" } });
     await waitFor(() => {
       expect(aggregateQueries.some((q) => q.includes("ago(1h)"))).toBe(true);
       expect(screen.getByText("2,450+")).toBeTruthy();
       expect(screen.getByText("KPI totals based on loaded error groups.")).toBeTruthy();
-      expect(typeCard?.textContent).toBe("Distinct Error Types1+");
+      expect(typeCard?.textContent).toBe("Distinct Error Types:1+");
     });
     expect(screen.queryByText("9,999")).toBeNull();
     expect(screen.queryByText("Server counts; distinct counts may be approximate.")).toBeNull();
 
     const requests = aggregateQueries.length;
-    fireEvent.change(screen.getByLabelText("Time window"), { target: { value: "24h" } });
+    useAppStore.setState({ timeRange: { type: "relative", preset: "24h" } });
     await waitFor(() => expect(screen.getByText("101")).toBeTruthy());
     expect(aggregateQueries).toHaveLength(requests);
 
-    expect(screen.getAllByText("TimeoutError")).toHaveLength(2);
+    expect(screen.getAllByText("TimeoutError")).toHaveLength(1);
   });
 
   it("does not claim complete error groups or KPI totals on legacy responses at the 200-group server limit", async () => {

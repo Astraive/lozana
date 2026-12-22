@@ -29,22 +29,33 @@ describe("buildErrorExploreQuery (errors page Explore action)", () => {
 
   it("includes escaped error.type and error.code filters when provided", () => {
     expect(
+      buildErrorExploreQuery("checkout-api", "DatabaseTimeoutError", "ERR_504"),
+    ).toBe(
+      'from events | where service = "checkout-api" and (level = "error" or level = "fatal") and error.type = "DatabaseTimeoutError" and error.code = "ERR_504" | sort timestamp desc | limit 50',
+    );
+    expect(
       buildErrorExploreQuery("checkout-api", {
         errorType: "TimeoutError",
         errorCode: "ERR_TIMEOUT",
       }),
     ).toBe(
-      'from events | where service = "checkout-api" and (level = "error" or level = "fatal") and error.type = "TimeoutError" and error.code = "ERR_TIMEOUT" | sort timestamp desc | limit 50'
+      'from events | where service = "checkout-api" and (level = "error" or level = "fatal") and error.type = "TimeoutError" and error.code = "ERR_TIMEOUT" | sort timestamp desc | limit 50',
     );
   });
 
-  it("escapes quote injection in errorType and errorCode", () => {
-    const query = buildErrorExploreQuery("checkout-api", {
-      errorType: 'Boom" or 1=1',
-      errorCode: 'E\\"500',
-    });
-    expect(query).toBe(
-      'from events | where service = "checkout-api" and (level = "error" or level = "fatal") and error.type = "Boom\\" or 1=1" and error.code = "E\\\\\\"500" | sort timestamp desc | limit 50'
+  it("escapes quotes and backslashes inside error.type and error.code", () => {
+    expect(
+      buildErrorExploreQuery("checkout-api", 'Err"or\\Type', '500" or 1=1'),
+    ).toBe(
+      'from events | where service = "checkout-api" and (level = "error" or level = "fatal") and error.type = "Err\\"or\\\\Type" and error.code = "500\\" or 1=1" | sort timestamp desc | limit 50',
+    );
+    expect(
+      buildErrorExploreQuery("checkout-api", {
+        errorType: 'Boom" or 1=1',
+        errorCode: 'E\\"500',
+      }),
+    ).toBe(
+      'from events | where service = "checkout-api" and (level = "error" or level = "fatal") and error.type = "Boom\\" or 1=1" and error.code = "E\\\\\\"500" | sort timestamp desc | limit 50',
     );
   });
 });

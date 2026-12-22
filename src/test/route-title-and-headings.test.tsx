@@ -119,17 +119,32 @@ vi.mock("@/lib/hooks", () => ({
           "error.code": "ERR_504",
           event_count: 12,
           first_seen: "2026-01-01T00:00:00Z",
-          last_seen: "2026-01-01T01:00:00Z",
-          sample_message: "Upstream timed out",
+          last_seen: "2026-01-01T00:05:00Z",
         },
       ],
     },
   }),
-  useErrorOccurrences: () => ({
+  useErrorTrends: () => ({
     isLoading: false,
     isError: false,
     error: null,
     data: { rows: [] },
+  }),
+  useErrorGroupSamples: () => ({
+    isLoading: false,
+    isError: false,
+    error: null,
+    data: { rows: [] },
+  }),
+  useErrorGroupTriage: () => ({
+    isLoading: false,
+    isError: false,
+    error: null,
+    data: {},
+  }),
+  useUpdateErrorGroupTriage: () => ({
+    mutate: vi.fn(),
+    isPending: false,
   }),
   useDistinctServices: () => ({
     isLoading: false,

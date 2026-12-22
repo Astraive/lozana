@@ -19,21 +19,27 @@ import AlertsPage from "@/pages/alerts";
 
 const {
   useErrorGroupsMock,
-  useErrorOccurrencesMock,
-  useDistinctServicesMock,
-  useDistinctEnvironmentsMock,
+  useErrorSummaryMock,
+  useErrorTrendsMock,
+  useErrorGroupSamplesMock,
+  useErrorGroupTriageMock,
+  useUpdateErrorGroupTriageMock,
 } = vi.hoisted(() => ({
   useErrorGroupsMock: vi.fn(),
-  useErrorOccurrencesMock: vi.fn(),
-  useDistinctServicesMock: vi.fn(),
-  useDistinctEnvironmentsMock: vi.fn(),
+  useErrorSummaryMock: vi.fn(),
+  useErrorTrendsMock: vi.fn(),
+  useErrorGroupSamplesMock: vi.fn(),
+  useErrorGroupTriageMock: vi.fn(),
+  useUpdateErrorGroupTriageMock: vi.fn(),
 }));
 
 vi.mock("@/lib/hooks", () => ({
   useErrorGroups: useErrorGroupsMock,
-  useErrorOccurrences: useErrorOccurrencesMock,
-  useDistinctServices: useDistinctServicesMock,
-  useDistinctEnvironments: useDistinctEnvironmentsMock,
+  useErrorSummary: useErrorSummaryMock,
+  useErrorTrends: useErrorTrendsMock,
+  useErrorGroupSamples: useErrorGroupSamplesMock,
+  useErrorGroupTriage: useErrorGroupTriageMock,
+  useUpdateErrorGroupTriage: useUpdateErrorGroupTriageMock,
 }));
 
 afterEach(() => {
@@ -42,6 +48,30 @@ afterEach(() => {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  useErrorSummaryMock.mockReturnValue({
+    data: { rows: [{ event_count: 0 }] },
+    isLoading: false,
+    isError: false,
+  });
+  useErrorTrendsMock.mockReturnValue({
+    data: { rows: [] },
+    isLoading: false,
+    isError: false,
+  });
+  useErrorGroupSamplesMock.mockReturnValue({
+    data: { rows: [] },
+    isLoading: false,
+    isError: false,
+  });
+  useErrorGroupTriageMock.mockReturnValue({
+    data: {},
+    isLoading: false,
+    isError: false,
+  });
+  useUpdateErrorGroupTriageMock.mockReturnValue({
+    mutate: vi.fn(),
+    isPending: false,
+  });
 });
 
 const CANONICAL_ERROR_EVENT: LozaEvent = {
@@ -261,14 +291,12 @@ describe("EventDetailDrawer and ErrorsPage with canonical and legacy fixtures", 
   });
 
   it("groups canonical nested error events and legacy flat error rows on ErrorsPage", () => {
-    useDistinctServicesMock.mockReturnValue({ data: [], isLoading: false, isError: false });
-    useDistinctEnvironmentsMock.mockReturnValue({ data: [], isLoading: false, isError: false });
     useErrorGroupsMock.mockReturnValue({
       data: { rows: [CANONICAL_ERROR_EVENT, LEGACY_PROJECTED_ROW] },
       isLoading: false,
       isError: false,
     });
-    useErrorOccurrencesMock.mockReturnValue({
+    useErrorGroupSamplesMock.mockReturnValue({
       data: { rows: [CANONICAL_ERROR_EVENT] },
       isLoading: false,
       isError: false,
@@ -282,7 +310,7 @@ describe("EventDetailDrawer and ErrorsPage with canonical and legacy fixtures", 
 
     expect(screen.getByText("GatewayTimeoutError")).toBeTruthy();
     expect(screen.getByText("ERR_GW_TIMEOUT")).toBeTruthy();
-    expect(screen.getAllByText("billing-api").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("billing-api").length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText("LegacyUpstreamError")).toBeTruthy();
 
     fireEvent.click(screen.getByText("GatewayTimeoutError"));

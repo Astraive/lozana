@@ -7,27 +7,35 @@ export interface ErrorExploreQueryOptions {
 
 /**
  * Build the LQL query used by the "Query Events in Explore" action on the
- * errors page. Event-derived values (service, error.type, error.code) are
- * emitted as properly escaped LQL string literals rather than interpolated raw.
+ * errors page. Event-derived values (`service`, `errorType`, `errorCode`)
+ * must be emitted as properly escaped LQL string literals rather than
+ * interpolated raw.
  */
 export function buildErrorExploreQuery(
   service: string,
-  options: ErrorExploreQueryOptions = {},
+  errorTypeOrOptions?: string | ErrorExploreQueryOptions,
+  errorCodeArg?: string,
 ): string {
-  const predicates = [
+  const predicates: string[] = [
     `service = ${lqlStringLiteral(service)}`,
-    `(level = "error" or level = "fatal")`,
+    '(level = "error" or level = "fatal")',
   ];
+  const rawType =
+    typeof errorTypeOrOptions === "object" && errorTypeOrOptions !== null
+      ? errorTypeOrOptions.errorType
+      : errorTypeOrOptions;
+  const rawCode =
+    typeof errorTypeOrOptions === "object" && errorTypeOrOptions !== null
+      ? errorTypeOrOptions.errorCode
+      : errorCodeArg;
 
-  const errorType = options.errorType?.trim();
-  if (errorType) {
-    predicates.push(`error.type = ${lqlStringLiteral(errorType)}`);
+  const trimmedType = rawType?.trim();
+  if (trimmedType) {
+    predicates.push(`error.type = ${lqlStringLiteral(trimmedType)}`);
   }
-
-  const errorCode = options.errorCode?.trim();
-  if (errorCode) {
-    predicates.push(`error.code = ${lqlStringLiteral(errorCode)}`);
+  const trimmedCode = rawCode?.trim();
+  if (trimmedCode) {
+    predicates.push(`error.code = ${lqlStringLiteral(trimmedCode)}`);
   }
-
   return `from events | where ${predicates.join(" and ")} | sort timestamp desc | limit 50`;
 }
