@@ -90,8 +90,9 @@ describe("Saved Queries page (dedicated library decoupled from dashboards)", () 
     fireEvent.change(searchInput, { target: { value: "Fatal" } });
     expect(screen.getByText("Checkout Fatal Errors")).toBeTruthy();
 
-    // Delete the saved query — must leave all dashboard panels intact
+    // Delete the saved query — must confirm via dialog and leave all dashboard panels intact
     fireEvent.click(screen.getByRole("button", { name: "Delete Checkout Fatal Errors" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
     expect(useSavedQueriesStore.getState().queries).toHaveLength(0);
     expect(
       useDashboardStore.getState().dashboards.map((d) => d.panels.length)

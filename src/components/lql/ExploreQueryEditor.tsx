@@ -12,6 +12,8 @@ import type { OnMount } from "@monaco-editor/react";
 import type * as MonacoType from "monaco-editor";
 import { LqlCodeEditor } from "@/components/lql/LqlCodeEditor";
 import type { LqlDiagnostic } from "@/lib/api/events";
+import { useAppStore } from "@/stores/app.store";
+import { useQueryStore } from "@/stores/query.store";
 import {
   LQL_MARKER_OWNER,
   computeLeadingTrimByteOffset,
@@ -45,7 +47,9 @@ interface ExploreQueryEditorProps {
   onCancel?: () => void;
   onEditorMount?: OnMount;
   onDraftEdit?: () => void;
+  customAttributes?: readonly string[];
   getCustomAttributes?: () => string[];
+  diagnostics?: readonly LqlDiagnostic[];
   serverDiagnostics?: LqlDiagnostic[];
   submittedQuery?: string;
   markersClearedByEdit?: boolean;
@@ -67,6 +71,16 @@ const EXPLORE_EDITOR_OPTIONS: MonacoType.editor.IStandaloneEditorConstructionOpt
   fixedOverflowWidgets: true,
 };
 
+const getCachedAttributes = () => {
+  const queryState = useQueryStore.getState();
+  const currentRevision =
+    typeof useAppStore.getState === "function" ? useAppStore.getState().queryScopeRevision : 0;
+  return queryState.cachedAttributesRevision === currentRevision
+    ? queryState.cachedAttributes
+    : [];
+};
+
+
 export const ExploreQueryEditor = memo(
   forwardRef<ExploreQueryEditorHandle, ExploreQueryEditorProps>(function ExploreQueryEditor(
     {
@@ -80,7 +94,9 @@ export const ExploreQueryEditor = memo(
       onCancel,
       onEditorMount,
       onDraftEdit,
+      customAttributes,
       getCustomAttributes,
+      diagnostics,
       serverDiagnostics,
       submittedQuery,
       markersClearedByEdit = false,
@@ -310,14 +326,16 @@ export const ExploreQueryEditor = memo(
     }, [diagnosticSourceQuery, submittedQuery]);
 
     const activeServerDiagnostics = useMemo(() => {
-      if (markersClearedByEdit || !serverDiagnostics?.length || !submittedQuery) {
+      const effectiveServerDiagnostics =
+        serverDiagnostics ?? (diagnostics ? [...diagnostics] : undefined);
+      if (markersClearedByEdit || !effectiveServerDiagnostics?.length || !submittedQuery) {
         return EMPTY_DIAGNOSTICS;
       }
       if (submittedQuery.trim() !== diagnosticSourceQuery.trim()) {
         return EMPTY_DIAGNOSTICS;
       }
-      return serverDiagnostics;
-    }, [markersClearedByEdit, serverDiagnostics, submittedQuery, diagnosticSourceQuery]);
+      return effectiveServerDiagnostics;
+    }, [markersClearedByEdit, serverDiagnostics, diagnostics, submittedQuery, diagnosticSourceQuery]);
 
     const mergedDiagnostics = useMemo(
       () =>
@@ -386,10 +404,13 @@ export const ExploreQueryEditor = memo(
             onChange={handleChange}
             ariaLabel="LQL query editor"
             editorClassName="h-28"
+            customAttributes={customAttributes}
             onMount={handleEditorDidMount}
             onExecute={handleRunClick}
             options={EXPLORE_EDITOR_OPTIONS}
-            getCustomAttributes={getCustomAttributes}
+            getCustomAttributes={
+              getCustomAttributes ?? (customAttributes === undefined ? getCachedAttributes : undefined)
+            }
             disableDiagnostics
             renderFooter={({ tabFocusToggle }) => (
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1">

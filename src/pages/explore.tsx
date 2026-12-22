@@ -15,6 +15,7 @@ import {
 } from "@/stores/query.store";
 import type { ExploreViewMode } from "@/stores/saved-queries.store";
 import { useAppStore } from "@/stores/app.store";
+import { discoverCustomAttributes } from "@/lib/lql/custom-attributes";
 import { mergeCustomAttributes } from "@/lib/lql/completion-context";
 import {
   analyzeQueryResultSchema,
@@ -30,6 +31,7 @@ import {
 import {
   LQL_MARKER_OWNER,
   computeLeadingTrimByteOffset,
+  extractLqlDiagnostics,
   type LqlMonacoRange,
 } from "@/lib/lql/diagnostics";
 import {
@@ -164,6 +166,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const renameTab = useQueryStore((s) => s.renameTab);
   const pinTab = useQueryStore((s) => s.pinTab);
   const togglePinFacet = useQueryStore((s) => s.togglePinFacet);
+  const setDiscoveredAttributes = useQueryStore((s) => s.setDiscoveredAttributes);
   const orderedTabs = useMemo(() => orderTabs(tabs), [tabs]);
   const activeTab = useMemo(
     () => tabs.find((t) => t.id === activeTabId) ?? tabs[0],
@@ -307,6 +310,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     isFetching,
     isLoading,
     isError,
+    queryError,
     isNextPageError,
     queryErrorDisplay,
     errorMessage,
@@ -437,7 +441,11 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
   const availableCustomAttributes = useMemo(
     () =>
       mergeCustomAttributes(
-        [...(collectorSchema.data?.custom_attributes ?? []), ...(cachedAttributes ?? [])],
+        [
+          ...(collectorSchema.data?.custom_attributes ?? []),
+          ...(cachedAttributes ?? []),
+          ...discoverCustomAttributes(rowsForCustomAttributes),
+        ],
         rowsForCustomAttributes,
       ),
     [collectorSchema.data?.custom_attributes, cachedAttributes, rowsForCustomAttributes],
@@ -455,6 +463,11 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     );
     return liveConnectionKey === effectiveConnectionKey ? availableCustomAttributes : [];
   }, [availableCustomAttributes, effectiveConnectionKey, queryScopeRevision]);
+
+  useEffect(() => {
+    if (useAppStore.getState().queryScopeRevision !== queryScopeRevision) return;
+    setDiscoveredAttributes(availableCustomAttributes, queryScopeRevision);
+  }, [availableCustomAttributes, queryScopeRevision, setDiscoveredAttributes]);
 
   // Monaco Editor Mount
   const handleEditorDidMount = useCallback(
@@ -750,13 +763,17 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
     if (markersClearedByEdit || isFetching || !isError) {
       return EMPTY_DIAGNOSTICS;
     }
-    if (!queryErrorDisplay?.diagnostics?.length) return EMPTY_DIAGNOSTICS;
-    return queryErrorDisplay.diagnostics;
+    if (queryErrorDisplay?.diagnostics?.length) {
+      return queryErrorDisplay.diagnostics;
+    }
+    const extracted = extractLqlDiagnostics(queryError);
+    return extracted.length ? extracted : EMPTY_DIAGNOSTICS;
   }, [
     markersClearedByEdit,
     isFetching,
     isError,
     queryErrorDisplay,
+    queryError,
   ]);
 
   const handleJumpToRange = useCallback((range: LqlMonacoRange) => {
@@ -1074,6 +1091,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
           onCancel={cancelQuery}
           onEditorMount={handleEditorDidMount}
           onDraftEdit={handleDraftEdit}
+          customAttributes={availableCustomAttributes}
           getCustomAttributes={getCustomAttributes}
           serverDiagnostics={serverDiagnostics}
           submittedQuery={submittedQuery}
@@ -1639,6 +1657,7 @@ function ExploreWorkspace({ urlQuery }: { urlQuery: string }) {
         open={saveDialogOpen}
         onOpenChange={setSaveDialogOpen}
         initialQuery={activeQuery}
+        customAttributes={availableCustomAttributes}
         initialViewMode={activeView}
       />
       </Tabs>

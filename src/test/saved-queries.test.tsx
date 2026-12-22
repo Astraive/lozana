@@ -274,8 +274,10 @@ describe("Saved Queries decoupling and shared Monaco dialog", () => {
     expect(useSavedQueriesStore.getState().queries[0].name).toBe("Critical Errors Updated");
     expect(screen.getByText("Critical Errors Updated")).toBeTruthy();
 
-    // Delete
+    // Delete (requires confirmation)
     fireEvent.click(screen.getByRole("button", { name: /delete critical errors updated/i }));
+    expect(useSavedQueriesStore.getState().queries).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: /^delete$/i }));
     expect(useSavedQueriesStore.getState().queries).toHaveLength(0);
 
     // Dashboards and panels remain completely untouched

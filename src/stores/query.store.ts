@@ -10,8 +10,15 @@ import { useAppStore, type AppState } from "@/stores/app.store";
 import type { ExploreViewMode } from "@/stores/saved-queries.store";
 import { timeRangeEquals, type TimeRange } from "@/lib/time-range";
 
+function getCurrentQueryScopeRevision(): number {
+  return typeof useAppStore.getState === "function"
+    ? useAppStore.getState().queryScopeRevision
+    : 0;
+}
+
 export const MAX_QUERY_TABS = 20;
 export const QUERY_STORE_PERSIST_DEBOUNCE_MS = 300;
+export const DEFAULT_TAB_QUERY = "from events | limit 100";
 
 export interface DebouncedStorageController {
   storage: StateStorage;
@@ -308,6 +315,8 @@ interface QueryStoreState {
   cachedAttributesRevision: number | null;
   pinnedFacets: string[];
   savedQueries: SavedQuery[];
+  discoveredAttributes: string[];
+  discoveredAttributesRevision: number | null;
 
   // Tab actions
   addTab: (
@@ -340,8 +349,9 @@ interface QueryStoreState {
   invalidateExecutionScope: () => void;
   invalidateTimeRangeExecutions: (expectedRange?: TimeRange) => void;
 
-  // Facet actions
+  // Facet & attribute actions
   togglePinFacet: (facetKey: string) => void;
+  setDiscoveredAttributes: (attributes: string[], scopeRevision?: number) => void;
 
   // History actions
   addHistoryEntry: (entry: Omit<QueryHistoryEntry, "id" | "executedAt">) => void;
@@ -350,7 +360,7 @@ interface QueryStoreState {
   // Session attribute cache tagged with the scope and effective connection that produced its rows
   cacheAttributesFromRows: (
     rows: Record<string, unknown>[],
-    scopeRevision: number,
+    scopeRevision?: number,
     connection?: string
   ) => void;
   getCachedAttributes: (connection?: string, scopeRevision?: number) => string[];
@@ -407,7 +417,11 @@ function resolveActiveTabAttributeConnectionKey(
   if (activeExec && activeExec.status === "success") {
     return normalizeConnectionScopeKey(activeExec.dataConnection ?? activeExec.connection);
   }
-  return normalizeConnectionScopeKey(useAppStore.getState().activeDatabaseConnection);
+  const activeDatabaseConnection =
+    typeof useAppStore.getState === "function"
+      ? useAppStore.getState().activeDatabaseConnection
+      : undefined;
+  return normalizeConnectionScopeKey(activeDatabaseConnection);
 }
 
 function selectActiveCachedAttributes(
@@ -426,15 +440,18 @@ function selectActiveCachedAttributes(
   return cachedAttributesByConnection[activeConnectionKey] ?? [];
 }
 
-function getAppQueryScopeKey(state: AppState = useAppStore.getState()): string {
+function getAppQueryScopeKey(state?: AppState): string {
+  const resolved =
+    state ?? (typeof useAppStore.getState === "function" ? useAppStore.getState() : undefined);
+  if (!resolved) return "";
   return JSON.stringify([
-    state.queryScopeRevision,
-    state.collectorUrl,
-    state.cortexUrl,
-    state.apiKey,
-    state.activeCollector,
-    state.activeEnvironment,
-    state.activeDatabaseConnection,
+    resolved.queryScopeRevision,
+    resolved.collectorUrl,
+    resolved.cortexUrl,
+    resolved.apiKey,
+    resolved.activeCollector,
+    resolved.activeEnvironment,
+    resolved.activeDatabaseConnection,
   ]);
 }
 
@@ -461,7 +478,7 @@ function getRetryDelayMs(attempt: number): number {
 const DEFAULT_TAB: QueryTab = {
   id: "tab-1",
   title: "Query 1",
-  query: "from events | limit 100",
+  query: DEFAULT_TAB_QUERY,
   isPinned: false,
   activeView: "table",
   isVisualMode: false,
@@ -480,6 +497,8 @@ export const useQueryStore = create<QueryStoreState>()(
       cachedAttributesRevision: null,
       pinnedFacets: DEFAULT_PINNED_FACETS,
       savedQueries: [],
+      discoveredAttributes: [],
+      discoveredAttributesRevision: null,
 
       addTab: (query = "from events | limit 100", title, options) => {
         const currentTabs = get().tabs;
@@ -1138,6 +1157,23 @@ export const useQueryStore = create<QueryStoreState>()(
         }));
       },
 
+      setDiscoveredAttributes: (attributes, scopeRevision) => {
+        const revision = scopeRevision ?? getCurrentQueryScopeRevision();
+        set((s) => {
+          if (
+            s.discoveredAttributesRevision === revision &&
+            s.discoveredAttributes.length === attributes.length &&
+            s.discoveredAttributes.every((attr, index) => attr === attributes[index])
+          ) {
+            return s;
+          }
+          return {
+            discoveredAttributes: attributes,
+            discoveredAttributesRevision: revision,
+          };
+        });
+      },
+
       addHistoryEntry: (entry) => {
         const item: QueryHistoryEntry = {
           id: "hist-" + Math.random().toString(36).substring(2, 9),
@@ -1154,13 +1190,14 @@ export const useQueryStore = create<QueryStoreState>()(
 
       cacheAttributesFromRows: (rows, scopeRevision, connection = "") => {
         if (!Array.isArray(rows) || rows.length === 0) return;
+        const revision = scopeRevision ?? getCurrentQueryScopeRevision();
         const state = get();
-        if (state.cachedAttributesRevision !== null && scopeRevision < state.cachedAttributesRevision) {
+        if (state.cachedAttributesRevision !== null && revision < state.cachedAttributesRevision) {
           return;
         }
         const connectionKey = normalizeConnectionScopeKey(connection);
         const baseByConnection =
-          state.cachedAttributesRevision === scopeRevision
+          state.cachedAttributesRevision === revision
             ? state.cachedAttributesByConnection
             : {};
         const existing = baseByConnection[connectionKey] ?? [];
@@ -1196,14 +1233,14 @@ export const useQueryStore = create<QueryStoreState>()(
               .slice(0, MAX_CACHED_ATTRIBUTES),
           };
           set((s) => ({
-            cachedAttributesRevision: scopeRevision,
+            cachedAttributesRevision: revision,
             cachedAttributesByConnection: nextByConnection,
             cachedAttributes: selectActiveCachedAttributes(
               s.tabs,
               s.activeTabId,
               s.tabExecution,
               nextByConnection,
-              scopeRevision,
+              revision,
             ),
           }));
         }
@@ -1320,6 +1357,8 @@ export const useQueryStore = create<QueryStoreState>()(
           cachedAttributes: currentState.cachedAttributes,
           cachedAttributesByConnection: currentState.cachedAttributesByConnection,
           cachedAttributesRevision: currentState.cachedAttributesRevision,
+          discoveredAttributes: currentState.discoveredAttributes,
+          discoveredAttributesRevision: currentState.discoveredAttributesRevision,
           pinnedFacets: Array.isArray(persisted.pinnedFacets)
             ? persisted.pinnedFacets
             : DEFAULT_PINNED_FACETS,
@@ -1337,9 +1376,11 @@ onScopeInvalidation(() => {
   useQueryStore.getState().invalidateExecutionScope();
 });
 
-useAppStore.subscribe((state) => {
-  const nextScopeKey = getAppQueryScopeKey(state);
-  if (nextScopeKey === lastObservedAppQueryScopeKey) return;
-  lastObservedAppQueryScopeKey = nextScopeKey;
-  useQueryStore.getState().invalidateExecutionScope();
-});
+if (typeof useAppStore.subscribe === "function") {
+  useAppStore.subscribe((state) => {
+    const nextScopeKey = getAppQueryScopeKey(state);
+    if (nextScopeKey === lastObservedAppQueryScopeKey) return;
+    lastObservedAppQueryScopeKey = nextScopeKey;
+    useQueryStore.getState().invalidateExecutionScope();
+  });
+}

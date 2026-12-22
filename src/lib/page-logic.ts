@@ -26,6 +26,28 @@ export function shouldSyncUrlQuery(
   return urlQuery.trim().length > 0 && urlQuery !== lastSyncedUrlQuery;
 }
 
+const DEFAULT_EXPLORE_QUERY = "from events | limit 100";
+
+/**
+ * Determine whether opening an incoming query (from `/queries` or a `?q=` URL)
+ * should open a new Explore tab instead of overwriting the active tab.
+ *
+ * Returns `true` when the active tab is pinned or contains user edits that
+ * differ from both the default query and the incoming query.
+ */
+export function shouldOpenNewTabForQuery(
+  activeTab: { query: string; isPinned?: boolean } | undefined,
+  incomingQuery: string,
+  defaultQuery = DEFAULT_EXPLORE_QUERY,
+): boolean {
+  if (!activeTab) return false;
+  const trimmedIncoming = incomingQuery.trim();
+  const trimmedActive = activeTab.query.trim();
+  if (!trimmedIncoming || trimmedActive === trimmedIncoming) return false;
+  if (activeTab.isPinned) return true;
+  return trimmedActive.length > 0 && trimmedActive !== defaultQuery.trim();
+}
+
 /**
  * Turn any query failure into a user-visible banner. LQL failures surface
  * their diagnostics; network/abort/unknown failures get a generic message so a

@@ -4,7 +4,12 @@ import { mergePaginatedQueryRows } from "@/lib/events/pagination";
 import { useAppStore } from "@/stores/app.store";
 import { EMPTY_TAB_EXECUTION, useQueryStore } from "@/stores/query.store";
 import { applyTimeRangeToLql } from "@/lib/lql/query-contract";
-import { shouldSyncUrlQuery, resolveQueryError, type QueryErrorDisplay } from "@/lib/page-logic";
+import {
+  shouldSyncUrlQuery,
+  shouldOpenNewTabForQuery,
+  resolveQueryError,
+  type QueryErrorDisplay,
+} from "@/lib/page-logic";
 import { timeRangeEquals, type TimeRange } from "@/lib/time-range";
 import type { QueryResultCompleteness } from "@/types/event";
 import {
@@ -38,12 +43,14 @@ export interface ExploreController {
   resolvedTabId: string;
   activeQuery: string;
   submittedQuery: string;
+  executedQuery: string;
   queryEnabled: boolean;
   executionRevision: number;
   status: ExploreResultStatus;
   isFetching: boolean;
   isLoading: boolean;
   isError: boolean;
+  queryError: unknown;
   isNextPageError: boolean;
   queryErrorDisplay: QueryErrorDisplay | null;
   errorMessage: string | undefined;
@@ -100,6 +107,7 @@ export function useExploreController({
   const tabs = useQueryStore((state) => state.tabs);
   const activeTabId = useQueryStore((state) => state.activeTabId);
   const tabExecution = useQueryStore((state) => state.tabExecution);
+  const addTab = useQueryStore((state) => state.addTab);
   const updateActiveTabQuery = useQueryStore((state) => state.updateActiveTabQuery);
 
   const activeTab = useMemo(
@@ -199,9 +207,15 @@ export function useExploreController({
     if (shouldSyncUrlQuery(urlQuery, lastSyncedUrlQueryRef.current)) {
       lastSyncedUrlQueryRef.current = urlQuery;
       hasAutoRunInitialRef.current = true;
-      updateActiveTabQuery(urlQuery);
       const store = useQueryStore.getState();
-      executeScopedTabQuery(store.activeTabId, urlQuery, effectiveRange);
+      const currentTab = store.tabs.find((t) => t.id === store.activeTabId);
+      if (shouldOpenNewTabForQuery(currentTab, urlQuery)) {
+        const newTabId = addTab(urlQuery);
+        executeScopedTabQuery(newTabId, urlQuery, effectiveRange);
+      } else {
+        updateActiveTabQuery(urlQuery);
+        executeScopedTabQuery(store.activeTabId, urlQuery, effectiveRange);
+      }
       return;
     }
 
@@ -218,7 +232,7 @@ export function useExploreController({
         executeScopedTabQuery(tabId, initial, effectiveRange);
       }
     }
-  }, [urlQuery, runTabId, initialTimeRange, timeRange, updateActiveTabQuery, executeScopedTabQuery]);
+  }, [urlQuery, runTabId, initialTimeRange, timeRange, addTab, updateActiveTabQuery, executeScopedTabQuery]);
 
   // Re-run only the active tab when connection/query scope changes while mounted.
   // All tabs' cached results and in-flight requests are already cleared by useQueryStore.
@@ -573,12 +587,14 @@ export function useExploreController({
     resolvedTabId,
     activeQuery,
     submittedQuery,
+    executedQuery: currentExecution.executedQuery ?? submittedQuery,
     queryEnabled,
     executionRevision,
     status,
     isFetching,
     isLoading,
     isError,
+    queryError: currentExecution.error,
     isNextPageError,
     queryErrorDisplay,
     errorMessage,

@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import type { OnMount } from "@monaco-editor/react";
 import type * as MonacoType from "monaco-editor";
 import { LqlEditor } from "@/components/lql/LqlEditor";
+import type { LqlDiagnostic } from "@/lib/api/events";
 import { cn } from "@/lib/cn";
 
 export interface LqlCodeEditorFooterControls {
@@ -18,6 +19,9 @@ export interface LqlCodeEditorProps {
   className?: string;
   editorClassName?: string;
   defaultTabFocusMode?: boolean;
+  customAttributes?: readonly string[];
+  diagnostics?: readonly LqlDiagnostic[];
+  executedQuery?: string;
   onExecute?: () => void;
   onMount?: OnMount;
   options?: MonacoType.editor.IStandaloneEditorConstructionOptions;
@@ -49,6 +53,9 @@ export function LqlCodeEditor({
   className,
   editorClassName,
   defaultTabFocusMode = true,
+  customAttributes,
+  diagnostics,
+  executedQuery,
   onExecute,
   onMount,
   options,
@@ -212,6 +219,9 @@ export function LqlCodeEditor({
           height={height}
           value={value}
           onChange={onChange}
+          customAttributes={customAttributes}
+          diagnostics={diagnostics}
+          executedQuery={executedQuery}
           onExecute={onExecute}
           onMount={handleMount}
           options={mergedOptions}

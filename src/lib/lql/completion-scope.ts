@@ -51,6 +51,11 @@ export function getModelCustomAttributes(
   return modelAccessors.get(model)?.read() ?? null;
 }
 
+export interface AttachLqlCustomAttributesHooks {
+  onModelSync?: (model: MonacoType.editor.ITextModel | null) => void;
+  onDispose?: () => void;
+}
+
 /**
  * Attaches a custom-attribute accessor to a Monaco editor instance, isolating
  * schema suggestions to the editor's active model and disposing registrations
@@ -58,7 +63,8 @@ export function getModelCustomAttributes(
  */
 export function attachLqlCustomAttributes(
   editor: MonacoType.editor.IStandaloneCodeEditor,
-  accessor: LqlCustomAttributesAccessor
+  accessor: LqlCustomAttributesAccessor,
+  hooks?: AttachLqlCustomAttributesHooks
 ): { dispose: () => void } {
   let disposed = false;
   let currentModelRegistration: { dispose: () => void } | null = null;
@@ -71,6 +77,7 @@ export function attachLqlCustomAttributes(
     if (model) {
       currentModelRegistration = registerModelCustomAttributes(model, accessor);
     }
+    hooks?.onModelSync?.(model);
   };
 
   syncModel();
@@ -92,6 +99,7 @@ export function attachLqlCustomAttributes(
     modelChangeDisposable?.dispose();
     editorDisposeDisposable?.dispose();
     editorDisposeDisposable = null;
+    hooks?.onDispose?.();
   };
 
   if (typeof editor?.onDidDispose === "function") {

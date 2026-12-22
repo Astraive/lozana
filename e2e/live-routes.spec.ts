@@ -413,7 +413,10 @@ test.describe(`Lozana live E2E suite (${MODE} mode)`, () => {
     const errorsJson = await errorsResp.json();
     expect(errorsJson.rows.length).toBeGreaterThanOrEqual(2);
     await expect(
-      page.getByText(/PaymentGatewayTimeout|SignatureMismatchError|checkout_payment_failed/).first()
+      page
+        .getByRole("region", { name: "Error groups" })
+        .getByText(/PaymentGatewayTimeout|SignatureMismatchError|payments-svc/)
+        .first()
     ).toBeVisible();
     await page.waitForLoadState("networkidle", { timeout: 10_000 }).catch(() => {});
     assertGuardsClean(guards, "/errors");
