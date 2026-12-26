@@ -72,6 +72,7 @@ describe("API Client & Scoped Routing", () => {
     expect(resolveCollectorPath("/database/connections")).toBe("/database/connections");
     expect(resolveCollectorPath("/schema")).toBe("/schema");
     expect(resolveCollectorPath("/status")).toBe("/status");
+    expect(resolveCollectorPath("/dlq")).toBe("/dlq");
   });
 
   it("resolves scoped collector path when active collector is set", () => {
@@ -82,6 +83,7 @@ describe("API Client & Scoped Routing", () => {
     expect(resolveCollectorPath("/database/query")).toBe("/collectors/edge-us-east/database/query");
     expect(resolveCollectorPath("/schema")).toBe("/collectors/edge-us-east/schema");
     expect(resolveCollectorPath("/status")).toBe("/collectors/edge-us-east/status");
+    expect(resolveCollectorPath("/dlq")).toBe("/collectors/edge-us-east/dlq");
     expect(resolveCollectorPath("/tail")).toBe("/collectors/edge-us-east/tail");
   });
 

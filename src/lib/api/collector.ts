@@ -302,8 +302,7 @@ export async function getCollectorHealth(signal?: AbortSignal): Promise<Collecto
   const dlqSize =
     asFiniteNumber(dlqRes?.count) ??
     (Array.isArray(dlqRes?.events) ? dlqRes.events.length : null) ??
-    asFiniteNumber(statusRaw?.dlq_size) ??
-    0;
+    asFiniteNumber(statusRaw?.dlq_size);
 
   return normalizeCollectorHealth(statusRaw, {
     sinks: Array.isArray(sinksRes?.sinks) ? sinksRes.sinks : undefined,

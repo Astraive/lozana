@@ -83,7 +83,11 @@ describe("Collector API contract normalization", () => {
     });
   });
 
-  it("falls back to dlq_size 0 and empty sinks when /dlq returns 500 and /sinks fails", async () => {
+  it.each([
+    [403, "Forbidden", '{"error":"forbidden"}'],
+    [404, "Not Found", '{"error":"not_found"}'],
+    [500, "Internal Server Error", '{"events":[],"error":"dlq disabled"}'],
+  ])("sets dlq_size to null and empty sinks when /dlq returns %i and /sinks fails", async (status, statusText, body) => {
     mocks.fetchJSON.mockImplementation(async (path: string) => {
       if (path === "/status") {
         return {
@@ -94,7 +98,7 @@ describe("Collector API contract normalization", () => {
         };
       }
       if (path === "/dlq") {
-        throw new ApiError("Internal Server Error", 500, '{"events":[],"error":"dlq disabled"}');
+        throw new ApiError(statusText, status, body);
       }
       if (path === "/sinks") {
         throw new ApiError("Service Unavailable", 503, '{"error":"sinks_unavailable"}');
@@ -108,7 +112,7 @@ describe("Collector API contract normalization", () => {
     expect(health.events_ingested).toBe(11);
     expect(health.events_accepted).toBe(10);
     expect(health.events_quarantined).toBe(1);
-    expect(health.dlq_size).toBe(0);
+    expect(health.dlq_size).toBeNull();
     expect(health.sinks).toEqual([]);
   });
 
