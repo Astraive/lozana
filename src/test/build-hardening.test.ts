@@ -90,6 +90,9 @@ describe("Docker and CI hardening", () => {
     const nginxTemplate = read("nginx/default.conf.template");
 
     expect(nginxTemplate).toMatch(/map \$http_upgrade \$connection_upgrade\s*\{/);
+    expect(nginxTemplate).toMatch(
+      /map "\$http_host\|\$http_origin" \$collector_proxy_origin\s*\{/
+    );
 
     const collectorBlock =
       nginxTemplate.match(
@@ -97,6 +100,7 @@ describe("Docker and CI hardening", () => {
       )?.[0] ?? "";
     expect(collectorBlock).toContain("proxy_pass ${LOZA_COLLECTOR_UPSTREAM}/;");
     expect(collectorBlock).toContain("proxy_http_version 1.1;");
+    expect(collectorBlock).toContain("proxy_set_header Origin $collector_proxy_origin;");
     expect(collectorBlock).toContain("proxy_set_header Upgrade $http_upgrade;");
     expect(collectorBlock).toContain("proxy_set_header Connection $connection_upgrade;");
     for (const header of [
