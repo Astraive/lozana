@@ -6,6 +6,7 @@ import {
   postCortexJSON,
   putCortexJSON,
 } from "./client";
+import { validateEndpointUrl } from "./endpoint-policy";
 import type {
   AlertEvaluationRecord,
   AlertMonitor,
@@ -335,9 +336,59 @@ export interface CortexAlertWSMessage {
   evaluation?: AlertEvaluationRecord;
 }
 
+const CORTEX_WEBSOCKET_PROTOCOL = "loza.cortex.v1";
+const CORTEX_WEBSOCKET_AUTH_PROTOCOL_PREFIX = "loza.auth.v1.";
+
+function encodeBase64Url(value: string): string {
+  const bytes = new TextEncoder().encode(value);
+  let binary = "";
+  for (const byte of bytes) {
+    binary += String.fromCharCode(byte);
+  }
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+/**
+ * Builds the WebSocket subprotocol list for Cortex alert streaming. Long-lived
+ * API keys must never be passed here; only a short-lived, single-use ticket
+ * minted by POST /ws/ticket may be attached under `loza.auth.v1.`.
+ */
+export function buildCortexWebSocketProtocols(ticket?: string): string[] {
+  const trimmed = ticket?.trim();
+  if (!trimmed) {
+    return [CORTEX_WEBSOCKET_PROTOCOL];
+  }
+  return [
+    CORTEX_WEBSOCKET_PROTOCOL,
+    `${CORTEX_WEBSOCKET_AUTH_PROTOCOL_PREFIX}${encodeBase64Url(trimmed)}`,
+  ];
+}
+
+export function buildCortexAlertsWebSocketUrl(
+  configuredUrl: string,
+  requireTls: boolean,
+): string {
+  const url = validateEndpointUrl(configuredUrl, {
+    purpose: "websocket",
+    requireTls,
+  });
+  if (url.protocol === "http:") url.protocol = "ws:";
+  if (url.protocol === "https:") url.protocol = "wss:";
+
+  let prefix = url.pathname.replace(/\/+$/, "");
+  if (prefix.endsWith("/ws")) {
+    prefix = prefix.slice(0, -"/ws".length);
+  }
+  url.pathname = `${prefix}/ws`.replace(/\/{2,}/g, "/");
+  url.searchParams.delete("api_key");
+
+  return url.toString();
+}
+
 /**
  * Connects to Cortex /ws and subscribes to live alert_update events.
- * Returns a cleanup function that closes the socket.
+ * Returns a cleanup function that aborts any in-flight ticket request and
+ * closes the socket.
  */
 export function subscribeCortexAlerts(
   onUpdate: (msg: CortexAlertWSMessage) => void,
@@ -345,59 +396,89 @@ export function subscribeCortexAlerts(
   if (typeof WebSocket === "undefined") {
     return () => {};
   }
-  const base = getCortexUrl().replace(/\/+$/, "");
-  const wsBase = base.replace(/^http:\/\//i, "ws://").replace(/^https:\/\//i, "wss://");
-  const apiKey = getCortexApiKey();
-  const wsUrl = apiKey
-    ? `${wsBase}/ws?api_key=${encodeURIComponent(apiKey)}`
-    : `${wsBase}/ws`;
+  const apiKey = getCortexApiKey().trim();
+  const wsUrl = buildCortexAlertsWebSocketUrl(getCortexUrl(), Boolean(apiKey));
 
+  let closed = false;
   let ws: WebSocket | null = null;
-  try {
-    ws = new WebSocket(wsUrl);
-  } catch {
-    return () => {};
+  const controller = new AbortController();
+
+  const openSocket = (ticket?: string) => {
+    if (closed || controller.signal.aborted) {
+      return;
+    }
+    let socket: WebSocket;
+    try {
+      socket = new WebSocket(wsUrl, buildCortexWebSocketProtocols(ticket));
+    } catch {
+      return;
+    }
+    ws = socket;
+
+    socket.onopen = () => {
+      if (closed || ws !== socket) return;
+      try {
+        socket.send(JSON.stringify({ action: "subscribe_alerts" }));
+      } catch {
+        // ignore send errors on closing socket
+      }
+    };
+
+    socket.onmessage = (evt) => {
+      if (closed || ws !== socket) return;
+      try {
+        const parsed = JSON.parse(String(evt.data)) as {
+          type?: string;
+          data?: {
+            event?: string;
+            monitor?: CortexMonitorDTO;
+            monitor_id?: string;
+            evaluation?: CortexEvaluationDTO;
+          };
+        };
+        if (parsed.type === "alert_update" && parsed.data) {
+          onUpdate({
+            event: parsed.data.event,
+            monitor: parsed.data.monitor ? adaptCortexMonitor(parsed.data.monitor) : undefined,
+            monitorId: parsed.data.monitor_id,
+            evaluation: parsed.data.evaluation
+              ? adaptCortexEvaluation(parsed.data.evaluation)
+              : undefined,
+          });
+        }
+      } catch {
+        // ignore malformed frames
+      }
+    };
+  };
+
+  if (!apiKey) {
+    openSocket();
+  } else {
+    postCortexJSON<{ ticket?: string }>("/ws/ticket", {}, { signal: controller.signal })
+      .then((res) => {
+        if (closed || controller.signal.aborted) {
+          return;
+        }
+        const ticket = res?.ticket?.trim();
+        if (!ticket) {
+          return;
+        }
+        openSocket(ticket);
+      })
+      .catch(() => {
+        // Ignore aborted or failed ticket requests; no socket is opened.
+      });
   }
 
-  ws.onopen = () => {
-    try {
-      ws?.send(JSON.stringify({ action: "subscribe_alerts" }));
-    } catch {
-      // ignore send errors on closing socket
-    }
-  };
-
-  ws.onmessage = (evt) => {
-    try {
-      const parsed = JSON.parse(String(evt.data)) as {
-        type?: string;
-        data?: {
-          event?: string;
-          monitor?: CortexMonitorDTO;
-          monitor_id?: string;
-          evaluation?: CortexEvaluationDTO;
-        };
-      };
-      if (parsed.type === "alert_update" && parsed.data) {
-        onUpdate({
-          event: parsed.data.event,
-          monitor: parsed.data.monitor ? adaptCortexMonitor(parsed.data.monitor) : undefined,
-          monitorId: parsed.data.monitor_id,
-          evaluation: parsed.data.evaluation
-            ? adaptCortexEvaluation(parsed.data.evaluation)
-            : undefined,
-        });
-      }
-    } catch {
-      // ignore malformed frames
-    }
-  };
-
   return () => {
+    closed = true;
+    controller.abort();
     try {
       ws?.close();
     } catch {
       // ignore
     }
+    ws = null;
   };
 }
