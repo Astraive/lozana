@@ -264,6 +264,7 @@ export function resolveCollectorPath(path: string, collectorOverride?: string): 
     path.startsWith("/status") ||
     path.startsWith("/events") ||
     path.startsWith("/sinks") ||
+    path.startsWith("/dlq") ||
     path.startsWith("/tail") ||
     path.startsWith("/ws/ticket")
   ) {

@@ -67,7 +67,7 @@ describe("Collector status adapter", () => {
       events_rejected: 1_200,
       events_dropped: 0,
       events_quarantined: 486,
-      dlq_size: 0,
+      dlq_size: null,
       sinks: [
         {
           name: "duckdb-primary",
